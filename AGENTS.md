@@ -1,5 +1,10 @@
 # TransBridge Agent Guide
 
+## Authorization to edit
+
+- Wait for an explicit request to make changes before editing repository files. Treat screenshots, feedback, and requests such as “看看” as requests for read-only analysis.
+- Keep edits within the requested scope. For example, “补齐文档” authorizes documentation changes only.
+
 ## Project scope
 
 - TransBridge converts translation files between XTranslator, ESP-ESM Translator, and ParaTranz.
