@@ -44,20 +44,42 @@ class ToolWindows:
     def load_current_user(self) -> None:
         context = self._host.context
         config = context.config
+        snapshot = config.copy_for_execution()
 
-        def fetch():
-            return _fetch_current_user(config)
+        def is_current() -> bool:
+            return context.config is config and snapshot.base_url == config.base_url and snapshot.token == config.token
 
         def done(user) -> None:
-            context.current_user = user
+            if not is_current():
+                return
             user_id = user.get("id") if isinstance(user, dict) else None
-            if user_id and config.user_id != user_id:
+            if type(user_id) is not int or user_id <= 0:
+                self._host.show_message("ParaTranz 未返回有效的用户 ID，请重新验证连接。")
+                return
+            account_changed = config.user_id != user_id
+            if account_changed:
+                previous_user_id = config.user_id
                 config.user_id = user_id
-                config.save_to_file()
+                try:
+                    config.save_to_file()
+                except Exception:
+                    _logger.exception("Unable to persist the verified ParaTranz account ID")
+                    self._host.show_message("已获取 ParaTranz 用户信息，但保存账号配置失败。")
+                if previous_user_id is not None:
+                    context.clear_paratranz_browsing()
+                    context.config_changed.emit(config)
+            context.current_user = user
+            if account_changed:
+                context.project_list_changed.emit()
 
-        worker = ApiWorker(fetch)
+        def failed(error) -> None:
+            if is_current():
+                self._host.show_message(f"获取用户信息失败，请检查 ParaTranz 连接设置：{error}")
+
+        # Apply the same connection check to authentication failures as to successful replies.
+        worker = ApiWorker(_fetch_current_user, snapshot, route_http_errors=False)
         worker.result.connect(done)
-        worker.error.connect(lambda error: self._host.show_message(f"获取用户信息失败: {error}"))
+        worker.error.connect(failed)
         worker.start()
         self._host.workers.append(worker)
 

@@ -4,6 +4,8 @@ ConfigDialog: API Token 配置对话框。
 启动时若无有效 Token 则自动弹出，也可通过「设置 / API 配置」手动打开。
 """
 
+from copy import copy
+
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QDialog,
@@ -20,7 +22,6 @@ from PyQt6.QtWidgets import (
 
 from transbridge.paratranz.api.paratranz_project_api import ParatranzProjectAPI
 from transbridge.paratranz.api.paratranz_user_api import ParatranzUserAPI
-from transbridge.paratranz.config_manager import ParatranzConfig
 from transbridge.ui.workers import ApiWorker
 
 
@@ -101,29 +102,32 @@ class ConfigDialog(QDialog):
             self._status_lbl.setText("请输入 API Token。")
             return
 
-        timeout = self._timeout_spin.value()
+        previous = self._ctx.config
+        config = copy(previous)
+        config.update_token(token)
+        config.update_timeout(self._timeout_spin.value())
         self._verified = False
         self._set_verifying(True, "正在后台验证…")
 
         def _verify():
-            tmp_cfg = ParatranzConfig(token=token, timeout=timeout)
-            api = ParatranzProjectAPI(token=token, config=tmp_cfg)
+            api = ParatranzProjectAPI(config=config)
             api.list_projects(page=1, page_size=1)
 
             # 自动获取当前用户 uid
-            user_api = ParatranzUserAPI(token=token, config=tmp_cfg)
+            user_api = ParatranzUserAPI(config=config)
             me = user_api.get_my_user()
             uid = me.get("id") if isinstance(me, dict) else None
             nickname = me.get("nickname") or me.get("username") or "已登录"
             return uid, nickname
 
         def _on_verified(result):
+            if self._ctx.config is not previous:
+                self._status_lbl.setText("连接在验证期间已更改，请重新验证。")
+                return
             uid, nickname = result
-            self._ctx.config.update_token(token)
-            self._ctx.config.update_timeout(timeout)
-            self._ctx.config.user_id = uid
-            self._ctx.config.save_to_file()
-            self._ctx.config = self._ctx.config  # 触发 config_changed 信号
+            config.user_id = uid
+            config.save_to_file()
+            self._ctx.config = config
             self._status_lbl.setText(f"验证成功，已登录为：{nickname}（ID: {uid}）")
             self.config_saved.emit(self._ctx.config)
             self._verified = True

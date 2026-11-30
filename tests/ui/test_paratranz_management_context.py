@@ -10,6 +10,8 @@ import pytest
 
 from tests.conftest import MockAppContext
 from tests.ui.responsive_layout_support import settle_layout, themed_layout_app as themed_layout_app
+from transbridge.config.paratranz import ParatranzConfig
+from transbridge.config.paratranz_credentials import UnavailableCredentialStore
 from transbridge.paratranz.service import ParaTranzService
 from transbridge.smart_assistant.tools.tool_paratranz import _tool_get_project_info
 from transbridge.ui.paratranz import files_tab, members_tab, overview_tab, terms_tab
@@ -22,7 +24,7 @@ class _Context(QObject):
 
     def __init__(self):
         super().__init__()
-        self.config = SimpleNamespace(token="synthetic")
+        self.config = ParatranzConfig(token="synthetic", credential_store=UnavailableCredentialStore(), environment={})
         self._project = None
 
     @property
@@ -46,9 +48,10 @@ class _Worker(QObject):
     error = pyqtSignal(str)
     finished = pyqtSignal()
 
-    def __init__(self, call):
+    def __init__(self, call, *, route_http_errors=True):
         super().__init__()
         self.call = call
+        self.route_http_errors = route_http_errors
 
     def start(self):
         pass
@@ -361,3 +364,76 @@ def test_returning_to_original_project_does_not_revive_an_old_operation(manageme
     assert context.current_project["name"] == "Current project"
     assert len(page._workers) == before
     assert not notices
+
+
+@pytest.mark.parametrize("change", ["project", "return_project", "term", "return_term", "clear", "reload"])
+def test_term_history_ignores_stale_success_and_error(management, monkeypatch, change):
+    context, page, notices = management("terms")
+    popup = Mock()
+    monkeypatch.setattr(terms_tab, "TermHistoryDialog", popup)
+    first = _DATA["terms"]["data"][0]
+    second = {"id": 22, "term": "Second"}
+    page._on_loaded([first, second], 2)
+    page._table.selectRow(0)
+    page._history_btn.click()
+    old = page._workers[-1]
+    if change in {"project", "return_project"}:
+        context.current_project = {"id": 8}
+        if change == "return_project":
+            context.current_project = {"id": 7}
+            page._workers[-1].result.emit(_DATA["terms"])
+            page._table.selectRow(0)
+    elif change == "clear":
+        page._table.clearSelection()
+    elif change == "reload":
+        page._on_loaded([second], 1)
+    else:
+        page._table.selectRow(1)
+        if change == "return_term":
+            page._table.selectRow(0)
+
+    has_selection = page._selected_term() is not None
+    assert page._history_btn.isEnabled() == has_selection
+    assert page._history_btn.text() == "查看历史"
+    if has_selection:
+        page._history_btn.click()
+    old.result.emit([{"id": 1}])
+    old.error.emit("stale history failure")
+    assert not popup.called and not notices
+    assert not page._history_btn.isEnabled()
+    assert page._history_btn.text() == ("加载中…" if has_selection else "查看历史")
+
+
+def test_current_term_history_retries_after_error_and_displays_once(management, monkeypatch):
+    context, page, notices = management("terms")
+    popup = Mock()
+    monkeypatch.setattr(terms_tab, "TermHistoryDialog", popup)
+    page._history_btn.click()
+    failure = page._workers[-1]
+    assert not page._history_btn.isEnabled()
+    assert not failure.route_http_errors
+    page._view_history()
+    assert page._workers[-1] is failure
+    failure.error.emit("current history failure")
+    assert page._history_btn.isEnabled() and page._history_btn.text() == "查看历史"
+    assert notices[-1][-1] == "current history failure"
+
+    page._history_btn.click()
+    current = page._workers[-1]
+    history = [{"operation": "create"}]
+    api_factory = Mock()
+    api = api_factory.return_value
+    api.get_term_history.return_value = {"results": history}
+    monkeypatch.setattr(terms_tab, "ParatranzHistoryAPI", api_factory)
+    initial_url = context.config.base_url
+    context.config.base_url = "https://synthetic.invalid/api"
+    failure.result.emit([])
+    current.result.emit(current.call())
+    api.get_term_history.assert_called_once_with(7, 11)
+    api.close.assert_called_once_with()
+    assert api_factory.call_args.kwargs["config"].base_url == initial_url
+    current.finished.emit()
+    assert current not in page._workers
+    popup.assert_called_once_with("Dragon", history, parent=page)
+    popup.return_value.exec.assert_called_once_with()
+    assert page._history_btn.isEnabled() and page._history_btn.text() == "查看历史"

@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from copy import deepcopy
+from copy import copy, deepcopy
 from dataclasses import dataclass
 import os
 from urllib.parse import urlsplit
@@ -111,6 +111,11 @@ class SettingsConfigDraft:
         draft = self.paratranz
         source = self._paratranz_source
         assert draft is not None and source is not None
+        endpoint_changed = source.base_url != draft.base_url.strip()
+        connection_changed = bool(endpoint_changed or draft.replacement_token or draft.disconnect_requested)
+        if connection_changed and self._on_paratranz_saved is not None:
+            # Pending requests keep the original connection. Publish the new one only after saving succeeds.
+            source = copy(source)
         previous = (
             getattr(source, "base_url", ""),
             getattr(source, "timeout", 30),
@@ -122,9 +127,9 @@ class SettingsConfigDraft:
         try:
             source.base_url = draft.base_url.strip()
             source.update_timeout(int(draft.timeout))
-            source.user_id = draft.user_id
             if draft.replacement_token and not draft.disconnect_requested:
                 source.update_token(draft.replacement_token)
+            if connection_changed:
                 source.user_id = None
             source.save_to_file()
             if draft.disconnect_requested:
@@ -140,6 +145,7 @@ class SettingsConfigDraft:
             ) = previous
             raise
         if self._on_paratranz_saved is not None:
+            self._paratranz_source = source
             self._on_paratranz_saved(source)
 
 

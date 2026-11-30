@@ -199,6 +199,10 @@ class ProjectListPanel(QWidget):
             self.load_projects()
         else:
             self._load_pending = True
+            self._gen += 1
+            self._all_projects = []
+            self._load_status = "等待加载项目"
+            self._apply_filter()
             if self._load_cancellation is not None:
                 self._load_cancellation.cancel()
 

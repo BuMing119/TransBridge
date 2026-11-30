@@ -223,8 +223,22 @@ class AppContext(QObject):
 
     @config.setter
     def config(self, v: ParatranzConfig) -> None:
+        previous = self._config
         self._config = v
+        user_id = getattr(v, "user_id", None)
+        if (
+            getattr(previous, "base_url", None) != getattr(v, "base_url", None)
+            or getattr(previous, "token", None) != getattr(v, "token", None)
+            or getattr(previous, "user_id", None) != user_id
+            or (self.current_user and self.current_user.get("id") != user_id)
+        ):
+            self.clear_paratranz_browsing()
         self.config_changed.emit(v)
+
+    def clear_paratranz_browsing(self) -> None:
+        self.mine_project_ids.clear()
+        self.current_project = None
+        self.current_user = None
 
     # ── current_user ──────────────────────────────────────────
 

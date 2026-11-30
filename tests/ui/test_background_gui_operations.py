@@ -614,6 +614,7 @@ def test_token_verification_is_background_and_displays_progress(monkeypatch) -> 
 
     class Config:
         token = ""
+        base_url = "https://example.invalid/api"
         timeout = 15
         user_id = None
 
@@ -627,8 +628,8 @@ def test_token_verification_is_background_and_displays_progress(monkeypatch) -> 
             pass
 
     class ProjectApi:
-        def __init__(self, **_kwargs) -> None:
-            pass
+        def __init__(self, *, config) -> None:
+            assert (config.base_url, config.token) == ("https://example.invalid/api", "secret")
 
         def list_projects(self, **_kwargs) -> list:
             release.wait(1)
@@ -643,7 +644,6 @@ def test_token_verification_is_background_and_displays_progress(monkeypatch) -> 
 
     config = Config()
     context = SimpleNamespace(config=config)
-    monkeypatch.setattr(config_dialog_module, "ParatranzConfig", lambda **kwargs: SimpleNamespace(**kwargs))
     monkeypatch.setattr(config_dialog_module, "ParatranzProjectAPI", ProjectApi)
     monkeypatch.setattr(config_dialog_module, "ParatranzUserAPI", UserApi)
     dialog = ConfigDialog(context)
@@ -660,8 +660,9 @@ def test_token_verification_is_background_and_displays_progress(monkeypatch) -> 
 
     release.set()
     _wait_until(lambda: dialog._verify_worker is not None and not dialog._verify_worker.isRunning())
-    assert config.token == "secret"
-    assert config.user_id == 7
+    assert context.config.token == "secret"
+    assert context.config.user_id == 7
+    assert config.token == ""
 
 
 def test_string_dialog_close_waits_asynchronously_with_progress() -> None:

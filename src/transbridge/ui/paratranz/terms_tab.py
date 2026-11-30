@@ -3,6 +3,7 @@
 TermsTab: 术语管理标签页。
 """
 
+from contextlib import closing
 import math
 
 from PyQt6.QtCore import QSize, Qt
@@ -165,6 +166,7 @@ class TermsTab(QWidget):
         super().__init__(parent)
         self._ctx = ctx
         self._workers: list[ApiWorker] = []
+        self._history_request: tuple[int, ApiWorker] | None = None
         self._terms: list[dict] = []
         self._project_id: int | None = None
         self._gen = 0
@@ -239,11 +241,13 @@ class TermsTab(QWidget):
     def _on_project_changed(self, project):
         self._gen += 1
         self._context_gen += 1
+        self._history_request = None
         self._project_id = project.get("id") if project else None
         self._page = 1
         self._total = 0
         self._table.setRowCount(0)
         self._terms = []
+        self._on_selection_changed()
         self._update_page_controls()
         if self._project_id:
             self.load_terms()
@@ -294,6 +298,7 @@ class TermsTab(QWidget):
                 item = QTableWidgetItem(val)
                 item.setData(Qt.ItemDataRole.UserRole, t)
                 self._table.setItem(row, col, item)
+        self._on_selection_changed()
         self._update_page_controls()
 
     def _update_page_controls(self):
@@ -323,10 +328,14 @@ class TermsTab(QWidget):
         return rows[0].data(Qt.ItemDataRole.UserRole) if rows else None
 
     def _on_selection_changed(self):
-        has = self._selected_term() is not None
-        self._edit_btn.setEnabled(has)
-        self._del_btn.setEnabled(has)
-        self._history_btn.setEnabled(has)
+        term = self._selected_term()
+        tid = term.get("id") if term else None
+        if self._history_request is not None and self._history_request[0] != tid:
+            self._history_request = None
+        self._edit_btn.setEnabled(term is not None)
+        self._del_btn.setEnabled(term is not None)
+        self._history_btn.setEnabled(tid is not None and self._history_request is None)
+        self._history_btn.setText("查看历史" if self._history_request is None else "加载中…")
 
     def _add_term(self):
         pid, context_gen = self._project_id, self._context_gen
@@ -401,38 +410,38 @@ class TermsTab(QWidget):
 
     def _view_history(self):
         t = self._selected_term()
-        if not t:
+        if not t or t.get("id") is None or self._project_id is None or self._history_request is not None:
             return
-        config = self._ctx.config
+        config = self._ctx.config.copy_for_execution()
         pid = self._project_id
-        tid = t.get("id")
+        tid = t["id"]
         term_name = t.get("term", str(tid))
 
-        self._history_btn.setEnabled(False)
-        self._history_btn.setText("加载中…")
-
         def _fetch():
-            api = ParatranzHistoryAPI(token=config.token, config=config)
-            result = api.get_term_history(pid, tid)
-            if isinstance(result, dict):
-                return result.get("data") or result.get("results") or result.get("items") or []
-            if isinstance(result, list):
-                return result
-            return []
+            with closing(ParatranzHistoryAPI(token=config.token, config=config)) as api:
+                return _extract_list(api.get_term_history(pid, tid))
+
+        def _finish_current():
+            if self._history_request is not request:
+                return False
+            self._history_request = None
+            self._on_selection_changed()
+            return True
 
         def _on_done(history):
-            self._history_btn.setEnabled(True)
-            self._history_btn.setText("查看历史")
-            dlg = TermHistoryDialog(term_name, history, parent=self)
-            dlg.exec()
+            if _finish_current():
+                TermHistoryDialog(term_name, history, parent=self).exec()
 
         def _on_error(e):
-            self._history_btn.setEnabled(True)
-            self._history_btn.setText("查看历史")
-            QMessageBox.warning(self, "加载失败", e)
+            if _finish_current():
+                QMessageBox.warning(self, "加载失败", e)
 
-        w = ApiWorker(_fetch)
+        w = ApiWorker(_fetch, route_http_errors=False)
+        request = (tid, w)
+        self._history_request = request
+        self._on_selection_changed()
         w.result.connect(_on_done)
         w.error.connect(_on_error)
-        w.start()
         self._workers.append(w)
+        w.finished.connect(lambda: self._workers.remove(w))
+        w.start()
