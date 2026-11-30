@@ -214,7 +214,6 @@ def test_collapsed_configuration_exposes_load_preview_and_remote_failure(monkeyp
 def test_cancelled_snapshot_dialog_does_not_reopen(monkeypatch, signal_name, intent):
     monkeypatch.setattr(context_module.ParatranzConfig, "create_or_load", lambda: SimpleNamespace(token=""))
     monkeypatch.setattr("transbridge.ui.paratranz.widget.ParaTranzWidget", lambda *_a, **_kw: QWidget())
-    monkeypatch.setattr("transbridge.ui.dialogue.controller.DialogueEditorController", lambda *_a, **_kw: None)
     shown = []
 
     def cancel(*_args, **_kwargs):

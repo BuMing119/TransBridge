@@ -19,8 +19,9 @@ class SessionWorkspace(QObject):
         self.context = context
         self.switching = False
         self.suspended = False
+        self._resume_session_id = None
         self.banner = SessionScopeNotice(theme=getattr(panel, "_theme", None))
-        for name in ("project_installed", "project_changed", "variant_changed"):
+        for name in ("project_installed", "project_changed", "variant_changed", "project_editability_changed"):
             signal = getattr(context, name, None)
             if signal is not None:
                 signal.connect(self.changed)
@@ -49,9 +50,10 @@ class SessionWorkspace(QObject):
         )
 
     def matches(self, values=None):
+        return not self.workbench_issue() and self._same_scope(values)
+
+    def _same_scope(self, values=None):
         values = self.panel._sessions.values if values is None else values
-        if self.workbench_issue():
-            return False
         return (values.get("project_id"), values.get("variant_id")) == self.identity()
 
     def workbench_issue(self):
@@ -171,16 +173,39 @@ class SessionWorkspace(QObject):
             return
         self.panel._refresh_session_list()
         binding = getattr(self.panel._chat, "_request_binding", None)
-        if binding is not None and not self.matches():
-            self.suspended = self.suspended or binding._active
-            binding.set_active(False)
+        if binding is None or binding._closed:
+            return
+        same_scope = self._same_scope()
+        session_id = self.panel._sessions.values.get("session_id")
+        if not same_scope:
+            self._resume_session_id = None
+        if not same_scope or self.workbench_issue():
+            if binding._active:
+                self.suspended = True
+                self._resume_session_id = session_id if same_scope else None
+                binding.set_active(False)
+        elif session_id and self._resume_session_id == session_id and self.panel.isVisible():
+            self.resume_execution()
+
+    def set_panel_visible(self, visible):
+        binding = getattr(self.panel._chat, "_request_binding", None)
+        if self.panel._disposed or binding is None or binding._closed:
+            return
+        self.suspended = visible and self.panel._session_commands is not None and not self.ready()
+        self._resume_session_id = (
+            self.panel._sessions.values.get("session_id") if self.suspended and self._same_scope() else None
+        )
+        active = visible and not self.suspended
+        if active != binding._active:
+            binding.set_active(active)
 
     def resume_execution(self):
         if not self.suspended or not self.ready():
             return
         self.suspended = False
+        self._resume_session_id = None
         binding = getattr(self.panel._chat, "_request_binding", None)
-        if binding is not None:
+        if binding is not None and not binding._closed:
             binding.set_active(True)
 
     def refresh_banner(self):

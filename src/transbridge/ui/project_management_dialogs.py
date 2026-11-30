@@ -41,6 +41,7 @@ class _ProjectDialog(QDialog):
         context.project_changed.connect(self._queue_refresh)
         context.variant_changed.connect(self._queue_refresh)
         context.workspace_changed.connect(self._queue_refresh)
+        context.project_editability_changed.connect(self._queue_refresh)
         self.finished.connect(self._mark_closed)
         self.refresh_target_label()
 
@@ -52,8 +53,13 @@ class _ProjectDialog(QDialog):
         self._closed = True
 
     def _queue_refresh(self, *_args) -> None:
+        if self.disposed:
+            return
         self._detached = self._detached or not self.targets_current_scope()
-        self._context_timer.start(0)
+        if self.unavailable_reason():
+            self.refresh()
+        else:
+            self._context_timer.start(0)
 
     def targets_current_scope(self) -> bool:
         return not self._detached and self._is_bound_scope()
@@ -183,6 +189,8 @@ class SnapshotHistoryDialog(_ProjectDialog):
         self._transfer = transfer
         self._busy = False
         self._selection_ready = False
+        self._reload_after_open = False
+        self._selected_before_open = None
         self._snapshots = QListWidget(self)
         self._snapshots.setAccessibleName("历史还原点列表")
         self._snapshots.currentItemChanged.connect(self._update_actions)
@@ -202,18 +210,30 @@ class SnapshotHistoryDialog(_ProjectDialog):
             return
         reason = self.unavailable_reason()
         if reason:
+            self._reload_after_open = self.scope is not None and self.targets_current_scope()
+            selected = self._snapshots.currentItem()
+            if self._detached:
+                self._selected_before_open = None
+            elif selected is not None:
+                self._selected_before_open = selected.data(Qt.ItemDataRole.UserRole).identity
             self._selection_ready = False
             self._snapshots.clear()
             returned = self._detached and self._is_bound_scope()
             self.set_status("已返回原翻译版本，请刷新还原点列表。" if returned else reason)
         else:
             self.refresh_target_label()
+            if self._reload_after_open and not self._busy:
+                self.reload()
+                return
         self._update_actions()
 
     def reload(self) -> None:
-        self.refresh()
-        if self.disposed or self._busy or self.scope is None or self.unavailable_reason():
+        if self.disposed or self._busy:
             return
+        if self.scope is None or self.unavailable_reason():
+            self.refresh()
+            return
+        self._reload_after_open = False
         self._busy = True
         self._selection_ready = False
         self._snapshots.clear()
@@ -231,17 +251,22 @@ class SnapshotHistoryDialog(_ProjectDialog):
             self.reload()
 
     def _show_snapshots(self, snapshots) -> None:
-        if self.disposed or self.unavailable_reason():
+        if self.disposed or self.unavailable_reason() or self._reload_after_open:
             return
+        selection = None
         for snapshot in snapshots:
             item = QListWidgetItem(f"{snapshot.name}（修订 {snapshot.revision}）", self._snapshots)
             item.setData(Qt.ItemDataRole.UserRole, snapshot)
             item.setToolTip(snapshot.identity)
+            if snapshot.identity == self._selected_before_open:
+                selection = item
+        self._snapshots.setCurrentItem(selection)
+        self._selected_before_open = None
         self._selection_ready = True
         self.set_status("" if snapshots else "当前版本尚无历史还原点。")
 
     def _load_failed(self, error: str) -> None:
-        if not self.disposed and not self.unavailable_reason():
+        if not self.disposed and not self.unavailable_reason() and not self._reload_after_open:
             self.set_status(f"无法读取历史还原点：{error}")
 
     def _read_finished(self) -> None:
@@ -252,7 +277,8 @@ class SnapshotHistoryDialog(_ProjectDialog):
         ready = self.scope is not None and not self._busy and not self.unavailable_reason()
         selected = ready and self._selection_ready and self._snapshots.currentItem() is not None
         self._create.setEnabled(ready)
-        self._reload.setEnabled(ready or (not self._busy and self._detached and self._is_bound_scope()))
+        returned = self._detached and self._is_bound_scope() and not self.context.project_opening
+        self._reload.setEnabled(ready or (not self._busy and returned and not self.context.project_view_failed))
         self._restore.setEnabled(selected)
         self._delete.setEnabled(selected)
 

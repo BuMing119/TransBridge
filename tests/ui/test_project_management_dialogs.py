@@ -24,6 +24,7 @@ def app():
 
 class _Context(QObject):
     project_changed = pyqtSignal()
+    project_editability_changed = pyqtSignal()
     variant_changed = pyqtSignal(str)
     workspace_changed = pyqtSignal()
 
@@ -175,6 +176,75 @@ def test_history_read_failure_and_busy_rejection_allow_a_retry(app):
         assert dialog._restore.isEnabled()
     finally:
         dialog.close()
+
+
+@pytest.mark.parametrize("retained", [True, False])
+def test_management_dialogs_recover_after_same_scope_retry_and_reselect_snapshot_by_id(app, retained):
+    context = _Context()
+    commands = dict(dispatch=lambda _: None, availability=lambda _: SimpleNamespace(enabled=True, reason=None))
+    versions = VariantManagementDialog(None, context, switch=lambda _: None, **commands)
+    properties = ProjectPropertiesDialog(None, context, **commands)
+    transfer = _Transfer()
+    history = SnapshotHistoryDialog(None, context, transfer=transfer)
+    selected = ProjectSnapshotInfo("selected", "旧名称", 1)
+    try:
+        transfer.complete((selected,))
+        history._snapshots.setCurrentRow(0)
+        assert history._restore.isEnabled()
+        context.project_opening = True
+        context.project_editability_changed.emit()
+        app.processEvents()
+        assert not versions._create.isEnabled() and not properties._rename.isEnabled()
+        assert not history._restore.isEnabled() and not history._create.isEnabled()
+        context.project_view_failed = True
+        context.project_opening = False
+        context.project_editability_changed.emit()
+        app.processEvents()
+        assert not history._reload.isEnabled() and len(transfer.reads) == 1
+        assert "未能加载" in properties._status.text()
+
+        context.project_opening = True
+        context.project_view_failed = False
+        context.project_editability_changed.emit()
+        context.project_opening = False
+        context.project_editability_changed.emit()
+        app.processEvents()
+        assert versions._create.isEnabled() and versions._versions.count() == 2
+        assert properties._rename.isEnabled() and properties._encoding.isEnabled()
+        assert len(transfer.reads) == 2 and not history._restore.isEnabled()
+        snapshots = [ProjectSnapshotInfo("other", "旧名称", 1)]
+        if retained:
+            snapshots.append(ProjectSnapshotInfo("selected", "新名称", 2))
+        transfer.complete(snapshots)
+        assert history._snapshots.count() == len(snapshots)
+        assert history._snapshots.currentRow() == (1 if retained else -1)
+        assert history._restore.isEnabled() is retained and history._delete.isEnabled() is retained
+        assert not history._status.text()
+    finally:
+        for dialog in (history, properties, versions):
+            dialog.close()
+
+
+def test_history_reloads_once_if_previous_read_finishes_after_same_scope_open(app):
+    context = _Context()
+    transfer = _Transfer()
+    history = SnapshotHistoryDialog(None, context, transfer=transfer)
+    try:
+        context.project_opening = True
+        context.project_editability_changed.emit()
+        context.project_opening = False
+        context.project_editability_changed.emit()
+        app.processEvents()
+        assert len(transfer.reads) == 1
+        transfer.complete((ProjectSnapshotInfo("stale", "旧还原点", 1),))
+        app.processEvents()
+        assert history._snapshots.count() == 0 and not history._restore.isEnabled()
+        assert len(transfer.reads) == 2
+        transfer.complete(())
+        assert history._create.isEnabled() and not history._restore.isEnabled()
+        assert "尚无历史还原点" in history._status.text()
+    finally:
+        history.close()
 
 
 @pytest.mark.parametrize(

@@ -91,6 +91,7 @@ class SmartAssistantPanel(QDockWidget):
         self._sessions = PanelSessions(self)
         self._workspace = SessionWorkspace(self, ctx)
         self._init_ui(ctx)
+        self.visibility_changed.connect(self._workspace.set_panel_visible)
         if self._theme_view is not None:
             self._theme_subscription = self._theme_view.subscribe(self, self._on_theme_changed)
         if self._session_projection is not None:
@@ -273,16 +274,10 @@ class SmartAssistantPanel(QDockWidget):
         if not getattr(self, "_taskbar_identity_applied", False):
             self._prepare_taskbar_identity()
         self.visibility_changed.emit(True)
-        binding = getattr(getattr(self, "_chat", None), "_request_binding", None)
-        if binding is not None:
-            binding.set_active(True)
         super().showEvent(event)
 
     def hideEvent(self, event):
         self.visibility_changed.emit(False)
-        binding = getattr(getattr(self, "_chat", None), "_request_binding", None)
-        if binding is not None:
-            binding.set_active(False)
         super().hideEvent(event)
 
     def closeEvent(self, event):

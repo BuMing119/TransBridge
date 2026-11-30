@@ -18,6 +18,7 @@ from transbridge.ui.tools.smart_assistant.theme_support import SmartAssistantThe
 class _Context(QObject):
     project_installed = pyqtSignal()
     project_changed = pyqtSignal()
+    project_editability_changed = pyqtSignal()
     variant_changed = pyqtSignal(str)
 
     active_version_identity = ("project-a", "variant-a")
@@ -87,6 +88,94 @@ def test_returning_workbench_to_preview_scope_removes_switch_notice_without_resu
     assert scope.banner.isHidden()
     assert scope.panel._sessions.preview
     assert not scope.ready()
+
+
+@pytest.fixture
+def binding(scope):
+    class Binding:
+        _active = True
+        _closed = False
+
+        def __init__(self):
+            self.transitions = []
+
+        def set_active(self, active):
+            self._active = active
+            self.transitions.append(active)
+
+    binding = Binding()
+    scope.panel._chat._request_binding = binding
+    scope.panel._session_commands = object()
+    scope.panel._sessions.preview = False
+    scope.panel.show()
+    return binding
+
+
+def test_same_scope_load_pauses_once_and_resumes_only_after_success(scope, binding):
+    scope.context.project_opening = True
+    scope.context.project_editability_changed.emit()
+    scope.context.project_installed.emit()
+    assert binding.transitions == [False]
+    scope.context.project_opening = False
+    scope.context.project_view_failed = True
+    scope.context.project_editability_changed.emit()
+    assert binding.transitions == [False]
+    assert scope.banner.property("scopeState") == "workbench-pending"
+    scope.context.project_view_failed = False
+    scope.context.project_editability_changed.emit()
+    scope.context.project_changed.emit()
+    assert binding.transitions == [False, True]
+    assert scope.banner.isHidden() and scope.ready()
+
+
+@pytest.mark.parametrize("state", ["project", "variant", "preview", "hidden", "closed", "disposed", "inactive"])
+def test_workbench_completion_preserves_other_reasons_for_inactivity(scope, binding, state):
+    if state == "inactive":
+        binding.set_active(False)
+    scope.context.project_opening = True
+    scope.context.project_editability_changed.emit()
+    if state == "project":
+        scope.context.active_version_identity = ("other", "variant-a")
+    elif state == "variant":
+        scope.context.active_version_identity = ("project-a", "other")
+    elif state == "preview":
+        scope.panel._sessions.preview = True
+    elif state == "hidden":
+        scope.panel.hide()
+        scope.set_panel_visible(False)
+    elif state == "closed":
+        binding._closed = True
+    elif state == "disposed":
+        scope.panel._disposed = True
+    scope.context.project_opening = False
+    scope.context.project_editability_changed.emit()
+    assert binding.transitions == [False]
+
+
+def test_reopening_hidden_panel_during_load_waits_for_workbench(scope, binding):
+    scope.set_panel_visible(False)
+    scope.context.project_opening = True
+    scope.context.project_editability_changed.emit()
+    scope.set_panel_visible(True)
+    assert binding.transitions == [False]
+    scope.context.project_opening = False
+    scope.context.project_editability_changed.emit()
+    assert binding.transitions == [False, True]
+
+
+@pytest.mark.parametrize("other", [("other", "variant-a"), ("project-a", "other")])
+def test_return_after_an_actual_scope_change_waits_for_explicit_execution(scope, binding, other):
+    scope.context.project_opening = True
+    scope.context.project_editability_changed.emit()
+    scope.context.active_version_identity = other
+    scope.context.project_installed.emit()
+    scope.context.project_opening = False
+    scope.context.project_editability_changed.emit()
+    scope.context.active_version_identity = ("project-a", "variant-a")
+    scope.context.project_installed.emit()
+    assert binding.transitions == [False]
+    assert scope.ready() and scope.ensure("发送", lambda: None)
+    assert binding.transitions == [False, True]
 
 
 @pytest.mark.parametrize("flag", ["project_opening", "project_view_failed", "authoritative_projection_diverged"])
