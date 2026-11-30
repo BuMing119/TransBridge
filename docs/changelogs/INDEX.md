@@ -1,5 +1,7 @@
 # 变更日志索引
 
+- 2026-11-30 [从 ParaTranz 归档原文直接读取上传规则](unplanned/paratranz-upload-policy/2026-11-30-003-read-archived-policy.md)。
+
 - 2026-11-30 [创建本地翻译工程时显示进度弹窗](file-io-dialogs/story-05/2026-11-30-003-project-creation-progress.md)。
 
 - 2026-11-30 [插件翻译词条强制跳过空白原文](file-io-dialogs/story-05/2026-11-30-002-skip-blank-plugin-originals.md)。

@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Read the bound project's source attachment and publish Owner edits entirely in memory."""
+"""Read the bound project's archived policy and publish Owner edits entirely in memory."""
 
 from dataclasses import dataclass
 import json
@@ -59,11 +59,11 @@ def _source(gateway, project_id, paths):
         return None, None
     if len(ids) != 1:
         raise ValueError("项目根目录有多个同名政策文件。")
-    data = gateway.get_file_content(project_id, ids[0], dl=True)
-    if not isinstance(data, bytes):
-        raise ValueError("未收到项目政策原文附件。")
+    revision = gateway.get_file_content(project_id, ids[0])
     try:
-        text = data.decode("utf-8-sig").strip()
+        if not isinstance(revision, dict) or not isinstance(revision.get("content"), str):
+            raise ValueError("归档响应缺少有效的原文 content 字段。")
+        text = revision["content"].removeprefix("\ufeff").strip()
         rows = json.loads(text) if text else []
         policy = None if rows == [] else parse_upload_policy(rows)
     except ValueError as exc:

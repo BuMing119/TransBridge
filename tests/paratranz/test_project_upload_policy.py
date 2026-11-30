@@ -4,6 +4,7 @@ import json
 import pytest
 
 from transbridge.application.file_upload_modes import UploadOperation
+from transbridge.application.ports.paratranz import ExternalServiceCategory, ExternalServiceError
 from transbridge.application.upload_policy import POLICY_FILENAME, OperationRule, ProjectRole, UploadLayout
 from transbridge.paratranz.download_paths import select_download_files
 from transbridge.paratranz.project_policy import default_upload_policy, publish_policy, read_access
@@ -19,9 +20,9 @@ class MemoryProject:
     def inventory(self, pid):
         return self.paths.copy()
 
-    def get_file_content(self, pid, fid, *, dl):
-        assert dl and self.paths[POLICY_FILENAME] == fid
-        return self.content
+    def get_file_content(self, pid, fid, *, dl=False):
+        assert not dl and self.paths[POLICY_FILENAME] == fid
+        return {"content": self.content.decode("utf-8")}
 
     def get_project(self, pid):
         return {"id": pid, "uid": 101}
@@ -74,7 +75,7 @@ def test_default_saved_once_then_owner_edit_replaces_removed_grants(tmp_path, mo
 
 
 @pytest.mark.parametrize("content", [b"", b" \t\n", b"[]", b"\xef\xbb\xbf[]"])
-def test_empty_cloud_attachment_has_no_extra_restrictions(content):
+def test_empty_archived_policy_has_no_extra_restrictions(content):
     project = MemoryProject()
     project.paths[POLICY_FILENAME] = 7
     project.content = content
@@ -89,4 +90,48 @@ def test_malformed_cloud_policy_never_authorizes_a_write():
     with pytest.raises(ValueError, match=POLICY_FILENAME):
         project.window()
     assert select_download_files(project.paths, [POLICY_FILENAME]) == ()
+    assert not project.writes
+
+
+def test_existing_policy_is_read_in_one_revision_request(monkeypatch):
+    project = MemoryProject()
+    policy = replace(default_upload_policy(), layout=UploadLayout.CATEGORIZED, rules={})
+    saved = publish_policy(project, 42, project.window(), policy, lambda: None)
+    reads = []
+
+    def content(pid, fid, *, dl=False):
+        assert (pid, fid) == (42, saved.file_id)
+        reads.append(dl)
+        return {"content": "\ufeff" + project.content.decode()}
+
+    monkeypatch.setattr(project, "get_file_content", content)
+    access = project.window()
+    assert access == saved and not access.allows(UploadOperation.FORCE)
+    assert reads == [False] and project.writes == ["create"]
+
+
+@pytest.mark.parametrize("revision", [{}, {"content": None}])
+def test_missing_revision_content_blocks_upload(monkeypatch, revision):
+    project = MemoryProject()
+    project.paths[POLICY_FILENAME] = 7
+
+    monkeypatch.setattr(project, "get_file_content", lambda pid, fid: revision)
+    with pytest.raises(ValueError, match=POLICY_FILENAME):
+        project.window()
+    assert not project.writes
+
+
+@pytest.mark.parametrize(
+    "status, category", [(403, ExternalServiceCategory.AUTHORIZATION), (500, ExternalServiceCategory.UNAVAILABLE)]
+)
+def test_revision_error_blocks_upload(monkeypatch, status, category):
+    project = MemoryProject()
+    project.paths[POLICY_FILENAME] = 7
+
+    def failed(pid, fid):
+        raise ExternalServiceError(category, "read failed", status=status)
+
+    monkeypatch.setattr(project, "get_file_content", failed)
+    with pytest.raises(ExternalServiceError, match=str(status)):
+        project.window()
     assert not project.writes
