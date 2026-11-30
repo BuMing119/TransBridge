@@ -28,4 +28,6 @@ HTTP 和路由可以并行推进。接口签名确定后接入导出与分页调
 
 ## 验收记录
 
+词条页的批量权限、429 等待及 401 重新登录已通过本地回归。[交互与验证记录](../../docs/changelogs/paratranz-openapi-070/story-01-to-03/2026-11-30-003-string-actions-and-query-recovery.md)
+
 Story 01～03 本地实现和离线验证完成。OpenAPI 路由覆盖 88/88，1046 项联合回归和全仓 Ruff 检查通过。真实项目鉴权和写操作待线上验收。[实现与验证记录](../../docs/changelogs/paratranz-openapi-070/story-01-to-03/2026-11-16-001-openapi-070.md)

@@ -43,7 +43,7 @@ class ParatranzStringsAPI(ParatranzClient):
         Args:
             project_id: 项目 ID
             page: 页码，省略时默认第 1 页；与 anchor 搭配时省略可定位词条所在页。
-            page_size: 每页数量
+            page_size: 每页 1～1000 条。读取单个文件的全部词条可用 get_file_translation。
             file: 单个文件 ID 或重复发送的文件 ID 列表。指定 filename 时服务端忽略 file。
             stage: 按词条状态筛选（0=未翻译, 1=已翻译, 2=有疑问, 3=已检查, 5=已审核, 9=已锁定, -1=已隐藏）
             detailed: 是否返回历史记录等详细内容
@@ -134,6 +134,10 @@ class ParatranzStringsAPI(ParatranzClient):
         修改 key/original/context、隐藏或锁定词条及删除操作仅管理员可用；
         标记已审核或修改已审核词条需校对以上权限，翻译人员只能修改未审核词条译文/状态。
 
+        本方法每次发送一个请求。edit（含 update 别名）的 items 须有 1～1000 条，
+        超过上限返回 400。调用方应在发送前分批并逐批核对返回的 ID。
+        OpenAPI 0.7.1 未给 delete 的 id 数组标注数量上限。文件被更新或导入锁定时返回 423。
+
         Args:
             project_id: 项目 ID
             op: 官方值 "edit" 或 "delete"；保留旧 "update" 别名并转换为 "edit"。
@@ -189,7 +193,10 @@ class ParatranzStringsAPI(ParatranzClient):
         return self._request("GET", f"/projects/{project_id}/strings/{string_id}", cancellation=cancellation)
 
     def get_string_terms(self, project_id: int, string_id: int, *, force: bool = False, cancellation=None):
-        """查找原文命中的项目术语。分词缓存仅在排查问题时用 force 重建。"""
+        """查找原文命中的项目术语。原文为空或超过 5000 字符时返回空数组。
+
+        项目设定术语仅成员可见时，非成员请求返回 403。force 重建分词缓存，仅用于排障。
+        """
         return self._request(
             "GET",
             f"/projects/{project_id}/strings/{string_id}/terms",

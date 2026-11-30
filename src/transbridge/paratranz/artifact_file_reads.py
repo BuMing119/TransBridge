@@ -13,6 +13,8 @@ from transbridge.application.ports.paratranz import ParaTranzEntry
 from .artifact_download import FreshArtifactDownload
 from .artifact_member_index import selected_members
 
+# At this many selected files, try a fresh ZIP (admin only). Downloads may use an
+# existing export with project download permission; uploads need current file data.
 ARTIFACT_FILE_THRESHOLD = 50
 _MAX_FILE_BYTES = 64 * 1024**2
 _MAX_SELECTED_BYTES = 512 * 1024**2

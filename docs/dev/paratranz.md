@@ -135,7 +135,7 @@ API 客户端基类，封装 HTTP 请求和错误处理。
 
 **关键特性**:
 - 使用 `requests.Session` + 自定义 `_SSLAdapter`，设置 `ssl.OP_IGNORE_UNEXPECTED_EOF`，兼容 paratranz.cn 服务端不发 TLS `close_notify` 的行为（Python 3.12 默认拒绝此行为）
-- 仅允许重试的操作按 `RetryPolicy` 处理限流、暂时不可用及传输异常；默认最多 4 次尝试，读取 `Retry-After`。分类 gateway 明确只尝试一次
+- 可重试请求默认最多尝试 4 次。`Retry-After` 支持秒数及 HTTP 日期。词条查询与文件筛选共享当前连接的冷却截止时间。短等待在后台完成，等待达到 5 秒时显示取消入口，超过 60 秒时显示可手动重试的时间。
 - 401 错误抛出带认证类别的 `ExternalServiceError`；诊断隐藏已知凭据，不打印 Token
 - 支持 RFC 5987 文件名编码（解决中文文件名乱码）
 
@@ -291,7 +291,7 @@ def _make_file_field(field_name: str, filename: str, data: bytes) -> RequestFiel
 
 「上传…」先打开上传方式对话框，选定普通或分类后再打开插件和文件选择窗口。窗口先本地预览，用户提交后由 `paratranz/project_upload.py` 的 `CategorizedUploadSession` 捕获所选来源，并将文件交给 `application/file_upload.py` 和 `paratranz/file_publication.py`。
 
-文件执行器按完整路径定位云端文件，比较后执行所需的创建、原文增量更新或译文导入。仅强制导入译文时提交非空差异译文。仅填空模式逐文件直接读取云端当前译文并安全导入。其他模式需要比较的已有文件达到 50 个时使用新的项目 ZIP。上传策略、分片、权限、取消和补传见[文件上传说明](paratranz-categorized-upload.md)。
+文件执行器按完整路径定位云端文件，比较后执行所需的创建、原文增量更新或译文导入。仅强制导入译文时提交非空差异译文。仅填空模式逐文件直接读取云端当前译文并安全导入。其他模式需要比较的已有文件达到 50 个时优先使用新的项目 ZIP，归档权限不足时逐文件读取当前内容。上传策略、分片、权限、取消和补传见[文件上传说明](paratranz-categorized-upload.md)。
 
 ---
 
@@ -414,9 +414,9 @@ files = workflow.extract(zip_path, "output_dir")
 
 | 状态码 | 场景 | 处理方式 |
 |--------|------|----------|
-| 401 | 认证失败 | 检查账户凭据；日志保留错误类别并隐藏 Token |
+| 401 | 认证失败 | 当前连接显示「重新登录」。同一账号验证成功后，词条页恢复项目、筛选和页码 |
 | 403 | 权限不足 | 检查用户是否有项目访问权限 |
-| 429 | 请求过频 | 仅可重试操作按策略处理 `Retry-After`；分类 gateway 不自动重试 |
+| 429 | 请求过频 | 通用客户端按服务端时限处理。文件上传网关另有共享请求预算及有界重试策略 |
 | 413 | 文件过大 | 使用 `upload_collection_as_single()` 自动拆分 |
 
 ### 异常类

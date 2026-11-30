@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""翻译记忆和机器翻译建议接口，依据 ParaTranz OpenAPI 0.7.0。
+"""翻译记忆和机器翻译建议接口，依据 ParaTranz OpenAPI 0.7.1。
 
 文档：https://paratranz.cn/api-docs?format=json。
 建议接口开销高，调用方须串行调用并复用缓存。
@@ -31,7 +31,7 @@ class ParatranzSuggestionsAPI(ParatranzClient):
             project_id: 当前项目 ID。
             string_id: 需查询建议的词条 ID。
             scope: self=当前项目；my=我加入的项目；all=当前项目的所有关联项目，含未加入的。
-            rate: 最低匹配率百分比，0–100，默认 70；0 不过滤，包含关系不受此值限制。
+            rate: 最低匹配率百分比，默认 70。0 不过滤，包含关系不受此值限制。服务端不校验 0～100 范围。
             ignore: 忽略的项目 ID 字符串，以非数字字符分隔，例如 "12,34"。
             force: 跳过结果及 Elasticsearch 请求缓存，仅用于排障；正常调用保持 False。
             cancellation: 可选协作取消信号。
@@ -79,7 +79,7 @@ class ParatranzSuggestionsAPI(ParatranzClient):
         """翻译指定词条原文。目标语言为 other 时可返回 None。
 
         参数按机翻服务选择。Google/DeepL 用 api_key，有道/百度用 app_key
-        和 app_secret。结果缓存 7 天，调用方需串行调用。
+        和 app_secret。结果缓存 7 天，需等上一个请求返回后再查询下一条，避免反复 force 刷新。
         """
         params = {
             "service": service,

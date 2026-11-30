@@ -19,6 +19,7 @@ class ParatranzProjectAPI(ParatranzClient):
     ):
         """获取项目列表（分页）。
 
+        page_size 范围为 1～1000。filter_text 最长 100 字符，超长返回 400。
         ``uid="my"`` 是 TransBridge 的当前账号别名。ParaTranz 线上接口会
         静默忽略这个字符串，因此在发送请求前必须解析为已验证的数字用户 ID。
         """
@@ -96,7 +97,10 @@ class ParatranzProjectAPI(ParatranzClient):
         )
 
     def save_tag_rules(self, project_id: int, rules: list[dict], *, config: dict | None = None, cancellation=None):
-        """保存项目标签规则。空规则列表及空配置均可显式传入。"""
+        """保存项目标签规则，需管理员以上权限。空规则列表及空配置均可显式传入。
+
+        最多 100 条规则，每个正则最长 1000 字符。超限、表达式无效或有回溯风险时返回 400。
+        """
         data = {"rules": rules}
         if config is not None:
             data["config"] = config

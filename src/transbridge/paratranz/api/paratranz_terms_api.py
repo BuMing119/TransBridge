@@ -35,7 +35,8 @@ class ParatranzTermsAPI(ParatranzClient):
 
     def create_term(self, project_id: int, data: dict, *, cancellation=None, raw_response: bool = False):
         """
-        创建术语
+        创建术语需项目成员权限。术语重复或达到项目术语总量上限也会返回 403。
+        OpenAPI 0.7.1 未给出该总量的具体数值。
 
         data 示例:
         {
@@ -58,7 +59,7 @@ class ParatranzTermsAPI(ParatranzClient):
 
     def import_terms(self, project_id: int, filepath: str, *, overwrite: bool = False, cancellation=None):
         """
-        批量导入术语（JSON 或 CSV）。
+        批量导入术语（JSON 或 CSV），需管理员以上权限。导入后的术语总数超限也会返回 403。
 
         Args:
             project_id: 项目 ID

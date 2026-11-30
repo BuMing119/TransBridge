@@ -1,9 +1,8 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""项目任务接口，依据 ParaTranz OpenAPI 0.7.0。
+"""项目任务接口，依据 ParaTranz OpenAPI 0.7.1。
 
 官方文档：https://paratranz.cn/api-docs?format=json
-项目须开启任务功能（extra.task），否则服务端返回 403。
-项目须开启 ``extra.task``。读取要求项目成员权限，写入要求管理员以上权限；
+项目须开启任务功能（extra.task），否则返回 403。读取要求项目成员权限，修改任务及关联需管理员以上权限；
 未登录返回 401，无权限返回 403。参数、任务状态及权限最终由服务端校验。
 所有方法接受可选的 ``cancellation`` 协作取消令牌；HTTP/响应错误通过
 ``ExternalServiceError`` 传播。写操作不自动重试，避免未知结果时重复改变远端状态。
@@ -35,7 +34,7 @@ class ParatranzTasksAPI(ParatranzClient):
         Args:
             project_id: 项目 ID，项目须开启任务功能。
             page: 页码，默认 1。
-            page_size: 每页数量，默认 20，最小为 1。
+            page_size: 分页模式每页 1～1000 项，本方法默认 20。
             lightweight: 返回最多 100 项的轻量数组，不分页。
             name, ids: 在轻量模式中按标题或任务 ID 搜索。
             cancellation: 可选协作取消令牌。
@@ -239,7 +238,7 @@ class ParatranzTasksAPI(ParatranzClient):
             project_id: 项目 ID。
             task_id: 任务 ID。
             op: add 加入任务；remove 移出任务。
-            items: 词条 ID 列表，单次最多 1000 条。
+            items: 每次请求最多 1000 个词条 ID。此方法直接发送整批，更多 ID 由调用方分批提交。
             cancellation: 可选协作取消令牌。
 
         Returns:

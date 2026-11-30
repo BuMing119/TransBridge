@@ -76,9 +76,11 @@ _STRING_EDIT_ITEM_LIMIT = 1000
 class FilePublicationGateway(ParatranzFilesAPI, ParatranzStringsAPI):
     """Read and write files within the shared request budget.
 
-    Official global ceiling is 480 requests/minute/user (OpenAPI 0.7.0).
-    This gateway conservatively paces at 2 requests/second and retries only explicit
-    429 rejections, respecting Retry-After. Ambiguous POST failures are not replayed.
+    ParaTranz OpenAPI 0.7.1 sets a shared quota of 480 requests/minute/user across
+    devices and advises against concurrent bulk requests. This process paces file
+    requests for the same account at 0.5 s intervals with up to five in flight by
+    default. Other clients consume the same server quota. A 429 triggers bounded
+    retries respecting Retry-After. Ambiguous POST failures are not replayed.
     """
 
     def __init__(self, config, *, cancel=None, status=None, session=None, budget=None, session_factory=None):

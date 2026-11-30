@@ -1,17 +1,19 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""ParaTranz file operations (official OpenAPI 0.7.0).
+"""ParaTranz file operations (official OpenAPI 0.7.1).
 
 Source: https://paratranz.cn/api-docs?format=json
 
 Use file endpoints for uploads, rather than creating/updating individual strings:
-* POST /files creates a file; a path/name collision is rejected.
+* Creating a file, updating its source and importing translations require administrator permission.
+  POST /files rejects a path/name collision. The 1 MiB limit applies to serialized file metadata
+  (extra) on creation and metadata updates. The spec gives no general upload byte limit.
 * POST /files/{id} updates source content only. incremental=False (API default)
   DELETES missing strings; pass incremental=True to retain them. skip=False lets
   the server return hashMatched for unchanged content. It is not a concurrency lock.
 * POST /files/{id}/translation matches existing keys, accepts translation/stage,
   never creates strings, and ignores submitted original/context. force=False
   protects human translations and skips empty/identity/redundant translations.
-  Import requires administrator permission; 423 means the file is busy.
+  A 423 during update/import indicates another operation holds the file lock.
 * GET /files/{id}/translation returns ALL strings, without pagination; its legacy
   name below is retained for callers. No upload needs a per-string readback.
 
@@ -61,7 +63,7 @@ class ParatranzFilesAPI(ParatranzClient):
         created_at: str | None = None,
         cancellation=None,
     ):
-        """获取文件列表，可筛选、排序、限制数量，或使用轻量模式。"""
+        """获取不分页的文件列表，可筛选、排序或使用轻量模式。size 大于零时限制返回数量。"""
         params = {
             "orderBy": order_by,
             "name": name,
