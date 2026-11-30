@@ -1,10 +1,12 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Bounded, rate-budgeted file API gateway for ordinary and categorized uploads."""
 
+from collections import deque
 from collections.abc import Mapping
 from contextlib import contextmanager
 from copy import copy
 import hashlib
+from itertools import batched
 import json
 from pathlib import PurePosixPath
 from threading import BoundedSemaphore, Event, Lock
@@ -68,6 +70,7 @@ class RequestBudget:
 
 
 _SHARED_BUDGET = RequestBudget()
+_STRING_EDIT_ITEM_LIMIT = 1000
 
 
 class FilePublicationGateway(ParatranzFilesAPI, ParatranzStringsAPI):
@@ -220,24 +223,25 @@ class FilePublicationGateway(ParatranzFilesAPI, ParatranzStringsAPI):
         return _write_result(result)
 
     def rename_keys(self, project_id, items):
-        """Edit by existing ID. Only an explicit size rejection justifies splitting."""
+        """Limit edits per request and subdivide a batch if its payload is too large."""
         if not items:
             return
         ids = [item["id"] for item in items]
         if any(type(value) is not int or value <= 0 for value in ids) or len(set(ids)) != len(ids):
             raise ValueError("排序码更新需要唯一且有效的云端词条 ID。")
         confirmed = set()
-        pending = [items]
+        pending = deque(batched(items, _STRING_EDIT_ITEM_LIMIT))
         try:
             while pending:
-                part = pending.pop()
+                part = pending.popleft()
                 try:
                     result = self.batch_strings(project_id, "edit", items=list(part))
                 except ExternalServiceError as exc:
                     if exc.status != 413 or len(part) < 2:
                         raise
                     middle = len(part) // 2
-                    pending.extend((part[middle:], part[:middle]))
+                    pending.appendleft(part[middle:])
+                    pending.appendleft(part[:middle])
                     continue
                 expected = {item["id"] for item in part}
                 if isinstance(result, list) and all(type(value) is int for value in result):

@@ -4,7 +4,7 @@ from zipfile import ZipFile
 
 import pytest
 
-from tests.paratranz.test_file_publication import artifact, gateway
+from tests.paratranz.test_file_publication import artifact, gateway, remote_rows
 from transbridge.application.file_upload import execute_file_upload, wire_records
 from transbridge.application.io.identity import SourceNamespace
 from transbridge.application.ports.paratranz import ParaTranzEntry
@@ -71,11 +71,54 @@ def test_rejected_batch_rename_refreshes_inventory_once_and_compares_replacement
     ]
 
 
-def test_size_rejected_rename_splits_only_the_string_edit():
-    port, session = gateway((413, {}, {}), [10], [20])
-    port.rename_keys(7, ({"id": 10, "key": "a", "stage": 0}, {"id": 20, "key": "b", "stage": 9}))
-    assert [call.method for call in session.calls] == ["PUT"] * 3
-    assert [[row["id"] for row in json.loads(call.body)["items"]] for call in session.calls] == [[10, 20], [10], [20]]
+@pytest.mark.parametrize("count", [2, 1001])
+def test_size_rejected_rename_splits_only_the_string_edit(count):
+    items = tuple({"id": i, "key": str(i), "stage": 3} for i in range(1, count + 1))
+    ids = [item["id"] for item in items]
+    first = ids[:1000]
+    middle = len(first) // 2
+    accepted = [first[:middle], first[middle:]]
+    if count > 1000:
+        accepted.append(ids[1000:])
+    port, session = gateway((413, {}, {}), *accepted)
+
+    port.rename_keys(7, items)
+
+    assert all(call.method == "PUT" for call in session.calls)
+    assert [[row["id"] for row in json.loads(call.body)["items"]] for call in session.calls] == [first, *accepted]
+
+
+@pytest.mark.parametrize("sizes", [(1000,), (1000, 1), (1000, 1000, 501)])
+def test_rename_limits_each_request_and_preserves_order_and_fields(sizes):
+    items = [{"id": i, "key": f"key-{i}", "stage": 3} for i in range(1, sum(sizes) + 1)]
+    ids = [item["id"] for item in items]
+    port, session = gateway(*(ids[start : start + 1000] for start in range(0, len(items), 1000)))
+
+    port.rename_keys(7, tuple(items))
+
+    batches = [json.loads(call.body)["items"] for call in session.calls]
+    assert tuple(map(len, batches)) == sizes
+    assert [item for batch in batches for item in batch] == items
+
+
+def test_rejected_second_batch_only_retries_file_with_unconfirmed_ids():
+    small = artifact(path="a.json")
+    large = artifact(1000, path="b.json")
+    port, session = gateway(
+        [{"id": 1, "name": small.path}, {"id": 2, "name": large.path}],
+        _legacy(small, 1),
+        remote_rows(large, file_id=2, legacy=True),
+        [10, *range(100, 1099)],
+        (400, {"message": "invalid edit"}, {}),
+    )
+
+    receipt = execute_file_upload(7, (small, large), port, mode="both")
+
+    assert [row.status for row in receipt.files] == ["succeeded", "failed"]
+    assert receipt.files[1].source_applied and receipt.files[1].http_status == 400
+    assert receipt.retry_files == (large,)
+    edits = [json.loads(call.body)["items"] for call in session.calls if call.method == "PUT"]
+    assert [[item["id"] for item in batch] for batch in edits] == [[10, *range(100, 1099)], [1099]]
 
 
 def test_unconfirmed_rename_stops_both_before_source_and_translation():
