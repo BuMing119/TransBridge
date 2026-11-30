@@ -1,5 +1,9 @@
 # 变更日志索引
 
+- 2026-12-01 [从「打开工程」导入工程包](start-center-launch-hub/story-06-project-window-opening/2026-12-01-003-import-package-from-picker.md)。
+
+- 2026-12-01 [按名称打开本地工程](start-center-launch-hub/story-06-project-window-opening/2026-12-01-002-open-local-project-by-name.md)。
+
 - 2026-11-30 [从 ParaTranz 归档原文直接读取上传规则](unplanned/paratranz-upload-policy/2026-11-30-003-read-archived-policy.md)。
 
 - 2026-11-30 [创建本地翻译工程时显示进度弹窗](file-io-dialogs/story-05/2026-11-30-003-project-creation-progress.md)。
