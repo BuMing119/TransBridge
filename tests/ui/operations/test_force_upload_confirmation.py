@@ -51,7 +51,7 @@ def test_force_upload_confirms_at_execution_for_all_layouts_and_scopes(qapp, wor
     try:
         subject._mode.setCurrentIndex(subject._mode.findData("trans_force"))
         before = subject.selection()
-        for _ in range(2):
+        for _ in range(1 if action == "confirm" else 2):
             workers_before = len(worker_queue)
             _answer(action, observed, subject)
             subject._upload_button.click()
@@ -65,8 +65,8 @@ def test_force_upload_confirms_at_execution_for_all_layouts_and_scopes(qapp, wor
                 assert uploaded == []
                 assert subject._retry_count == 0
             assert subject._worker is None
-            assert subject._upload_button.isEnabled()
-        assert len(observed) == 2
+            assert subject._upload_button.isEnabled() == (action != "confirm")
+        assert len(observed) == (1 if action == "confirm" else 2)
         for title, text, default_cancel, escape_cancel, worker in observed:
             assert title == "确认强制更新译文"
             assert "人工译文" in text and "只上传本地非空且不同的译文" in text and "纯空白译文会跳过" in text
@@ -149,6 +149,7 @@ def test_cancelling_new_force_upload_keeps_previous_safe_retry(qapp, worker_queu
         subject._mode.setCurrentIndex(subject._mode.findData("trans_safe"))
         subject._upload_button.click()
         worker_queue[-1].complete()
+        subject._change_selection.click()
         subject._mode.setCurrentIndex(subject._mode.findData("trans_force"))
         workers_before = len(worker_queue)
         _answer("cancel", observed, subject)

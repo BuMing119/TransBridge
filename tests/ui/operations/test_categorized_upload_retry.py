@@ -115,8 +115,8 @@ def test_button_waits_for_completion_and_retries_independently_of_current_select
         assert len(worker_queue) == 2
         worker_queue[-1].complete()
         assert subject._retry_button.isVisible()
-        assert "（1）" in subject._retry_button.text()
-        assert "补传未完成文件" in subject._status.text()
+        assert subject._retry_button.text() == "重试未完成的文件（1）"
+        assert subject._transfer.heading.text() == "上传未全部完成"
         for index in range(subject._source_list.count()):
             subject._source_list.item(index).setCheckState(Qt.CheckState.Unchecked)
         subject._mode.setCurrentIndex(subject._mode.findData("trans_force"))
@@ -127,7 +127,7 @@ def test_button_waits_for_completion_and_retries_independently_of_current_select
         worker_queue[-1].complete()
         assert retries == [True]
         assert subject._retry_button.isHidden()
-        assert "补传完成" in subject._status.text()
+        assert subject._transfer.heading.text() == "补传完成"
     finally:
         subject.close()
 
@@ -141,7 +141,7 @@ def test_retry_error_keeps_button_available_until_later_success(qapp, worker_que
         worker_queue[-1].error.emit("云端列表读取失败")
         worker_queue[-1].finished.emit()
         assert not subject._retry_button.isHidden()
-        assert "补传未完成文件" in subject._status.text()
+        assert subject._retry_button.text() == "重试未完成的文件（2）"
         subject._retry_button.click()
         worker_queue[-1].error.emit("连接仍未恢复")
         worker_queue[-1].finished.emit()

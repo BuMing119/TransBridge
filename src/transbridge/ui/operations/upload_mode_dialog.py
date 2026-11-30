@@ -28,6 +28,26 @@ def apply_operation_access(combo, access):
     combo.setCurrentIndex(first)
 
 
+def confirm_force_upload(parent, mode: str) -> bool:
+    if mode != "trans_force":
+        return True
+    dialog = QMessageBox(parent)
+    dialog.setIcon(QMessageBox.Icon.Warning)
+    dialog.setWindowTitle("确认强制更新译文")
+    dialog.setText("强制导入会用本地差异译文覆盖 ParaTranz 上的对应译文，包括人工译文。")
+    dialog.setInformativeText(
+        "后台会按文件比对当前云端译文，只上传本地非空且不同的译文。空译文或纯空白译文会跳过。\n\n确定要继续强制上传吗？"
+    )
+    dialog.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
+    dialog.button(QMessageBox.StandardButton.Yes).setText("仍要强制上传")
+    dialog.button(QMessageBox.StandardButton.Cancel).setText("取消")
+    dialog.setDefaultButton(QMessageBox.StandardButton.Cancel)
+    dialog.setEscapeButton(QMessageBox.StandardButton.Cancel)
+    confirmed = dialog.exec() == QMessageBox.StandardButton.Yes
+    dialog.deleteLater()
+    return confirmed
+
+
 class UploadModeDialog(QDialog):
     def __init__(self, parent=None, *, access=None, edit=None):
         super().__init__(parent)

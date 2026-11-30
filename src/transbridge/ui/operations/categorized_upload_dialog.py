@@ -16,13 +16,11 @@ from PyQt6.QtWidgets import (
     QLabel,
     QListWidget,
     QListWidgetItem,
-    QMessageBox,
-    QPlainTextEdit,
-    QProgressBar,
     QPushButton,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
+    QWidget,
 )
 
 from transbridge.paratranz.project_upload import (
@@ -39,7 +37,8 @@ from transbridge.ui.foundation.components import (
     configure_dialog,
 )
 from transbridge.ui.operations.categorized_upload_progress import LatestProgress
-from transbridge.ui.operations.upload_mode_dialog import apply_operation_access
+from transbridge.ui.operations.upload_mode_dialog import apply_operation_access, confirm_force_upload
+from transbridge.ui.operations.upload_transfer_view import UploadTransferView
 from transbridge.ui.workers import ApiWorker
 
 
@@ -70,8 +69,10 @@ class CategorizedUploadDialog(QDialog):
         title = f"{'分类' if categorized else '普通'}上传到 ParaTranz"
         if load_catalog is None:
             title = f"{'批量' if batch else '当前插件'}{self._kind}上传到 ParaTranz"
+        self._selection_title = title
         self.setWindowTitle(title)
         self.resize(850, 700)
+        self._selection_size = self.size()
         self._batch = batch
         self._load_catalog = load_catalog
         self._load_preview = load_preview
@@ -79,7 +80,6 @@ class CategorizedUploadDialog(QDialog):
         self._retry_upload = retry_upload
         self._retry_count = 0
         self._retry_mode = "orig_only"
-        self._retry_kind = self._kind
         self._sources: tuple[SourceOption, ...] | None = None
         self._catalog_loaded = False
         self._file_selected: dict[str, bool] = {}
@@ -88,7 +88,6 @@ class CategorizedUploadDialog(QDialog):
         self._cancel_event = Event()
         self._outcome = None
         self._error = None
-        self._status_state: SemanticState | None = None
         self._progress_mailbox: LatestProgress | None = None
         self._progress_timer = QTimer(self)
         self._progress_timer.setInterval(100)
@@ -101,16 +100,19 @@ class CategorizedUploadDialog(QDialog):
         if policy_access is not None:
             apply_operation_access(self._mode, policy_access)
             if self._mode.currentIndex() < 0:
-                self.layout().insertWidget(1, WrappingLabel("项目政策未给当前账号开放任何上传操作。", self))
+                self._setup.layout().insertWidget(1, WrappingLabel("项目政策未给当前账号开放任何上传操作。", self))
         self._sync_controls()
         QTimer.singleShot(0, self._load_sources)
 
     def _build_widgets(self, project: str, variant: str, target: str) -> None:
-        root = QVBoxLayout(self)
-        root.setContentsMargins(20, 18, 20, 18)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(20, 18, 20, 18)
+        self._setup = QWidget(self)
+        root = QVBoxLayout(self._setup)
+        root.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(self._setup, 1)
         self._scope = WrappingLabel(f"当前工程：{project}  ·  翻译版本：{variant}\nParaTranz 项目：{target}", self)
         root.addWidget(self._scope)
-        root.addWidget(WrappingLabel("增量更新保留云端其他词条，安全导入保留人工译文。", self))
         source_label = "工程中的插件" if self._batch or self._load_catalog else "当前插件"
         self._source_actions = self._add_selection_header(root, source_label, "插件", self._set_all_sources)
         self._source_list = QListWidget(self)
@@ -149,33 +151,48 @@ class CategorizedUploadDialog(QDialog):
         self._mode.setAccessibleName("文件上传内容与覆盖策略")
         self._mode.setToolTip("译文导入需要 ParaTranz 项目管理员以上权限。")
         root.addWidget(self._mode)
-        self._status = WrappingLabel("正在读取当前工程的插件…", self)
-        ComponentStyle.apply_static(self._status, ComponentKind.NOTIFICATION)
-        root.addWidget(self._status)
-        self._details = QPlainTextEdit(self)
-        self._details.setReadOnly(True)
-        self._details.setMaximumHeight(125)
-        self._details.hide()
-        root.addWidget(self._details)
-        self._progress = QProgressBar(self)
-        self._progress.hide()
-        root.addWidget(self._progress)
+        self._transfer = UploadTransferView(self)
+        outer.addWidget(self._transfer)
         footer = QHBoxLayout()
         footer.addStretch()
         self._cancel = QPushButton("关闭", self)
         self._cancel.clicked.connect(self.reject)
         self._reload_button = QPushButton("重新加载", self)
         self._reload_button.clicked.connect(self._load_sources)
-        self._retry_button = QPushButton("补传未完成文件", self)
+        self._change_selection = QPushButton("调整上传范围", self)
+        self._change_selection.clicked.connect(self._return_to_selection)
+        self._change_selection.hide()
+        self._retry_button = QPushButton(self)
         self._retry_button.setToolTip("按上次上传的内容和策略补传；重新核验云端，已成功的文件不会重复上传。")
         self._retry_button.clicked.connect(self._request_retry)
         self._upload_button = QPushButton("上传所选分类" if self._kind == "分类" else "上传所选文件", self)
         self._upload_button.clicked.connect(self._request_upload)
-        for button in (self._cancel, self._reload_button, self._retry_button, self._upload_button):
+        for button in (
+            self._change_selection,
+            self._reload_button,
+            self._retry_button,
+            self._upload_button,
+            self._cancel,
+        ):
             ComponentStyle.apply_static(button, ComponentKind.BUTTON)
             footer.addWidget(button)
         ComponentStyle.apply_state(self._upload_button, SemanticState.PRIMARY)
-        root.addLayout(footer)
+        outer.addLayout(footer)
+
+    def _fit_transfer(self):
+        if self._setup.isHidden():
+            self.layout().activate()
+            width = min(self._selection_size.width(), 560)
+            self.resize(width, self.layout().totalHeightForWidth(width))
+
+    def _return_to_selection(self):
+        self._transfer.show_details(())
+        self._transfer.heading.hide()
+        self._change_selection.hide()
+        self._setup.show()
+        self.setWindowTitle(self._selection_title)
+        self._selection_changed()
+        self.resize(self._selection_size)
 
     def _add_selection_header(
         self, root: QVBoxLayout, title: str, items: str, set_checked: Callable[[bool], None]
@@ -240,7 +257,7 @@ class CategorizedUploadDialog(QDialog):
                 self._single_source_label.setText(sources[0].label)
             self._preview_changed()
         if not sources:
-            self._set_status("当前工程没有可上传的插件。", SemanticState.INFO)
+            self._transfer.set_status("当前工程没有可上传的插件。", SemanticState.INFO)
 
     def _set_all_sources(self, checked: bool) -> None:
         state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
@@ -298,24 +315,23 @@ class CategorizedUploadDialog(QDialog):
         self._summary.setText(
             f"已选择 {len(selection.source_ids)} 个插件、{len(selected)} 个{self._file_label}，共 {count} 条词条。"
         )
-        if self._worker is None:
-            self._details.hide()
+        if self._worker is None and not self._setup.isHidden():
             if self._preview_timer.isActive():
                 message = "正在准备文件预览…"
             elif self._sources and not any(source.files for source in self._sources):
                 message = "所选插件中没有可上传的文件。"
             else:
-                message = f"选择至少一个插件和{self._file_label}后即可上传，云端核验将在后台自动完成。"
-            self._set_status(message, SemanticState.INFO)
+                message = ""
+            self._transfer.set_status(message, SemanticState.INFO)
         self._sync_controls()
 
     def _request_upload(self) -> None:
-        if self._worker is not None or self._sources is None:
+        if self._worker is not None or self._sources is None or self._setup.isHidden():
             return
         selection = self.selection()
         if not selection.source_ids or not selection.file_keys or not selection.translation_mode:
             return
-        if not self._confirm_force_upload(selection.translation_mode):
+        if not confirm_force_upload(self, selection.translation_mode):
             return
         if self._load_catalog is not None:
             file_keys = set(selection.file_keys)
@@ -325,51 +341,32 @@ class CategorizedUploadDialog(QDialog):
             selection = Selection(source_ids, selection.file_keys, selection.translation_mode)
         self._retry_count = len(selection.file_keys)
         self._retry_mode = selection.translation_mode
-        self._retry_kind = self._kind
         self._start_worker("upload", partial(self._upload, selection))
 
     def _request_retry(self) -> None:
         if self._worker is None and self._retry_count and self._retry_upload is not None:
-            if not self._confirm_force_upload(self._retry_mode):
+            if not confirm_force_upload(self, self._retry_mode):
                 return
             self._start_worker("retry", self._retry_upload)
-
-    def _confirm_force_upload(self, mode: str) -> bool:
-        if mode != "trans_force":
-            return True
-        dialog = QMessageBox(self)
-        dialog.setIcon(QMessageBox.Icon.Warning)
-        dialog.setWindowTitle("确认强制更新译文")
-        dialog.setText("强制导入会用本地差异译文覆盖 ParaTranz 上的对应译文，包括人工译文。")
-        dialog.setInformativeText(
-            "后台会按文件比对当前云端译文，只上传本地非空且不同的译文。"
-            "空译文或纯空白译文会跳过。\n\n确定要继续强制上传吗？"
-        )
-        dialog.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
-        dialog.button(QMessageBox.StandardButton.Yes).setText("仍要强制上传")
-        dialog.button(QMessageBox.StandardButton.Cancel).setText("取消")
-        dialog.setDefaultButton(QMessageBox.StandardButton.Cancel)
-        dialog.setEscapeButton(QMessageBox.StandardButton.Cancel)
-        confirmed = dialog.exec() == QMessageBox.StandardButton.Yes
-        dialog.deleteLater()
-        return confirmed
 
     def _start_worker(self, phase: str, operation: Callable) -> None:
         self._phase = phase
         self._cancel_event = Event()
         self._outcome = self._error = None
-        self._details.hide()
-        self._progress.setRange(0, 0)
-        self._progress.setFormat("处理中…")
-        self._progress.show()
-        self._set_status(
+        transferring = phase in {"upload", "retry"}
+        if transferring:
+            if not self._setup.isHidden():
+                self._selection_size = self.size()
+                self._setup.hide()
+            self._change_selection.hide()
+            self.setWindowTitle("上传到 ParaTranz" if phase == "upload" else "补传到 ParaTranz")
+        self._transfer.start(
             {
                 "catalog": "正在读取工程中的插件…",
                 "load": f"正在读取所选插件的{self._file_label}…",
-                "upload": "正在读取云端并核验所选文件…",
-                "retry": "正在重新核验云端并补传未完成文件…",
-            }[phase],
-            SemanticState.INFO,
+                "upload": "正在上传所选文件",
+                "retry": "正在补传未完成文件",
+            }[phase]
         )
         mailbox = self._progress_mailbox = LatestProgress()
         cancel_event = self._cancel_event
@@ -380,6 +377,7 @@ class CategorizedUploadDialog(QDialog):
         worker.finished.connect(lambda: self._finished(mailbox))
         self._progress_timer.start()
         self._sync_controls()
+        self._fit_transfer()
         try:
             worker.start()
         except Exception as exc:
@@ -405,77 +403,44 @@ class CategorizedUploadDialog(QDialog):
         phase, outcome = self._phase, self._outcome
         reading = phase in {"catalog", "load"}
         self._worker = None
-        self._progress.hide()
-        if self._error is not None:
-            action = {
-                "catalog": "读取插件目录",
-                "load": f"读取{self._file_label}",
-                "retry": "补传",
-                "upload": "上传",
-            }[phase]
-            retry = (
-                "请重新加载。"
-                if reading
-                else (
-                    "可点击“补传未完成文件”，补传前会重新核验云端。"
-                    if self._retry_upload is not None and self._retry_count
-                    else "可再次点击上传；结果待核实的写入不会自动重发。"
-                )
-            )
-            self._set_status(f"{action}失败：{self._error}。{retry}", SemanticState.ERROR)
-        elif self._cancel_event.is_set() and reading:
+        self._transfer.finish_progress()
+        if not reading:
+            self.setWindowTitle("ParaTranz 上传结果")
+            action = "补传" if phase == "retry" else "上传"
+            if self._error is not None or outcome is None:
+                self._transfer.heading.setText(f"{action}失败")
+                self._transfer.heading.show()
+                self._transfer.set_status("", SemanticState.ERROR)
+                self._transfer.show_details((self._error or "操作未返回结果。",))
+                self._change_selection.show()
+            else:
+                self._render_receipt(outcome)
+        elif self._error is not None:
+            action = "读取插件目录" if phase == "catalog" else f"读取{self._file_label}"
+            self._transfer.set_status(f"{action}失败：{self._error}", SemanticState.ERROR)
+        elif self._cancel_event.is_set():
             label = "插件" if phase == "catalog" else self._file_label
-            self._set_status(f"已取消读取{label}，尚未上传内容。可重新加载。", SemanticState.INFO)
+            self._transfer.set_status(f"已取消读取{label}", SemanticState.INFO)
         elif outcome is None:
-            self._set_status("操作未返回结果，请重试；上传前会重新核验云端。", SemanticState.ERROR)
+            self._transfer.set_status("未能读取上传范围", SemanticState.ERROR)
         elif phase == "catalog" or (phase == "load" and self._load_catalog is None):
             self._render_sources(tuple(outcome))
         elif phase == "load":
             self._sources = tuple(outcome)
             self._sources_changed()
-        else:
-            self._render_receipt(outcome)
         self._phase = ""
         self._outcome = None
         self._sync_controls()
+        if not reading:
+            self._cancel.setDefault(True)
+            self._cancel.setFocus()
+            self._fit_transfer()
 
     def _render_receipt(self, receipt: UploadReceipt) -> None:
         self._retry_count = receipt.retry_count
-        cancelled = self._cancel_event.is_set() or receipt.cancelled_count > 0
-        unfinished = receipt.failed_count or receipt.pending_count or cancelled
-        outcome = "已取消" if cancelled else "未全部完成" if unfinished else "完成"
         action = "补传" if self._phase == "retry" else "上传"
-        self._set_status(
-            f"{self._retry_kind}{action}{outcome}（按文件计数）：已更新 {receipt.updated_count}，"
-            f"无变化 {receipt.unchanged_count}，"
-            f"失败或待核实 {receipt.failed_count}，取消 {receipt.cancelled_count}，待处理 {receipt.pending_count}。"
-            + (
-                "请查看文件结果；可点击“补传未完成文件”，补传前会重新核验云端。"
-                if receipt.retry_count and self._retry_upload is not None
-                else "请查看文件结果，可再次点击上传；结果待核实的写入不会自动重发。"
-                if unfinished
-                else ""
-            ),
-            SemanticState.WARNING if unfinished else SemanticState.SUCCESS,
-        )
-        self._set_details(receipt.details)
-
-    def _set_details(self, details: tuple[str, ...]) -> None:
-        parts, remaining, remaining_lines, consumed = [], 32_000, 200, 0
-        for detail in details:
-            if not remaining or not remaining_lines:
-                break
-            lines = detail[:remaining].splitlines() or [""]
-            parts.extend(lines[:remaining_lines])
-            if len(detail) > remaining or len(lines) > remaining_lines:
-                break
-            remaining = max(0, remaining - len(detail) - 1)
-            remaining_lines -= len(lines)
-            consumed += 1
-        if consumed < len(details):
-            parts.append("…详情过多，已截断显示；统计包含全部结果。")
-        self._details.setPlainText("\n".join(parts))
-        self._details.setVisible(bool(parts))
+        completed = self._transfer.show_receipt(receipt, self._cancel_event.is_set(), action)
+        self._change_selection.setVisible(not completed)
 
     def _consume_progress(self) -> None:
         mailbox = self._progress_mailbox
@@ -484,14 +449,12 @@ class CategorizedUploadDialog(QDialog):
             self._render_progress(*update)
 
     def _render_progress(self, current: int, total: int, message: str) -> None:
-        self._progress.setRange(0, max(total, 0))
-        self._progress.setValue(max(0, min(current, total)))
-        self._progress.setFormat("已处理 %v/%m 个文件（%p%）" if total > 0 else "处理中…")
-        if message and not self._cancel_event.is_set():
-            self._set_status(message, SemanticState.INFO)
+        self._transfer.show_progress(current, total, message)
 
     def _sync_controls(self) -> None:
         busy = self._worker is not None
+        choosing = not self._setup.isHidden()
+        self._upload_button.setVisible(choosing)
         for widget in (self._source_list, self._files):
             widget.setEnabled(not busy)
         selection = self.selection()
@@ -504,30 +467,23 @@ class CategorizedUploadDialog(QDialog):
         has_selection = bool(selection.source_ids and selection.file_keys)
         can_reload = self._load_catalog is None or not self._catalog_loaded or bool(selection.source_ids)
         self._reload_button.setVisible(
-            self._sources is None and not busy and not self._preview_timer.isActive() and can_reload
+            choosing and self._sources is None and not busy and not self._preview_timer.isActive() and can_reload
         )
         self._reload_button.setEnabled(not busy)
         self._retry_button.setVisible(not busy and self._retry_upload is not None and self._retry_count > 0)
         self._retry_button.setEnabled(not busy and not self._preview_timer.isActive() and self._retry_count > 0)
-        self._retry_button.setText(f"补传未完成文件（{self._retry_count}）")
+        self._retry_button.setText(f"重试未完成的文件（{self._retry_count:,}）")
         self._upload_button.setEnabled(
-            not busy and self._sources is not None and has_selection and self._mode.currentIndex() >= 0
+            choosing and not busy and self._sources is not None and has_selection and self._mode.currentIndex() >= 0
         )
         self._mode.setEnabled(not busy)
-        self._cancel.setText("取消任务" if busy else "关闭")
+        self._cancel.setText("取消任务" if busy else "关闭" if choosing else "完成")
         self._cancel.setEnabled(not busy or not self._cancel_event.is_set())
-
-    def _set_status(self, message: str, state: SemanticState) -> None:
-        if message != self._status.text():
-            self._status.setText(message)
-        if state != self._status_state:
-            self._status_state = state
-            ComponentStyle.apply_state(self._status, state)
 
     def done(self, result: int) -> None:
         if self._worker is not None:
             self._cancel_event.set()
-            self._set_status("正在取消；等待当前请求结束后将显示已完成和未完成的结果。", SemanticState.INFO)
+            self._transfer.set_status("正在取消…", SemanticState.INFO)
             self._sync_controls()
         else:
             self._preview_timer.stop()

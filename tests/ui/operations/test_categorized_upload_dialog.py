@@ -98,7 +98,7 @@ def dialog(qapp, worker_queue):
     qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
-def test_selection_directly_uploads_and_retries_without_manual_comparison(qapp, worker_queue):
+def test_selection_runs_once_then_done_dismisses_the_compact_receipt(qapp, worker_queue):
     uploaded = []
     subject = CategorizedUploadDialog(
         "工程",
@@ -107,6 +107,7 @@ def test_selection_directly_uploads_and_retries_without_manual_comparison(qapp, 
         load_preview=lambda *_args: _sources(),
         upload=lambda selection, *_args: uploaded.append(selection) or UploadReceipt(8, 0),
     )
+    subject.show()
     qapp.processEvents()
     assert not subject._upload_button.isEnabled()
     worker_queue[-1].complete()
@@ -114,14 +115,29 @@ def test_selection_directly_uploads_and_retries_without_manual_comparison(qapp, 
     assert subject._upload_button.text() == "上传所选分类"
     assert subject._files.columnCount() == 2
     assert all("对照" not in widget.text() for widget in subject.findChildren((QPushButton, QLabel)))
-    for _ in range(2):
-        subject._upload_button.click()
-        assert not subject._upload_button.isEnabled()
-        worker_queue[-1].complete()
-        assert subject._upload_button.isEnabled()
-    assert len(uploaded) == 2
-    assert all(selection.source_ids == ("a", "b") for selection in uploaded)
-    subject.close()
+    selection_height = subject.height()
+    subject._upload_button.click()
+    assert not subject._files.isVisible()
+    assert subject._transfer.progress.isVisible()
+    subject._progress_mailbox.publish(1, 2, "正在回读核验远端文件")
+    subject._consume_progress()
+    assert subject._transfer.count.isVisible()
+    assert subject._transfer.count.text() == "已处理 1/2 个文件（50%）"
+    assert not subject._transfer.progress.isTextVisible()
+    assert subject._transfer.status.text() == "正在上传所选文件"
+    assert subject.height() < selection_height
+    worker_queue[-1].complete()
+    assert subject._transfer.heading.text() == "上传完成"
+    assert not subject._transfer.progress.isVisible()
+    assert not subject._transfer.count.isVisible()
+    assert not subject._upload_button.isVisible()
+    assert subject._cancel.text() == "完成"
+    assert subject._transfer.status.text() == "已更新 8 个文件"
+    subject._upload_button.click()
+    assert len(worker_queue) == 2
+    assert [selection.source_ids for selection in uploaded] == [("a", "b")]
+    subject._cancel.click()
+    assert not subject.isVisible()
 
 
 def test_loading_only_previews_local_files_and_never_uploads(qapp, worker_queue):
@@ -201,18 +217,22 @@ def test_upload_window_keeps_chosen_layout_and_allows_multiple_plugins(qapp, wor
         assert calls == [("preview", ("b",)), ("preview", ("a", "b"))]
         assert f"2 个插件、2 个{file_label}" in subject._summary.text()
         assert not select_plugins.isEnabled()
-        subject._files.topLevelItem(0).setCheckState(0, Qt.CheckState.Unchecked)
-        subject._upload_button.click()
-        assert not subject._mode.isEnabled()
-        worker_queue[-1].complete()
-        assert calls[-1] == ("upload", module.Selection(("b",), (expected.file_key,)))
-
         clear_plugins.click()
         assert subject.selection().source_ids == ()
         assert select_plugins.isEnabled() and not clear_plugins.isEnabled()
         assert not subject._upload_button.isEnabled()
         assert not subject._preview_timer.isActive()
         assert subject.selection().file_keys == ()
+        select_plugins.click()
+        subject._load_sources()
+        worker_queue[-1].complete()
+        subject._files.topLevelItem(0).setCheckState(0, Qt.CheckState.Unchecked)
+        subject._upload_button.click()
+        assert not subject._mode.isEnabled()
+        worker_queue[-1].complete()
+        assert calls[-1] == ("upload", module.Selection(("b",), (expected.file_key,)))
+
+        assert subject._transfer.heading.text() == "上传完成"
     finally:
         subject.close()
 
@@ -239,7 +259,7 @@ def test_upload_scope_never_offers_legacy_migration(qapp, worker_queue, batch):
     worker_queue[-1].complete()
     try:
         assert subject.findChildren(QCheckBox) == []
-        assert any("增量更新保留云端其他词条" in label.text() for label in subject.findChildren(QLabel))
+        assert "增量保留云端其他词条" in subject._mode.currentText()
     finally:
         subject.close()
 
@@ -302,8 +322,8 @@ def test_running_upload_keeps_captured_selection_and_cannot_start_twice(dialog, 
     assert len(worker_queue) == workers_before
     worker_queue[-1].complete()
     assert captured == [module.Selection(("a", "b"), ("a:people", "b:items"))]
-    assert dialog._files.isEnabled()
-    assert dialog._upload_button.isEnabled()
+    assert not dialog._files.isVisible()
+    assert not dialog._upload_button.isEnabled()
 
 
 @pytest.mark.parametrize("cancelled", [False, True])
@@ -314,11 +334,11 @@ def test_local_load_failure_or_cancellation_can_reload_without_upload(qapp, work
     if cancelled:
         subject.reject()
         worker.complete()
-        assert "已取消读取分类" in subject._status.text()
+        assert "已取消读取分类" in subject._transfer.status.text()
     else:
         worker.error.emit("工程读取失败")
         worker.finished.emit()
-        assert "请重新加载" in subject._status.text()
+        assert "工程读取失败" in subject._transfer.status.text()
     assert not subject._upload_button.isEnabled()
     assert not subject._reload_button.isHidden()
     subject._reload_button.click()
@@ -339,9 +359,9 @@ def test_cancel_keeps_running_worker_alive_and_preserves_partial_receipt(dialog,
     assert not dialog._cancel.isEnabled()
     worker.complete()
     assert dialog._worker is None
-    assert dialog._upload_button.isEnabled()
-    assert "已取消" in dialog._status.text()
-    assert "已更新 3，无变化 0，失败或待核实 0，取消 5" in dialog._status.text()
+    assert not dialog._upload_button.isVisible()
+    assert dialog._transfer.heading.text() == "上传已取消"
+    assert dialog._transfer.status.text() == "已更新 3 个文件 · 已取消 5 个文件"
 
 
 def test_upload_error_restores_direct_retry(dialog, worker_queue):
@@ -350,12 +370,27 @@ def test_upload_error_restores_direct_retry(dialog, worker_queue):
     dialog._progress_mailbox.publish(1, 8, "正在上传")
     worker.error.emit("请求超时，结果需要核对")
     worker.finished.emit()
-    assert "失败" in dialog._status.text()
-    assert "请求超时" in dialog._status.text()
+    assert dialog._transfer.heading.text() == "上传失败"
+    assert dialog._transfer.details.isHidden()
+    dialog._transfer.toggle.click()
+    assert dialog._transfer.details.isVisible()
+    assert "请求超时" in dialog._transfer.details.toPlainText()
+    dialog._change_selection.click()
     assert dialog._files.isEnabled()
     assert dialog._upload_button.isEnabled()
-    assert "结果待核实的写入不会自动重发" in dialog._status.text()
+    assert dialog._files.isVisible()
     assert not dialog._progress_timer.isActive()
+
+
+def test_cancel_queued_after_success_keeps_confirmed_receipt(dialog, worker_queue):
+    dialog._upload_button.click()
+    worker = worker_queue[-1]
+    worker.result.emit(UploadReceipt(2, 0))
+    dialog.reject()
+    worker.finished.emit()
+    assert dialog._transfer.heading.text() == "上传完成"
+    assert dialog._transfer.status.text() == "已更新 2 个文件"
+    assert dialog._change_selection.isHidden()
 
 
 def test_partial_upload_reports_success_failure_and_pending_for_direct_retry(dialog, worker_queue):
@@ -371,12 +406,36 @@ def test_partial_upload_reports_success_failure_and_pending_for_direct_retry(dia
     assert not dialog._files.isEnabled()
     assert not dialog._upload_button.isEnabled()
     worker_queue[-1].complete()
-    assert "未全部完成" in dialog._status.text()
-    assert "已更新 1，无变化 2，失败或待核实 1，取消 0，待处理 4" in dialog._status.text()
-    assert "主体.esp/人名.json：成功" in dialog._details.toPlainText()
-    assert "扩展.esp/物品.json：请求失败" in dialog._details.toPlainText()
-    assert dialog._upload_button.isEnabled()
-    assert "可再次点击上传" in dialog._status.text()
+    assert dialog._transfer.heading.text() == "上传未全部完成"
+    assert (
+        dialog._transfer.status.text() == "已更新 1 个文件 · 无变化 2 个文件 · 失败或待核实 1 个文件 · 待处理 4 个文件"
+    )
+    assert not dialog._transfer.details.isVisible()
+    dialog._transfer.toggle.click()
+    assert dialog._transfer.details.isVisible()
+    assert "主体.esp/人名.json：成功" in dialog._transfer.details.toPlainText()
+    assert "扩展.esp/物品.json：请求失败" in dialog._transfer.details.toPlainText()
+    dialog._change_selection.click()
+    assert dialog._upload_button.isVisible() and dialog._upload_button.isEnabled()
+
+
+def test_receipt_details_keep_window_and_footer_in_place(qapp, dialog, worker_queue):
+    lines = tuple(f"文件 {i} 已更新" for i in range(100))
+    dialog._upload = lambda *_args: UploadReceipt(100, 0, details=lines)
+    dialog._upload_button.click()
+    worker_queue[-1].complete()
+    qapp.processEvents()
+    for size in (dialog.size(), dialog.size().expandedTo(dialog.size() * 1.3)):
+        dialog.resize(size)
+        qapp.processEvents()
+        geometry, footer = dialog.geometry(), dialog._cancel.geometry()
+        for opened in (True, False, True, False):
+            dialog._transfer.toggle.click()
+            qapp.processEvents()
+            assert dialog._transfer.details.isVisible() == opened
+            assert dialog.geometry() == geometry and dialog._cancel.geometry() == footer
+            if opened:
+                assert dialog._transfer.details.verticalScrollBar().maximum() > 0
 
 
 def test_cancellation_before_remote_reads_does_not_claim_empty_upload_completed(dialog, worker_queue):
@@ -384,19 +443,18 @@ def test_cancellation_before_remote_reads_does_not_claim_empty_upload_completed(
     dialog._upload_button.click()
     dialog.reject()
     worker_queue[-1].complete()
-    assert "分类上传已取消" in dialog._status.text()
-    assert "分类上传完成" not in dialog._status.text()
-    assert "尚未读取云端" in dialog._details.toPlainText()
-    assert dialog._upload_button.isEnabled()
+    assert dialog._transfer.heading.text() == "上传已取消"
+    assert "尚未读取云端" in dialog._transfer.details.toPlainText()
+    assert dialog._change_selection.isVisible()
 
 
 def test_conflicts_are_reported_in_upload_result_with_reason(dialog, worker_queue):
     dialog._upload = lambda *_args: UploadReceipt(2, 0, details=("一条归属待确认",), pending_count=1)
     dialog._upload_button.click()
     worker_queue[-1].complete()
-    assert "已更新 2，无变化 0，失败或待核实 0，取消 0，待处理 1" in dialog._status.text()
-    assert "一条归属待确认" in dialog._details.toPlainText()
-    assert dialog._upload_button.isEnabled()
+    assert dialog._transfer.status.text() == "已更新 2 个文件 · 待处理 1 个文件"
+    assert "一条归属待确认" in dialog._transfer.details.toPlainText()
+    assert dialog._change_selection.isVisible()
 
 
 def test_all_application_callbacks_run_on_background_workers(qapp):
@@ -434,9 +492,10 @@ def test_all_application_callbacks_run_on_background_workers(qapp):
     settle(subject)
     assert len(observed_threads) == 3
     assert all(thread != main_thread for thread in observed_threads)
-    assert "分类补传完成（按文件计数）：已更新 1，无变化 0，失败或待核实 0" in subject._status.text()
+    assert subject._transfer.heading.text() == "补传完成"
+    assert subject._transfer.status.text() == "已更新 1 个文件"
     assert subject._retry_button.isHidden()
-    assert subject._upload_button.isEnabled()
+    assert not subject._upload_button.isVisible()
     subject.close()
     qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
@@ -463,8 +522,8 @@ def test_burst_progress_flushes_once_before_terminal_receipt(dialog, worker_queu
     worker.complete()
     assert rendered == [(20_000, 20_000, "正在保存已确认的关联")]
     assert worker.progress.callbacks == []
-    assert dialog._progress.text() == "已处理 20000/20000 个文件（100%）"
-    assert "分类上传完成（按文件计数）：已更新 20000，无变化 0" in dialog._status.text()
+    assert dialog._transfer.progress.text() == "已处理 20000/20000 个文件（100%）"
+    assert dialog._transfer.status.text() == "已更新 20,000 个文件"
     assert not dialog._progress_timer.isActive()
     assert dialog._progress_mailbox is None
     mailbox.publish(1, 20_000, "晚到的旧进度")
@@ -476,12 +535,12 @@ def test_cancel_status_survives_timer_progress_and_preserves_partial_receipt(dia
     dialog._upload_button.click()
     dialog._progress_mailbox.publish(7, 20_000, "正在保存关联")
     dialog.reject()
-    cancelling = dialog._status.text()
+    cancelling = dialog._transfer.status.text()
     dialog._consume_progress()
-    assert dialog._status.text() == cancelling
-    assert dialog._progress.text() == "已处理 7/20000 个文件（0%）"
+    assert dialog._transfer.status.text() == cancelling
+    assert dialog._transfer.progress.text() == "已处理 7/20000 个文件（0%）"
     worker_queue[-1].complete()
-    assert "已更新 7，无变化 0，失败或待核实 0，取消 19993" in dialog._status.text()
+    assert dialog._transfer.status.text() == "已更新 7 个文件 · 已取消 19,993 个文件"
     assert not dialog._progress_timer.isActive()
 
 
@@ -489,7 +548,9 @@ def test_old_worker_events_do_not_finish_or_overwrite_a_new_operation(dialog, wo
     dialog._upload_button.click()
     old_worker = worker_queue[-1]
     old_mailbox = dialog._progress_mailbox
-    old_worker.complete()
+    old_worker.error.emit("网络异常")
+    old_worker.finished.emit()
+    dialog._change_selection.click()
     dialog._upload_button.click()
     active_worker = worker_queue[-1]
     active_mailbox = dialog._progress_mailbox
@@ -503,11 +564,12 @@ def test_old_worker_events_do_not_finish_or_overwrite_a_new_operation(dialog, wo
     assert dialog._error is None
     active_mailbox.publish(0, 0, "正在读取云端文件")
     dialog._consume_progress()
-    assert dialog._progress.maximum() == 0
-    assert dialog._progress.format() == "处理中…"
-    assert dialog._status.text() == "正在读取云端文件"
+    assert dialog._transfer.progress.maximum() == 0
+    assert dialog._transfer.progress.format() == "处理中…"
+    assert dialog._transfer.status.text() == "正在上传所选文件"
+    assert dialog._transfer.progress.toolTip() == "正在读取云端文件"
     active_worker.complete()
-    assert dialog._upload_button.isEnabled()
+    assert not dialog._upload_button.isVisible()
 
 
 def test_progress_does_not_reapply_unchanged_semantic_style(dialog, monkeypatch):
@@ -516,9 +578,9 @@ def test_progress_does_not_reapply_unchanged_semantic_style(dialog, monkeypatch)
     for current in range(100):
         dialog._render_progress(current, 100, f"正在处理 {current}")
     assert styled == []
-    dialog._set_status("失败", module.SemanticState.ERROR)
-    dialog._set_status("另一个错误", module.SemanticState.ERROR)
-    assert styled == [(dialog._status, module.SemanticState.ERROR)]
+    dialog._transfer.set_status("失败", module.SemanticState.ERROR)
+    dialog._transfer.set_status("另一个错误", module.SemanticState.ERROR)
+    assert styled == [(dialog._transfer.status, module.SemanticState.ERROR)]
 
 
 @pytest.mark.parametrize(
@@ -526,11 +588,11 @@ def test_progress_does_not_reapply_unchanged_semantic_style(dialog, monkeypatch)
 )
 def test_large_receipt_details_have_a_visible_rendering_limit(dialog, details):
     dialog._render_receipt(UploadReceipt(20_000, 0, details=details))
-    text = dialog._details.toPlainText()
+    text = dialog._transfer.details.toPlainText()
     assert len(text) < 32_100
     assert len(text.splitlines()) <= 201
     assert "已截断显示；统计包含全部结果" in text
-    assert "已更新 20000" in dialog._status.text()
+    assert dialog._transfer.status.text() == "已更新 20,000 个文件"
 
 
 def test_twenty_thousand_background_updates_keep_gui_heartbeat_responsive(qapp, monkeypatch):
@@ -572,7 +634,7 @@ def test_twenty_thousand_background_updates_keep_gui_heartbeat_responsive(qapp, 
         assert rendered[-1] == 20_000
         assert len(rendered) < 20
         assert len(heartbeat) >= 5
-        assert subject._progress.text() == "已处理 20000/20000 个文件（100%）"
+        assert subject._transfer.progress.text() == "已处理 20000/20000 个文件（100%）"
         assert subject._worker is not None
     finally:
         release.set()
@@ -625,7 +687,7 @@ def test_window_modal_upload_keeps_heartbeat_and_cancel_then_restores_parent(qap
         assert started.is_set() and len(heartbeat) >= 5
         QTest.mouseClick(subject._cancel, Qt.MouseButton.LeftButton)
         assert subject._cancel_event.is_set()
-        assert "正在取消" in subject._status.text()
+        assert "正在取消" in subject._transfer.status.text()
         assert not subject._cancel.isEnabled()
         assert QApplication.activeModalWidget() is subject
     finally:
