@@ -89,7 +89,7 @@
 **验收标准**:
 - [x] `文件 → 解析插件…` 弹出解析配置对话框
 - [x] 对话框包含：ESP多选、EET/XT/已翻译插件/Strings路径选择（每行：显示路径+浏览+清除按钮）
-- [x] 对话框包含：来源模式切换（ESP插件/EET XML）、跳过空串下拉、语言选择下拉
+- [x] 对话框包含：来源模式切换（ESP插件/EET XML）、语言选择下拉
 - [x] 对话框有「Strings应用到全部」复选框
 - [x] 确认后触发后台解析 Worker，进度通过全局信号反馈
 - [x] 解析成功后自动注册 slot 到 ctx
@@ -97,8 +97,8 @@
 - [x] 无项目时菜单项不受影响（解析不需要项目）
 
 **实现步骤**:
-1. 新建 `src/transbridge/ui/workbench/_parse_config_dialog.py`，创建 `ParseConfigDialog(QDialog)` 类，包含所有 Step1 表单控件（文件路径行 ×5、来源模式单选、跳过空串、语言选择、「应用到全部」复选框）→ 涉及文件: `src/transbridge/ui/workbench/_parse_config_dialog.py`(增)
-2. 对话框提供 `get_config()` 方法返回配置数据类 `ParseConfig`（esp_paths, eet_path, xt_path, tp_path, strings_dir, strings_lang, skip_empty, source_mode）→ 涉及文件: `src/transbridge/ui/workbench/_parse_config_dialog.py`
+1. 新建 `src/transbridge/ui/workbench/_parse_config_dialog.py`，创建 `ParseConfigDialog(QDialog)` 类，包含所有 Step1 表单控件（文件路径行 ×5、来源模式单选、语言选择、「应用到全部」复选框）→ 涉及文件: `src/transbridge/ui/workbench/_parse_config_dialog.py`(增)
+2. 对话框提供 `get_config()` 方法返回配置数据类 `ParseConfig`（esp_paths, eet_path, xt_path, tp_path, strings_dir, strings_lang, source_mode）→ 涉及文件: `src/transbridge/ui/workbench/_parse_config_dialog.py`
 3. 在 `MainWindow._init_menu()` 中添加 `文件 → 解析插件…` 和 `文件 → 应用迁移源…` 菜单项 → 涉及文件: `src/transbridge/ui/main_window.py`
 4. 实现 `_on_parse_plugin()` 方法：弹出对话框 → 获取配置 → 调用与原 `step1.py._start_parse()` 等效的解析逻辑（复用 PluginParser / EET_XmlParser 等，通过 ApiWorker 后台执行）→ 涉及文件: `src/transbridge/ui/main_window.py`, `src/transbridge/ui/workbench/step1.py`(提取解析逻辑)
 5. 实现 `_on_apply_migration()` 方法：复用与原 `step1.py._apply_migration_sources()` 等效的迁移逻辑 → 涉及文件: `src/transbridge/ui/main_window.py`

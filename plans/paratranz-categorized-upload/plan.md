@@ -1,6 +1,6 @@
 # 项目多插件分类上传
 
-当前进度见 [S04 上传方式、批量勾选与进度](../../docs/changelogs/paratranz-categorized-upload/story-01-to-05/2026-11-23-003-upload-selection-and-progress.md) 和 [S32 上传模式的差异比较](#s32-上传模式的差异比较)。统一入口初版见 [S04 历史记录](../../docs/changelogs/paratranz-categorized-upload/story-01-to-05/2026-11-22-002-unified-upload-entry.md)。
+当前进度见 [S04 上传运行与结果窗口](../../docs/changelogs/paratranz-categorized-upload/story-01-to-05/2026-11-30-004-upload-result-window.md)、[上传方式与批量勾选](../../docs/changelogs/paratranz-categorized-upload/story-01-to-05/2026-11-23-003-upload-selection-and-progress.md)和 [S32 上传模式的差异比较](#s32-上传模式的差异比较)。统一入口初版见 [S04 历史记录](../../docs/changelogs/paratranz-categorized-upload/story-01-to-05/2026-11-22-002-unified-upload-entry.md)。
 
 状态：S31 达到 50 文件生成新压缩包下载已实现；2026-11-11 按用户要求完成目录优先、按需补齐，真实 ZIP 的 189 文件各读一次，20,162 词条离线快照与逐文件读取一致，相关回归 469 项及全库 Ruff/格式通过，见 [按需补齐增量](../../docs/changelogs/paratranz-categorized-upload/story-31/2026-11-11-004-directory-priority-reads.md)。历史实现见 [全包检索](../../docs/changelogs/paratranz-categorized-upload/story-31/2026-11-11-003-archive-member-discovery.md)、[S31 初版](../../docs/changelogs/paratranz-categorized-upload/story-31/2026-11-03-001-fresh-archive-download.md)及 [后缀兼容补修](../../docs/changelogs/paratranz-categorized-upload/story-31/2026-11-11-002-raw-json-suffix-compatibility.md)。S30 并发、S29 节奏、S28 阅读布局、S27 共享下载及 S26 补传合同保持。
 
@@ -75,7 +75,7 @@
 - [x] 明确完整来源布局、独立显示编号、已存字节取证与旧成果兼容边界；更新当前需求及 ADR，不新建架构层。
 - [x] 提取并验证当前插件的 DIAL、INFO/TCLT、DLBR/BNAM/SNAM 证据；无 FULL/无输出节点保留，来源隔离，损坏证据有明确诊断。旧 artifact 从已存 SourceSnapshot 字节派生，不要求重新导入或读取 live esm。
 - [x] 将冻结 A/D 候选与插件指标落实为独立纯函数。仅真实 TCLT 跨 SCC 关系是硬约束，环内按基线；分支与入口只作软偏好，缺失/冲突的软证据退回 A，硬证据无效则保守保留输入。
-- [x] 完整来源按 Quest 槽位替换完整 DIAL 块并生成独立显示编号，再按完整 EntryKey 投影当前版本实际输出、选择文件/子集、413 分片与补传。版本缺行或 tombstone 不压缩编号，重复身份明确拒绝；其他槽位及同一 INFO 内多条 NAM1 的相对顺序保持，wire 与本地 JSON writer 一致；脚本先含空项完成布局编号，再按原 skip_empty 选项筛选，不因 `--include-empty` 切换压缩编号。
+- [x] 完整来源按 Quest 槽位替换完整 DIAL 块并生成独立显示编号，再按完整 EntryKey 投影当前版本实际输出、选择文件/子集、413 分片与补传。版本缺行或 tombstone 不压缩编号，重复身份明确拒绝；其他槽位及同一 INFO 内多条 NAM1 的相对顺序保持，wire 与本地 JSON writer 一致。脚本分类导出始终跳过空原文及纯空白原文，保留完整来源布局的显示编号。
 - [x] 接通工程保存来源与两个现有脚本；图与缓存不依赖 XML、译文、任务名称或外部参考路径。缓存以来源内容与作用域隔离、有界保留，取消不中途发布部分结果。
 - [x] 完成聚焦回归、普通/仅译文/补传兼容、旧 artifact 保存重开、同 ID 跨插件隔离及真实来源其他任务验证；运行相关测试和全库 Ruff/格式，记录命令、结果与未验证边界。
 
@@ -125,7 +125,7 @@ SCEN 阶段排序在后续增量 005 中实现。性能补齐沿用助手读取�
 
 验收行为：
 
-- [x] 普通/分类、单独/批量共用补传能力；本轮结束且存在失败、待核实、取消或待处理项时显示“补传未完成文件（数量）”。
+- [x] 普通/分类、单独/批量共用补传能力；本轮结束且存在失败、待核实、取消或待处理项时显示「重试未完成的文件（N）」。[上传详情布局与按钮文案增量](../../docs/changelogs/paratranz-categorized-upload/story-01-to-05/2026-11-30-005-stable-upload-details.md)
 - [x] 点击后在既有后台 worker 中重新读取云端列表、按完整路径解析当前 ID；云端已创建但响应丢失时复用已有文件，排除前轮成功项。
 - [x] 内容已捕获时沿用上轮固定输入及策略；修改当前勾选或策略不扩大补传范围，普通上传开始新轮。捕获前失败或取消按原选择重新捕获。
 - [x] 413 后保留实际失败分片路径和对应行，成功分片不重传；重复部分完成只保留剩余项，全部成功后隐藏按钮。

@@ -45,7 +45,7 @@
 
 ### 验收标准
 
-- 所有插件条目包含整数 `plugin.source_order`；顺序在 `skip_empty=True/False` 之间以完整提取列表为基准，不因过滤空字符串重编号。
+- 所有插件条目包含整数 `plugin.source_order`；顺序以完整物理提取列表为基准，不因过滤空字符串重编号。
 - INFO 在存在父话题时包含字符串 `plugin.parent_dial_formid`，值保留 `FormID|定义插件`；DIAL 与普通记录不伪造父 DIAL。
 - metadata 经 `TranslationEntry.to_dict()`/`from_dict()` 保真，并在 XT/EET `replace()` 更新后保持不变。
 - 分类对话 JSON 在同一任务的全部条目都有合法 `plugin.source_order` 时按该值恢复；旧数据缺失或混合 metadata 时保持 collection 原顺序。

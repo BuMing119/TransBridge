@@ -1,5 +1,13 @@
 # 变更日志索引
 
+- 2026-11-30 [创建本地翻译工程时显示进度弹窗](file-io-dialogs/story-05/2026-11-30-003-project-creation-progress.md)。
+
+- 2026-11-30 [插件翻译词条强制跳过空白原文](file-io-dialogs/story-05/2026-11-30-002-skip-blank-plugin-originals.md)。
+
+- 2026-11-30 [AI 任务记录展开时保持窗口大小](ai-task-lifecycle-history/story-01-to-04/2026-11-30-004-stable-task-records.md)和 [ParaTranz 上传详情与重试文案](paratranz-categorized-upload/story-01-to-05/2026-11-30-005-stable-upload-details.md)。
+
+- 2026-11-30 [AI 翻译进度与结束弹窗](ai-task-lifecycle-history/story-01-to-04/2026-11-30-003-compact-progress-and-outcome.md)和 [ParaTranz 上传进度与结果窗口](paratranz-categorized-upload/story-01-to-05/2026-11-30-004-upload-result-window.md)。
+
 - 2026-11-30 [词条批量更新、限流等待与重新登录](paratranz-openapi-070/story-01-to-03/2026-11-30-003-string-actions-and-query-recovery.md)。
 
 - 2026-11-30 [普通成员批量下载已有导出包，上传按当前文件比对](paratranz-categorized-upload/story-31/2026-11-30-005-export-permission-fallback.md)。

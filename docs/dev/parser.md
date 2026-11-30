@@ -45,7 +45,7 @@ class PluginParser:
         self,
         path: Path,
         progress_callback: Callable[[int, int, str], None] | None = None,
-        skip_empty: bool = True,
+        *,
         language: str = "english",
     ) -> list[TranslationEntry]
 ```
@@ -55,7 +55,6 @@ class PluginParser:
 |------|------|------|
 | `path` | `Path` | ESP/ESM/ESL文件路径 |
 | `progress_callback` | `Callable` | 进度回调 `(current, total, description)` |
-| `skip_empty` | `bool` | 是否跳过空字符串（默认True） |
 | `language` | `str` | 本地化插件的语言（默认"english"） |
 
 **处理流程**:
@@ -63,7 +62,7 @@ class PluginParser:
 2. 尝试加载 `.strings/.dlstrings/.ilstrings` 文件（本地化插件）
 3. 调用 `extract_strings_with_context()` 提取带上下文的字符串
 4. 修复 `editor_id=None` 的问题（继承上一个有效的editor_id）
-5. 转换为 `TranslationEntry` 列表返回
+5. 按插件中的物理顺序确定词条身份，返回原文含有非空白字符的 `TranslationEntry`。保留原文中的首尾空白。
 
 **特殊处理**:
 - `REFR:FULL` 类型条目不继承上一个editor_id
@@ -532,7 +531,7 @@ extract_strings_with_context()
     ▼
 list[PluginStringWithContext]
     │
-    ▼ (PluginParser._create_item)
+    ▼ (TranslationEntry.create_from_plugin_entry)
 TranslationEntry.create_from_plugin_entry()
     │
     ▼
@@ -566,7 +565,6 @@ from transbridge.parser.plugin_parser import PluginParser
 parser = PluginParser()
 entries = parser.parse_plugin(
     Path("Data/MyMod.esp"),
-    skip_empty=True,
     language="english",
 )
 
