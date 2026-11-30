@@ -6,7 +6,7 @@ from pathlib import Path
 from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtGui import QFont
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox, QPushButton
+from PyQt6.QtWidgets import QApplication, QCheckBox, QFileDialog, QMessageBox, QPushButton
 import pytest
 
 from tests.ui import test_start_center_multi_plugin as source_fixtures
@@ -20,7 +20,6 @@ def test_add_remove_sources_preserves_edited_project_fields_and_deduplicates(cre
     coordinator.begin("D:/mods/Base.esp")
     coordinator.set_project_name("My project")
     coordinator.set_variant_name("Chinese")
-    coordinator.set_parse_option("skip_empty", True)
     form = creation.view._draft_page
     monkeypatch.setattr(QFileDialog, "getOpenFileNames", lambda *_: (["D:/mods/Base.esp", "D:/mods/extra.esl"], ""))
     form.add_sources.click()
@@ -28,7 +27,6 @@ def test_add_remove_sources_preserves_edited_project_fields_and_deduplicates(cre
     assert form.source_list.count() == 2
     assert coordinator.state.project_name == "My project"
     assert coordinator.state.default_variant_name == "Chinese"
-    assert dict(coordinator.state.parse_options)["skip_empty"]
     form.source_list.item(0).setSelected(True)
     form.remove_sources.click()
     assert coordinator.state.source_paths == (str(Path("D:/mods/extra.esl")),)
@@ -159,7 +157,6 @@ def test_appending_a_different_file_does_not_force_picker_format_on_existing_sou
     assert coordinator.state.source_format_hint == "json.paratranz"
     assert form.source_format.findData("plugin.sse") == -1
     assert form.source_format.currentData() == "json.paratranz"
-    assert form.skip_empty.isEnabled()
     assert len(confirmed) == 1
     [(title, message, default)] = confirmed
     assert title == "不安全导入"
@@ -202,6 +199,7 @@ def test_source_format_choice_cannot_relabel_a_plugin(creation):
     form = creation.view._draft_page
     assert form.source_format.count() == 1
     assert form.source_format.currentData() == "plugin.sse"
+    assert "跳过空原文" not in {box.text() for box in form.findChildren(QCheckBox)}
     assert not form.source_format.isEnabled()
     assert not coordinator.set_source_format("json.dsd")
     assert coordinator.state is state

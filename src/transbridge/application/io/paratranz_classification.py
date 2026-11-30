@@ -4,9 +4,11 @@
 from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 import hashlib
+from heapq import merge
 import re
 
 from transbridge.converter.context_categories import EXPORT_CATEGORIES
+from transbridge.converter.plugin_entry_metadata import plugin_source_order
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.parser.plugin.dialogue_order_evidence import DialogueOrderEvidence
 
@@ -17,7 +19,9 @@ from .paratranz_context_order import (
     format_ordered_context,
     parse_ordered_context,
 )
+from .plugin_dialogue_order import dialogue_order_from_snapshot
 
+PLUGIN_CLASSIFICATION_ORDER = "plugin.classification_order"
 _FORM_ID = re.compile(r"[0-9A-Fa-f]{8}\Z")
 _KEY_FORM_ID = re.compile(r"[^:]*:([0-9A-Fa-f]{8})\|[0-9]+(?:~.*)?\Z")
 _CATEGORY_BY_CONTEXT = {
@@ -38,13 +42,23 @@ def classify_entries(
     entries: tuple[TranslationEntry, ...], *, dialogue_order: DialogueOrderEvidence | None = None
 ) -> tuple[ClassifiedGroup, ...]:
     """Classify a complete source before selection; never mutate its identities."""
-    ordered = restore_dialogue_source_order(tuple(entries))
-    ordered, projected = project_dialogue_order(ordered, dialogue_order)
+    captured = [dict(entry.metadata).get(PLUGIN_CLASSIFICATION_ORDER) for entry in entries]
+    if (
+        dialogue_order is not None
+        and dialogue_order.complete
+        and all(type(order) is int and order >= 0 for order in captured)
+        and len(set(captured)) == len(entries)
+    ):
+        ranked = sorted(zip(captured, entries, strict=True), key=lambda pair: pair[0])
+        ordered = tuple(entry for _, entry in ranked)
+        orders = tuple(order for order, _ in ranked)
+    else:
+        ordered, projected = project_dialogue_order(restore_dialogue_source_order(entries), dialogue_order)
+        orders = range(len(ordered)) if projected else context_orders(ordered)
     titles = _quest_titles(ordered)
     quests = {_quest(entry) for entry in ordered if _quest(entry) is not None}
     filenames = _dialogue_filenames(quests, titles)
     groups = defaultdict(list)
-    orders = range(len(ordered)) if projected else context_orders(ordered)
     for entry, order in zip(ordered, orders, strict=True):
         quest = _quest(entry)
         if quest is not None:
@@ -62,6 +76,25 @@ def classify_entries(
     if len({group.path.casefold() for group in result}) != len(result):
         raise ValueError("分类文件路径冲突，未合并不同分类。")
     return result
+
+
+def capture_plugin_classification_orders(entries, blank_slots, snapshot, *, cancellation=None):
+    """Keep export numbers when a project discards the blank fields needed to lay out dialogue blocks."""
+    if not entries or not blank_slots:
+        return {}
+    evidence = dialogue_order_from_snapshot(snapshot, cancellation=cancellation)
+    if evidence is None or not evidence.complete or not evidence.records:
+        return {}
+    complete = tuple(merge(entries, blank_slots, key=plugin_source_order))
+    cancelled = (lambda: cancellation.is_cancelled) if cancellation is not None else None
+    ordered, projected = project_dialogue_order(complete, evidence, cancellation=cancelled)
+    if not projected:
+        return {}
+    return {
+        entry.identity: ((PLUGIN_CLASSIFICATION_ORDER, index),)
+        for index, entry in enumerate(ordered)
+        if entry.original.strip()
+    }
 
 
 def classify_selection(

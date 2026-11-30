@@ -52,22 +52,16 @@ def migrate_old_json_to_new_format(
     else:
         print(f"正在从插件文件获取索引信息: {plugin_path}")
         parser = PluginParser()
-        plugin_entries = parser.parse_plugin(plugin_path, skip_empty=False)
+        plugin_entries = parser.parse_plugin(plugin_path)
 
     # 创建一个字典，用于快速查找字符串的索引
     # 键: (editor_id, form_id, original_text) -> 值: index
     string_to_index = {}
     for entry in plugin_entries:
-        # 从id中提取editor_id和form_id
-        id_parts = entry.id.split(':')
-        if len(id_parts) >= 2:
-            editor_id = id_parts[0]
-            form_id_with_index = id_parts[1]
-            form_id = form_id_with_index.split('|')[0]
-
-            # 使用(editor_id, form_id, original)作为键
-            key = (editor_id, form_id, entry.original)
-            string_to_index[key] = entry.index
+        # 插件词条的原生索引保存在 editor_id:form_id|index~type 里。
+        editor_id, _, locator = entry.id.partition(":")
+        form_id, _, index = locator.partition("~")[0].partition("|")
+        string_to_index[editor_id, form_id, entry.original] = int(index)
 
     print(f"成功从插件文件中获取 {len(string_to_index)} 个字符串的索引信息")
 

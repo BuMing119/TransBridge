@@ -118,10 +118,9 @@ def test_open_rejects_source_changed_between_probe_and_parse(tmp_path, monkeypat
         prepare_open_file(str(path), OpenFileOptions(), RequestContext("test"))
 
 
-def test_empty_original_option_only_affects_plugin_parsing(tmp_path):
-    path = write_plugin(tmp_path / "empty.esp", [(0x800, "Name", ""), (0x801, "Other", "Hello")])
-    options = OpenFileOptions(skip_empty=True)
-    filtered = prepare_open_file(str(path), options, RequestContext("test"))
-    complete = prepare_open_file(str(path), replace(options, skip_empty=False), RequestContext("test"))
-    assert len(filtered.source.hydration.entries) == 1
-    assert len(complete.source.hydration.entries) == 2
+def test_open_plugin_emits_only_nonblank_originals(tmp_path):
+    path = write_plugin(
+        tmp_path / "empty.esp", [(0x800, "Empty", ""), (0x801, "Blank", " \t"), (0x802, "Name", " Hi ")]
+    )
+    opened = prepare_open_file(str(path), OpenFileOptions(), RequestContext("test"))
+    assert [entry.original for entry in opened.source.hydration.entries] == [" Hi "]

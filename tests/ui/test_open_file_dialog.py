@@ -7,7 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QFileDialog, QLabel, QPushButton
+from PyQt6.QtWidgets import QApplication, QCheckBox, QFileDialog, QLabel, QPushButton
 import pytest
 
 from transbridge.ui.operations.export_format_combo import ExportFormatComboBox
@@ -42,6 +42,9 @@ def test_open_dialog_distinguishes_all_formats_without_old_mode_switch_or_previe
         "sst.ssu9",
         "json.dsd",
         "json.paratranz",
+        "strings.strings",
+        "strings.dlstrings",
+        "strings.ilstrings",
     }
     assert isinstance(view.format_combo, ExportFormatComboBox)
     assert isinstance(view.translation_format_combo, ExportFormatComboBox)
@@ -51,6 +54,11 @@ def test_open_dialog_distinguishes_all_formats_without_old_mode_switch_or_previe
     assert not view.translation_fields.isEnabled()
     assert view.translation_fields.graphicsEffect().opacity() < 1
     assert view.open_button.text() == "打开文件"
+
+
+def test_opening_a_plugin_has_no_empty_original_checkbox(view):
+    view.format_combo.setCurrentIndex(view.format_combo.findData("plugin.sse"))
+    assert "跳过空原文" not in {box.text() for box in view.findChildren(QCheckBox)}
 
 
 @pytest.mark.parametrize("font_size", [9, 12, 16])

@@ -27,14 +27,13 @@ def setup_logging():
     return logging.getLogger("PluginToJson")
 
 
-def plugin_to_json(plugin_path: Path, output_path: Path, skip_empty: bool = True):
+def plugin_to_json(plugin_path: Path, output_path: Path):
     """
     将插件文件转换为JSON格式
 
     Args:
         plugin_path: 插件文件路径(.esp/.esm)
         output_path: 输出JSON文件路径
-        skip_empty: 是否跳过空字符串(默认为True)
     """
     logger = setup_logging()
 
@@ -58,11 +57,7 @@ def plugin_to_json(plugin_path: Path, output_path: Path, skip_empty: bool = True
             logger.info(f"进度: {current}/{total} - {description}")
 
     # 解析插件文件
-    entries = parser.parse_plugin(
-        plugin_path,
-        progress_callback=progress_callback,
-        skip_empty=skip_empty
-    )
+    entries = parser.parse_plugin(plugin_path, progress_callback=progress_callback)
 
     if not entries:
         logger.warning("未提取到任何翻译条目")

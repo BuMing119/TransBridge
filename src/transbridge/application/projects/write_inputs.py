@@ -79,7 +79,6 @@ def bind_plugin_write_input(
         raise ValueError("this operation input must match a project plugin source")
     metadata = dict(expected.metadata)
     options = {
-        "skip_empty": False,
         "discover_sibling_strings": True,
         **snapshot_read_options(expected),
     }
@@ -111,6 +110,9 @@ def bind_plugin_write_input(
         )
     actual = {entry.entry_key: entry for entry in hydration.entries}
     for entry in entries:
+        # Historical projects can still contain blank rows excluded by the parser.
+        if not entry.original.strip():
+            continue
         matched = actual.get(entry.entry_key)
         if matched is None or (matched.original, matched.context, matched.string_id) != (
             entry.original,

@@ -111,9 +111,7 @@ class ParseCoordinator:
 
         def _do():
             parser = PluginParser()
-            entries = parser.parse_plugin(
-                Path(esp_path), skip_empty=cfg.skip_empty, raise_on_error=True, **read_options
-            )
+            entries = parser.parse_plugin(Path(esp_path), raise_on_error=True, **read_options)
             collection = TranslationEntryCollection(entries)
             migration = prepare_parse_migrations(
                 collection,
@@ -130,7 +128,6 @@ class ParseCoordinator:
                 esp_path,
                 collection,
                 format_id="plugin.sse",
-                options=(("skip_empty", cfg.skip_empty),),
                 expected_authority=authority,
                 committed_authority=publication,
             )
@@ -233,7 +230,6 @@ class ParseCoordinator:
                 parser = PluginParser()
                 entries = parser.parse_plugin(
                     Path(esp_path),
-                    skip_empty=cfg.skip_empty,
                     raise_on_error=True,
                     **encodings.read_options(),
                 )
@@ -253,7 +249,6 @@ class ParseCoordinator:
                     esp_path,
                     collection,
                     format_id="plugin.sse",
-                    options=(("skip_empty", cfg.skip_empty),),
                     expected_authority=authority,
                     committed_authority=publication,
                 )
@@ -457,7 +452,6 @@ class ParseCoordinator:
         collection: TranslationEntryCollection,
         *,
         format_id: str,
-        options=(),
         expected_authority=None,
         committed_authority=None,
     ) -> tuple[TranslationEntryCollection, object | None]:
@@ -478,7 +472,7 @@ class ParseCoordinator:
         project_id, variant_id = identity
 
         request = source_request_with_initial_entry_states(
-            ProjectSourceRequest(path, FormatId(format_id), options=tuple(options)),
+            ProjectSourceRequest(path, FormatId(format_id)),
             {entry.identity: (entry.translation, entry.stage) for entry in collection},
         )
         added = context.project_commands.add_source(

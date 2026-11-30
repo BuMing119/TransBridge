@@ -3,7 +3,7 @@
 
 from pathlib import Path
 
-from PyQt6.QtCore import QSignalBlocker, QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -36,7 +36,6 @@ from transbridge.ui.operations.export_format_combo import ExportFormatComboBox
 from transbridge.ui.workbench.file_source_formats import (
     FILE_SOURCE_FORMATS,
     TRANSLATION_FILE_FORMATS,
-    is_plugin_source,
     project_source_hints,
 )
 
@@ -50,7 +49,6 @@ class ProjectCreationForm(QWidget):
     source_format_changed = pyqtSignal(object)
     project_name_changed = pyqtSignal(str)
     variant_name_changed = pyqtSignal(str)
-    skip_empty_changed = pyqtSignal(bool)
     choose_translation_requested = pyqtSignal()
     translation_options_changed = pyqtSignal(object)
     create_requested = pyqtSignal()
@@ -183,9 +181,6 @@ class ProjectCreationForm(QWidget):
         policy.addStretch()
         donor.addRow("已有译文", policy)
         fields.addWidget(self.translation_fields)
-        self.skip_empty = QCheckBox("跳过空原文")
-        self.skip_empty.toggled.connect(self.skip_empty_changed)
-        fields.addWidget(self.skip_empty)
         fields.addStretch()
         layout.addWidget(self.scroll, 1)
 
@@ -320,8 +315,6 @@ class ProjectCreationForm(QWidget):
             self.replace_existing.setChecked(state.replace_existing)
             self.keep_existing.setChecked(not state.replace_existing)
             self.strings_language.setCurrentText(state.strings_lang)
-            with QSignalBlocker(self.skip_empty):
-                self.skip_empty.setChecked(bool(dict(state.parse_options).get("skip_empty", False)))
             ready = not state.in_flight
             self.scroll.widget().setEnabled(ready)
             self.back.setEnabled(ready)
@@ -331,7 +324,6 @@ class ProjectCreationForm(QWidget):
             self.translation_path.setPlaceholderText("选择 Strings 目录…" if strings else "选择已有译文文件（可多选）…")
             self.strings_language.setEnabled(strings)
             self.strings_label.setEnabled(strings)
-            self.skip_empty.setEnabled(not self._paths or any(is_plugin_source(path) for path in self._paths))
             self._sync_remove()
             self.summary.set_full_text(state.summary)
             diagnostic = f"{state.diagnostic_code}: {state.diagnostic_message}" if state.diagnostic_code else ""

@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import (
     QSplitter, QTabWidget, QTabBar, QTreeWidget, QTreeWidgetItem,
     QLabel, QPushButton, QLineEdit, QFileDialog, QGroupBox,
     QProgressBar, QTextEdit, QTableWidget, QTableWidgetItem,
-    QHeaderView, QFrame, QStackedWidget, QSizePolicy, QComboBox,
+    QHeaderView, QFrame, QStackedWidget, QSizePolicy,
     QStatusBar, QMenuBar, QListWidget, QListWidgetItem,
 )
 from PyQt6.QtCore import Qt, QSize
@@ -140,16 +140,6 @@ class Step1SourcePanel(QGroupBox):
         layout.addWidget(file_row("插件文件 *", "选择 .esp / .esm 文件", required=True))
         layout.addWidget(file_row("EET XML", "（可选）用于迁移旧译文"))
         layout.addWidget(file_row("XT XML", "（可选）用于迁移旧译文"))
-
-        opt_row = QWidget()
-        ol = QHBoxLayout(opt_row)
-        ol.setContentsMargins(0, 0, 0, 0)
-        ol.addWidget(QLabel("跳过空串："))
-        skip_combo = QComboBox()
-        skip_combo.addItems(["是（推荐）", "否"])
-        ol.addWidget(skip_combo)
-        ol.addStretch()
-        layout.addWidget(opt_row)
 
         parse_btn = QPushButton("▶  解析插件")
         parse_btn.setFixedHeight(34)

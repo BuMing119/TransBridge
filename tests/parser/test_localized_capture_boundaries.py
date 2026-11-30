@@ -113,8 +113,7 @@ def test_empty_localized_tables_are_captured_even_without_a_lookup(tmp_path, sto
 
 
 @pytest.mark.parametrize("resources", ["absent", "empty", "wrong-id"])
-@pytest.mark.parametrize("skip_empty", [False, True])
-def test_missing_referenced_localized_text_fails_before_a_snapshot_is_created(tmp_path, resources, skip_empty):
+def test_missing_referenced_localized_text_fails_before_a_snapshot_is_created(tmp_path, resources):
     path = _plugin(tmp_path, localized=True)
     if resources != "absent":
         strings = tmp_path / "Strings"
@@ -122,7 +121,7 @@ def test_missing_referenced_localized_text_fails_before_a_snapshot_is_created(tm
         records = {} if resources == "empty" else {2: b"Unrelated text"}
         (strings / "mod_English.strings").write_bytes(_strings(records, "strings"))
 
-    parsed = SsePluginAdapter().parse(replace(_request(path), options=(("skip_empty", skip_empty),)))
+    parsed = SsePluginAdapter().parse(_request(path))
 
     assert parsed.outcome is OperationOutcome.FAILED
     assert parsed.source_snapshot is None
@@ -134,27 +133,25 @@ def test_missing_referenced_localized_text_fails_before_a_snapshot_is_created(tm
     assert "Strings files or BSA" in diagnostic.message
 
 
-@pytest.mark.parametrize("skip_empty", [False, True])
-def test_one_needed_table_with_resolved_empty_text_is_valid(tmp_path, skip_empty):
+def test_one_needed_table_with_resolved_empty_text_is_valid(tmp_path):
     path = _plugin(tmp_path, localized=True)
     strings = tmp_path / "Strings"
     strings.mkdir()
     (strings / "mod_English.strings").write_bytes(_strings({1: b""}, "strings"))
 
-    parsed = SsePluginAdapter().parse(replace(_request(path), options=(("skip_empty", skip_empty),)))
+    parsed = SsePluginAdapter().parse(_request(path))
 
     assert parsed.outcome is OperationOutcome.COMPLETED, parsed.diagnostics
-    assert [entry.original for entry in parsed.entries] == ([] if skip_empty else [""])
+    assert parsed.entries == ()
     assert len(dict(parsed.source_snapshot.metadata)["localized_sources"]) == 1
 
 
-@pytest.mark.parametrize("skip_empty", [False, True])
-def test_zero_localized_id_is_a_valid_empty_reference_without_tables(tmp_path, skip_empty):
+def test_zero_localized_id_is_a_valid_empty_reference_without_tables(tmp_path):
     path = _plugin(tmp_path, localized=True, string_id=0)
 
-    entries = PluginParser().parse_plugin(path, skip_empty=skip_empty)
+    entries = PluginParser().parse_plugin(path)
 
-    assert [entry.original for entry in entries] == ([] if skip_empty else [""])
+    assert entries == []
 
 
 @pytest.mark.parametrize(("language", "expected"), [(None, "Żółć"), ("french", "Łąka")])

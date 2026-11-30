@@ -11,8 +11,9 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection  # noqa: E402
-from transbridge.converter.translation_entry_collection_export import export_to_categorized_json_files  # noqa: E402
-from transbridge.parser.plugin.dialogue_order_evidence import read_dialogue_order_evidence  # noqa: E402
+from transbridge.converter.translation_entry_collection_export import (  # noqa: E402
+    export_parsed_plugin_to_categorized_json_files,
+)
 from transbridge.parser.plugin_parser import PluginParser  # noqa: E402
 
 
@@ -25,16 +26,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     args = parser.parse_args(argv)
     print(f"正在从插件加载词条: {args.plugin_path}")
     plugin_parser = PluginParser()
-    complete = tuple(plugin_parser.parse_plugin(args.plugin_path, skip_empty=False, raise_on_error=True))
-    collection = TranslationEntryCollection(entry for entry in complete if entry.original.strip())
-    evidence = read_dialogue_order_evidence(plugin_parser.get_plugin())
-    export_to_categorized_json_files(
+    collection = TranslationEntryCollection(plugin_parser.parse_plugin(args.plugin_path, raise_on_error=True))
+    export_parsed_plugin_to_categorized_json_files(
+        plugin_parser,
         collection,
         args.output_dir,
         ensure_ascii=args.ensure_ascii,
         indent=args.indent,
-        dialogue_order=evidence,
-        classification_entries=complete,
     )
     print(f"已导出 {len(collection)} 条词条到: {args.output_dir}")
 

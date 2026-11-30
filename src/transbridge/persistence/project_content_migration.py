@@ -270,11 +270,9 @@ def _match(source, namespace, fingerprint, variants, prepared, *, additional_nam
     expected_options = dict(prepared.to_dict().get("format_options") or {})
     for value in (options, expected_options):
         value.pop("source_namespace", None)
-        value.setdefault("skip_empty", False)
+        value.pop("skip_empty", None)
         if source["format_id"] == FormatId.PLUGIN_SSE.value:
             value.setdefault("discover_sibling_strings", True)
-    if options.get("skip_empty") is True and expected_options.get("skip_empty") is False:
-        options["skip_empty"] = False
     if options != expected_options:
         return None
     if fingerprint is not None and prepared.baseline.fingerprint.sha256 != fingerprint:

@@ -21,7 +21,6 @@ def _config(**values):
         "tp_path": None,
         "strings_dir": None,
         "strings_lang": "chinese",
-        "skip_empty": True,
         **values,
     })
 

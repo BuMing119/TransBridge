@@ -175,6 +175,32 @@ def test_empty_sibling_still_requires_original_match(tmp_path):
     assert physical_texts(parser.get_plugin()) == ["", "Changed"]
 
 
+def test_identical_blank_fields_do_not_report_a_missing_translatable_row(tmp_path):
+    parser = PluginParser()
+    (entry,) = parser.parse_plugin(quest_plugin(tmp_path / "quest.esp", [" ", " ", "A"]))
+    assert entry.original == "A" and entry.requires_original_match
+    assert parser.conflict_diagnostics == ()
+    assert parser.conflict_skipped_count == 0
+
+
+def test_legacy_blank_translation_cannot_edit_its_physical_field(tmp_path):
+    parser = PluginParser()
+    (entry,) = parser.parse_plugin(quest_plugin(tmp_path / "quest.esp", [" \t", "Text"]))
+    blank = replace(entry, original=" \t", entry_key=None, translation="Legacy translation", stage=1)
+    updated = replace(entry, translation="New translation", stage=1)
+    writer = PluginWriter(parser.get_plugin())
+    assert writer.apply_collection(TranslationEntryCollection([blank, updated])) == 1
+    assert physical_texts(parser.get_plugin()) == [" \t", "New translation"]
+
+
+def test_unqualified_legacy_blank_row_cannot_overwrite_nonblank_text(tmp_path):
+    parser = PluginParser()
+    (entry,) = parser.parse_plugin(quest_plugin(tmp_path / "quest.esp", ["Text"]))
+    stale = replace(entry, original=" ", translation="Old translation")
+    assert PluginWriter(parser.get_plugin()).apply_collection(TranslationEntryCollection([stale])) == 0
+    assert physical_texts(parser.get_plugin()) == ["Text"]
+
+
 @pytest.mark.parametrize("reuse_writer", [True, False])
 def test_repeated_writes_keep_original_locators_and_can_restore_original(tmp_path, reuse_writer):
     parser = PluginParser()

@@ -52,7 +52,6 @@ def config(path=None):
         strings_dir=None,
         strings_lang="english",
         strings_apply_all=False,
-        skip_empty=True,
         json_path=None,
         json_format_id=None,
         sst_path=None,

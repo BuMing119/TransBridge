@@ -19,7 +19,7 @@ def source(tmp_path):
     path = tmp_path / "fixture.esp"
     path.write_bytes(dialogue_bytes())
     parser = PluginParser()
-    entries = tuple(parser.parse_plugin(path, skip_empty=False, raise_on_error=True))
+    entries = tuple(parser.parse_plugin(path, raise_on_error=True))
     return entries, read_dialogue_order_evidence(parser.get_plugin())
 
 

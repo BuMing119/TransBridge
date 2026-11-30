@@ -13,9 +13,7 @@ from transbridge.application.io.publish import ConflictPolicy
 
 def _read(path):
     parsed = TranslationIoUseCase().parse(
-        ParseRequest(
-            SourceDescriptor(str(path)), RequestContext("test"), FormatId.PLUGIN_SSE, options=(("skip_empty", False),)
-        )
+        ParseRequest(SourceDescriptor(str(path)), RequestContext("test"), FormatId.PLUGIN_SSE)
     )
     assert parsed.outcome is OperationOutcome.COMPLETED, parsed.diagnostics
     return parsed
@@ -35,7 +33,7 @@ def test_localized_write_on_fresh_skyrim_copy(skyrim_plugin_copy, mode, tmp_path
         and entry.original
         and (entry.context or "").endswith(":FULL")
     )
-    assert any(e.string_id == 0 and e.original == "" for e in parsed.entries)
+    assert all(entry.original.strip() for entry in parsed.entries)
     translated = replace(name, translation="测试名称", stage=1)
     target = source if mode == "original" else tmp_path / "export" / source.name
     target.parent.mkdir(exist_ok=True)

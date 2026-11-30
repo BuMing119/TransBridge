@@ -108,7 +108,6 @@ def make_view(monkeypatch):
                 Path("missing.esp"),
                 captured_content=content,
                 discover_sibling_strings=False,
-                skip_empty=False,
                 raise_on_error=True,
             )
         )

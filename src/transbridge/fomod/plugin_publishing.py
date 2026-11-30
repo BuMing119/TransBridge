@@ -76,7 +76,7 @@ def prepare_plugin_source(
             RequestContext("fomod-pipeline"),
             FormatId.PLUGIN_SSE,
             namespace,
-            options=(("skip_empty", False), ("language", "english"), *encodings.read_options().items()),
+            options=(("language", "english"), *encodings.read_options().items()),
             cancellation=token,
         )
     )

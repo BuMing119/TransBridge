@@ -10,7 +10,6 @@ def test_source_edits_keep_custom_name_variant_and_translation_choices():
     assert coordinator.state.project_name == "新翻译工程"
     coordinator.set_project_name("我的批量工程")
     coordinator.set_variant_name("汉化")
-    coordinator.set_parse_option("skip_empty", True)
     coordinator.set_translation_options(
         enabled=True,
         path="D:/Chinese.json",
@@ -22,7 +21,6 @@ def test_source_edits_keep_custom_name_variant_and_translation_choices():
     assert len(coordinator.state.source_paths) == 1
     assert coordinator.state.project_name == "我的批量工程"
     assert coordinator.state.default_variant_name == "汉化"
-    assert coordinator.state.parse_options == (("skip_empty", True),)
     assert coordinator.state.replace_existing
     coordinator.set_source_paths(())
     assert not coordinator.state.can_submit

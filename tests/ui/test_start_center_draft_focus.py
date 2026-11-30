@@ -111,7 +111,7 @@ def test_draft_updates_preserve_insertion_position_and_selection(draft_form, edi
     assert edit.cursorPosition() == 3
 
     edit.setSelection(1, 2)
-    coordinator.set_parse_option("skip_empty", True)
+    coordinator.set_migration_sources(("D:/mods/translated.esp",))
     _APP.processEvents()
 
     assert _APP.focusWidget() is edit

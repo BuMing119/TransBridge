@@ -184,7 +184,7 @@ def test_same_bytes_with_filtered_duplicate_locators_cannot_rebind_other_record(
         created = services.gui_project_commands.create_project(
             ProjectProvisioningRequest(
                 "Filtered plugin update",
-                source=ProjectSourceRequest(str(source), options=(("skip_empty", True),)),
+                source=ProjectSourceRequest(str(source)),
             ),
             context,
         )

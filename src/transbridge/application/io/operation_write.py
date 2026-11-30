@@ -67,6 +67,12 @@ class HydratedWriteDraft:
             raise ValueError("hydrated write target/revision is invalid")
         if any(not isinstance(item, (EntrySnapshot, TranslationEntry)) for item in self.entries):
             raise TypeError("hydrated write entries must be EntrySnapshot or TranslationEntry values")
+        if self.source_snapshot.format_id is FormatId.PLUGIN_SSE:
+            # Older projects can retain rows for blank fields. Leave those physical fields intact.
+            entries = tuple(item for item in self.entries if item.original.strip())
+            if not entries:
+                raise ValueError("所选插件词条的原文均为空，没有可写出的词条。")
+            object.__setattr__(self, "entries", entries)
         if len({item[0] for item in self.options}) != len(self.options):
             raise ValueError("hydrated write option keys must be unique")
 

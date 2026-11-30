@@ -273,7 +273,7 @@ def test_registered_source_updates_dictionary_scope_for_the_next_tool(project, m
 
 
 @pytest.mark.parametrize("auto_apply", [True, False])
-def test_open_plugin_uses_desktop_empty_original_choice_and_dictionary(
+def test_open_plugin_skips_blank_originals_and_uses_desktop_dictionary(
     project, host, assistant, monkeypatch, auto_apply
 ):
     from tests.plugin_fixtures import write_plugin
@@ -288,17 +288,21 @@ def test_open_plugin_uses_desktop_empty_original_choice_and_dictionary(
     preferences = DictionaryPreferences(ConfigRepository(config, legacy_path=config))
     preferences.set_apply_on_plugin_open(auto_apply)
     project.ctx.dictionary_preferences = other.ctx.dictionary_preferences = preferences
-    path = write_plugin(project.root / "empty.esp", [(0x800, "Empty", ""), (0x801, "Named", "Greeting")])
+    path = write_plugin(
+        project.root / "empty.esp", [(0x800, "Empty", ""), (0x801, "Named", "Greeting"), (0x802, "Blank", " \t ")]
+    )
     entry = next(item for item in PluginParser().parse_plugin(path) if item.original == "Greeting")
     monkeypatch.setattr("transbridge.translation_memory.library.default_library_dir", lambda: project.root / "terms")
     monkeypatch.setattr(
         "transbridge.ui.coordinators.parse_coordinator._apply_dictionary_to_collection", apply_open_file_dictionary
     )
     DictionaryLibrary().save([replace(entry, translation="From dictionary", stage=1)], "Terms")
-    start(project, host, [path], skip_empty=False)
+    start(project, host, [path])
     wait(project, lambda: not host.opener._running)
-    result = tool_parser._tool_parse_esp({"path": str(path), "skip_empty": False}, execution)
-    assert result.success and result.data["entry_count"] == 2, result.message
+    rejected = tool_parser._tool_parse_esp({"path": str(path), "skip_empty": False}, execution)
+    assert not rejected.success and "不支持参数 skip_empty" in rejected.message
+    result = tool_parser._tool_parse_esp({"path": str(path)}, execution)
+    assert result.success and result.data["entry_count"] == 1, result.message
     assert _rows(other.ctx) == _rows(project.ctx)
     assert [item.translation for item in project.ctx.collection if item.original] == [
         "From dictionary" if auto_apply else ""

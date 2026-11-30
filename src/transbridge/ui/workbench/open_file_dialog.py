@@ -96,9 +96,6 @@ class OpenFileDialog(QDialog):
         donor_layout.addWidget(self.replace_existing)
         layout.addWidget(self.translation_fields)
 
-        self.skip_empty = QCheckBox("跳过空原文")
-        self.skip_empty.setChecked(True)
-        layout.addWidget(self.skip_empty)
         self.feedback = QLabel()
         self.feedback.setTextFormat(Qt.TextFormat.PlainText)
         self.feedback.setWordWrap(True)
@@ -166,7 +163,6 @@ class OpenFileDialog(QDialog):
         strings = self.translation_format_combo.currentData() == "strings-directory"
         self.strings_language.setEnabled(strings)
         self.strings_label.setEnabled(strings)
-        self.skip_empty.setEnabled(self.format_combo.currentData() in {None, "plugin.sse"})
         self._clear_feedback()
 
     def _source_edited(self, _text):
@@ -223,7 +219,6 @@ class OpenFileDialog(QDialog):
             translation_format_hint=self.translation_format_combo.currentData() if importing else None,
             replace_existing=self.replace_existing.isChecked() if importing else False,
             strings_lang=self.strings_language.currentText().strip(),
-            skip_empty=self.skip_empty.isChecked(),
         )
 
     def _validate_and_accept(self):

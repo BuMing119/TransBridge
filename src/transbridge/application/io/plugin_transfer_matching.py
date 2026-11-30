@@ -118,14 +118,18 @@ def match_plugin_translations(
                 )
 
     reported = {(item.key, item.original) for item in issues}
+    preserved = 0
     for locator, entries in physical_by_locator.items():
+        if not locator[1].strip() or locator in proposals:
+            continue
+        preserved += len(entries)
         if len(entries) > 1:
             for entry in entries:
                 issue(entry, "TRANSFER_TARGET_DUPLICATE", "目标重复定位和原文无法区分，保留该物理记录。")
-        elif locator not in proposals and locator not in reported:
+        elif locator not in reported:
             issue(entries[0], "TRANSFER_TARGET_PRESERVED", "目标新增或未匹配词条，保留当前内容。")
     return tuple(proposals.values()), PluginTransferReport(
-        len(source), matched, len(proposals), len(physical) - len(proposals), tuple(issues)
+        len(source), matched, len(proposals), preserved, tuple(issues)
     )
 
 

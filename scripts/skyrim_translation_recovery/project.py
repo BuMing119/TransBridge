@@ -81,7 +81,7 @@ class RecoverySources:
             ProjectSourceRequest(str(target), FormatId.PLUGIN_SSE),
             context,
             role="primary",
-            common_options=(("language", self.language), ("skip_empty", False)),
+            common_options=(("language", self.language),),
         )
         if prepared.hydration is None:
             raise ValueError(f"Missing source hydration: {plugin}")

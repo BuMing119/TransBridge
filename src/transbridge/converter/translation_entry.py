@@ -241,7 +241,6 @@ class TranslationEntry:
         dsd_type = getattr(ps, "type", "") or ""
         original_key = dsd_type.replace(" ", ":") if dsd_type else "UNKNOWN"
 
-        # 参考 PluginParser._create_item：使用 editor_id + form_id 组成唯一 id
         editor_id = getattr(ps, "editor_id", "")
         form_id_raw = getattr(ps, "form_id", "")
 

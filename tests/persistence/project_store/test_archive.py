@@ -10,7 +10,9 @@ from tests.plugin_fixtures import write_plugin
 from transbridge.application.contracts import RequestContext
 from transbridge.application.io import FormatId
 from transbridge.persistence.project_store.archive import ProjectPackage
+from transbridge.persistence.project_store.archive_validation import validate_archive_database
 from transbridge.persistence.project_store.catalog import ActiveProjectPreference, ProjectCatalog
+from transbridge.persistence.project_store.connection import project_connection
 from transbridge.persistence.project_store.format import (
     PROJECT_FILENAME,
     PROJECT_FORMAT,
@@ -21,6 +23,17 @@ from transbridge.persistence.project_store.records import WorkspaceProjects
 from transbridge.persistence.project_store.repository import ProjectStore
 from transbridge.persistence.v2 import OsPersistenceFilesystem
 from transbridge.persistence.v2.ids import ProjectId, VariantId
+
+
+def test_archive_accepts_retired_empty_original_setting_from_saved_source(tmp_path):
+    plugin = write_plugin(tmp_path / "Source.esp", [(0x800, "Greeter", "Welcome")])
+    database, _variant = _create_project(tmp_path / "source", plugin, FormatId.PLUGIN_SSE, role="primary")
+    project_id = ProjectStore(database).summary().identity.value
+    with project_connection(database, write=True) as connection:
+        options = json.loads(connection.execute("SELECT options FROM source").fetchone()[0])
+        assert "skip_empty" not in options
+        connection.execute("UPDATE source SET options = ?", (json.dumps({**options, "skip_empty": False}),))
+        assert validate_archive_database(connection, project_id).identity.value == project_id
 
 
 @pytest.mark.parametrize("kind", ["legacy", "future", "extra-member", "duplicate-member", "unsafe-schema"])

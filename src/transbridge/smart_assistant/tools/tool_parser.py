@@ -93,11 +93,6 @@ _REPLACE_EXISTING = {
 _PARAM_SCHEMAS = {
     "parse_esp": {
         "path": {"type": "str", "required": True, "description": "Path to the ESP/ESM/ESL plugin"},
-        "skip_empty": {
-            "type": "bool",
-            "required": False,
-            "description": "For plugin registration only. Skip empty originals (default true).",
-        },
         "action": _IMPORT_ACTION,
         "replace_existing": _REPLACE_EXISTING,
     },
@@ -140,6 +135,7 @@ def _register_parser_tools():
                 "display_name": "解析ESP",
                 "description": (
                     "①Parse an ESP/ESM/ESL plugin as a project source or import matching translations. "
+                    "Empty and whitespace-only plugin originals are skipped. "
                     "②Pass an authorized path and action=create_slot/append. "
                     "Registered sources retain the snapshot for plugin or Strings write-back. " + _IMPORT_RECEIPT
                 ),

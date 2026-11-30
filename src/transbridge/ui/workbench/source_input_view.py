@@ -146,9 +146,6 @@ class SourceInputView(QWidget):
         strings_row.addWidget(self.strings_apply_all)
         self.form.addRow("Strings 目录", self.strings_row_widget)
 
-        self.skip_empty = QComboBox()
-        self.skip_empty.addItems(["是", "否"])
-        self.form.addRow("跳过空串", self.skip_empty)
         layout.addLayout(self.form)
 
         self.progress = QProgressBar()

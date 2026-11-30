@@ -15,6 +15,7 @@ _ENTRY_FIELDS = frozenset({
     "terminology_plugin_id",
     "plugin.parent_dial_formid",
     "plugin.source_order",
+    "plugin.classification_order",
     "plugin.record_type",
     "plugin.field_type",
     "plugin.form_id",
@@ -51,7 +52,7 @@ _ENTRY_FIELDS = frozenset({
 })
 _OPTION_FIELDS = frozenset({
     "language",
-    "skip_empty",
+    "skip_empty",  # Historical project packages can contain this inert field.
     "source_namespace",
     "invalid_record_policy",
     "original_language",

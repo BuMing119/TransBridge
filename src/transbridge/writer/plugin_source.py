@@ -9,8 +9,8 @@ from sse_plugin_interface.datatypes import RawString
 from sse_plugin_interface.subrecord import StringSubrecord
 
 from transbridge.converter.translation_entry import TranslationEntry
+from transbridge.parser.plugin._field_locators import plugin_field_locators
 from transbridge.parser.plugin.plugin_with_context import SSEPluginWithContext
-from transbridge.parser.plugin_parser import PluginParser
 from transbridge.parser.strings_file import PluginStringsLookup
 
 
@@ -39,7 +39,7 @@ def capture_plugin_write_source(
             if isinstance(subrecord.string, RawString):
                 source.string = captured.inline_originals.setdefault(subrecord, ps.string)
             originals.append(source)
-        entries = PluginParser().create_entries(originals, skip_empty=False)
+        entries = plugin_field_locators(originals)
         captured.entries[strings_lookup] = tuple(
             (entry, subrecord) for entry, (_, subrecord) in zip(entries, pairs, strict=True)
         )

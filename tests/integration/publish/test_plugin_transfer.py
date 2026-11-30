@@ -29,7 +29,7 @@ def _draft(source, target, output, translations, *, stages=None, overwrite=False
             RequestContext("transfer-test", run_id="transfer-run"),
             FormatId.PLUGIN_SSE,
             SourceNamespace("project:old-source"),
-            options=(("skip_empty", False), ("language", language)),
+            options=(("language", language),),
         )
     )
     entries = tuple(
@@ -441,23 +441,19 @@ def test_real_publish_partial_keeps_its_failure_semantics_and_artifact(tmp_path,
 
 
 @pytest.mark.parametrize("suffix", [".esp", ".esm", ".esl"])
-@pytest.mark.parametrize("translate_blank", [False, True])
-def test_empty_and_whitespace_originals_do_not_block_transfer(tmp_path, suffix, translate_blank):
+def test_empty_and_whitespace_originals_are_excluded_from_transfer(tmp_path, suffix):
     records = [(0x800, "A", ""), (0x801, "B", "  \t"), (0x802, "C", "Normal")]
     source = write_plugin(tmp_path / "old.esp", records)
     target = write_plugin(tmp_path / f"new{suffix}", records)
     output = tmp_path / f"output{suffix}"
-    translations = {"Normal": "正常译文"}
-    if translate_blank:
-        translations.update({"": "空原文译文", "  \t": "空白原文译文"})
+    translations = {"Normal": "正常译文", "": "空原文译文", "  \t": "空白原文译文"}
     checked = PluginTransferPreflightService().preflight(_draft(source, target, output, translations))
     result = _run(checked)
     assert result.outcome is OperationOutcome.COMPLETED
     assert result.counts.failed == 0
-    assert result.counts.skipped == (0 if translate_blank else 2)
-    assert _texts(output) == (
-        ["空原文译文", "空白原文译文", "正常译文"] if translate_blank else ["", "  \t", "正常译文"]
-    )
+    assert result.counts.succeeded == 1 and result.counts.skipped == 0
+    assert not result.value["transfer_report"]["issues"]
+    assert _texts(output) == ["", "  \t", "正常译文"]
 
 
 def test_transfer_defaults_to_captured_project_localized_language(tmp_path):

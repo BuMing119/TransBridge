@@ -44,7 +44,6 @@ class ParseConfig:
     strings_dir: str | None = None
     strings_lang: str = "chinese"
     strings_apply_all: bool = False
-    skip_empty: bool = True
     source_mode: str = "esp"  # "esp" | "eet"
 
 
@@ -257,11 +256,6 @@ class ParseConfigDialog(QDialog):
         form.addRow("Strings 目录", self._strings_row)
         form.addRow("Strings 语言", strings_options)
 
-        # ── 跳过空串 ──
-        self._skip_empty = QComboBox()
-        self._skip_empty.addItems(["是", "否"])
-        form.addRow("跳过空串", self._skip_empty)
-
         layout.addLayout(form)
 
         # ── 分隔线 ──
@@ -440,7 +434,6 @@ class ParseConfigDialog(QDialog):
         config.strings_dir = self._strings_input.text().strip() or None
         config.strings_lang = self._strings_lang.currentText()
         config.strings_apply_all = self._strings_apply_all.isChecked()
-        config.skip_empty = self._skip_empty.currentText() == "是"
         return config
 
     def prefill_migration_source(self, path: str, kind: str, format_id: str | None = None) -> bool:

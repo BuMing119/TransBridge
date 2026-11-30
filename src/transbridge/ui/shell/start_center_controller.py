@@ -80,7 +80,6 @@ class StartCenterController:
         )
         view.project_name_changed.connect(self.guided_project.set_project_name)
         view.variant_name_changed.connect(self.guided_project.set_variant_name)
-        view.skip_empty_changed.connect(lambda value: self.guided_project.set_parse_option("skip_empty", value))
         view.choose_migration_requested.connect(self._choose_migrations)
         view.add_sources_requested.connect(self._add_sources)
         view.add_incompatible_requested.connect(lambda: self._choose_source(incompatible=True, append=True))

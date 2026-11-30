@@ -212,7 +212,6 @@ def test_multi_plugin_draft_preserves_options_and_paths_when_prepare_fails():
     coordinator = GuidedProjectCoordinator(commands, object())
     coordinator.begin_sources(_PATHS)
     coordinator.set_project_name("多个插件")
-    coordinator.set_parse_option("skip_empty", True)
     coordinator.set_migration_sources(("D:/translated/Addon.esp",))
     commands.fail_prepare = True
 
@@ -221,7 +220,7 @@ def test_multi_plugin_draft_preserves_options_and_paths_when_prepare_fails():
     request = commands.requests[0]
     assert tuple(source.location for source in request.sources) == coordinator.state.source_paths
     assert len(request.additional_sources) == 2
-    assert request.parse_options == (("skip_empty", True),)
+    assert request.parse_options == ()
     assert len(request.migration_sources) == 1
     assert commands.commits == []
     assert coordinator.state.phase is GuidedDraftPhase.FAILED

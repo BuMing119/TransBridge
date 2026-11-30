@@ -35,7 +35,6 @@ class GuidedProjectDraftState:
     project_name: str
     default_variant_name: str = "默认"
     migration_sources: tuple[str, ...] = ()
-    parse_options: tuple[tuple[str, Any], ...] = ()
     preview_token: str | None = None
     request_fingerprint: str | None = None
     preview_entry_count: int | None = None
@@ -224,13 +223,6 @@ class GuidedProjectCoordinator:
         normalized = tuple(str(Path(value)) for value in values if str(value).strip())
         return self._edit(migration_sources=normalized)
 
-    def set_parse_option(self, key: str, value: Any) -> bool:
-        if not key.strip():
-            raise ValueError("parse option key must not be empty")
-        options = dict(self._state.parse_options)
-        options[key] = value
-        return self._edit(parse_options=tuple(sorted(options.items())))
-
     def prepare(self) -> bool:
         """Prepare a preview without committing it for explicit two-phase callers."""
 
@@ -363,7 +355,6 @@ class GuidedProjectCoordinator:
             default_variant_name=self._state.default_variant_name,
             source=sources[0] if sources else None,
             migration_sources=migrations,
-            parse_options=self._state.parse_options,
             additional_sources=sources[1:],
         )
 

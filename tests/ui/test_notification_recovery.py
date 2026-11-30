@@ -115,7 +115,6 @@ def test_parser_failure_retains_source_and_offers_user_confirmed_recovery(notifi
     config = SimpleNamespace(
         eet_path=f"{missing}.xml" if kind == "eet" else None,
         esp_paths=[f"{missing}.esp", f"{missing}-second.esp"],
-        skip_empty=True,
         xt_path=None,
         tp_path=None,
         strings_dir=None,

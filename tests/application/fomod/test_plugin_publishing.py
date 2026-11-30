@@ -265,13 +265,12 @@ def test_fomod_only_applies_proven_memory_candidates(tmp_path, monkeypatch, inje
     assert retired.read_bytes() == b"{ invalid JSON"
 
 
-def test_empty_original_is_kept_in_the_strict_collection(tmp_path):
+def test_empty_original_is_excluded_from_collection_and_preserved_on_disk(tmp_path):
     plugin = write_plugin(tmp_path / "source.esp", [(0x800, "Empty", ""), (0x801, "Normal", "First")])
     source = prepare_plugin_source(plugin)
-    assert len(source.entries) == 2
+    assert [entry.original for entry in source.entries] == ["First"]
     collection = TranslationEntryCollection(
-        replace(entry, translation="Translated", stage=1) if entry.original else entry
-        for entry in source.collection_entries()
+        replace(entry, translation="Translated", stage=1) for entry in source.collection_entries()
     )
     assert publish_plugin_collection(plugin, collection, source=source).outcome is OperationOutcome.COMPLETED
     assert _texts(plugin) == ["", "Translated"]

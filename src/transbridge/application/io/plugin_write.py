@@ -353,8 +353,6 @@ def _parser_from_snapshot(snapshot: SourceSnapshot):
         parser = PluginParser()
         entries = parser.parse_plugin(
             source,
-            # Write locators require the complete source, regardless of read/display filters.
-            skip_empty=False,
             language=language,
             discover_sibling_strings=bool(sources),
             raise_on_error=True,

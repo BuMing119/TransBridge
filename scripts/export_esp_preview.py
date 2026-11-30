@@ -36,7 +36,6 @@ def main():
     ap.add_argument("--head", type=int, default=30, help="How many entries to export from the start (0=skip)")
     ap.add_argument("--random", type=int, default=200, help="How many random entries to export (0=skip)")
     ap.add_argument("--seed", type=int, default=42, help="Random seed for sampling")
-    ap.add_argument("--skip-empty", action="store_true", help="Skip empty strings (same as parser)")
     args = ap.parse_args()
 
     esp_path = Path(args.esp).expanduser().resolve()
@@ -54,7 +53,7 @@ def main():
 
     # --- 2) Use your PluginParser to get TranslationEntry list (for export) ---
     parser = PluginParser()
-    items = parser.parse_plugin(esp_path, skip_empty=args.skip_empty)
+    items = parser.parse_plugin(esp_path)
 
     # --- 3) Build a dataframe of exported entries ---
     rows = []

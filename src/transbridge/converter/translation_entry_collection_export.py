@@ -3,15 +3,45 @@
 
 from __future__ import annotations
 
+from heapq import merge
 from pathlib import Path
 
 from transbridge.application.contracts import OperationOutcome, RequestContext
 from transbridge.application.io import FormatId, ParatranzJsonAdapter, SourceDescriptor, WriteRequest
 from transbridge.application.io.paratranz_classification import classify_selection
 from transbridge.application.io.paratranz_context_order import PARATRANZ_CONTEXT_ORDER_METADATA
+from transbridge.converter.plugin_entry_metadata import plugin_source_order
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
-from transbridge.parser.plugin.dialogue_order_evidence import DialogueOrderEvidence
+from transbridge.parser.plugin.dialogue_order_evidence import DialogueOrderEvidence, read_dialogue_order_evidence
+from transbridge.parser.plugin_parser import PluginParser
+
+
+def export_parsed_plugin_to_categorized_json_files(
+    parser: PluginParser,
+    collection: TranslationEntryCollection,
+    output_dir: str | Path,
+    *,
+    ensure_ascii: bool = False,
+    indent: int = 2,
+) -> None:
+    """Use physical slots for stable export numbering, including gaps left by skipped fields."""
+    plugin = parser.get_plugin()
+    if plugin is None:
+        raise ValueError("Plugin must be parsed before export")
+    layout = (
+        tuple(merge(collection, parser.empty_layout_slots, key=plugin_source_order))
+        if parser.empty_layout_slots
+        else None
+    )
+    export_to_categorized_json_files(
+        collection,
+        output_dir,
+        ensure_ascii=ensure_ascii,
+        indent=indent,
+        dialogue_order=read_dialogue_order_evidence(plugin),
+        classification_entries=layout,
+    )
 
 
 def export_to_categorized_json_files(

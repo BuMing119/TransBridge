@@ -80,7 +80,7 @@ class TranslationIoProjectSourcePreparer:
         # retaining the donor path would reapply a mutable external file on reopen.
         initial_translation = options.pop("initial_translation", None)
         require_complete = bool(options.pop("require_complete", False))
-        options.setdefault("skip_empty", False)
+        options.pop("skip_empty", None)
         if format_hint is FormatId.PLUGIN_SSE:
             options.setdefault("discover_sibling_strings", True)
         parse_request_options = dict(options)

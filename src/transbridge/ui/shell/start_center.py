@@ -96,7 +96,6 @@ class StartCenterWidget(QWidget):
     return_to_current_requested = pyqtSignal()
     project_name_changed = pyqtSignal(str)
     variant_name_changed = pyqtSignal(str)
-    skip_empty_changed = pyqtSignal(bool)
     choose_migration_requested = pyqtSignal()
     add_sources_requested = pyqtSignal()
     add_incompatible_requested = pyqtSignal()
@@ -175,7 +174,6 @@ class StartCenterWidget(QWidget):
         page.source_format_changed.connect(self.source_format_changed)
         page.project_name_changed.connect(self.project_name_changed)
         page.variant_name_changed.connect(self.variant_name_changed)
-        page.skip_empty_changed.connect(self.skip_empty_changed)
         page.choose_translation_requested.connect(self.choose_migration_requested)
         page.translation_options_changed.connect(self.translation_options_changed)
         page.create_requested.connect(self.prepare_requested)
@@ -187,7 +185,6 @@ class StartCenterWidget(QWidget):
         self._variant_edit = page.variant_edit
         self._migration_label = page.translation_path
         self._migration_button = page.translation_browse
-        self._skip_empty = page.skip_empty
         self._draft_summary = page.summary
         self._draft_error = page.error
         self._draft_primary = page.primary

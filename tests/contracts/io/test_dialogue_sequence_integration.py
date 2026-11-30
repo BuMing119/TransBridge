@@ -84,7 +84,6 @@ def sequence_source():
             Path("sequence.esp"),
             captured_content=content,
             discover_sibling_strings=False,
-            skip_empty=False,
             raise_on_error=True,
         )
     )

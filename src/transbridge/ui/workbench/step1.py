@@ -96,7 +96,6 @@ class Step1SourceWidget(QWidget):
             "_strings_clear_btn": "strings_clear_button",
             "_strings_lang": "strings_language",
             "_strings_apply_all": "strings_apply_all",
-            "_skip_empty": "skip_empty",
             "_form": "form",
             "_progress": "progress",
             "_status_lbl": "status_label",
@@ -127,7 +126,6 @@ class Step1SourceWidget(QWidget):
         self._strings_browse_btn.setEnabled(enabled)
         self._strings_clear_btn.setEnabled(enabled)
         self._strings_lang.setEnabled(enabled)
-        self._skip_empty.setEnabled(enabled)
         self._parse_btn.setVisible(enabled)
         self._apply_migrate_btn.setVisible(not enabled)
 
@@ -339,10 +337,7 @@ class Step1SourceWidget(QWidget):
                 tp_path = self._tp_input.text().strip() or None
                 strings_dir = self._strings_input.text().strip() or None
                 strings_lang = self._strings_lang.currentText()
-                skip_empty = self._skip_empty.currentText() == "是"
-                self._run_batch_parse_esp(
-                    esp_paths, eet_path, xt_path, sst_path, tp_path, strings_dir, strings_lang, skip_empty
-                )
+                self._run_batch_parse_esp(esp_paths, eet_path, xt_path, sst_path, tp_path, strings_dir, strings_lang)
             else:
                 # 单文件模式
                 esp_path = self._esp_input.text().strip()
@@ -359,13 +354,10 @@ class Step1SourceWidget(QWidget):
                 tp_path = self._tp_input.text().strip() or None
                 strings_dir = self._strings_input.text().strip() or None
                 strings_lang = self._strings_lang.currentText()
-                skip_empty = self._skip_empty.currentText() == "是"
-                self._run_parse_esp(
-                    esp_path, eet_path, xt_path, sst_path, tp_path, strings_dir, strings_lang, skip_empty
-                )
+                self._run_parse_esp(esp_path, eet_path, xt_path, sst_path, tp_path, strings_dir, strings_lang)
 
     def _run_batch_parse_esp(
-        self, esp_paths: list[str], eet_path, xt_path, sst_path, tp_path, strings_dir, strings_lang, skip_empty
+        self, esp_paths: list[str], eet_path, xt_path, sst_path, tp_path, strings_dir, strings_lang
     ):
         """批量解析多个ESP文件。"""
         self._parse_btn.setEnabled(False)
@@ -383,7 +375,6 @@ class Step1SourceWidget(QWidget):
         self._batch_tp_path = tp_path
         self._batch_strings_dir = strings_dir
         self._batch_strings_lang = strings_lang
-        self._batch_skip_empty = skip_empty
 
         self._parse_next_in_batch()
 
@@ -399,7 +390,7 @@ class Step1SourceWidget(QWidget):
 
         def _do():
             parser = PluginParser()
-            entries = parser.parse_plugin(Path(esp_path), skip_empty=self._batch_skip_empty)
+            entries = parser.parse_plugin(Path(esp_path))
             collection = TranslationEntryCollection(entries)
             # 批量模式不应用迁移源
             return collection, 0, parser.get_plugin(), parser.get_strings_lookup()
@@ -477,13 +468,12 @@ class Step1SourceWidget(QWidget):
         del self._batch_tp_path
         del self._batch_strings_dir
         del self._batch_strings_lang
-        del self._batch_skip_empty
         if hasattr(self, "_esp_paths"):
             del self._esp_paths
         if hasattr(self._source_view, "esp_paths"):
             del self._source_view.esp_paths
 
-    def _run_parse_esp(self, esp_path, eet_path, xt_path, sst_path, tp_path, strings_dir, strings_lang, skip_empty):
+    def _run_parse_esp(self, esp_path, eet_path, xt_path, sst_path, tp_path, strings_dir, strings_lang):
         self._parse_btn.setEnabled(False)
         self._progress.show()
         self._status_lbl.setText("解析中…")
@@ -491,7 +481,7 @@ class Step1SourceWidget(QWidget):
 
         def _do():
             parser = PluginParser()
-            entries = parser.parse_plugin(Path(esp_path), skip_empty=skip_empty)
+            entries = parser.parse_plugin(Path(esp_path))
             collection = TranslationEntryCollection(entries)
             migrate_count = 0
             if eet_path:

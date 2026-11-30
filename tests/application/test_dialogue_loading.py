@@ -113,7 +113,6 @@ def reading_source():
         parser.parse_plugin(
             Path("absent.esp"),
             captured_content=content,
-            skip_empty=False,
             discover_sibling_strings=False,
             raise_on_error=True,
         )

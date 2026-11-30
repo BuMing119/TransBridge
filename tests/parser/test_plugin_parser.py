@@ -91,17 +91,24 @@ def test_parse_plugin_basic(mock_sseplugin, mock_strings_lookup):
     assert dict(results[1].metadata) == {"plugin.source_order": 2}
 
 
-@patch("transbridge.parser.plugin_parser.PluginStringsLookup.from_plugin", return_value=None)
-@patch("transbridge.parser.plugin_parser.SSEPluginWithContext")
-def test_parse_plugin_without_skip_empty(mock_sseplugin, mock_strings_lookup):
-    fake_plugin = Mock()
-    fake_plugin.extract_strings_with_context.return_value = make_fake_strings()
-    mock_sseplugin.from_file.return_value = fake_plugin
+def test_blank_original_is_skipped_after_qualifying_a_shared_locator(tmp_path):
+    path = write_plugin(
+        tmp_path / "Test.esp",
+        [(0x800, "Same", " \t"), (0x800, "Same", "  Name  "), (0x801, "Other", "")],
+    )
+    (entry,) = PluginParser().parse_plugin(path)
+    assert entry.original == "  Name  "
+    assert entry.requires_original_match
+    assert entry.identity.original == "  Name  "
+    assert dict(entry.metadata)["plugin.source_order"] == 1
 
+
+def test_parser_and_entry_conversion_cannot_enable_blank_originals():
     parser = PluginParser()
-    results = parser.parse_plugin(Path("dummy.esp"), skip_empty=False)
-
-    assert len(results) == 3
+    with pytest.raises(TypeError, match="skip_empty"):
+        parser.parse_plugin(Path("dummy.esp"), skip_empty=False)
+    with pytest.raises(TypeError, match="skip_empty"):
+        parser.create_entries(make_fake_strings(), skip_empty=False)
 
 
 @patch("transbridge.parser.plugin_parser.PluginStringsLookup.from_plugin")
@@ -147,8 +154,7 @@ def test_parse_plugin_exception_returns_empty(mock_sseplugin):
     assert result == []
 
 
-def test_create_item():
-    parser = PluginParser()
+def test_plugin_entry_preserves_source_order_and_parent_topic():
     ps = FakePluginString(
         "NPC_Test",
         "9999",
@@ -157,7 +163,7 @@ def test_create_item():
         dialogue_topic="0000ABCD|fixture.esm",
     )
 
-    item = parser._create_item(ps, source_order=17)
+    item = TranslationEntry.create_from_plugin_entry(ps, source_order=17)
 
     assert item.id == "NPC_Test:9999|1~INFO:NAM1"
     assert item.key == "NPC_Test:9999|1~INFO:NAM1"

@@ -97,7 +97,6 @@ class PluginTransferPreflightService:
             options.setdefault(
                 "language", dict(draft.write.source_snapshot.metadata).get("localized_language", "english")
             )
-            options["skip_empty"] = False
             options["discover_sibling_strings"] = True
             parsed = SsePluginAdapter().parse(
                 ParseRequest(

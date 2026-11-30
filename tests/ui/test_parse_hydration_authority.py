@@ -81,7 +81,6 @@ def parsing(project, monkeypatch):
         tp_path=None,
         strings_dir=None,
         strings_lang="english",
-        skip_empty=True,
     )
 
     def start(kind):

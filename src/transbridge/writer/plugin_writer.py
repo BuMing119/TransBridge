@@ -63,7 +63,8 @@ class PluginWriter:
         for source, subrecord in source_pairs:
             source_groups[source.key].append((source, subrecord))
         for entry in collection:
-            requested_groups[entry.key].append(entry)
+            if entry.original.strip():
+                requested_groups[entry.key].append(entry)
 
         updated_count = 0
         inline_texts: dict[StringSubrecord, str] = {}
@@ -76,6 +77,8 @@ class PluginWriter:
             for source, _ in candidates:
                 original_counts[source.original] += 1
             for source, subrecord in candidates:
+                if not source.original.strip():
+                    continue
                 if original_counts[source.original] != 1:
                     log.warning("SOURCE_LOCATOR_CONFLICT: skipped indistinguishable plugin locator %s", key)
                     continue

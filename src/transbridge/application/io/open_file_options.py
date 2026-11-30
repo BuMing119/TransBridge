@@ -12,4 +12,3 @@ class OpenFileOptions:
     translation_format_hint: str | None = None
     replace_existing: bool = False
     strings_lang: str = "chinese"
-    skip_empty: bool = True

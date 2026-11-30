@@ -140,11 +140,10 @@ def test_untranslated_description_without_a_table_row(localized, description_id)
             SourceDescriptor(str(localized.target)),
             RequestContext("verify"),
             FormatId.PLUGIN_SSE,
-            options=(("skip_empty", False),),
         )
     )
     assert reparsed.outcome is OperationOutcome.COMPLETED
-    assert {(e.string_id, e.original) for e in reparsed.entries} == {(1, "汉化名称"), (0, "")}
+    assert {(e.string_id, e.original) for e in reparsed.entries} == {(1, "汉化名称")}
 
 
 @pytest.mark.parametrize("translation", ["Translated", ""])

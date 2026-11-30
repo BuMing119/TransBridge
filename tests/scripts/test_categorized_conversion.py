@@ -11,6 +11,7 @@ import sys
 
 import pytest
 
+from tests.dialogue_order_support import dialogue_bytes
 from tests.plugin_fixtures import _field, _record
 
 
@@ -67,6 +68,30 @@ def test_categorized_scripts_run_with_real_plugin_and_optional_eet(tmp_path: Pat
     assert quest["original"] == "Quest Original"
     assert quest["translation"] == ""
     assert plugin.read_bytes() == original
+
+
+@pytest.mark.parametrize("with_eet", [False, True])
+def test_scripts_skip_blank_dialogue_without_shifting_other_export_keys(tmp_path, with_eet):
+    plugin = tmp_path / "Test.esp"
+    original = dialogue_bytes()
+    plugin.write_bytes(original)
+    arguments = [str(plugin)]
+    script = "plugin_eet_to_json.py" if with_eet else "convert_plugin_to_jsons.py"
+    if with_eet:
+        eet = tmp_path / "translation.xml"
+        eet.write_text("<DocumentElement />", encoding="utf-8")
+        arguments.append(str(eet))
+    outputs = []
+    for name in ("full", "filtered"):
+        output = tmp_path / name
+        result = _run_script(tmp_path, script, [*arguments, str(output)])
+        assert result.returncode == 0, result.stderr
+        outputs.append(json.loads((output / "任务/对话_[Fixture Quest].json").read_text(encoding="utf-8")))
+        if name == "full":
+            plugin.write_bytes(original.replace(b"First reply", b" " * len(b"First reply")))
+    full, filtered = outputs
+    assert any(entry["original"] == "First reply" for entry in full)
+    assert filtered == [entry for entry in full if entry["original"] != "First reply"]
 
 
 @pytest.mark.parametrize("with_eet", [False, True])

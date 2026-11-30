@@ -47,7 +47,7 @@ def prepare_parsed_source(path, entries, snapshot, format_id, options=(), *, rol
         )
     )
     options = dict(options)
-    options.setdefault("skip_empty", False)
+    options.pop("skip_empty", None)
     if format_id is FormatId.PLUGIN_SSE:
         options.setdefault("discover_sibling_strings", True)
     hydration = (

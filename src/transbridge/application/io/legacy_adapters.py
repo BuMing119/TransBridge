@@ -45,6 +45,7 @@ from .contracts import (
     WriteRequest,
 )
 from .identity import EntryKey, SourceNamespace
+from .paratranz_classification import capture_plugin_classification_orders
 from .plugin_dialogue_catalog import capture_dialogue_catalog_metadata
 from .plugin_dialogue_order import capture_dialogue_order_metadata
 from .plugin_localized_sources import LocalizedSnapshotCancelled, validate_localized_snapshot
@@ -394,7 +395,6 @@ class SsePluginAdapter(_LegacyFormatAdapter):
             entries = parser.parse_plugin(
                 source_path,
                 captured_content=content,
-                skip_empty=bool(options.get("skip_empty", True)),
                 language=language,
                 discover_sibling_strings=discover_localized,
                 **read_options.as_options(),
@@ -456,14 +456,25 @@ class SsePluginAdapter(_LegacyFormatAdapter):
             ),
         )
         namespace = request.source_namespace or _namespace_from_locators(
-            self.format_id, [entry.key for entry in entries]
+            self.format_id, [entry.key for entry in (*entries, *parser.empty_layout_slots)]
         )
         snapshot = replace(snapshot, metadata=(*snapshot.metadata, ("source_namespace", namespace.value)))
+        try:
+            classification_orders = capture_plugin_classification_orders(
+                entries, parser.empty_layout_slots, snapshot, cancellation=request.cancellation
+            )
+        except DialogueOrderCancelled:
+            return self._cancelled_parse(request)
         mapped = tuple(
             replace(
                 entry,
                 entry_key=EntryKey(namespace, entry.key, entry.identity.original),
-                metadata=(*entry.metadata, ("io.format", self.format_id.value), ("io.locator", entry.key)),
+                metadata=(
+                    *entry.metadata,
+                    ("io.format", self.format_id.value),
+                    ("io.locator", entry.key),
+                    *classification_orders.get(entry.identity, ()),
+                ),
             )
             for entry in entries
         )

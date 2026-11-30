@@ -93,7 +93,7 @@ def prepare_open_file(
         "text_read_policy": text_read_policy,
     }
     parse_options = (
-        (("skip_empty", options.skip_empty), ("discover_sibling_strings", True), *read_options.items())
+        (("discover_sibling_strings", True), *read_options.items())
         if format_id is FormatId.PLUGIN_SSE
         else tuple(read_options.items())
         if format_id in {FormatId.STRINGS, FormatId.DLSTRINGS, FormatId.ILSTRINGS}

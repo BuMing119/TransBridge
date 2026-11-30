@@ -85,7 +85,8 @@ def validate_saved_source(prepared, source, saved_fingerprints=()):
     options = dict(source.get("format_options") or {})
     expected_options = dict(descriptor.get("format_options") or {})
     format_id = FormatId(source["format_id"])
-    options.setdefault("skip_empty", False)
+    options.pop("skip_empty", None)
+    expected_options.pop("skip_empty", None)
     if format_id is FormatId.PLUGIN_SSE:
         options.setdefault("discover_sibling_strings", True)
     if "source_namespace" not in options and "source_namespace" in expected_options:

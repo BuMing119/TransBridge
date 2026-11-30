@@ -28,7 +28,6 @@ def dialogue_file():
             Path("fixture.esp"),
             captured_content=dialogue_bytes(),
             discover_sibling_strings=False,
-            skip_empty=False,
             raise_on_error=True,
         )
     )

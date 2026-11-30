@@ -29,7 +29,7 @@ def test_parse_real_esp_smoke():
     def progress_callback(current: int, total: int, desc: str):
         progress_calls.append((current, total, desc))
 
-    items = parser.parse_plugin(esp, progress_callback=progress_callback, skip_empty=True)
+    items = parser.parse_plugin(esp, progress_callback=progress_callback)
 
     # 1) 基本断言：能解析出列表
     assert isinstance(items, list)
@@ -44,7 +44,6 @@ def test_parse_real_esp_smoke():
         assert isinstance(it.key, str) and len(it.key) > 0
         assert it.translation == ""
         assert it.stage == 0
-        # 因为 skip_empty=True，这里 original 应该非空且 strip 后非空
         assert isinstance(it.original, str) and it.original.strip()
 
     # 4) progress_callback 行为：总次数应等于 extract 出来的总条目数

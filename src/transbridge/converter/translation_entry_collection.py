@@ -511,17 +511,13 @@ class TranslationEntryCollection:
         cls,
         path: str | Path,
         *,
-        skip_empty: bool = True,
         overwrite: bool = True,
     ) -> TranslationEntryCollection:
         """
         从 Plugin 文件一次性导入。
         """
         parser = PluginParser()
-        entries = parser.parse_plugin(
-            Path(path),
-            skip_empty=skip_empty,
-        )
+        entries = parser.parse_plugin(Path(path))
 
         return TranslationEntryCollection(entries=entries)
 
@@ -580,7 +576,7 @@ class TranslationEntryCollection:
         :return: 实际发生更新的条目数量
         :raises ValueError: 来源或目标的 id 匹配存在歧义
         """
-        translated_entries = PluginParser().parse_plugin(Path(path), skip_empty=True)
+        translated_entries = PluginParser().parse_plugin(Path(path))
         translated_lookup: dict[str, str] = {}
         for translated in translated_entries:
             if translated.requires_original_match:

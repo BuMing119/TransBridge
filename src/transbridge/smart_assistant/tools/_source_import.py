@@ -39,8 +39,6 @@ def run_file_operation(file_type, path, args, ctx):
     if action not in {"create_slot", "append"}:
         raise ValueError("action 必须是 create_slot 或 append。")
     allowed = {"path", "action"}
-    if action == "create_slot" and file_type == "esp":
-        allowed.add("skip_empty")
     if file_type == "json":
         allowed.add("format")
     if action == "append":
@@ -51,9 +49,6 @@ def run_file_operation(file_type, path, args, ctx):
     replace_existing = args.get("replace_existing", False)
     if type(replace_existing) is not bool:
         raise ValueError("replace_existing 必须是布尔值。")
-    skip_empty = args.get("skip_empty", True)
-    if type(skip_empty) is not bool:
-        raise ValueError("skip_empty 必须是布尔值。")
     hint = None
     if args.get("format", "auto") != "auto":
         hint = FormatId(f"json.{args['format']}")
@@ -87,7 +82,7 @@ def run_file_operation(file_type, path, args, ctx):
     if action == "create_slot":
         opened = prepare_open_file(
             path,
-            OpenFileOptions(format_hint=hint, skip_empty=skip_empty),
+            OpenFileOptions(format_hint=hint),
             request,
             apply_dictionary=partial(
                 apply_open_file_dictionary,

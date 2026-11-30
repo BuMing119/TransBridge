@@ -1,4 +1,5 @@
 from itertools import count
+import json
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,7 @@ from tests.dialogue_order_support import dialogue_bytes
 from transbridge.application.categorized_upload import categorize_sources
 from transbridge.application.contracts import ErrorCategory, RequestContext
 from transbridge.application.dialogue.loading import DialogueIndexLoader
+from transbridge.application.file_upload import wire_records
 from transbridge.application.io import FormatId
 from transbridge.application.io.dialogue_reading_view import build_dialogue_reading_view
 from transbridge.application.io.plugin_dialogue_order import METADATA_KEY, dialogue_order_from_snapshot
@@ -19,9 +21,9 @@ from transbridge.ui.source_hydration import slot_from_hydration
 
 
 @pytest.fixture
-def project(tmp_path):
+def project(tmp_path, request):
     plugin = tmp_path / "Fixture.esp"
-    plugin.write_bytes(dialogue_bytes())
+    plugin.write_bytes(getattr(request, "param", dialogue_bytes()))
     ids = count()
     services = build_persistence_v2_services(
         tmp_path / "data",
@@ -45,6 +47,27 @@ def capture(service, context, **kwargs):
 def texts(snapshot):
     groups = categorize_sources(snapshot.sources)
     return [entry.original for group in groups if group.category_id == "dialogue:00000001" for entry in group.entries]
+
+
+@pytest.mark.parametrize("project", [dialogue_bytes().replace(b"First reply", b" " * 11)], indirect=True)
+def test_saved_project_and_script_share_numbers_across_skipped_dialogue(project, tmp_path):
+    from scripts.convert_plugin_to_jsons import main
+
+    services, service, context, plugin = project
+    output = tmp_path / "exported"
+    main([str(plugin), str(output)])
+    expected = json.loads((output / "任务/对话_[Fixture Quest].json").read_text(encoding="utf-8"))
+    assert all(row["original"].strip() for row in expected)
+    assert services.gui_project_commands.save(context).is_success
+    project_path = services.projects.path_for(services.project_lifecycle.active.project_ref)
+    plugin.unlink()
+    assert services.current_project_opener.open_path(project_path, context).is_success
+    captured = capture(service, context)
+    assert captured.is_success, captured.diagnostics
+    group = next(
+        group for group in categorize_sources(captured.value.sources) if group.category_id == "dialogue:00000001"
+    )
+    assert list(wire_records(group)) == expected
 
 
 def test_reopen_without_live_plugin_restores_same_order_and_does_not_save(project):
