@@ -2,7 +2,7 @@
 from dataclasses import replace
 from pathlib import Path as PathLib
 
-from PyQt6.QtWidgets import QFileDialog, QMessageBox
+from PyQt6.QtWidgets import QMessageBox
 
 from transbridge.application.io.dialogue_reading_view import ReadingEntry
 from transbridge.application.projects.source_registry import plugin_source_location, select_workbench_source
@@ -14,6 +14,7 @@ from transbridge.persistence import (
 )
 
 from ..context import CollectionSlot
+from ..project_picker_dialog import ProjectPickerDialog
 from ..text_encoding import context_text_encodings
 from ..workers import ApiWorker
 
@@ -99,21 +100,21 @@ class ProjectCoordinator:
         self._host.show_start_center(user_requested=True)
 
     def open_project(self):
-        """弹出打开项目对话框。"""
+        """按工程名称选择本地工程。"""
         initial_directory = (
             str(projects_path())
             if self._host.current_project_opener is None
             else self._host.current_project_opener.directory
         )
-        path, _ = QFileDialog.getOpenFileName(
-            self._host,
-            "打开项目文件",
+        dialog = ProjectPickerDialog(
+            self._host.context.project_catalog,
+            self._host.context.active_project_id,
             initial_directory,
-            "TransBridge 项目 (project.sqlite3);;所有文件 (*)",
+            self._host,
         )
-        if not path:
-            return
-        self.open_project_path(path)
+        dialog.path_selected.connect(self.open_project_path)
+        dialog.package_selected.connect(self._host.project_transfer_coordinator.import_transbridge)
+        dialog.open()
 
     def open_project_path(self, path: str) -> None:
         """Open a selected/recent Project through the same lifecycle intent."""

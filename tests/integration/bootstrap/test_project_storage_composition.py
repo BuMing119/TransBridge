@@ -7,7 +7,9 @@ from types import SimpleNamespace
 from uuid import uuid4
 from zipfile import ZipFile
 
-from PyQt6.QtWidgets import QFileDialog
+from PyQt6.QtCore import Qt
+from PyQt6.QtTest import QSignalSpy, QTest
+from PyQt6.QtWidgets import QApplication, QFileDialog, QPushButton, QWidget
 import pytest
 
 from tests.plugin_fixtures import write_plugin
@@ -25,6 +27,7 @@ from transbridge.persistence.project_store.repository import ProjectStore
 from transbridge.persistence.task_store import TaskStore
 from transbridge.persistence.v2 import OsPersistenceFilesystem, ProjectId, ProjectRef, ProjectRepository, VariantRef
 from transbridge.ui.coordinators.project_coordinator import ProjectCoordinator
+from transbridge.ui.project_picker_dialog import ProjectPickerDialog
 
 _LEGACY_ROOTS = {"projects", "source_artifacts", "active-project.json", "project-catalog.json"}
 
@@ -168,7 +171,10 @@ def test_normal_project_lifecycle_reopens_without_plugin_and_does_not_restore_le
             assert plugin not in content
 
 
-def test_desktop_project_picker_exposes_the_database_and_routes_it_to_the_opener(tmp_path, monkeypatch):
+@pytest.mark.parametrize("browse_file", [False, True])
+def test_desktop_project_picker_opens_by_name_or_explicit_file(tmp_path, monkeypatch, browse_file):
+    monkeypatch.setenv("QT_QPA_PLATFORM", "offscreen")
+    app = QApplication.instance() or QApplication([])
     root = tmp_path / "data"
     context = RequestContext("gui", run_id="pick-current-project")
     setup = _services(root)
@@ -176,17 +182,26 @@ def test_desktop_project_picker_exposes_the_database_and_routes_it_to_the_opener
         assert setup.gui_project_commands.create_project(ProjectProvisioningRequest("Pickable"), context).is_success
         project_id = setup.project_lifecycle.active.project_ref.identity
         database = project_path(root, project_id)
+        assert setup.gui_project_commands.create_project(ProjectProvisioningRequest("Other"), context).is_success
+        other_id = setup.project_lifecycle.active.project_ref.identity.value
     finally:
         setup.close()
     services = _services(root)
     try:
         opener = services.current_project_opener
-        host = SimpleNamespace(
-            current_project_opener=opener, runtime_context=context, context=SimpleNamespace(dirty=False)
+        host = QWidget()
+        host.current_project_opener = opener
+        host.project_transfer_coordinator = SimpleNamespace(
+            import_transbridge=lambda _: pytest.fail("unexpected import")
+        )
+        host.runtime_context = context
+        host.context = SimpleNamespace(
+            dirty=False, project_catalog=services.project_catalog, active_project_id=other_id
         )
         coordinator = ProjectCoordinator(host)
 
         def choose_current_project(_parent, _caption, directory, file_filter):
+            assert browse_file, "Opening a named project should not require browsing storage"
             assert database.is_relative_to(directory)
             assert database.name in file_filter.split(";;", 1)[0]
             return str(database), file_filter
@@ -200,7 +215,28 @@ def test_desktop_project_picker_exposes_the_database_and_routes_it_to_the_opener
         monkeypatch.setattr(QFileDialog, "getOpenFileName", choose_current_project)
         monkeypatch.setattr(coordinator, "_start_current_project_open", finish_synchronous_open)
         coordinator.open_project()
-
+        picker = host.findChild(ProjectPickerDialog)
+        assert picker is not None and picker.isVisible()
+        selections = QSignalSpy(picker.path_selected)
+        rows = QSignalSpy(picker.projects.model().rowsInserted)
+        if not picker.projects.count():
+            assert rows.wait(5000)
+        items = [picker.projects.item(index) for index in range(picker.projects.count())]
+        assert [item.text() for item in items] == ["Other（当前工程）", "Pickable"]
+        if browse_file:
+            more = next(button for button in picker.findChildren(QPushButton) if button.text() == "更多选项")
+            (browse,) = more.menu().actions()
+            assert browse.text() == "选择本地工程数据库…"
+            with monkeypatch.context() as cancelled:
+                cancelled.setattr(QFileDialog, "getOpenFileName", lambda *_: ("", ""))
+                browse.trigger()
+            assert picker.isVisible() and len(selections) == 0
+            browse.trigger()
+        else:
+            picker.projects.setCurrentItem(items[1])
+            QTest.keyClick(picker.projects, Qt.Key.Key_Return)
+        app.processEvents()
+        assert list(selections) == [[str(database)]]
         assert services.project_lifecycle.active.project_ref.identity == project_id
     finally:
         services.close()

@@ -6,11 +6,17 @@ from __future__ import annotations
 from dataclasses import replace
 from uuid import uuid4
 
-from PyQt6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
+from PyQt6.QtCore import QObject, pyqtSignal
+from PyQt6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox
+
+from transbridge.ui.project_package_dialogs import ImportedProjectDialog, choose_project_package
 
 
-class ProjectTransferCoordinator:
+class ProjectTransferCoordinator(QObject):
+    project_imported = pyqtSignal()
+
     def __init__(self, host) -> None:
+        super().__init__()
         self._host = host
 
     def _context(self):
@@ -204,20 +210,18 @@ class ProjectTransferCoordinator:
 
     def import_transbridge(self, path: str | None = None) -> None:
         if path is None:
-            path, _ = QFileDialog.getOpenFileName(
-                self._host,
-                "导入工程包",
-                "",
-                "TransBridge 项目 (*.transbridge)",
-            )
+            path = choose_project_package(self._host)
         if not path:
+            return
+        if self._host.runtime_context is None:
+            self._host.show_message("工程包导入服务不可用。")
             return
         context = replace(self._host.runtime_context, project_id=None, variant_id=None, run_id=uuid4().hex)
 
         def choose_strategy(inspection) -> None:
             if self._is_closing():
                 return
-            requested_name = None
+            requested_name = inspection.name
             copy_on_conflict = False
             if inspection.identity_conflict:
                 answer = QMessageBox.question(
@@ -249,7 +253,7 @@ class ProjectTransferCoordinator:
                     copy_on_identity_conflict=copy_on_conflict,
                 ),
                 message="正在校验并导入项目包…",
-                on_result=self._offer_open_imported,
+                on_result=lambda target: self._offer_open_imported(target, requested_name),
             )
 
         self._host.start_foreground_task(
@@ -264,18 +268,18 @@ class ProjectTransferCoordinator:
             return None
         return name.strip()
 
-    def _offer_open_imported(self, target: str) -> None:
+    def _offer_open_imported(self, target: str, name: str) -> None:
         if self._is_closing():
             return
-        answer = QMessageBox.question(
-            self._host,
-            "导入完成",
-            "项目包已安全导入。是否现在打开？\n当前工程不会在未确认保存策略时被覆盖。",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
+        self.project_imported.emit()
+        dialog = ImportedProjectDialog(name, self._host)
+        try:
+            open_now = dialog.exec() == QDialog.DialogCode.Accepted
+        finally:
+            dialog.deleteLater()
         if self._is_closing():
             return
-        if answer == QMessageBox.StandardButton.Yes:
+        if open_now:
             self._host.project_coordinator.open_project_path(str(target))
         else:
             self._host.show_message("项目包已导入，可稍后从本地工程列表打开。")

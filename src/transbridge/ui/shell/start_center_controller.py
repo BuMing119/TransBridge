@@ -67,7 +67,7 @@ class StartCenterController:
         view.return_to_current_requested.connect(self.show_workbench)
         view.return_to_landing_requested.connect(lambda: self.show(user_requested=bool(host.context.project_name)))
         if (close_cancelled := getattr(host, "close_cancelled", None)) is not None:
-            close_cancelled.connect(self._request_directory)
+            close_cancelled.connect(self.refresh_directory)
         if host.project_commands is None or host.runtime_context is None:
             view.set_creation_available(False, "建项服务不可用")
             return
@@ -336,13 +336,13 @@ class StartCenterController:
         )
         self._render_directory()
         self._show_start_center_view()
-        self._request_directory()
+        self.refresh_directory()
 
     def _leave_landing(self) -> None:
         self._landing_state = None
         self._directory_loader.invalidate()
 
-    def _request_directory(self) -> None:
+    def refresh_directory(self) -> None:
         runtime = self._host.app_runtime
         if runtime is not None and self._landing_state is not None:
             self._directory_loader.request(self._landing_state.revision, runtime.use_cases, self._host.runtime_context)

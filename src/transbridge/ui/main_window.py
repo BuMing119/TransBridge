@@ -335,6 +335,7 @@ class MainWindow(QMainWindow):
             dispatch=self._intent_composition.dispatch,
         )
         self._start_center_controller.start()
+        self._project_transfer_coordinator.project_imported.connect(self._start_center_controller.refresh_directory)
         self._mode_tabs.start_requested.connect(
             lambda: self._start_center_controller.show(user_requested=bool(self._ctx.project_name))
         )

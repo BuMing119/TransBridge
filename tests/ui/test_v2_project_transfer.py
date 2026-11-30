@@ -4,7 +4,16 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMainWindow, QMenu, QMessageBox
+from PyQt6.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QInputDialog,
+    QLabel,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QPushButton,
+)
 import pytest
 
 from tests.ui.fixtures.project_runtime import (
@@ -21,9 +30,13 @@ from transbridge.persistence.project_store.format import UnsupportedProjectForma
 from transbridge.persistence.project_store.repository import ProjectStore
 from transbridge.persistence.workspace import WorkspaceState
 from transbridge.ui.context import AppContext
+from transbridge.ui.coordinators.project_coordinator import ProjectCoordinator
 from transbridge.ui.coordinators.project_transfer_coordinator import ProjectTransferCoordinator
 from transbridge.ui.main_window import MainWindow
+from transbridge.ui.project_package_dialogs import ImportedProjectDialog
+from transbridge.ui.project_picker_dialog import ProjectPickerDialog
 from transbridge.ui.shell.action_catalog import IntentId
+from transbridge.ui.shell.start_center_projects import PROJECT_NAME_ROLE
 from transbridge.ui.workbench.widget import WorkbenchWidget
 from transbridge.ui.worker_registry import get_api_worker_registry
 
@@ -31,6 +44,12 @@ from transbridge.ui.worker_registry import get_api_worker_registry
 @pytest.fixture
 def qapp():
     return QApplication.instance() or QApplication([])
+
+
+def answer_import(dialog, button_text):
+    button = next(button for button in dialog.findChildren(QPushButton) if button.text() == button_text)
+    button.click()
+    return dialog.result()
 
 
 def host_for(root):
@@ -99,6 +118,7 @@ def test_v2_ui_snapshots_and_archive_roundtrip_without_legacy_setters(qapp, tmp_
     assert target.is_file() and not services.project_lifecycle.active.dirty
 
     other, imported = host_for(tmp_path / "second")
+    monkeypatch.setattr(ImportedProjectDialog, "exec", lambda box: answer_import(box, "现在打开"))
     ProjectTransferCoordinator(other).import_transbridge(str(target))
     qapp.processEvents()
     assert other.context.active_project_id == host.context.active_project_id
@@ -144,7 +164,8 @@ def test_project_bar_snapshot_actions_dispatch_real_shell_intents(qapp, monkeypa
     store.close()
 
 
-def test_import_chooser_installs_current_package_without_format_choice(qapp, tmp_path, monkeypatch):
+@pytest.mark.parametrize("from_picker", [False, True])
+def test_import_chooser_installs_current_package_without_format_choice(qapp, tmp_path, monkeypatch, from_picker):
     package = write_project_package(tmp_path)
     before = package.read_bytes()
     host, services = host_for(tmp_path / "new")
@@ -157,10 +178,35 @@ def test_import_chooser_installs_current_package_without_format_choice(qapp, tmp
     monkeypatch.setattr(QFileDialog, "getOpenFileName", select)
     monkeypatch.setattr(QInputDialog, "getItem", lambda *_args: pytest.fail("unexpected import format choice"))
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.No)
+
+    def open_later(dialog):
+        assert dialog.findChild(QLabel).text() == "GUI project 已加入本地工程。现在打开吗？"
+        return answer_import(dialog, "稍后打开")
+
+    monkeypatch.setattr(ImportedProjectDialog, "exec", open_later)
     try:
-        ProjectTransferCoordinator(host).import_transbridge()
+        host.project_transfer_coordinator = ProjectTransferCoordinator(host)
+        if from_picker:
+            host.current_project_opener = services.current_project_opener
+            host.context.project_catalog = services.project_catalog
+            ProjectCoordinator(host).open_project()
+            picker = host.findChild(ProjectPickerDialog)
+            assert picker is not None and picker.isVisible()
+            deadline = monotonic() + 5
+            while get_api_worker_registry().busy and monotonic() < deadline:
+                QTest.qWait(1)
+            assert "导入已有的 .transbridge 工程包" in picker.findChild(QLabel).text()
+            button = next(b for b in picker.findChildren(QPushButton) if b.text() == "导入工程包…")
+            assert button.isEnabled() and not picker.open_button.isEnabled()
+            with monkeypatch.context() as cancelled:
+                cancelled.setattr(QFileDialog, "getOpenFileName", lambda *_: ("", ""))
+                button.click()
+            assert picker.isVisible() and not services.project_catalog.list_projects().projects
+            button.click()
+        else:
+            host.project_transfer_coordinator.import_transbridge()
         assert len(selections) == 1
-        assert selections[0][-1] == "TransBridge 项目 (*.transbridge)"
+        assert selections[0][-1] == "TransBridge 工程包 (*.transbridge)"
         assert "project.json" not in selections[0][1]
         assert services.project_lifecycle.active is None
         (entry,) = services.project_catalog.list_projects().projects
@@ -236,6 +282,13 @@ def test_package_import_conflicts_require_copy_or_name_and_preserve_existing_pro
             return QMessageBox.StandardButton.No
 
         monkeypatch.setattr(QMessageBox, "question", answer)
+
+        def open_later(dialog):
+            assert dialog.findChild(QLabel).text() == "Imported copy 已加入本地工程。现在打开吗？"
+            prompts.append(dialog.windowTitle())
+            return answer_import(dialog, "稍后打开")
+
+        monkeypatch.setattr(ImportedProjectDialog, "exec", open_later)
         monkeypatch.setattr(QInputDialog, "getText", lambda *_args, **_kwargs: ("Imported copy", proceed))
         ProjectTransferCoordinator(host).import_transbridge(str(package))
 
@@ -320,6 +373,12 @@ def test_package_import_stops_gui_continuation_when_closing(
 
         host.start_foreground_task = start
         monkeypatch.setattr(QMessageBox, "question", question)
+
+        def confirm_open(dialog):
+            question(host, dialog.windowTitle())
+            return answer_import(dialog, "现在打开")
+
+        monkeypatch.setattr(ImportedProjectDialog, "exec", confirm_open)
         monkeypatch.setattr(QInputDialog, "getText", choose_name)
 
         ProjectTransferCoordinator(host).import_transbridge(str(package))
@@ -338,7 +397,7 @@ def test_package_import_stops_gui_continuation_when_closing(
         services.close()
 
 
-@pytest.mark.parametrize("outcome", ["import", "cancel", "failure", "legacy", "explicit-project"])
+@pytest.mark.parametrize("outcome", ["import", "import-later", "cancel", "failure", "legacy", "explicit-project"])
 def test_main_window_startup_package_intent_does_not_restore_last_project(qapp, tmp_path, monkeypatch, outcome):
     monkeypatch.setattr(
         "transbridge.paratranz.config_manager.ParatranzConfig.create_or_load",
@@ -376,6 +435,8 @@ def test_main_window_startup_package_intent_does_not_restore_last_project(qapp, 
         return prepare_active(context)
 
     monkeypatch.setattr(opener, "prepare_active", observe_restore)
+    choice = "稍后打开" if outcome == "import-later" else "现在打开"
+    monkeypatch.setattr(ImportedProjectDialog, "exec", lambda box: answer_import(box, choice))
     monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Yes)
     monkeypatch.setattr(QInputDialog, "getText", lambda *_args, **_kwargs: ("", False))
 
@@ -409,6 +470,9 @@ def test_main_window_startup_package_intent_does_not_restore_last_project(qapp, 
             assert window.context.active_project_id is None
             assert window.central_stack.currentWidget() is window._start_center
             assert window._start_center._open_button.isEnabled()
+            if outcome == "import-later":
+                projects = window._start_center._project_list
+                assert "GUI project" in [projects.item(row).data(PROJECT_NAME_ROLE) for row in range(projects.count())]
             if outcome == "failure":
                 assert "后台操作失败" in window._msg_label.toolTip()
             if outcome == "legacy":
