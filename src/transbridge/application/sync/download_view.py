@@ -33,6 +33,7 @@ class DownloadPreview:
     retryable: bool = False
     source_ids: tuple[str, ...] = ()
     policy: str = ""
+    archive_notices: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

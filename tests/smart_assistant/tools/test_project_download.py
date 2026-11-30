@@ -92,6 +92,31 @@ def test_named_directory_download_matches_saves_and_clears_without_saved_results
     assert [(kind, value) for kind, value, _ in case.files.calls] == [("inventory", 7), ("file", 1)]
 
 
+def test_assistant_reports_existing_archive_timestamp_after_saving(download, monkeypatch):
+    from tests.paratranz.test_artifact_file_downloads import ExportAPI
+    from tests.paratranz.test_fresh_artifact_download import OLD
+    from transbridge.application.ports.paratranz import ExternalServiceCategory, ExternalServiceError
+    from transbridge.paratranz.artifact_download import FreshArtifactDownload
+    from transbridge.paratranz.artifact_file_reads import ArtifactFileReads
+
+    api = ExportAPI({path: download.files.rows[file_id] for path, file_id in download.files.files.items()})
+    api.fail = ExternalServiceError(ExternalServiceCategory.AUTHORIZATION, "admin required", status=403)
+    api.values = iter([OLD, OLD, OLD])
+    monkeypatch.setattr(batch_download_snapshot, "ARTIFACT_FILE_THRESHOLD", 1)
+    monkeypatch.setattr(
+        batch_download_snapshot,
+        "ArtifactFileReads",
+        lambda config: ArtifactFileReads(
+            config, downloader_factory=lambda c: FreshArtifactDownload(c, api_factory=lambda **_: api)
+        ),
+    )
+    result = _tool_download_entries({"project_id": 7}, ExecutionContext(app_context=download.project.ctx))
+    assert result.success and result.data["updated_count"] == 1
+    assert len(result.warnings) == 1 and "此后的译文修改可能尚未包含" in result.warnings[0]
+    assert "2026-11-" in result.warnings[0]
+    assert_saved(download)
+
+
 def test_download_has_no_2000_entry_limit_and_next_call_reads_fresh_content(download):
     case = download
     target = case.files.rows[1][0]

@@ -109,6 +109,8 @@ def download_entries(args, ctx):
             message = "所选插件译文无需更新。"
         if pending:
             message += f"{pending} 条分歧保留本地内容，请在需要时重新下载并处理。"
+        if latest is not None:
+            delivery_warnings.extend(latest.archive_notices)
         return ToolResult(
             success=not retryable,
             partial=bool(pending or retryable),

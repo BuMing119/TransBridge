@@ -288,8 +288,15 @@ class ProjectDownloadSession:
         self._retryable = retryable
         self._scopes = {scope.source_id: scope for scope in scopes}
         with timed_phase("download_preview", operation_id=self._diagnostic_id):
-            self.details = self._plan_details(details)
-            preview = self._preview()
+            archive_notices = tuple(
+                dict.fromkeys(
+                    read.archive_notice
+                    for read in self._reads.values()
+                    if read.archive_notice and read.source_id in source_ids
+                )
+            )
+            self.details = (*archive_notices, *self._plan_details(details))
+            preview = self._preview(archive_notices=archive_notices)
         store = getattr(self.context, "task_store", None)
         if store is not None and self.plan.sources:
             if self.task_results is None:
@@ -381,7 +388,7 @@ class ProjectDownloadSession:
             details.append(f"已自动清理 {len(self.plan.cleared_decisions)} 个失效选择，其他有效选择保留。")
         return tuple(details)
 
-    def _preview(self, status=""):
+    def _preview(self, status="", *, archive_notices=()):
         unchanged = 0
         for source, plan in zip(self.plan.sources, self.plan.plans, strict=True):
             keys = {entry.entry_key for entry in source.local_entries}
@@ -418,6 +425,7 @@ class ProjectDownloadSession:
             retryable=self._retryable,
             source_ids=self.source_ids,
             policy=self.merge_policy.value,
+            archive_notices=archive_notices,
         )
 
     def _result_changes(self):

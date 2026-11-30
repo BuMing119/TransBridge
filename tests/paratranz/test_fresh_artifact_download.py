@@ -82,6 +82,47 @@ def test_permission_error_keeps_original_cause_and_closes_client(tmp_path):
     assert caught.value is error and api.closed and "download" not in api.calls
 
 
+@pytest.mark.parametrize("denied_at", ["metadata", "download"])
+def test_existing_archive_access_denied_explains_project_permission(tmp_path, monkeypatch, denied_at):
+    forbidden = ExternalServiceError(ExternalServiceCategory.AUTHORIZATION, "forbidden", status=403)
+    api = API([OLD, OLD], fail=forbidden)
+
+    def deny(*args, **kwargs):
+        raise forbidden
+
+    monkeypatch.setattr(api, "get_latest_artifact" if denied_at == "metadata" else "download_artifacts", deny)
+    with pytest.raises(PermissionError, match="联系项目管理员") as caught:
+        downloader(api).download(7, tmp_path / "export.zip", allow_existing=True)
+    assert caught.value.__cause__ is forbidden and api.closed
+
+
+@pytest.mark.parametrize("available", [False, True])
+def test_existing_archive_must_exist_and_stay_stable(tmp_path, available):
+    denied = ExternalServiceError(ExternalServiceCategory.AUTHORIZATION, "forbidden", status=403)
+    api = API([OLD, OLD, NEW] if available else [None, None], fail=denied)
+    with pytest.raises(ValueError, match="下载期间项目导出已变化" if available else "联系项目管理员先导出") as caught:
+        downloader(api).download(7, tmp_path / "export.zip", allow_existing=True)
+    assert api.closed and ("download" in api.calls) == available
+    if not available:
+        assert caught.value.__cause__ is denied
+
+
+@pytest.mark.parametrize(
+    ("category", "status"),
+    [
+        (ExternalServiceCategory.AUTHENTICATION, 401),
+        (ExternalServiceCategory.RATE_LIMITED, 429),
+        (ExternalServiceCategory.TIMEOUT, None),
+    ],
+)
+def test_non_permission_trigger_failures_preserve_cause_without_fallback(tmp_path, category, status):
+    error = ExternalServiceError(category, "export failed", status=status)
+    api = API([OLD], fail=error)
+    with pytest.raises(ExternalServiceError) as caught:
+        downloader(api).download(7, tmp_path / "export.zip", allow_existing=True)
+    assert caught.value is error and api.calls == ["latest", "trigger"] and api.closed
+
+
 def test_poll_cancel_never_downloads_or_retriggers(tmp_path):
     api = API([OLD, OLD])
     cancellation = UploadCancellation(Event())

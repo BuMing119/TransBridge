@@ -199,8 +199,17 @@ class FilePublicationGateway(ParatranzFilesAPI, ParatranzStringsAPI):
                     raise IncompleteUploadSnapshot(str(exc)) from exc
 
         try:
-            archive.prepare(project_id, inventory, selected_ids, cancellation=self.cancellation, progress=progress)
-            yield read
+            try:
+                archive.prepare(project_id, inventory, selected_ids, cancellation=self.cancellation, progress=progress)
+                comparison_reader = read
+            except ExternalServiceError as exc:
+                if exc.status != 403:
+                    raise
+                self.cancellation.raise_if_cancelled()
+                if progress:
+                    progress("无法使用新导出包，正在逐文件读取云端当前内容以比对上传。")
+                comparison_reader = None
+            yield comparison_reader
         finally:
             archive.close()
 

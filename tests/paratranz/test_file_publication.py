@@ -320,8 +320,9 @@ def test_force_comparison_uses_fresh_selected_archive_at_download_threshold(monk
         def __init__(self, config):
             pass
 
-        def download(self, project_id, path, *, cancellation, progress):
+        def download(self, project_id, path, *, cancellation, progress, allow_existing):
             assert project_id == 7
+            assert not allow_existing
             package.append(path)
             with ZipFile(path, "w") as zip_file:
                 for index, file in enumerate(files):
@@ -390,6 +391,33 @@ def test_force_archive_failure_cleans_up_and_keeps_files_for_manual_retry(monkey
     assert receipt.retry_files == files and all(item.status == "failed" for item in receipt.files)
     assert len(package) == 1 and not package[0].parent.exists()
     assert [call.method for call in session.calls] == ["GET"]
+
+
+def test_archive_permission_failure_compares_each_live_file_before_upload(monkeypatch):
+    from transbridge.application.ports.paratranz import ExternalServiceCategory, ExternalServiceError
+
+    files = tuple(artifact(path=f"A.esp/{i}.json") for i in range(ARTIFACT_FILE_THRESHOLD))
+    inventory = [{"id": i, "name": file.path} for i, file in enumerate(files, 1)]
+    roots = []
+
+    class Download:
+        def download(self, project_id, path, **kwargs):
+            assert not kwargs["allow_existing"]
+            roots.append(path.parent)
+            raise ExternalServiceError(ExternalServiceCategory.AUTHORIZATION, "no export", status=403)
+
+    monkeypatch.setattr(
+        "transbridge.paratranz.file_publication.ArtifactFileReads",
+        lambda config: ArtifactFileReads(config, downloader_factory=lambda _: Download()),
+    )
+    port, session = gateway(inventory, *(remote_rows(file, file_id=i) for i, file in enumerate(files, 1)))
+    receipt = execute_file_upload(7, files, port, mode="trans_force")
+    assert receipt.succeeded == len(files) and not receipt.retry_files
+    assert all(call.method == "GET" for call in session.calls)
+    assert [call.path_url for call in session.calls[1:]] == [
+        f"/api/projects/7/files/{item['id']}/translation" for item in inventory
+    ]
+    assert len(roots) == 1 and not roots[0].exists()
 
 
 @pytest.mark.parametrize("status", ["hashMatched", "unchanged"])

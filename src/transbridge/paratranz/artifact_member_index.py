@@ -31,7 +31,7 @@ def selected_members(members, inventory, selected):
                 raise ValueError(f"压缩包词条文件归属不明确：{name}；本轮未采用压缩包。")
         if not candidates:
             raise ValueError(
-                f"新压缩包缺少所选文件的词条文件：{path}"
+                f"压缩包缺少所选文件的词条文件：{path}"
                 f"（已检索全包 {len(members)} 个文件，按完整路径 {path} 或 {path}.json 匹配，"
                 f"包括 raw/{path}.json、raw/{path}；允许任意外层目录）；本轮未采用压缩包。"
             )

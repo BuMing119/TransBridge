@@ -60,6 +60,7 @@ class BatchDownloadRead:
     entries: tuple[RemoteEntrySnapshot, ...] = ()
     paths: tuple[str, ...] = ()
     error: str = ""
+    archive_notice: str = ""
 
 
 class BatchDownloadSnapshotReader:
@@ -102,14 +103,16 @@ class BatchDownloadSnapshotReader:
             inventory = _inventory(gateway, project_id)
             file_progress = DownloadProgress(progress, inventory, lambda current: _prefetch_files(scopes, current))
             selected_ids = set(file_progress.paths)
+            archive_notice = ""
             if len(selected_ids) >= ARTIFACT_FILE_THRESHOLD:
                 artifact = self.artifact_factory(self.config)
-                artifact.prepare(
+                archive_notice = artifact.prepare(
                     project_id,
                     inventory,
                     selected_ids,
                     cancellation=cancellation,
                     progress=file_progress.publish,
+                    allow_existing=True,
                 )
             elif getattr(gateway, "max_workers", 1) > 1:
                 from .parallel_file_reads import ParallelFileReads
@@ -151,6 +154,8 @@ class BatchDownloadSnapshotReader:
                     if previous != scope.source_id:
                         collided.update((previous, scope.source_id))
                 consumed += len(read.entries)
+                if archive_notice:
+                    read = replace(read, archive_notice=archive_notice)
                 results.append(read)
                 if parallel is not None:
                     parallel.finish_source(scope.source_id)

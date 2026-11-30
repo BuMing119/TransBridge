@@ -37,8 +37,11 @@ def test_application_use_case_reads_matches_saves_and_discards_without_gui_execu
     assert case.gateway.calls == [("inventory", 42), ("file", 1), ("file", 2)]
 
 
-def test_fifty_file_archive_matches_saves_and_releases_temporary_content(case):  # noqa: F811
+@pytest.mark.parametrize("existing", [False, True])
+def test_fifty_file_archive_matches_saves_and_releases_temporary_content(case, existing):  # noqa: F811
     from tests.paratranz.test_artifact_file_downloads import ExportAPI
+    from tests.paratranz.test_fresh_artifact_download import OLD
+    from transbridge.application.ports.paratranz import ExternalServiceCategory, ExternalServiceError
     from transbridge.paratranz.artifact_download import FreshArtifactDownload
     from transbridge.paratranz.artifact_file_reads import ArtifactFileReads
 
@@ -47,6 +50,9 @@ def test_fifty_file_archive_matches_saves_and_releases_temporary_content(case): 
         case.gateway.files[f"{first}_{index}.json"] = index
         case.gateway.rows[index] = []
     api = ExportAPI({path: case.gateway.rows[file_id] for path, file_id in case.gateway.files.items()})
+    if existing:
+        api.fail = ExternalServiceError(ExternalServiceCategory.AUTHORIZATION, "admin required", status=403)
+        api.values = iter([OLD, OLD, OLD])
 
     def artifacts(config):
         return ArtifactFileReads(
@@ -68,6 +74,11 @@ def test_fifty_file_archive_matches_saves_and_releases_temporary_content(case): 
     result = run_download(sources, "keep_current", (), session.compare, session.apply, lambda *_: None, case.cancel)
     assert result.updated == 2 and not result.requires_review
     assert set(states(case).values()) == {("云端1", 3), ("云端2", 3)}
+    notices = [detail for detail in result.details if "此后的译文修改可能尚未包含" in detail]
+    assert len(notices) == int(existing)
+    if existing:
+        assert result.details[0] == notices[0] and "2026-11-" in notices[0]
+        assert api.calls == ["latest", "trigger", "latest", "download", "latest"]
     active = case.services.project_lifecycle.active
     assert not active.dirty
     assert case.services.variants.read_snapshot(active.formal_variant_ref) == active.variant.snapshot().to_dto()

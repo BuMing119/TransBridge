@@ -31,13 +31,15 @@ class ArtifactFileReads:
         self._archive = None
         self._read_bytes = 0
 
-    def prepare(self, project_id, inventory, selected_ids, *, cancellation=None, progress=None):
+    def prepare(self, project_id, inventory, selected_ids, *, cancellation=None, progress=None, allow_existing=False):
         self.project_id, self.cancellation = project_id, cancellation
         self._inventory = dict(inventory)
         self._temporary = TemporaryDirectory(prefix="transbridge-paratranz-download-")
         root = Path(self._temporary.name)
         target = root / "export.zip"
-        self.downloader.download(project_id, target, cancellation=cancellation, progress=progress)
+        notice = self.downloader.download(
+            project_id, target, cancellation=cancellation, progress=progress, allow_existing=allow_existing
+        )
         self._check_cancelled()
         if progress is not None:
             progress("正在检索所选文件…")
@@ -59,6 +61,7 @@ class ArtifactFileReads:
         self._check_cancelled()
         if progress is not None:
             progress("索引完成，正在按优先目录读取所选文件和词条…")
+        return notice
 
     def get_file_translation(self, project_id, file_id):
         self._check_cancelled()

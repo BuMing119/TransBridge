@@ -265,7 +265,7 @@ def test_source_callback_failure_still_removes_archive():
 
 def test_failed_export_removes_its_empty_temporary_directory():
     reader, backend, api, artifacts = setup_reader(50)
-    api.fail = ExternalServiceError(ExternalServiceCategory.AUTHORIZATION, "admin required", status=403)
+    api.fail = ExternalServiceError(ExternalServiceCategory.AUTHENTICATION, "token expired", status=401)
     roots = []
     with pytest.raises(ExternalServiceError):
         reader.fetch(
