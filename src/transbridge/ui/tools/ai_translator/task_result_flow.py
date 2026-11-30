@@ -255,6 +255,7 @@ class TaskResultFlow:
         run = self.run
         if not run.can_retry or run.shutting_down:
             return
+        run.completion.reset()
         try:
             run._require_current()
             keys = run.entries.failed_keys
@@ -274,5 +275,8 @@ class TaskResultFlow:
         except Exception as exc:
             run.preparing = False
             run.status = f"无法重试：{exc}"
+            run.state = "error"
             run.logged.emit("重试未能开始")
+            run._record()
+            run.completion.notify()
         run.changed.emit()

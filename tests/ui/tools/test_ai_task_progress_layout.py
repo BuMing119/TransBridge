@@ -2,14 +2,15 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from PyQt6.QtWidgets import QAbstractItemView, QTreeWidgetItem
+from PyQt6.QtWidgets import QAbstractItemView, QLabel, QTreeWidgetItem
 
 from tests.ui.responsive_layout_support import settle_layout, themed_layout_app  # noqa: F401
-from tests.ui.tools import test_unified_task_progress as fixtures
+from tests.ui.tools import test_ai_partial_task as single_fixtures, test_unified_task_progress as fixtures
 from transbridge.ai_translator.activity import ActivityKind, ActivityMessage
 from transbridge.ui.tools.ai_translator.task_activity import ActivityBatch
 
 make_window = fixtures.make_window
+make_task = single_fixtures.make_task
 qapp = fixtures.qapp
 
 
@@ -55,16 +56,35 @@ def test_project_summary_four_columns_and_compact_activity(layout_app, make_wind
     ]
     assert window.rows["second"].text(2) == "—"
     assert not window.logs.isVisible() and not window.log_toggle.isChecked()
-    assert window.activity_panel.recent.isVisible()
+    assert not window.log_button.isVisible()
+    geometry = window.geometry()
+    footer = window.stop_button.geometry()
     assert "开始汇总所有插件的名称" in window.logs.toPlainText()
     window.log_toggle.click()
     settle_layout(layout_app)
-    assert window.logs.isVisible() and window.log_toggle.text() == "收起动态记录"
+    assert window.logs.isVisible() and window.log_button.isVisible()
+    assert window.geometry() == geometry and window.stop_button.geometry() == footer
     assert window.rect().contains(window.stop_button.geometry())
     window.log_toggle.click()
     settle_layout(layout_app)
-    assert not window.logs.isVisible() and window.log_toggle.text() == "展开动态记录"
-    assert window.activity_panel.recent.isVisible()
+    assert not window.logs.isVisible() and window.log_toggle.text() == "任务记录"
+    assert window.geometry() == geometry and window.stop_button.geometry() == footer
+
+
+def test_single_source_uses_stage_counts_and_hides_the_table(layout_app, make_task, tmp_path):
+    window, _, _ = make_task()
+    worker = window.run.worker
+    worker.source_started.emit("first")
+    worker.progress.emit("first", "翻译", 4696, 8311, "[ 56%] 4696/8311 | 第二轮 | 对话（15 条）")
+    window.show()
+    settle_layout(layout_app)
+    assert window.bar.isVisible() and not window.sources.isVisible()
+    assert (window.bar.value(), window.bar.maximum()) == (4696, 8311)
+    assert window.progress_count.text() == "4,696 / 8,311 条（56%）"
+    assert window.status.text() == "First · 翻译"
+    assert window.project_summary.text() == "第二轮 | 对话（15 条）"
+    assert window.height() < 320
+    assert window.grab().save(str(tmp_path / "single-source-progress.png"))
 
 
 def test_many_sources_scroll_without_growing_beyond_six_visible_rows(layout_app, make_window):
@@ -96,7 +116,7 @@ def test_many_sources_scroll_without_growing_beyond_six_visible_rows(layout_app,
 
     assert window.sources.height() == six_rows_height
     assert window.sources.verticalScrollBar().maximum() > 0
-    assert not window.logs.isVisible() and window.activity_panel.recent.isVisible()
+    assert not window.logs.isVisible()
 
 
 def test_legacy_rows_and_terminal_results_replace_stale_source_progress(layout_app, make_window):
@@ -139,7 +159,7 @@ def test_narrow_layout_elides_long_details_and_adapts_table_height_to_font(layou
     assert window.rows["first"].toolTip(0) == long_label
     assert window.rows["first"].toolTip(3) == long_detail
     assert window.sources.visualItemRect(window.rows["second"]).bottom() < window.sources.viewport().height()
-    assert window.activity_panel.recent.isVisible()
+    assert window.log_toggle.isVisible()
     assert window.rect().contains(window.activity_panel.geometry())
     assert window.rect().contains(window.stop_button.geometry())
 
@@ -166,12 +186,17 @@ def test_expanded_activity_and_warnings_fit_narrow_window(layout_app, make_windo
     window.show()
     settle_layout(layout_app)
     assert window.width() == 720 and window.height() == 680
-    assert window.activity_panel.notice.isVisible()
+    assert all("请求失败" not in label.text() for label in window.findChildren(QLabel) if label.isVisible())
+    geometry = window.geometry()
     assert window.grab().save(str(tmp_path / "activity-compact.png"))
     window.log_toggle.click()
     settle_layout(layout_app)
     assert window.width() == 720 and window.height() == 680
     assert window.logs.isVisible()
+    assert "12 条模型请求失败" in window.logs.toPlainText()
     assert window.rect().contains(window.activity_panel.geometry())
     assert window.rect().contains(window.stop_button.geometry())
     assert window.grab().save(str(tmp_path / "activity-expanded.png"))
+    window.log_toggle.click()
+    settle_layout(layout_app)
+    assert window.geometry() == geometry

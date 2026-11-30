@@ -52,16 +52,19 @@ class TaskProgressPresentation:
     def reset(self, tasks):
         self._labels = {task.key: str(getattr(task, "label", task.key)) for task in tasks}
         self._keys = set(self._labels)
+        self.single_source_key = next(iter(self._keys)) if len(self._keys) == 1 else None
         self._finished = set()
         self._closure_finished = set()
         self._closure_current = None
         self.source_rows = {}
         self._workflow_started = False
         self.names_observed = False
-        self.summary = "等待任务开始"
-        self.progress = (0, len(self._keys), "来源流程 %v/%m 已结束")
+        self.summary = ""
+        self.show_source_overview = True
+        self.progress = (0, len(self._keys), "已结束 %v/%m 个插件")
 
     def project_names(self, event):
+        self.show_source_overview = False
         self.names_observed = True
         label, unit = _NAME_PHASES[event.phase]
         total = max(0, event.total)
@@ -120,17 +123,24 @@ class TaskProgressPresentation:
         self.summary = ""
 
     def _source_summary(self):
+        self.show_source_overview = False
         if self._closure_current is not None:
             self._closure_summary()
             return
-        self.progress = (len(self._finished), len(self._keys), "来源流程 %v/%m 已结束")
-        phases = Counter(row.phase for key, row in self.source_rows.items() if key not in self._finished)
-        self.summary = "各插件独立处理"
-        if phases:
-            self.summary += " · " + " · ".join(f"{phase} {count}" for phase, count in phases.items())
         if len(self._finished) == len(self._keys):
-            self.summary = "来源流程已结束 · 正在准备项目收尾"
+            self.summary = "正在准备项目收尾"
             self.progress = (0, 0, "正在准备项目收尾")
+        elif self.single_source_key is not None:
+            row = self.source_rows[self.single_source_key]
+            self.summary = row.phase
+            self.progress = (row.current, row.total, row.count_text if row.total else row.phase)
+        else:
+            self.show_source_overview = True
+            self.progress = (len(self._finished), len(self._keys), "已结束 %v/%m 个插件")
+            phases = Counter(row.phase for key, row in self.source_rows.items() if key not in self._finished)
+            counts = [f"已结束 {len(self._finished)}/{len(self._keys)} 个插件"]
+            counts.extend(f"{phase} {n}" for phase, n in phases.items())
+            self.summary = " · ".join(counts)
 
     def _closure_summary(self):
         key = self._closure_current

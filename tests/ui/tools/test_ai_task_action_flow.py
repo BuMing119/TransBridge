@@ -30,17 +30,20 @@ def _primary(window):
     ]
 
 
-def _dismiss_notice(window):
+def _notice(window):
     notices = [dialog for dialog in window._dialogs if isinstance(dialog, QMessageBox) and dialog.isVisible()]
-    for notice in notices:
-        _click(next(button for button in notice.buttons() if button.text() == "关闭提示"))
-    return notices
+    assert len(notices) == 1 and not window.isVisible()
+    return notices[0]
+
+
+def _action(window, label):
+    return next(button for button in _notice(window).buttons() if button.text() == label)
 
 
 def _save_project(app, window):
-    _click(window.save_button)
+    _click(_action(window, "保存项目"))
     _wait_reports(app, window)
-    return _dismiss_notice(window)
+    return _notice(window)
 
 
 def _schedule_preview_decision(monkeypatch, *, accept):
@@ -83,19 +86,19 @@ def test_running_actions_logs_pause_and_cancel_follow_worker_lifecycle(layout_ap
     _click(window.log_toggle)
     assert not window.logs.isVisible() and "开始翻译" in window.logs.toPlainText()
     _click(window.pause_button)
-    assert worker.is_paused and "继续处理" in window.next_step.text()
+    assert worker.is_paused and window.pause_button.text() == "继续"
     worker.pause_state_changed.emit("paused")
     _click(window.pause_button)
     assert not worker.is_paused and window.pause_button.text() == "暂停"
     _click(window.stop_button)
     assert worker.was_cancelled and window.run.worker is worker
-    assert "等待取消完成" in window.next_step.text()
+    assert window.run.cancelled
     assert not window.stop_button.isEnabled()
     assert _primary(window) == []
     worker.publish(())
     _wait_reports(layout_app, window)
-    assert window.stop_button.text() == "关闭" and not session.commits
-    _click(window.stop_button)
+    assert _notice(window).windowTitle() == "任务已取消" and not session.commits
+    _click(_action(window, "完成"))
     assert not window.isVisible()
 
 
@@ -108,27 +111,21 @@ def test_pending_confirmation_clicks_preview_then_completion_and_read_only_resul
     settle_layout(layout_app)
     assert not session.commits
     assert _primary(window) == [window.preview_button]
-    assert "确认结果" in window.next_step.text()
     visited = _schedule_preview_decision(monkeypatch, accept=True)
     _click(window.preview_button)
     _wait_reports(layout_app, window)
     assert len(visited) == 2 and session.commits == 1 and not session.saved
-    notices = _dismiss_notice(window)
-    assert len(notices) == 1 and notices[0].defaultButton().text() == "查看结果"
-    assert window.isVisible() and not window.run.cancelled
-    assert _primary(window) == [window.save_button]
-    _save_project(layout_app, window)
+    assert _notice(window).defaultButton().text() == "保存项目" and not window.run.cancelled
+    saved = _save_project(layout_app, window)
     assert session.saved and session.commits == 1
-    assert _primary(window) == [window.report_button]
-    assert not window.pause_button.isVisible() and not window.save_button.isVisible()
-    assert not window.retry_button.isVisible() and not window.preview_button.isVisible()
-    _click(window.report_button)
+    assert saved.defaultButton().text() == "完成"
+    _click(_action(window, "查看结果"))
     result = window._dialogs[-1]
     assert isinstance(result, TaskResultDialog) and result.isVisible()
     _wait_until(lambda: not result._projecting)
     assert result.record["applied"] and result.model.rowCount() == 1
     result.close()
-    _click(window.stop_button)
+    assert not window.isVisible()
     assert session.commits == 1 and session.saved and not window.run.cancelled
 
 
@@ -143,7 +140,7 @@ def test_declining_confirmation_keeps_existing_cancel_boundary(layout_app, make_
     _click(window.preview_button)
     _wait_reports(layout_app, window)
     assert len(visited) == 1 and not session.commits and session.discarded
-    assert window.run.cancelled and "任务已取消" in window.next_step.text()
+    assert window.run.cancelled and _notice(window).windowTitle() == "任务已取消"
     assert not window.preview_button.isVisible() and not window.retry_button.isVisible()
 
 
@@ -153,27 +150,26 @@ def test_partial_failure_retries_only_failed_entries_then_offers_result(layout_a
     first, second = session.tasks
     worker.publish((SourceOutcome(first), SourceOutcome(second, error="provider unavailable")))
     _wait_reports(layout_app, window)
-    window.show()
     settle_layout(layout_app)
-    notices = _dismiss_notice(window)
-    assert notices[0].defaultButton().text() == "重试失败条目"
-    assert _primary(window) == [window.save_button] and not session.saved
+    assert _notice(window).defaultButton().text() == "保存项目" and not session.saved
     _save_project(layout_app, window)
-    assert _primary(window) == [window.retry_button]
-    assert "已应用的结果会保留" in window.next_step.text()
+    assert _notice(window).defaultButton().text() == "重试这 1 条"
     applied = set(session.applied_keys)
-    _click(window.retry_button)
+    _click(_action(window, "重试这 1 条"))
     _wait_until(lambda: not window.run.preparing)
     retry_worker = window.run.worker
     assert [task.key for task in retry_worker.tasks] == ["second"]
     assert session.applied_keys == applied
-    assert _primary(window) == [window.pause_button]
+    assert window.isVisible() and _primary(window) == [window.pause_button]
     retry_worker.publish(tuple(SourceOutcome(task) for task in retry_worker.tasks))
     _wait_reports(layout_app, window)
-    _dismiss_notice(window)
-    assert _primary(window) == [window.save_button] and not session.saved
+    assert _notice(window).defaultButton().text() == "保存项目" and not session.saved
     _save_project(layout_app, window)
-    assert session.commits == 2 and _primary(window) == [window.report_button]
+    assert session.commits == 2 and _notice(window).defaultButton().text() == "完成"
+    _click(_action(window, "完成"))
+    assert not window.isVisible()
+    window.reopen()
+    assert _notice(window).defaultButton().text() == "完成"
 
 
 def test_save_failure_prioritizes_save_without_rerunning_or_reapplying(layout_app, make_window, monkeypatch):
@@ -188,22 +184,17 @@ def test_save_failure_prioritizes_save_without_rerunning_or_reapplying(layout_ap
     first, second = session.tasks
     worker.publish((SourceOutcome(first), SourceOutcome(second, error="provider unavailable")))
     _wait_reports(layout_app, window)
-    window.show()
     settle_layout(layout_app)
-    _dismiss_notice(window)
     assert not session.saved
-    notices = _save_project(layout_app, window)
-    assert notices[0].defaultButton().text() == "重试保存"
-    assert _primary(window) == [window.save_button]
-    assert "无需重新运行任务" in window.next_step.text()
-    assert window.retry_button.isVisible() and window.retry_button.isEnabled()
+    notice = _save_project(layout_app, window)
+    assert notice.defaultButton().text() == "重试保存"
+    assert "test storage unavailable" in notice.text() and _action(window, "重试这 1 条").isEnabled()
     assert session.commits == 1 and not session.saved
     monkeypatch.setattr(session, "save_translation", save)
-    _click(window.save_button)
+    _click(_action(window, "重试保存"))
     _wait_reports(layout_app, window)
-    _dismiss_notice(window)
     assert session.saved and session.commits == 1 and window.run.worker is None
-    assert _primary(window) == [window.retry_button]
+    assert _notice(window).defaultButton().text() == "重试这 1 条"
 
 
 def test_failed_application_offers_existing_success_without_rerunning(layout_app, make_window, monkeypatch):
@@ -213,18 +204,15 @@ def test_failed_application_offers_existing_success_without_rerunning(layout_app
     worker = _start(window, session)
     worker.publish(tuple(SourceOutcome(task) for task in session.tasks))
     _wait_reports(layout_app, window)
-    window.show()
     settle_layout(layout_app)
-    assert _primary(window) == [window.preview_button]
-    assert window.preview_button.text() == "应用成功结果" and not session.commits
+    assert _notice(window).defaultButton().text() == "应用成功结果" and not session.commits
     monkeypatch.setattr(session, "apply_entries_async", apply)
-    _click(window.preview_button)
+    _click(_action(window, "应用成功结果"))
     _wait_reports(layout_app, window)
-    _dismiss_notice(window)
     assert session.commits == 1 and not session.saved
     _save_project(layout_app, window)
     assert session.commits == 1 and session.saved and window.run.worker is None
-    assert _primary(window) == [window.report_button]
+    assert _notice(window).defaultButton().text() == "完成"
 
 
 def test_preparation_failure_explains_new_task_path_and_close_is_not_cancel(layout_app, make_window):
@@ -234,12 +222,10 @@ def test_preparation_failure_explains_new_task_path_and_close_is_not_cancel(layo
     session.is_busy = False
     session.error_callback("snapshot unavailable")
     _wait_reports(layout_app, window)
-    window.show()
     settle_layout(layout_app)
-    assert _primary(window) == [window.stop_button]
-    assert "重新创建任务" in window.next_step.text()
+    assert "snapshot unavailable" in _notice(window).text()
     assert not window.retry_button.isVisible() and not window.save_button.isVisible()
-    _click(window.stop_button)
+    _click(_action(window, "关闭"))
     assert not window.isVisible() and not window.run.cancelled and not session.commits
 
 
@@ -259,16 +245,13 @@ def test_closing_during_application_or_save_does_not_interrupt_completion(layout
     worker.publish(tuple(SourceOutcome(task) for task in session.tasks))
     if phase == "save":
         _wait_reports(layout_app, window)
-        window.show()
         settle_layout(layout_app)
-        _dismiss_notice(window)
         assert not session.saved
-        _click(window.save_button)
+        _click(_action(window, "保存项目"))
     _wait_until(lambda: bool(pending))
     window.show()
     settle_layout(layout_app)
     assert _primary(window) == []
-    assert "关闭窗口不会中断" in window.next_step.text()
     assert window.stop_button.text() == "关闭"
     _click(window.stop_button)
     assert session.is_busy and not window.run.cancelled
@@ -276,20 +259,12 @@ def test_closing_during_application_or_save_does_not_interrupt_completion(layout
     args, callbacks = pending.pop()
     operation(*args, **callbacks)
     _wait_reports(layout_app, window)
-    _dismiss_notice(window)
-    window.show()
     settle_layout(layout_app)
     if phase == "apply":
         assert session.commits == 1 and not session.saved
         _save_project(layout_app, window)
     assert session.saved and session.commits == 1
-    assert _primary(window) == [window.report_button], {
-        "primary_buttons": [button.text() for button in _primary(window)],
-        "state": window.run.state,
-        "record_error": window.run.records.error,
-        "recovery_error": window.run.recovery.error,
-        "save_status": window.run.save_status,
-    }
+    assert _notice(window).defaultButton().text() == "完成"
 
 
 def test_record_failure_offers_record_retry_without_rerunning_completed_task(layout_app, make_window, monkeypatch):
@@ -303,23 +278,19 @@ def test_record_failure_offers_record_retry_without_rerunning_completed_task(lay
     worker = _start(window, session)
     worker.publish(tuple(SourceOutcome(task) for task in session.tasks))
     _wait_reports(layout_app, window)
-    window.show()
     settle_layout(layout_app)
-    _dismiss_notice(window)
     assert not session.saved
-    notices = _save_project(layout_app, window)
-    assert notices[0].defaultButton().text() == "重试保存任务记录"
-    assert _primary(window) == [window.retry_record_button]
-    assert window.report_button.isVisible() and window.report_button.isEnabled()
-    assert "无需重新运行任务" in window.next_step.text()
+    notice = _save_project(layout_app, window)
+    assert notice.defaultButton().text() == "重试保存任务记录"
+    assert _action(window, "查看结果").isEnabled()
     monkeypatch.setattr(fixtures.TaskHistoryStore, "save", save)
-    _click(window.retry_record_button)
+    _click(_action(window, "重试保存任务记录"))
     _wait_reports(layout_app, window)
     assert not window.run.records.error and session.commits == 1 and session.saved
-    assert _primary(window) == [window.report_button]
+    assert _notice(window).defaultButton().text() == "完成"
 
 
-def test_actions_and_next_step_fit_narrow_window_with_large_text(layout_app, make_window, monkeypatch):
+def test_terminal_actions_fit_narrow_window_with_large_text(layout_app, make_window, monkeypatch):
     window, session, _ = make_window()
     font = QFont(window.font())
     font.setPointSize(12)
@@ -327,16 +298,14 @@ def test_actions_and_next_step_fit_narrow_window_with_large_text(layout_app, mak
     monkeypatch.setattr(session, "save_translation", lambda **callbacks: callbacks["on_error"]("test save unavailable"))
     worker = _start(window, session)
     first, second = session.tasks
-    worker.publish((SourceOutcome(first), SourceOutcome(second, error="provider unavailable")))
-    _wait_reports(layout_app, window)
     window.resize(720, 680)
     window.show()
+    worker.publish((SourceOutcome(first), SourceOutcome(second, error="provider unavailable")))
+    _wait_reports(layout_app, window)
     settle_layout(layout_app)
-    _dismiss_notice(window)
-    _save_project(layout_app, window)
-    assert window.width() == 720
-    actions = [window.retry_button, window.save_button, window.report_button, window.stop_button]
-    assert all(button.isVisible() and window.rect().contains(button.geometry()) for button in actions)
+    notice = _save_project(layout_app, window)
+    actions = notice.buttons()
+    assert notice.width() <= 720
+    assert all(button.isVisibleTo(notice) for button in actions)
     assert all(not a.geometry().intersects(b.geometry()) for a, b in zip(actions, actions[1:]))
-    assert window.next_step.height() >= window.next_step.heightForWidth(window.next_step.width())
-    assert _primary(window) == [window.save_button]
+    assert notice.defaultButton().text() == "重试保存"

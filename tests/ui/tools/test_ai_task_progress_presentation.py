@@ -1,10 +1,11 @@
 from types import SimpleNamespace
 
-from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtCore import Qt, pyqtSignal
 
 from tests.ui.tools import test_ai_partial_task as partial_support, test_unified_task_progress as progress_support
 from transbridge.ui.tools.ai_translator import task_run
 from transbridge.ui.tools.ai_translator.task_progress_presentation import TaskProgressPresentation
+from transbridge.ui.tools.ai_translator.task_run_presentation import source_label
 
 make_window = progress_support.make_window
 make_task = partial_support.make_task
@@ -70,8 +71,12 @@ def test_source_progress_does_not_steal_selection_or_replace_global_denominator(
     assert window.sources.currentItem() is selected
     assert window.run.progress[:2] == (0, 2)
     assert window.run.progress_view.source_rows["second"].detail == "第一轮 | 物品名"
+    assert window.bar.isHidden()
+    assert "已结束 0/2 个插件" in window.project_summary.text()
+    assert window.rows["second"].data(2, Qt.ItemDataRole.UserRole) == 3 / 200
     worker.source_finished.emit("first")
     assert window.run.progress[:2] == (1, 2)
+    assert window.rows["first"].data(2, Qt.ItemDataRole.UserRole) is None
     assert not window.run.completion_received
     assert window.run.progress_view.source_rows["first"].phase == "等待项目收尾"
     worker.progress.emit("second", "finalize", 1, 1, "正在整理结果")
@@ -127,6 +132,11 @@ def test_empty_project_phase_does_not_invent_a_finished_entry():
     view.project_names(event)
     assert view.progress[:2] == (0, 0)
     assert "1/1" not in view.progress[2]
+
+
+def test_project_source_uses_its_display_name():
+    task = SimpleNamespace(key="id", label="project-source:HLIORemi")
+    assert source_label([task], task.key) == "HLIORemi"
 
 
 def test_project_summary_distinguishes_reused_names_from_remaining_model_work():

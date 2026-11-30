@@ -324,7 +324,7 @@ class TaskHistoryDialog(QDialog):
             return
         live = self.registry.windows.get(run_id)
         if live is not None and (self.history is not None or live.session.version_identity[0] == self.project_id):
-            show_and_activate(live)
+            live.reopen()
             return
         if (
             self.history is None

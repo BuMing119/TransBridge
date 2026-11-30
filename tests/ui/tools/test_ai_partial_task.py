@@ -372,7 +372,8 @@ def test_questionable_success_without_preview_is_staged_for_save(make_task):
     assert window.session.can_save and not window.session.saved and window.session.completed
     assert not window.session._persistence.saves
     assert not window.run.entries.failed_keys
-    assert len(notices) == 1 and "有疑问 1 条" in notices[0]["text"]
+    assert len(notices) == 1 and "有疑问" not in notices[0]["text"]
+    assert window.run.entries.index.applied_review == 1
     assert not notices[0]["error"]
 
 

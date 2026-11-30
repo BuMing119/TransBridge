@@ -39,6 +39,8 @@ def test_request_updates_are_independent_from_source_progress_and_pause_cancel(m
     worker.request_state_changed.emit(_snapshot())
 
     assert window.request_status.text() == "准备中 2 · 等待准备 1 · 等待发送 3 · 模型调用中 4/4"
+    worker.request_state_changed.emit(_snapshot(preparing=0, waiting_preparation=0, waiting=0, in_flight=2))
+    assert window.request_status.text() == "模型调用中 2/4"
     assert run_changes == []  # Fast counters must not refresh every source/result row.
     worker.source_started.emit("first")
     worker.progress.emit("first", "translate", 1, 2, "已翻译一批")
@@ -59,9 +61,9 @@ def test_request_updates_are_independent_from_source_progress_and_pause_cancel(m
     worker.request_state_changed.emit(_snapshot(in_flight=0))
     assert window.status.text() == "正在取消"
     worker.publish(())
-    assert window.request_status.text() == "准备中 0 · 等待准备 0 · 等待发送 0 · 模型调用中 0/4"
+    assert not window.request_status.text() and window.request_status.isHidden()
     worker.request_state_changed.emit(_snapshot())
-    assert "模型调用中 0/4" in window.request_status.text()
+    assert window.request_status.isHidden()
 
 
 def test_request_presentation_ignores_old_worker_and_duplicate_snapshots(qapp):
@@ -106,6 +108,6 @@ def test_monitor_thread_emissions_update_presentation_on_gui_thread(qapp):
 def test_request_state_accepts_legacy_workers_without_the_signal(make_window):
     window, session, _rendered = make_window()
     worker = progress_support._start(window, session)
-    assert window.request_status.text() == "请求状态：等待发送"
+    assert window.request_status.isHidden()
     worker.publish(())
-    assert window.request_status.text() == "请求状态：已结束"
+    assert window.request_status.isHidden()

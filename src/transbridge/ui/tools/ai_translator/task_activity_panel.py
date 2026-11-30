@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Compact task activity, bounded history and a visible last warning."""
+"""Elapsed time and an opt-in, bounded task history."""
 
 from __future__ import annotations
 
@@ -7,11 +7,12 @@ from collections import deque
 from dataclasses import dataclass
 import time
 
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import QTimer
 from PyQt6.QtGui import QTextCursor
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from transbridge.ai_translator.activity import ActivityKind, ActivityMessage
+from transbridge.ui.foundation.components.task_details_text import TaskDetailsText
 
 from .task_activity import ActivityBatch, concise_event, event_text
 from .task_widget_style import configure_task_button
@@ -48,40 +49,23 @@ class TaskActivityPanel(QWidget):
         super().__init__(parent)
         self._rows = deque(maxlen=500)
         self._started = time.monotonic()
-        self._last_progress = self._started
-        self._signature = None
-        self._running = False
         self._clock = time.monotonic
+        self._elapsed = 0
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        header = QHBoxLayout()
-        header.addWidget(QLabel("任务动态"))
-        header.addStretch()
-        self.toggle = QPushButton("展开动态记录")
-        self.toggle.setToolTip("保留最近 500 条动态，连续重复消息会合并；最终处理结果请使用“查看结果”。")
+        self.header = QHBoxLayout()
+        self.toggle = QPushButton("任务记录")
         self.toggle.setCheckable(True)
         configure_task_button(self.toggle)
         self.toggle.toggled.connect(self._toggle)
-        header.addWidget(self.toggle)
-        layout.addLayout(header)
+        self.header.addWidget(self.toggle)
+        self.header.addStretch()
         self.timing = QLabel()
-        self.timing.setWordWrap(True)
-        layout.addWidget(self.timing)
-        self.notice = QLabel()
-        self.notice.setTextFormat(Qt.TextFormat.PlainText)
-        self.notice.setWordWrap(True)
-        self.notice.hide()
-        layout.addWidget(self.notice)
-        self.recent = QLabel("阶段变化、自动重试和处理结果会显示在这里。")
-        self.recent.setTextFormat(Qt.TextFormat.PlainText)
-        self.recent.setWordWrap(True)
-        self.recent.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        layout.addWidget(self.recent)
-        self.logs = QPlainTextEdit()
-        self.logs.setReadOnly(True)
+        self.header.addWidget(self.timing)
+        layout.addLayout(self.header)
+        self.logs = TaskDetailsText()
+        self.logs.reserve_space(True)
         self.logs.document().setMaximumBlockCount(500)
-        self.logs.setPlaceholderText("保留最近 500 条任务动态；重复消息合并显示。")
-        self.logs.setMinimumHeight(160)
         self.logs.hide()
         layout.addWidget(self.logs)
         self.timer = QTimer(self)
@@ -108,21 +92,10 @@ class TaskActivityPanel(QWidget):
             else:
                 self._rows.append(row)
                 self.logs.appendPlainText(row.text())
-            if event.kind in {ActivityKind.WARNING, ActivityKind.ERROR}:
-                self.notice.setText("最近提醒：" + row.text())
-                self.notice.show()
-        if self._rows:
-            self.recent.setText("\n".join(row.text() for row in list(self._rows)[-3:]))
         scrollbar.setValue(scrollbar.maximum() if follow else old_scroll)
 
     def observe(self, run):
-        now = self._clock()
-        signature = (run.progress, tuple(run.rows.items()), run.status)
-        if signature != self._signature:
-            self._last_progress = now
-            self._signature = signature
-        self._running = run.running and not run.completion_received
-        if self._running:
+        if run.running and not run.completion_received:
             if not self.timer.isActive():
                 self.timer.start()
             self._tick()
@@ -131,17 +104,12 @@ class TaskActivityPanel(QWidget):
             self.timer.stop()
 
     def _tick(self):
-        now = self._clock()
-        elapsed = max(0, int(now - self._started))
-        text = f"任务已用时 {elapsed // 60} 分 {elapsed % 60} 秒"
-        if self._running:
-            idle = max(0, int(now - self._last_progress))
-            text += f" · 距上次进度更新 {idle} 秒"
-            if idle >= 30:
-                text += "（可结合上方请求状态判断等待情况）"
-        self.timing.setText(text)
+        self._elapsed = max(0, int(self._clock() - self._started))
+        self.timing.setText(self.elapsed_text())
+
+    def elapsed_text(self):
+        return f"用时 {self._elapsed // 60} 分 {self._elapsed % 60} 秒"
 
     def _toggle(self, expanded):
         self.logs.setVisible(expanded)
-        self.recent.setVisible(not expanded)
-        self.toggle.setText("收起动态记录" if expanded else "展开动态记录")
+        self.toggle.setText("收起记录" if expanded else "任务记录")

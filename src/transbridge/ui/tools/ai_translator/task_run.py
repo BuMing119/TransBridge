@@ -120,7 +120,7 @@ class AiTaskRun(QObject):
         except Exception as exc:
             self._prepare_failed(str(exc))
 
-    def _prepare_failed(self, error):
+    def _prepare_failed(self, error, *, notify=True):
         self.preparing = False
         if self.consistency is not None and self.consistency.error:
             self.blocked = True
@@ -135,6 +135,8 @@ class AiTaskRun(QObject):
             self._close_client()
         self._record()
         self.changed.emit()
+        if notify:
+            self.completion.notify()
 
     def _start(self, tasks):
         self._require_current()
@@ -277,6 +279,7 @@ class AiTaskRun(QObject):
             self.logged.emit(self.status)
         self._record()
         self.changed.emit()
+        self.completion.notify()
 
     def _worker_finished(self, worker):
         self.request_state.finish(worker)
@@ -307,6 +310,7 @@ class AiTaskRun(QObject):
             self._close_client()
         self._record()
         self.changed.emit()
+        self.completion.notify()
 
     def retry(self):
         self.result_flow.retry()
@@ -333,6 +337,9 @@ class AiTaskRun(QObject):
                 self.save_status = "项目已保存"
             self._record()
             self.changed.emit()
+
+            if not self.session.is_busy and self.state in {"completed", "partial"}:
+                self.completion.notify(refresh_only=True)
 
     def _record(self):
         frozen = self.entries.freeze()

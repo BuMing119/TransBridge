@@ -59,11 +59,10 @@ def test_compact_activity_groups_repeats_and_keeps_source_and_batch(qapp):
         assert len(lines) == 2
         assert "A.esp · 第 3 批" in lines[0] and "连续 2 次" in lines[0]
         assert "B.esp · 第 3 批" in lines[1] and "连续" not in lines[1]
-        assert not panel.logs.isVisible() and panel.notice.isVisible()
+        assert not panel.logs.isVisible()
         panel.append("已进入下一阶段")
-        assert "B.esp" in panel.notice.text()
         panel.toggle.click()
-        assert panel.logs.isVisible() and not panel.recent.isVisible()
+        assert panel.logs.isVisible() and "B.esp" in panel.logs.toPlainText()
     finally:
         panel.close()
 
@@ -82,10 +81,10 @@ def test_buffer_pressure_preserves_warning_before_completion(qapp):
     panel = TaskActivityPanel()
     try:
         panel.append(ActivityBatch((source, concise_event(event)) for source, event in events))
-        assert "A · 第 9 批" in panel.notice.text()
+        assert "A · 第 9 批" in panel.logs.toPlainText()
         panel.append(ActivityBatch(("B", ActivityMessage(f"阶段 {index} 完成")) for index in range(600)))
         assert panel.logs.document().blockCount() == 500
-        assert "第 9 批" in panel.notice.text()
+        assert "阶段 599 完成" in panel.logs.toPlainText()
     finally:
         panel.close()
 
@@ -99,14 +98,16 @@ def test_elapsed_and_unchanged_progress_do_not_invent_a_stall_or_eta(qapp):
         panel.observe(run)
         panel._clock = lambda: 140.0
         panel.observe(run)
-        assert "40 秒" in panel.timing.text() and "请求状态" in panel.timing.text()
+        assert panel.timing.text() == "用时 0 分 40 秒"
         run.progress = (1, 10, "翻译")
         panel.observe(run)
-        assert "距上次进度更新 0 秒" in panel.timing.text()
+        assert panel.timing.text() == "用时 0 分 40 秒"
         run.running = False
         panel.observe(run)
         assert not panel.timer.isActive()
-        assert "距上次进度更新" not in panel.timing.text()
+        panel._clock = lambda: 200.0
+        panel.observe(run)
+        assert panel.elapsed_text() == "用时 0 分 40 秒"
     finally:
         panel.timer.stop()
         panel.close()

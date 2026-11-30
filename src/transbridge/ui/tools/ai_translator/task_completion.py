@@ -10,6 +10,7 @@ class TaskCompletion(QObject):
         self.run = run
         self.pending = None
         self._last_notice = None
+        self.save_error = ""
         self._timer = QTimer(self)
         self._timer.setInterval(25)
         self._timer.timeout.connect(self._deliver)
@@ -17,6 +18,8 @@ class TaskCompletion(QObject):
     def reset(self):
         self._timer.stop()
         self.pending = None
+        self._last_notice = None
+        self.save_error = ""
 
     def applied(self, selected, *, prepared=False, target_inactive=False):
         run = self.run
@@ -54,6 +57,7 @@ class TaskCompletion(QObject):
         run = self.run
         if run.shutting_down or run.session.is_busy or not run.session.can_save:
             return
+        self.reset()
         run.save_status = "正在保存项目"
         run.changed.emit()
 
@@ -85,8 +89,14 @@ class TaskCompletion(QObject):
         except Exception as exc:
             failed(str(exc))
 
-    def notify(self, *, error=""):
-        self.pending = (self.run._attempt, error)
+    def retry_record(self):
+        self._last_notice = None
+        self.run.records.retry()
+        self.notify(error=self.save_error)
+
+    def notify(self, *, error="", refresh_only=False):
+        self.save_error = error
+        self.pending = (self.run._attempt, error, refresh_only and self.pending is None)
         self._timer.start()
 
     def _deliver(self):
@@ -95,43 +105,47 @@ class TaskCompletion(QObject):
             self.reset()
             run.changed.emit()
             return
-        if (
-            run.session.is_busy
-            or run.worker is not None
-            or run.records.busy
-            or run.recovery.busy
-            or run.result_preparation.busy
-        ):
+        if run.session.is_busy or run.running or run.records.busy or run.recovery.busy:
             return
         self._timer.stop()
         pending, self.pending = self.pending, None
         run.changed.emit()
-        if pending is None or pending[0] != run._attempt or run.cancelled or run.shutting_down:
+        if pending is None or pending[0] != run._attempt or run.shutting_down:
             return
-        error = pending[1]
+        notice = self.current_notice()
+        signature = (run._attempt, notice)
+        if signature != self._last_notice:
+            self._last_notice = signature
+            run.completion_notice.emit(dict(notice, refresh_only=pending[2]))
+
+    def current_notice(self):
+        run = self.run
         summary = run.entries.index.summary
-        saved = bool(getattr(run.session, "project_saved", False))
-        if error:
-            title = "项目已保存，请检查任务成果" if saved else "项目保存失败"
-        elif saved:
-            title = "处理结束，成功结果已保存" if summary.failed or summary.unapplied else "任务已完成，项目已保存"
-        elif summary.applied:
-            title = "成果已应用，等待项目保存"
+        lines = []
+        error = self.save_error
+        if run.state in {"error", "failed"}:
+            title = "任务未启动" if run.state == "error" else "应用结果失败"
+            lines.append(run.status)
+        elif run.cancelled:
+            title = "任务已取消"
+        elif error:
+            title = "项目已保存，请检查任务成果" if run.session.project_saved else "项目保存失败"
+            lines.append(error)
+        elif summary.failed or summary.unapplied:
+            title = "任务处理结束"
         else:
-            title = "处理结束，没有应用新结果"
-        review = run.entries.index.applied_review
-        text = f"已应用 {summary.applied} 条，其中有疑问 {review} 条。"
-        if summary.rejected:
-            text += f"\n未采纳 {summary.rejected} 条。"
+            title = "AI 任务已完成"
+        if summary.applied:
+            saved = "，项目已保存" if run.session.project_saved else "，项目尚未保存"
+            lines.append(f"已应用 {summary.applied:,} 条{saved}。")
         if summary.failed:
-            text += f"\n失败 {summary.failed} 条：" + "；".join(
-                f"{reason} {count} 条" for reason, count in summary.reasons
-            )
+            lines.append(f"失败 {summary.failed:,} 条。")
         if summary.unapplied:
-            text += f"\n待合入 {summary.unapplied} 条，AI 成果已保留；可在查看结果中逐条处理。"
-        if error:
-            text += f"\n{error}"
-        notice = (run._attempt, title, text)
-        if notice != self._last_notice:
-            self._last_notice = notice
-            run.completion_notice.emit({"title": title, "text": text, "error": bool(error)})
+            lines.append(f"待合入 {summary.unapplied:,} 条。")
+        if run.records.error:
+            lines.append("任务记录保存失败。")
+        return {
+            "title": title,
+            "text": "\n".join(lines) or "没有应用新结果。",
+            "error": bool(error or run.records.error or run.state in {"error", "failed"}),
+        }
