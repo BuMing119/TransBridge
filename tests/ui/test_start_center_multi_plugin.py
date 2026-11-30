@@ -7,7 +7,8 @@ from types import SimpleNamespace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QApplication, QFileDialog
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QLabel, QProgressBar
 import pytest
 
 from tests.ui.responsive_layout_support import settle_layout, themed_layout_app as themed_layout_app
@@ -185,6 +186,54 @@ def test_cancelling_file_selection_keeps_the_current_draft(monkeypatch, creation
     assert creation.controller.guided_project.state is state
     assert creation.commands.requests == creation.commands.commits == []
     assert creation.pending == []
+
+
+def test_creation_shows_one_modal_progress_dialog_until_the_workbench_is_ready(creation):
+    creation.view.show()
+    creation.controller.choose_source_path(_PATHS[0])
+    creation.view._draft_primary.click()
+    dialog = creation.view.findChild(QDialog)
+    assert dialog.isVisible()
+    assert dialog.windowModality() == Qt.WindowModality.WindowModal
+    bar = dialog.findChild(QProgressBar)
+    assert bar.isVisible() and bar.minimum() == bar.maximum() == 0
+    status = dialog.findChild(QLabel)
+    assert "读取来源文件" in status.text()
+    QTest.keyClick(dialog, Qt.Key.Key_Escape)
+    assert not dialog.close()
+    assert dialog.isVisible()
+
+    prepare, callbacks = creation.pending.pop()
+    callbacks["on_result"](prepare())
+    assert creation.view.findChildren(QDialog) == [dialog]
+    assert dialog.isVisible() and "加载工作台" in status.text()
+
+    commit, callbacks = creation.pending.pop()
+    callbacks["on_result"](commit())
+    assert not dialog.isVisible()
+    assert creation.shown[-1] == 0
+
+
+def test_failed_creation_closes_progress_and_allows_retry(creation):
+    creation.view.show()
+    creation.controller.create_empty()
+    creation.view._draft_primary.click()
+    dialog = creation.view.findChild(QDialog)
+    assert dialog.isVisible() and "空工程" in dialog.findChild(QLabel).text()
+    _, callbacks = creation.pending.pop()
+    callbacks["on_error"]("读取失败")
+    assert not dialog.isVisible()
+    assert "读取失败" in creation.view._draft_error.text()
+    assert creation.view._draft_primary.isEnabled()
+
+    creation.view._draft_primary.click()
+    prepare, callbacks = creation.pending.pop()
+    callbacks["on_result"](prepare())
+    assert dialog.isVisible()
+    _, callbacks = creation.pending.pop()
+    callbacks["on_error"]("保存失败")
+    assert not dialog.isVisible()
+    assert "保存失败" in creation.view._draft_error.text()
 
 
 def test_reselecting_plugins_refreshes_the_draft_after_edits(monkeypatch, creation):

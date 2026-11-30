@@ -8,6 +8,7 @@ from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
+    QDialog,
     QFormLayout,
     QGraphicsOpacityEffect,
     QHBoxLayout,
@@ -15,6 +16,7 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QProgressBar,
     QPushButton,
     QRadioButton,
     QScrollArea,
@@ -23,6 +25,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from transbridge.ui.coordinators.guided_project_coordinator import GuidedDraftPhase
 from transbridge.ui.foundation.accessibility import update_accessible_state
 from transbridge.ui.foundation.components import (
     ComponentKind,
@@ -38,6 +41,43 @@ from transbridge.ui.workbench.file_source_formats import (
     TRANSLATION_FILE_FORMATS,
     project_source_hints,
 )
+
+
+class _CreationProgressDialog(QDialog):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setWindowTitle("正在创建本地翻译工程")
+        self.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
+        self.setWindowModality(Qt.WindowModality.WindowModal)
+        self.setMinimumWidth(360)
+        layout = QVBoxLayout(self)
+        self._status = QLabel(self)
+        self._status.setWordWrap(True)
+        layout.addWidget(self._status)
+        progress = QProgressBar(self)
+        progress.setRange(0, 0)
+        progress.setAccessibleName("工程创建进度")
+        ComponentStyle.apply_static(progress, ComponentKind.PROGRESS)
+        layout.addWidget(progress)
+
+    def render(self, state):
+        if not state.in_flight:
+            self.hide()
+            return
+        if state.phase is GuidedDraftPhase.COMMITTING:
+            message = "正在保存工程并加载工作台…"
+        elif state.source_paths or state.migration_sources:
+            message = "正在读取来源文件并准备翻译条目…"
+        else:
+            message = "正在准备空工程…"
+        self._status.setText(message)
+        self.setAccessibleDescription(message)
+        if not self.isVisible():
+            self.open()
+
+    def reject(self):
+        # Creation has no cancellation boundary. Its terminal state closes the dialog.
+        pass
 
 
 class ProjectCreationForm(QWidget):
@@ -60,6 +100,7 @@ class ProjectCreationForm(QWidget):
         self._translation_paths = ()
         self._source_format_options = ()
         self._rendering = False
+        self._progress_dialog = _CreationProgressDialog(self)
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         content = QWidget(self)
@@ -332,5 +373,6 @@ class ProjectCreationForm(QWidget):
             update_accessible_state(self.error, diagnostic or "当前没有工程创建错误")
             ComponentStyle.apply_state(self.error, SemanticState.ERROR if diagnostic else SemanticState.DEFAULT)
             self.primary.setEnabled(state.can_submit and ready)
+            self._progress_dialog.render(state)
         finally:
             self._rendering = False
