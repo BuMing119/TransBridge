@@ -30,7 +30,7 @@ from transbridge.paratranz.api.paratranz_project_api import ParatranzProjectAPI
 from transbridge.paratranz.service import ParaTranzService
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, ElidedLabel, SemanticState
 
-from ..workers import ApiWorker
+from ..workers import ApiWorker, ParaTranzOperation
 from ._delete_confirmation import confirm_cloud_removal
 
 
@@ -307,7 +307,7 @@ class OverviewTab(QWidget):
                     if field is None:
                         label.setToolTip(f"无法读取项目详情：{message}")
 
-        worker = ApiWorker(fetch)
+        worker = ApiWorker(ParaTranzOperation(config, fetch, failed))
         worker.result.connect(show)
         worker.error.connect(failed)
         worker.finished.connect(lambda: self._workers.remove(worker))
@@ -364,7 +364,7 @@ class OverviewTab(QWidget):
             for lbl in self._stat_labels.values():
                 lbl.setText("—")
 
-        w = ApiWorker(_fetch)
+        w = ApiWorker(ParaTranzOperation(config, _fetch, _on_error))
         w.result.connect(_on_files)
         w.error.connect(_on_error)
         w.start()
@@ -401,7 +401,7 @@ class OverviewTab(QWidget):
             self._ctx.current_project = merged
             QMessageBox.information(self, "成功", "项目信息已更新")
 
-        w = ApiWorker(_update)
+        w = ApiWorker(ParaTranzOperation(config, _update))
         w.result.connect(_on_done)
         w.error.connect(
             lambda e: QMessageBox.critical(self, "更新失败", e) if self._context_gen == context_gen else None
@@ -437,7 +437,7 @@ class OverviewTab(QWidget):
             self._ctx.project_list_changed.emit()
             QMessageBox.information(self, "成功", "项目已删除")
 
-        w = ApiWorker(_delete)
+        w = ApiWorker(ParaTranzOperation(config, _delete))
         w.result.connect(_on_done)
         w.error.connect(
             lambda e: QMessageBox.critical(self, "删除失败", e) if self._context_gen == context_gen else None

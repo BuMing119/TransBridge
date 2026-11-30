@@ -24,7 +24,7 @@ from PyQt6.QtWidgets import (
 from transbridge.paratranz.api.paratranz_mails_api import ParatranzMailsAPI
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, ElidedLabel, SemanticState
 
-from ..workers import ApiWorker
+from ..workers import ApiWorker, ParaTranzOperation
 
 
 def _extract_list(data) -> list:
@@ -197,12 +197,16 @@ class MailsDialog(QDialog):
             self._mails.extend(mails)
             self._on_mails_loaded(self._mails)
 
-        def _on_error(error):
+        def _auth_failed(_):
             if not self._closed and self._mail_gen == gen:
                 self._more_mails_btn.setEnabled(self._has_more_mails)
+
+        def _on_error(error):
+            _auth_failed(error)
+            if not self._closed and self._mail_gen == gen:
                 QMessageBox.warning(self, "加载失败", error)
 
-        w = ApiWorker(_fetch)
+        w = ApiWorker(ParaTranzOperation(config, _fetch, _auth_failed))
         w.result.connect(_on_done)
         w.error.connect(_on_error)
         w.start()
@@ -317,7 +321,7 @@ class MailsDialog(QDialog):
                 self._retry_before = before
                 self._retry_btn.show()
 
-        w = ApiWorker(_fetch)
+        w = ApiWorker(ParaTranzOperation(config, _fetch, _on_error))
         w.result.connect(_on_done)
         w.error.connect(_on_error)
         w.start()
@@ -419,15 +423,17 @@ class MailsDialog(QDialog):
                 self._send_btn.setEnabled(True)
                 self._load_conversation(to_uid)
 
-        def _on_error(error):
+        def _auth_failed(_):
             self._sending_uids.discard(to_uid)
-            if self._closed:
-                return
-            if self._current_uid == to_uid:
+            if not self._closed and self._current_uid == to_uid:
                 self._send_btn.setEnabled(True)
-            QMessageBox.critical(self, "发送失败", f"发给 {name} 的私信未发送成功：\n{error}")
 
-        w = ApiWorker(_send)
+        def _on_error(error):
+            _auth_failed(error)
+            if not self._closed:
+                QMessageBox.critical(self, "发送失败", f"发给 {name} 的私信未发送成功：\n{error}")
+
+        w = ApiWorker(ParaTranzOperation(config, _send, _auth_failed))
         w.result.connect(_on_done)
         w.error.connect(_on_error)
         w.start()

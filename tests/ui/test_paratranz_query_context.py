@@ -101,7 +101,7 @@ def test_current_file_filter_failure_offers_a_safe_retry(view, layout_app, monke
                 box.reject()
 
     QTimer.singleShot(0, answer)
-    failed_worker.error.emit("synthetic file failure")
+    failed_worker.exception.emit(RuntimeError("synthetic file failure"))
     if errors:
         raise errors[0]
     assert seen == [True]
@@ -124,7 +124,7 @@ def test_stale_file_filter_failure_never_shows_a_warning(view, change):
     else:
         widget._load_files_for_filter()
     count = len(widget._workers)
-    old.error.emit("old file failure")
+    old.exception.emit(RuntimeError("old file failure"))
     assert notices == []
     assert len(widget._workers) == count
 
@@ -135,7 +135,7 @@ def test_cleared_project_cannot_be_repopulated_by_late_results(view):
     context.select(None)
     files.result.emit(_FILES)
     rows.result.emit(_ROWS)
-    rows.error.emit("old project failed")
+    rows.exception.emit(RuntimeError("old project failed"))
     assert widget._strings == []
     assert widget._files == []
     assert widget._table.rowCount() == 0
@@ -154,11 +154,11 @@ def test_pending_and_failed_query_clears_old_rows_and_can_retry(view):
     assert widget._table.rowCount() == 0
     assert not widget._batch_stage_btn.isEnabled()
     worker = widget._workers[-1]
-    worker.error.emit("synthetic timeout")
+    worker.exception.emit(RuntimeError("synthetic timeout"))
     assert "synthetic timeout" in widget._query_status.text()
     assert not notices
     widget._query_btn.click()
-    worker.error.emit("late timeout")
+    worker.exception.emit(RuntimeError("late timeout"))
     assert "late timeout" not in widget._query_status.text()
     widget._workers[-1].result.emit([])
     assert widget._table.rowCount() == 0
@@ -176,11 +176,14 @@ def test_query_keeps_the_existing_api_filter_and_paging_contract(view, monkeypat
     requests = []
 
     def list_strings(project_id, **options):
+        assert not options.pop("cancellation").is_cancelled
         requests.append((project_id, options))
         return _ROWS
 
     monkeypatch.setattr(
-        strings_tab, "ParatranzStringsAPI", lambda **_kwargs: SimpleNamespace(list_strings=list_strings)
+        strings_tab,
+        "ParatranzStringsAPI",
+        lambda **_kwargs: SimpleNamespace(list_strings=list_strings, close=lambda: None),
     )
     widget._query_btn.click()
     worker = widget._workers[-1]

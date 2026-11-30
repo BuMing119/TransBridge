@@ -21,8 +21,11 @@ from transbridge.paratranz.api.paratranz_export_api import ParatranzExportAPI
 from transbridge.paratranz.workflow.artifact import ArtifactWorkflow
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, ElidedLabel
 
-from ..workers import ApiWorker
+from ..workers import ApiWorker, ParaTranzOperation
 from .artifact_destination import choose_artifact_destination
+
+_DOWNLOAD_DENIED = "当前账号无法读取项目的导出包，请检查云端项目的下载权限。"
+_EXPORT_DENIED = "当前账号无法完成导出，请检查项目导出与下载权限。"
 
 
 class ExportTab(QWidget):
@@ -189,7 +192,7 @@ class ExportTab(QWidget):
                 self._info_status.setText(f"获取最新导出信息失败：{error}")
                 self._refresh_btn.setEnabled(True)
 
-        w = ApiWorker(_fetch)
+        w = ApiWorker(ParaTranzOperation(config, _fetch, _on_error, forbidden_hint=_DOWNLOAD_DENIED))
         w.result.connect(_on_done)
         w.error.connect(_on_error)
         w.start()
@@ -263,7 +266,7 @@ class ExportTab(QWidget):
             if self._is_current_operation(pid, generation):
                 self._set_busy(False, f"失败：{e}")
 
-        w = ApiWorker(_do)
+        w = ApiWorker(ParaTranzOperation(config, _do, _on_error, forbidden_hint=_EXPORT_DENIED))
         w.progress.connect(
             lambda _current, _total, message: (
                 self._set_status(message) if self._is_current_operation(pid, generation) else None
@@ -302,7 +305,11 @@ class ExportTab(QWidget):
             self._set_busy(False)
             QMessageBox.critical(self, "下载失败", e)
 
-        w = ApiWorker(_download)
+        def _auth_failed(message):
+            if self._is_current_operation(pid, generation):
+                self._set_busy(False, message)
+
+        w = ApiWorker(ParaTranzOperation(config, _download, _auth_failed, forbidden_hint=_DOWNLOAD_DENIED))
         w.result.connect(_on_done)
         w.error.connect(_on_error)
         w.start()

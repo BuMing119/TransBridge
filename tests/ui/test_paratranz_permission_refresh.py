@@ -13,6 +13,7 @@ from transbridge.ui.paratranz.strings_tab import StringsTab
 
 
 class ManualWorker(QObject):
+    exception = pyqtSignal(object)
     result = pyqtSignal(object)
     error = pyqtSignal(str)
     finished = pyqtSignal()

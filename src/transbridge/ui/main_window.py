@@ -30,7 +30,7 @@ from .shell.status_presenter import StatusPresenter
 from .shell.update_controller import UpdateController
 from .shell.window_lifecycle import WindowLifecycle
 from .workbench.widget import WorkbenchWidget
-from .workers import ApiWorker, get_http_error_bus
+from .workers import ApiWorker
 
 
 def _composition_port(field: str) -> property:
@@ -183,7 +183,11 @@ class MainWindow(QMainWindow):
         self._ctx.project_selected.connect(lambda _project: self._operation_coordinator.update_operation_menu_state())
         self._ctx.navigate_to.connect(self._on_navigate_to)
 
-        get_http_error_bus().http_error.connect(self._on_http_error)
+        from .shell.paratranz_auth import ParaTranzAuthNotice
+
+        self._paratranz_auth = ParaTranzAuthNotice(
+            self, self._tool_windows, self._status_presenter.status_bar, self._pt_widget
+        )
 
         # Optional remote-service configuration must never block the local
         # startup/restore journey.  Relevant actions expose their own repair UI.
@@ -360,13 +364,6 @@ class MainWindow(QMainWindow):
     # ── Status bar ────────────────────────────────────────────
 
     # ── Context signal handlers ───────────────────────────────
-
-    def _on_http_error(self, status: int, message: str):
-        if status == 401:
-            self.show_message("Token 已失效，请重新配置")
-            self._tool_windows.show_config()
-        elif status == 403:
-            self.show_message("权限不足，无法执行此操作")
 
     def _on_navigate_to(self, index: int):
         self.show_workbench()

@@ -7,7 +7,7 @@ import logging
 from os import getpid
 
 from PyQt6.QtCore import QRect, Qt
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QDialog
 
 from transbridge.paratranz.api.paratranz_user_api import ParatranzUserAPI
 from transbridge.ui.windowing import show_and_activate
@@ -41,7 +41,7 @@ class ToolWindows:
         self._history_search_windows: dict[int, object] = {}
         self._next_history_search_window_id = 1
 
-    def load_current_user(self) -> None:
+    def load_current_user(self, *, on_verified=None) -> None:
         context = self._host.context
         config = context.config
         snapshot = config.copy_for_execution()
@@ -71,6 +71,8 @@ class ToolWindows:
             context.current_user = user
             if account_changed:
                 context.project_list_changed.emit()
+            if on_verified is not None and is_current():
+                on_verified(config, user)
 
         def failed(error) -> None:
             if is_current():
@@ -91,7 +93,7 @@ class ToolWindows:
 
         self.show_ui_settings("paratranz")
 
-    def show_ui_settings(self, initial_section: str = "appearance") -> None:
+    def show_ui_settings(self, initial_section: str = "appearance", *, on_verified=None) -> None:
         foundation = getattr(self._host, "ui_foundation", None)
         if foundation is None:
             self._host.show_message("通用设置当前不可用，请稍后重试。")
@@ -109,9 +111,13 @@ class ToolWindows:
         )
         text_encoding_defaults = getattr(context, "text_encoding_defaults", None)
 
+        saved_connection = None
+
         def paratranz_saved(config) -> None:
+            nonlocal saved_connection
             if context is not None:
                 context.config = config
+                saved_connection = config
 
         dialog = SettingsDialog(
             foundation.theme,
@@ -128,7 +134,7 @@ class ToolWindows:
             text_encoding_defaults=text_encoding_defaults,
             storage_blocker=self._storage_migration_blocker,
         )
-        dialog.exec()
+        result = dialog.exec()
         if (destination := getattr(dialog, "storage_destination", None)) is not None:
             reason = self._storage_migration_blocker()
             if reason:
@@ -139,8 +145,11 @@ class ToolWindows:
             return
         if not getattr(context, "active_project_id", None):
             self.refresh_open_dictionary()
-        if context is not None and context.config.token and not context.current_user:
-            self.load_current_user()
+        if context is not None and context.config.token:
+            if on_verified is not None and result == QDialog.DialogCode.Accepted and context.config is saved_connection:
+                self.load_current_user(on_verified=on_verified)
+            elif not context.current_user:
+                self.load_current_user()
 
     def _storage_migration_blocker(self) -> str:
         from transbridge.application.tasks import TASKS_MANAGE_PERMISSION, OwnerRef

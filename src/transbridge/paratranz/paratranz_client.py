@@ -3,10 +3,14 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC
+from email.utils import parsedate_to_datetime
 import json
 from math import isfinite
 import ssl
+from threading import Lock
 import time
 from typing import Any
 from urllib.parse import quote, quote_plus
@@ -42,6 +46,7 @@ class RetryPolicy:
     max_attempts: int = 4
     initial_backoff: float = 0.25
     maximum_backoff: float = 5.0
+    maximum_retry_after: float = 60.0
 
     def __post_init__(self) -> None:
         if isinstance(self.max_attempts, bool) or self.max_attempts < 1:
@@ -50,11 +55,29 @@ class RetryPolicy:
             raise ValueError("retry backoff must not be negative")
         if self.initial_backoff > self.maximum_backoff:
             raise ValueError("initial_backoff must not exceed maximum_backoff")
+        if not isfinite(self.maximum_retry_after) or self.maximum_retry_after < 0:
+            raise ValueError("maximum_retry_after must be finite and nonnegative")
 
     def delay(self, attempt: int, retry_after: float | None = None) -> float:
         if retry_after is not None:
-            return min(max(retry_after, 0.0), self.maximum_backoff)
+            return max(retry_after, 0.0)
         return min(self.initial_backoff * (2 ** max(attempt - 1, 0)), self.maximum_backoff)
+
+
+class RetryCooldown:
+    """One connection's server deadline, shared explicitly between request workers."""
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._until = 0.0
+
+    def defer(self, seconds: float) -> None:
+        with self._lock:
+            self._until = max(self._until, time.monotonic() + seconds)
+
+    def remaining(self) -> float:
+        with self._lock:
+            return max(0.0, self._until - time.monotonic())
 
 
 class _SSLAdapter(HTTPAdapter):
@@ -81,6 +104,8 @@ class ParatranzClient:
         *,
         retry_policy: RetryPolicy | None = None,
         session: requests.Session | None = None,
+        cooldown: RetryCooldown | None = None,
+        retry_wait: Callable[[float], None] | None = None,
     ) -> None:
         if isinstance(token, ParatranzConfig) and config is None:
             config = token
@@ -96,6 +121,8 @@ class ParatranzClient:
             if timeout != 10:
                 self.config.update_timeout(timeout)
         self.retry_policy = retry_policy or RetryPolicy()
+        self._cooldown = cooldown
+        self._retry_wait = retry_wait
         self._session = session or requests.Session()
         self._session.mount("https://", _SSLAdapter())
 
@@ -173,15 +200,18 @@ class ParatranzClient:
             if isinstance(decoded, dict):
                 body = decoded
         remote_id, code, message = (body.get(key) for key in ("id", "code", "message"))
+        retry_after = self._retry_after(response)
         return self._error(
             category,
-            "ParaTranz request failed",
+            f"ParaTranz 请求限流，请在 {retry_after:g} 秒后重试"
+            if response.status_code == 429 and retry_after is not None
+            else "ParaTranz request failed",
             endpoint=endpoint,
             redactor=redactor,
             status=response.status_code,
             request_id=remote_id if isinstance(remote_id, str) and remote_id.strip() else request_id,
             remote_code=str(code) if type(code) in (str, int) else None,
-            retry_after=self._retry_after(response),
+            retry_after=retry_after,
             response_text=message if isinstance(message, str) and message.strip() else response_text,
         )
 
@@ -193,7 +223,13 @@ class ParatranzClient:
         try:
             seconds = float(raw)
         except ValueError:
-            return None
+            try:
+                date = parsedate_to_datetime(raw)
+                if date.tzinfo is None:
+                    date = date.replace(tzinfo=UTC)
+                seconds = date.timestamp() - time.time()
+            except (ValueError, TypeError, OverflowError, OSError):
+                return None
         return max(seconds, 0.0) if isfinite(seconds) else None
 
     def _wait(self, delay: float, cancellation: CancellationPort | None) -> None:
@@ -203,6 +239,26 @@ class ParatranzClient:
         if cancellation.wait(delay):
             cancellation.raise_if_cancelled()
         cancellation.raise_if_cancelled()
+
+    def _wait_for_cooldown(self, cancellation: CancellationPort | None) -> None:
+        if self._cooldown is None:
+            return
+        started = time.monotonic()
+        while True:
+            elapsed = time.monotonic() - started
+            remaining = self._cooldown.remaining()
+            if remaining <= 0:
+                return
+            if self._retry_wait is not None:
+                self._retry_wait(remaining)
+            if remaining + elapsed > self.retry_policy.maximum_retry_after:
+                raise ExternalServiceError(
+                    ExternalServiceCategory.RATE_LIMITED,
+                    f"ParaTranz 请求限流，请在 {remaining:g} 秒后重试",
+                    status=429,
+                    retry_after=remaining,
+                )
+            self._wait(remaining, cancellation)
 
     def _request(
         self,
@@ -251,6 +307,7 @@ class ParatranzClient:
         for attempt in range(1, self.retry_policy.max_attempts + 1):
             if cancellation is not None:
                 cancellation.raise_if_cancelled()
+            self._wait_for_cooldown(cancellation)
             try:
                 with diagnostic_credentials(*diagnostic_values):
                     response = self._session.request(
@@ -274,7 +331,7 @@ class ParatranzClient:
             else:
                 handed_off = False
                 try:
-                    if cancellation is not None:
+                    if cancellation is not None and response.status_code != 429:
                         cancellation.raise_if_cancelled()
                     response_request_id = response.headers.get("X-Request-ID") or response.headers.get(
                         "X-Correlation-ID"
@@ -302,9 +359,22 @@ class ParatranzClient:
                     if not handed_off and response.raw is not None:
                         response.close()
 
-            if not retryable_operation or not can_retry or attempt == self.retry_policy.max_attempts:
+            delay = self.retry_policy.delay(attempt, error.retry_after)
+            if error.status == 429:
+                if self._cooldown is not None:
+                    self._cooldown.defer(delay)
+                if self._retry_wait is not None:
+                    self._retry_wait(delay)
+                if cancellation is not None:
+                    cancellation.raise_if_cancelled()
+            if (
+                not retryable_operation
+                or not can_retry
+                or attempt == self.retry_policy.max_attempts
+                or (error.retry_after is not None and delay > self.retry_policy.maximum_retry_after)
+            ):
                 raise error from None
-            self._wait(self.retry_policy.delay(attempt, error.retry_after), cancellation)
+            self._wait(delay, cancellation)
         raise RuntimeError("unreachable ParaTranz retry state")
 
     def _decode_response(

@@ -4,6 +4,11 @@ StringsTab: 词条管理标签页，支持筛选、浏览及批量操作。
 双击词条后弹出 StringDetailDialog 进行查看和编辑。
 """
 
+from contextlib import closing
+from copy import copy
+from threading import Event
+
+from PyQt6 import sip
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QComboBox,
@@ -18,17 +23,19 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from transbridge.application.tasks import CancellationToken
 from transbridge.paratranz.api.paratranz_files_api import ParatranzFilesAPI
 from transbridge.paratranz.api.paratranz_strings_api import ParatranzStringsAPI
 from transbridge.ui.foundation.adapters import DomainBrushes, ThemeView
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
 
-from ..workers import ApiWorker
+from ..workers import ApiWorker, ParaTranzOperation, ParaTranzRequestConnection, get_http_error_bus
 from ._delete_confirmation import confirm_cloud_removal
 from ._layout_stability import configure_stable_table_columns
 from ._strings_common import _STAGE_LABELS, _extract_list
 from .string_detail_dialog import StringDetailDialog
 from .string_dialogs import _CreateStringDialog
+from .string_query_feedback import StringQueryFeedback
 from .string_stage_actions import StringStageActions
 
 
@@ -52,6 +59,11 @@ class StringsTab(QWidget):
         self._files_gen = 0
         self._strings_gen = 0
         self._loaded_query: dict | None = None
+        self._active_query: dict | None = None
+        self._restored_query = None
+        self._file_cancel = Event()
+        self._retry_files = False
+        self._query_cancel = Event()
         self._stage_actions = StringStageActions(self)
         self._init_ui()
         ctx.project_selected.connect(self._on_project_changed)
@@ -119,11 +131,9 @@ class StringsTab(QWidget):
         toolbar.addStretch()
         layout.addLayout(toolbar)
         layout.addWidget(hint)
-        self._query_status = QLabel("选择项目查看词条")
-        self._query_status.setTextFormat(Qt.TextFormat.PlainText)
-        self._query_status.setWordWrap(True)
-        self._query_status.setAccessibleName("词条查询状态")
-        layout.addWidget(self._query_status)
+        self._feedback = StringQueryFeedback(self)
+        self._query_status = self._feedback.status
+        layout.addWidget(self._feedback)
 
         # 词条列表
         self._table = QTableWidget(0, 7)
@@ -144,16 +154,33 @@ class StringsTab(QWidget):
         layout.addWidget(self._table, stretch=1)
 
     def _on_project_changed(self, project):
+        self._query_cancel.set()
+        self._file_cancel.set()
+        self._feedback.project_changed(project)
         self._files_gen += 1
         self._strings_gen += 1
         self._project_id = project.get("id") if project else None
         self._strings = []
         self._files = []
+        self._retry_files = False
+        self._file_combo.setToolTip("")
         self._loaded_query = None
+        self._active_query = None
         self._table.setRowCount(0)
         self._file_combo.clear()
         self._file_combo.addItem("全部文件", None)
         self._page_spin.setValue(1)
+        if self._restored_query and project:
+            query, filename = self._restored_query
+            self._restored_query = None
+            self._page_spin.setValue(query["page"])
+            self._page_size_combo.setCurrentIndex(self._page_size_combo.findData(query["page_size"]))
+            self._stage_combo.setCurrentIndex(
+                self._stage_combo.findData(-2 if query["stage"] is None else query["stage"])
+            )
+            if query["file_id"] is not None:
+                self._file_combo.addItem(filename, query["file_id"])
+                self._file_combo.setCurrentIndex(1)
         self._query_btn.setEnabled(bool(self._project_id))
         self._query_status.setText("选择项目查看词条")
         self._create_btn.setEnabled(bool(self._project_id) and self._ctx.is_admin())
@@ -162,27 +189,47 @@ class StringsTab(QWidget):
             self.load_strings()
 
     def _load_files_for_filter(self):
-        config = self._ctx.config
+        scope = ParaTranzRequestConnection.capture(self._ctx.config)
+        config = copy(self._ctx.config)
+        cooldown = self._feedback.cooldown(config)
+        self._file_cancel.set()
+        self._retry_files = False
+        cancel = self._file_cancel = Event()
         pid = self._project_id
         self._files_gen += 1
         gen = self._files_gen
 
         def _fetch():
-            api = ParatranzFilesAPI(token=config.token, config=config)
-            data = api.list_files(pid)
+            with closing(ParatranzFilesAPI(token=config.token, config=config, cooldown=cooldown)) as api:
+                data = api.list_files(pid, cancellation=CancellationToken(cancel))
             return data if isinstance(data, list) else []
 
         def _on_done(files):
-            if self._files_gen != gen:
+            if sip.isdeleted(self) or self._files_gen != gen or not scope.matches(self._ctx.config):
                 return
+            self._file_combo.setToolTip("")
+            selected_id, selected_name = self._file_combo.currentData(), self._file_combo.currentText()
             self._files = files
             self._file_combo.clear()
             self._file_combo.addItem("全部文件", None)
             for f in files:
                 self._file_combo.addItem(f.get("name", str(f.get("id"))), f.get("id"))
+            if selected_id is not None:
+                index = self._file_combo.findData(selected_id)
+                if index < 0:
+                    self._file_combo.addItem(selected_name, selected_id)
+                    index = self._file_combo.count() - 1
+                self._file_combo.setCurrentIndex(index)
 
         def _on_error(error):
-            if self._files_gen != gen:
+            if sip.isdeleted(self) or self._files_gen != gen or not scope.matches(self._ctx.config):
+                return
+            if getattr(error, "status", None) == 401:
+                self._feedback.failed(error, self._active_query or self._query_options())
+                return
+            if getattr(error, "status", None) == 429:
+                self._retry_files = True
+                self._file_combo.setToolTip("文件列表受限流影响，下次查询时重试。")
                 return
             answer = QMessageBox.warning(
                 self,
@@ -194,11 +241,26 @@ class StringsTab(QWidget):
             if answer == QMessageBox.StandardButton.Retry and self._files_gen == gen and self._project_id == pid:
                 self._load_files_for_filter()
 
-        w = ApiWorker(_fetch)
-        w.result.connect(_on_done)
-        w.error.connect(_on_error)
-        w.start()
-        self._workers.append(w)
+        self._start_read(_fetch, cancel, _on_done, _on_error)
+
+    def _start_read(self, fetch, cancel, done, failed):
+        worker = ApiWorker(fetch, route_http_errors=False, cancel_read_on_close=cancel.set)
+        worker.result.connect(done)
+        worker.exception.connect(failed)
+        self.destroyed.connect(cancel.set)
+
+        def release():
+            self._workers.remove(worker)
+            if not sip.isdeleted(self):
+                self.destroyed.disconnect(cancel.set)
+
+        worker.finished.connect(release)
+        self._workers.append(worker)
+        try:
+            worker.start()
+        except RuntimeError as exc:
+            release()
+            failed(exc)
 
     def _query_options(self) -> dict:
         stage = self._stage_combo.currentData()
@@ -212,9 +274,16 @@ class StringsTab(QWidget):
     def load_strings(self):
         if not self._project_id:
             return
-        config = self._ctx.config
+        if self._retry_files:
+            self._load_files_for_filter()
+        self._query_cancel.set()
+        cancel = self._query_cancel = Event()
+        scope = ParaTranzRequestConnection.capture(self._ctx.config)
+        config = copy(self._ctx.config)
+        cooldown = self._feedback.cooldown(config)
+        self._feedback.new_query()
         pid = self._project_id
-        query = self._query_options()
+        query = self._active_query = self._query_options()
         self._strings_gen += 1
         gen = self._strings_gen
         self._strings = []
@@ -223,35 +292,72 @@ class StringsTab(QWidget):
         self._query_status.setText(f"正在加载第 {query['page']} 页…")
 
         def _fetch():
-            api = ParatranzStringsAPI(token=config.token, config=config)
-            return _extract_list(
-                api.list_strings(
-                    pid, page=query["page"], page_size=query["page_size"], file=query["file_id"], stage=query["stage"]
+            def retry_wait(seconds):
+                if not cancel.is_set():
+                    self._feedback.waiting.emit(gen, seconds)
+
+            with closing(
+                ParatranzStringsAPI(
+                    token=config.token,
+                    config=config,
+                    cooldown=cooldown,
+                    retry_wait=retry_wait,
                 )
-            )
+            ) as api:
+                return _extract_list(
+                    api.list_strings(
+                        pid,
+                        page=query["page"],
+                        page_size=query["page_size"],
+                        file=query["file_id"],
+                        stage=query["stage"],
+                        cancellation=CancellationToken(cancel),
+                    )
+                )
 
         def _on_done(strings):
-            if self._strings_gen != gen:
+            if sip.isdeleted(self) or self._strings_gen != gen or not scope.matches(self._ctx.config):
                 return
+            self._feedback.cancel.hide()
             self._loaded_query = query
             self._on_strings_loaded(strings)
 
         def _on_error(error):
-            if self._strings_gen == gen:
+            if sip.isdeleted(self) or self._strings_gen != gen or not scope.matches(self._ctx.config):
+                return
+            if self._feedback.login.isHidden() and not self._feedback.failed(error, query):
                 self._query_status.setText(f"第 {query['page']} 页加载失败：{error}\n请点击查询重试。")
 
-        w = ApiWorker(_fetch)
-        w.result.connect(_on_done)
-        w.error.connect(_on_error)
-        w.start()
-        self._workers.append(w)
+        self._start_read(_fetch, cancel, _on_done, _on_error)
+
+    def _cancel_query(self):
+        self._query_cancel.set()
+        self._strings_gen += 1
+        self._feedback.clear()
+        self._query_status.setText("查询已取消")
+
+    def has_relogin_action(self):
+        return self._feedback.login.isVisible()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if not self._feedback.login.isHidden():
+            get_http_error_bus().inline_auth_changed.emit(self._ctx)
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        if not self._feedback.login.isHidden():
+            get_http_error_bus().inline_auth_changed.emit(self._ctx)
 
     def _on_strings_loaded(self, strings: list):
         self._strings = strings
         if self._loaded_query is None:
             self._loaded_query = self._query_options()
         page = self._loaded_query["page"]
-        self._query_status.setText(f"第 {page} 页 · 共 {len(strings)} 条" if strings else f"第 {page} 页没有匹配的词条")
+        if self._feedback.login.isHidden():
+            self._query_status.setText(
+                f"第 {page} 页 · 共 {len(strings)} 条" if strings else f"第 {page} 页没有匹配的词条"
+            )
         self._table.setRowCount(len(strings))
         for row, s in enumerate(strings):
             stage = s.get("stage", 0)
@@ -348,7 +454,7 @@ class StringsTab(QWidget):
             api = ParatranzStringsAPI(token=config.token, config=config)
             return api.batch_strings(pid, "delete", ids)
 
-        w = ApiWorker(_delete)
+        w = ApiWorker(ParaTranzOperation(config, _delete))
         w.result.connect(lambda _: self.load_strings() if self._project_id == pid else None)
         w.error.connect(lambda e: QMessageBox.critical(self, "删除失败", e) if self._project_id == pid else None)
         w.start()
@@ -369,7 +475,7 @@ class StringsTab(QWidget):
             api = ParatranzStringsAPI(token=config.token, config=config)
             return api.create_string(pid, data)
 
-        w = ApiWorker(_create)
+        w = ApiWorker(ParaTranzOperation(config, _create))
         w.result.connect(lambda _: self.load_strings() if self._project_id == pid else None)
         w.error.connect(lambda e: QMessageBox.critical(self, "创建失败", e) if self._project_id == pid else None)
         w.start()

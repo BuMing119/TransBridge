@@ -22,7 +22,7 @@ from PyQt6.QtWidgets import (
 from transbridge.paratranz.api.paratranz_contribution_api import ParatranzScoresAPI
 from transbridge.ui.foundation.components import reserve_text_width
 
-from ..workers import ApiWorker
+from ..workers import ApiWorker, ParaTranzOperation
 from ._layout_stability import configure_stable_table_columns
 
 
@@ -183,7 +183,7 @@ class ContributionTab(QWidget):
                 return
             self._on_loaded(scores)
 
-        w = ApiWorker(_fetch)
+        w = ApiWorker(ParaTranzOperation(config, _fetch))
         w.result.connect(_on_done)
         w.error.connect(lambda e: QMessageBox.warning(self, "加载失败", e) if self._gen == gen else None)
         w.start()

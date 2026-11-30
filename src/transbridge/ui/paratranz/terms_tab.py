@@ -30,7 +30,7 @@ from transbridge.paratranz.api.paratranz_history_api import ParatranzHistoryAPI
 from transbridge.paratranz.api.paratranz_terms_api import ParatranzTermsAPI
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState, reserve_text_width
 
-from ..workers import ApiWorker
+from ..workers import ApiWorker, ParaTranzOperation
 from ._delete_confirmation import confirm_cloud_removal
 from ._layout_stability import configure_stable_table_columns
 
@@ -272,7 +272,7 @@ class TermsTab(QWidget):
             total = resp.get("rowCount", 0) if isinstance(resp, dict) else 0
             self._on_loaded(terms, total)
 
-        w = ApiWorker(_fetch)
+        w = ApiWorker(ParaTranzOperation(config, _fetch))
         w.result.connect(_on_done)
         w.error.connect(
             lambda e: QMessageBox.warning(self, "加载失败", f"{e}\n\n点击“刷新”重试。") if self._gen == gen else None
@@ -349,7 +349,7 @@ class TermsTab(QWidget):
             api = ParatranzTermsAPI(token=config.token, config=config)
             return api.create_term(pid, data)
 
-        w = ApiWorker(_create)
+        w = ApiWorker(ParaTranzOperation(config, _create))
         w.result.connect(lambda _: self._reset_and_load() if self._context_gen == context_gen else None)
         w.error.connect(
             lambda e: QMessageBox.critical(self, "添加失败", e) if self._context_gen == context_gen else None
@@ -373,7 +373,7 @@ class TermsTab(QWidget):
             api = ParatranzTermsAPI(token=config.token, config=config)
             return api.update_term(pid, tid, data)
 
-        w = ApiWorker(_update)
+        w = ApiWorker(ParaTranzOperation(config, _update))
         w.result.connect(lambda _: self.load_terms() if self._context_gen == context_gen else None)
         w.error.connect(
             lambda e: QMessageBox.critical(self, "编辑失败", e) if self._context_gen == context_gen else None
@@ -400,7 +400,7 @@ class TermsTab(QWidget):
             api = ParatranzTermsAPI(token=config.token, config=config)
             return api.delete_term(pid, tid)
 
-        w = ApiWorker(_delete)
+        w = ApiWorker(ParaTranzOperation(config, _delete))
         w.result.connect(lambda _: self._reset_and_load() if self._context_gen == context_gen else None)
         w.error.connect(
             lambda e: QMessageBox.critical(self, "删除失败", e) if self._context_gen == context_gen else None

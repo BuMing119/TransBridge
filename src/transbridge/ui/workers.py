@@ -11,7 +11,10 @@ import re
 from time import monotonic_ns
 import traceback
 
+from PyQt6 import sip
 from PyQt6.QtCore import QCoreApplication, QObject, QThread, pyqtSignal
+
+from transbridge.application.ports.paratranz import ExternalServiceError
 
 from .worker_registry import get_api_worker_registry
 
@@ -44,14 +47,24 @@ class ParaTranzRequestConnection:
         )
 
 
+@dataclass(frozen=True, repr=False)
+class ParaTranzOperation:
+    """A page operation tied to the credentials captured by its request."""
+
+    config: object
+    call: Callable
+    on_unauthorized: Callable[[str], None] | None = None
+    forbidden_hint: str = ""
+
+    def __call__(self):
+        return self.call()
+
+
 class _HttpErrorBus(QObject):
-    """
-    模块级信号总线，用于将 401/403 HTTP 错误路由到 MainWindow 统一处理。
-
-    Qt 信号跨线程安全（AutoConnection 机制），无需额外加锁。
-    """
-
     http_error = pyqtSignal(int, str)  # (status_code, error_message)
+    paratranz_unauthorized = pyqtSignal(object)  # ParaTranzRequestConnection
+    relogin_requested = pyqtSignal(object, object)  # AppContext, callback(config, user)
+    inline_auth_changed = pyqtSignal(object)  # AppContext
 
 
 _http_error_bus: _HttpErrorBus | None = None
@@ -61,7 +74,7 @@ def get_http_error_bus() -> _HttpErrorBus:
     """返回由 Qt 应用持有的 HTTP 错误信号总线单例。"""
 
     global _http_error_bus
-    if _http_error_bus is None:
+    if _http_error_bus is None or sip.isdeleted(_http_error_bus):
         application = QCoreApplication.instance()
         if application is None:
             raise RuntimeError("HTTP error bus requires an active Qt application")
@@ -91,7 +104,7 @@ def get_api_status_bus() -> _ApiStatusBus:
     """返回由 Qt 应用持有的 API 状态信号总线单例。"""
 
     global _api_status_bus
-    if _api_status_bus is None:
+    if _api_status_bus is None or sip.isdeleted(_api_status_bus):
         application = QCoreApplication.instance()
         if application is None:
             raise RuntimeError("API status bus requires an active Qt application")
@@ -103,10 +116,6 @@ def _parse_http_status(error_str: str) -> int | None:
     """从 'API Error 401: ...' 格式的错误字符串中提取 HTTP 状态码。"""
     m = re.match(r"API Error (\d{3}):", error_str)
     return int(m.group(1)) if m else None
-
-
-# 由信号总线集中处理的状态码；这些错误不再 emit error 信号（防止标签页重复弹窗）
-_GLOBAL_HANDLE_STATUSES = {401, 403}
 
 
 # ── ApiWorker ──────────────────────────────────────────────────────────────
@@ -131,6 +140,8 @@ class ApiWorker(QThread):
 
     result = pyqtSignal(object)
     error = pyqtSignal(str)
+    exception = pyqtSignal(object)
+    authentication_failed = pyqtSignal(str)
     progress = pyqtSignal(int, int, str)  # current, total, message
 
     def __init__(
@@ -146,7 +157,11 @@ class ApiWorker(QThread):
         self._fn = fn
         self._args = args
         self._kwargs = kwargs
-        self._route_http_errors = route_http_errors
+        self._connection = None
+        if route_http_errors and isinstance(fn, ParaTranzOperation):
+            self._connection = ParaTranzRequestConnection.capture(fn.config)
+            if fn.on_unauthorized is not None:
+                self.authentication_failed.connect(fn.on_unauthorized)
         self._cancel_read_on_close = cancel_read_on_close
         # Resolve both buses on the owning GUI thread.  Module-level QObjects
         # created before QApplication are destroyed too late during interpreter
@@ -182,11 +197,15 @@ class ApiWorker(QThread):
             err_str = str(exc)
             # 记录完整错误到日志
             _logger.error("ApiWorker 捕获异常:\n%s", traceback.format_exc())
-            status = _parse_http_status(err_str)
-            if self._route_http_errors and status in _GLOBAL_HANDLE_STATUSES:
-                # 路由到全局信号总线，不再 emit error，防止标签页弹出重复 QMessageBox
+            status = exc.status if isinstance(exc, ExternalServiceError) else _parse_http_status(err_str)
+            if self._connection is not None and status == 401:
+                self.authentication_failed.emit("ParaTranz 登录已失效，请重新登录。")
+                self._http_error_bus.paratranz_unauthorized.emit(self._connection)
                 self._http_error_bus.http_error.emit(status, err_str)
             else:
+                self.exception.emit(exc)
+                if self._connection is not None and status == 403 and self._fn.forbidden_hint:
+                    err_str = f"{self._fn.forbidden_hint}\n{err_str}"
                 self.error.emit(err_str)
             if self._api_status_bus is not None:
                 self._api_status_bus.request_finished.emit(False)

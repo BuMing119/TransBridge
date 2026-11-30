@@ -34,7 +34,7 @@ from transbridge.paratranz.project_catalog import (
 )
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
 
-from ..workers import ApiWorker
+from ..workers import ApiWorker, ParaTranzOperation
 
 
 class NewProjectDialog(QDialog):
@@ -263,7 +263,7 @@ class ProjectListPanel(QWidget):
                 self._load_cancellation = None
             self._workers.remove(w)
 
-        w = ApiWorker(_fetch, cancel_read_on_close=cancellation.cancel)
+        w = ApiWorker(ParaTranzOperation(config, _fetch, _on_error), cancel_read_on_close=cancellation.cancel)
         w.result.connect(_on_done)
         w.error.connect(_on_error)
         w.finished.connect(_on_finished)
@@ -418,7 +418,7 @@ class ProjectListPanel(QWidget):
             QMessageBox.information(self, "成功", f"项目「{name}」已创建")
             self._ctx.project_list_changed.emit()
 
-        w = ApiWorker(_create)
+        w = ApiWorker(ParaTranzOperation(config, _create))
         w.result.connect(_on_done)
         w.error.connect(lambda e: QMessageBox.critical(self, "创建失败", e))
         w.start()

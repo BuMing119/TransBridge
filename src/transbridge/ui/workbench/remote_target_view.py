@@ -41,7 +41,7 @@ from transbridge.ui.foundation.components import (
     WrappingLabel,
     reserve_text_width,
 )
-from transbridge.ui.workers import ApiWorker
+from transbridge.ui.workers import ApiWorker, ParaTranzOperation
 
 from .remote_target_presenter import RemoteTargetPresenter
 
@@ -238,9 +238,12 @@ class ParaTranzTargetDialog(QDialog):
             finally:
                 service.close()
 
-        worker = ApiWorker(fetch)
+        def failed(message):
+            self._failed(generation, message)
+
+        worker = ApiWorker(ParaTranzOperation(self._source_config, fetch, failed))
         worker.result.connect(lambda projects: self._loaded(generation, projects))
-        worker.error.connect(lambda error: self._failed(generation, error))
+        worker.error.connect(failed)
         self._start_worker(worker)
 
     def _start_worker(self, worker: ApiWorker) -> None:

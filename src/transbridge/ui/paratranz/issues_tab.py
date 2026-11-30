@@ -25,7 +25,7 @@ from PyQt6.QtWidgets import (
 from transbridge.paratranz.api.paratranz_issues_api import ParatranzIssuesAPI
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, ElidedLabel, SemanticState
 
-from ..workers import ApiWorker
+from ..workers import ApiWorker, ParaTranzOperation
 
 
 def _extract_list(data) -> list:
@@ -287,7 +287,7 @@ class IssuesTab(QWidget):
                 self._list_status.setText(f"第 {page} 页加载失败：{error}\n请点击刷新重试。")
                 self._previous_btn.setEnabled(page > 1)
 
-        w = ApiWorker(_fetch)
+        w = ApiWorker(ParaTranzOperation(config, _fetch, _on_error))
         w.result.connect(_on_done)
         w.error.connect(_on_error)
         w.start()
@@ -376,7 +376,7 @@ class IssuesTab(QWidget):
                 self._replies_view.setPlainText(f"加载回复失败：{error}")
                 self._detail_retry.show()
 
-        w = ApiWorker(_fetch)
+        w = ApiWorker(ParaTranzOperation(config, _fetch, _on_error))
         w.result.connect(_on_detail)
         w.error.connect(_on_error)
         w.start()
@@ -414,7 +414,7 @@ class IssuesTab(QWidget):
             self._finish_issue_operation(key)
             QMessageBox.critical(self, "回复失败", f"项目 {pid} 的讨论 {iid} 回复失败：\n{error}")
 
-        w = ApiWorker(_reply)
+        w = ApiWorker(ParaTranzOperation(config, _reply, lambda _: self._finish_issue_operation(key)))
         w.result.connect(_on_done)
         w.error.connect(_on_error)
         w.start()
@@ -447,7 +447,7 @@ class IssuesTab(QWidget):
             self._finish_issue_operation(key)
             QMessageBox.critical(self, "操作失败", f"项目 {pid} 的讨论 {iid} 状态更新失败：\n{error}")
 
-        w = ApiWorker(_toggle)
+        w = ApiWorker(ParaTranzOperation(config, _toggle, lambda _: self._finish_issue_operation(key)))
         w.result.connect(_on_done)
         w.error.connect(_on_error)
         w.start()
@@ -472,7 +472,7 @@ class IssuesTab(QWidget):
             api = ParatranzIssuesAPI(token=config.token, config=config)
             return api.create_issue(pid, data["title"], data["content"])
 
-        w = ApiWorker(_create)
+        w = ApiWorker(ParaTranzOperation(config, _create))
         w.result.connect(lambda _: self.load_issues(page=1) if self._project_id == pid else None)
         w.error.connect(lambda e: QMessageBox.critical(self, "创建失败", e))
         w.start()

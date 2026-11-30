@@ -24,7 +24,7 @@ from PyQt6.QtWidgets import (
 from transbridge.paratranz.api.paratranz_history_api import ParatranzHistoryAPI
 from transbridge.paratranz.management_queries import read_file_revision_page
 
-from ..workers import ApiWorker
+from ..workers import ApiWorker, ParaTranzOperation
 from ._layout_stability import configure_stable_table_columns
 from .history_pager import HistoryPager
 
@@ -196,11 +196,13 @@ class HistoryTab(QWidget):
             self._on_history_loaded(records)
             self._hist_pager.show_result(page, len(records), paginated=paginated)
 
-        w = ApiWorker(_fetch)
+        def failed(message):
+            if self._hist_gen == gen:
+                self._hist_pager.show_error(page, message, paginated=paginated)
+
+        w = ApiWorker(ParaTranzOperation(config, _fetch, failed))
         w.result.connect(_on_done)
-        w.error.connect(
-            lambda e: self._hist_pager.show_error(page, e, paginated=paginated) if self._hist_gen == gen else None
-        )
+        w.error.connect(failed)
         w.start()
         self._workers.append(w)
 
@@ -250,9 +252,13 @@ class HistoryTab(QWidget):
             self._on_revisions_loaded(records)
             self._rev_pager.show_result(page, len(records))
 
-        w = ApiWorker(_fetch)
+        def failed(message):
+            if self._rev_gen == gen:
+                self._rev_pager.show_error(page, message)
+
+        w = ApiWorker(ParaTranzOperation(config, _fetch, failed))
         w.result.connect(_on_done)
-        w.error.connect(lambda e: self._rev_pager.show_error(page, e) if self._rev_gen == gen else None)
+        w.error.connect(failed)
         w.start()
         self._workers.append(w)
 

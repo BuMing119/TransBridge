@@ -21,7 +21,7 @@ from PyQt6.QtWidgets import (
 from transbridge.paratranz.api.paratranz_members_api import ParatranzMembersAPI
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
 
-from ..workers import ApiWorker
+from ..workers import ApiWorker, ParaTranzOperation
 from ._delete_confirmation import confirm_cloud_removal
 from ._layout_stability import configure_stable_table_columns
 
@@ -113,7 +113,7 @@ class MembersTab(QWidget):
             self._ctx.update_paratranz_members(pid, members)
             self._fill_table(members)
 
-        w = ApiWorker(_fetch)
+        w = ApiWorker(ParaTranzOperation(config, _fetch))
         w.result.connect(_on_done)
         w.error.connect(
             lambda e: QMessageBox.warning(self, "加载失败", f"{e}\n\n点击“刷新”重试。") if self._gen == gen else None
@@ -193,7 +193,7 @@ class MembersTab(QWidget):
             api = ParatranzMembersAPI(token=config.token, config=config)
             return api.add_member(pid, uid, perm)
 
-        w = ApiWorker(_add)
+        w = ApiWorker(ParaTranzOperation(config, _add))
         w.result.connect(lambda _: self.load_members() if self._context_gen == context_gen else None)
         w.error.connect(
             lambda e: QMessageBox.critical(self, "添加失败", e) if self._context_gen == context_gen else None
@@ -223,7 +223,7 @@ class MembersTab(QWidget):
             api = ParatranzMembersAPI(token=config.token, config=config)
             return api.delete_member(pid, member_id)
 
-        w = ApiWorker(_remove)
+        w = ApiWorker(ParaTranzOperation(config, _remove))
         w.result.connect(lambda _: self.load_members() if self._context_gen == context_gen else None)
         w.error.connect(
             lambda e: QMessageBox.critical(self, "移除失败", e) if self._context_gen == context_gen else None

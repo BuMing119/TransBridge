@@ -21,7 +21,7 @@ from PyQt6.QtWidgets import (
 
 from transbridge.paratranz.api.paratranz_user_api import ParatranzUserAPI
 
-from ..workers import ApiWorker
+from ..workers import ApiWorker, ParaTranzOperation
 
 
 class UserInfoDialog(QDialog):
@@ -155,7 +155,7 @@ class UserInfoDialog(QDialog):
                 for col, val in enumerate(cells):
                     self._activity_table.setItem(row, col, QTableWidgetItem(val))
 
-        w = ApiWorker(_fetch)
+        w = ApiWorker(ParaTranzOperation(config, _fetch))
         w.result.connect(_on_done)
         w.error.connect(lambda _: None)
         w.start()
@@ -183,7 +183,7 @@ class UserInfoDialog(QDialog):
                 self._ctx.current_user = user
             QMessageBox.information(self, "成功", "资料已保存")
 
-        w = ApiWorker(_save)
+        w = ApiWorker(ParaTranzOperation(config, _save))
         w.result.connect(_on_done)
         w.error.connect(lambda e: QMessageBox.critical(self, "保存失败", e))
         w.start()

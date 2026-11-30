@@ -7,6 +7,7 @@ import json
 import socket
 import threading
 import time
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -18,9 +19,10 @@ from transbridge.application.ports.paratranz import (
 from transbridge.application.tasks import CancellationToken, TaskCancelled
 from transbridge.config.paratranz import ParatranzConfig
 from transbridge.config.paratranz_credentials import UnavailableCredentialStore
+from transbridge.paratranz import paratranz_client
 from transbridge.paratranz.api.paratranz_export_api import ParatranzExportAPI
 from transbridge.paratranz.api.paratranz_files_api import ParatranzFilesAPI
-from transbridge.paratranz.paratranz_client import ParatranzClient, RetryPolicy
+from transbridge.paratranz.paratranz_client import ParatranzClient, RetryCooldown, RetryPolicy
 from transbridge.paratranz.project_catalog import ParaTranzCatalogKey, ParaTranzProjectCatalog
 from transbridge.paratranz.service import ParaTranzService
 
@@ -82,7 +84,7 @@ def _controlled_http(responses: list[dict]):
         thread.join(timeout=2)
 
 
-def _client(base_url: str, *, attempts: int = 4, timeout: float = 1) -> ParatranzClient:
+def _client(base_url: str, *, attempts: int = 4, timeout: float = 1, **options) -> ParatranzClient:
     config = ParatranzConfig(
         token="pt-typed-secret-0123456789",
         base_url=base_url,
@@ -97,6 +99,7 @@ def _client(base_url: str, *, attempts: int = 4, timeout: float = 1) -> Paratran
             initial_backoff=0.01,
             maximum_backoff=0.05,
         ),
+        **options,
     )
 
 
@@ -131,9 +134,9 @@ def test_statuses_map_to_typed_secret_free_errors(status: int, category: Externa
     assert len(calls) == 1
 
 
-def test_get_retries_with_bounded_retry_after_and_correlation() -> None:
+def test_get_retries_with_server_delay_and_correlation() -> None:
     with _controlled_http([
-        {"status": 429, "headers": {"Retry-After": "999"}},
+        {"status": 429, "headers": {"Retry-After": "0.08"}},
         {"status": 503},
         {"status": 200, "json": {"projects": []}},
     ]) as (base_url, calls):
@@ -143,9 +146,90 @@ def test_get_retries_with_bounded_retry_after_and_correlation() -> None:
 
     assert result == {"projects": []}
     assert len(calls) == 3
-    assert elapsed < 0.5
+    assert elapsed >= 0.08
     request_ids = {call["headers"]["X-Request-ID"] for call in calls}
     assert len(request_ids) == 1
+
+
+@pytest.fixture
+def retry_clock(monkeypatch):
+    now = [0.0]
+    waits = []
+
+    def wait(seconds):
+        now[0] += seconds
+        waits.append(seconds)
+
+    # 2025-01-01 00:00:00 UTC plus the monotonic time elapsed in each test.
+    monkeypatch.setattr(
+        paratranz_client,
+        "time",
+        SimpleNamespace(time=lambda: 1735689600 + now[0], monotonic=lambda: now[0], sleep=wait),
+    )
+    return waits
+
+
+@pytest.mark.parametrize(
+    ("header", "expected"),
+    [
+        ("15", 15),
+        ("Wed, 01 Jan 2025 00:00:15 GMT", 15),
+        ("Tue, 31 Dec 2024 23:59:59 GMT", 0),
+        ("invalid", 0.01),
+        ("NaN", 0.01),
+    ],
+)
+def test_retry_after_uses_numeric_or_http_date_before_retry(retry_clock, header, expected):
+    notices = []
+    with _controlled_http([{"status": 429, "headers": {"Retry-After": header}}, {"json": []}]) as (base_url, calls):
+        result = _client(base_url, retry_wait=notices.append)._request("GET", "/projects")
+    assert result == [] and len(calls) == 2
+    assert retry_clock == notices == [expected]
+
+
+def test_long_retry_after_preserves_original_429_and_deadline_across_clients(retry_clock):
+    cooldown = RetryCooldown()
+    notices = []
+    with _controlled_http([
+        {"status": 429, "headers": {"Retry-After": "999"}, "json": {"id": "original", "code": "quota"}},
+        {"json": []},
+    ]) as (base_url, calls):
+        with pytest.raises(ExternalServiceError) as original:
+            _client(base_url, cooldown=cooldown, retry_wait=notices.append)._request("GET", "/projects")
+        assert original.value.status == 429 and original.value.request_id == "original"
+        assert original.value.remote_code == "quota" and original.value.retry_after == 999
+        assert "999" in str(original.value)
+        paratranz_client.time.sleep(10)
+        with pytest.raises(ExternalServiceError) as deferred:
+            _client(base_url, cooldown=cooldown, retry_wait=notices.append)._request("GET", "/strings")
+        assert deferred.value.retry_after == 989
+        assert notices == [999, 989] and len(calls) == 1
+        assert _client(base_url, cooldown=RetryCooldown())._request("GET", "/projects") == []
+    assert len(calls) == 2 and retry_clock == [10]
+
+
+def test_cancelled_read_keeps_remaining_cooldown_for_the_next_worker(retry_clock):
+    cooldown = RetryCooldown()
+    token = CancellationToken()
+    notices = []
+    with _controlled_http([{"status": 429, "headers": {"Retry-After": "12"}}, {"json": []}]) as (base_url, calls):
+        with pytest.raises(TaskCancelled):
+            _client(base_url, cooldown=cooldown, retry_wait=lambda _: token._cancel("cancelled"))._request(
+                "GET", "/strings", cancellation=token
+            )
+        assert len(calls) == 1 and cooldown.remaining() == 12
+        paratranz_client.time.sleep(3)
+        assert _client(base_url, cooldown=cooldown, retry_wait=notices.append)._request("GET", "/strings") == []
+    assert notices == [9] and retry_clock == [3, 9] and len(calls) == 2
+
+
+def test_unsafe_write_is_not_replayed_on_429_but_retains_server_deadline(retry_clock):
+    cooldown = RetryCooldown()
+    with _controlled_http([{"status": 429, "headers": {"Retry-After": "15"}}, {"json": {}}]) as (base_url, calls):
+        with pytest.raises(ExternalServiceError) as rejected:
+            _client(base_url, cooldown=cooldown)._request("POST", "/strings")
+    assert len(calls) == 1 and retry_clock == []
+    assert rejected.value.status == 429 and cooldown.remaining() == 15
 
 
 def test_non_idempotent_post_has_zero_retry() -> None:

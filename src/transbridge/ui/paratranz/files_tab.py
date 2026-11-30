@@ -26,7 +26,7 @@ from PyQt6.QtWidgets import (
 from transbridge.paratranz.api.paratranz_files_api import ParatranzFilesAPI
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, ElidedLabel, SemanticState
 
-from ..workers import ApiWorker
+from ..workers import ApiWorker, ParaTranzOperation
 from ._delete_confirmation import confirm_cloud_removal
 from ._layout_stability import configure_stable_table_columns
 
@@ -199,7 +199,7 @@ class FilesTab(QWidget):
                 return
             self._on_files_loaded(files)
 
-        w = ApiWorker(_fetch)
+        w = ApiWorker(ParaTranzOperation(config, _fetch))
         w.result.connect(_on_done)
         w.error.connect(
             lambda e: QMessageBox.warning(self, "加载失败", f"{e}\n\n点击“刷新”重试。") if self._gen == gen else None
@@ -290,7 +290,11 @@ class FilesTab(QWidget):
             self._hide_progress()
             QMessageBox.critical(self, error_title, e)
 
-        w = ApiWorker(fn)
+        def _auth_failed(_):
+            if self._operation_gen == operation_gen:
+                self._hide_progress()
+
+        w = ApiWorker(ParaTranzOperation(self._ctx.config, fn, _auth_failed))
         w.result.connect(_on_done)
         w.error.connect(_on_error)
         w.start()

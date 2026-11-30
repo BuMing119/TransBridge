@@ -70,6 +70,7 @@ class _Context(QObject):
 
 
 class _Worker(QObject):
+    exception = pyqtSignal(object)
     result = pyqtSignal(object)
     error = pyqtSignal(str)
     finished = pyqtSignal()
