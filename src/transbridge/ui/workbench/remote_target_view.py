@@ -25,7 +25,7 @@ from PyQt6.QtWidgets import (
 
 from transbridge.application.ports.paratranz import ParaTranzProject
 from transbridge.application.projects import normalize_paratranz_endpoint
-from transbridge.paratranz.project_binding import BindingSelection
+from transbridge.paratranz.project_binding import BindingSelection, binding_unavailable_reason
 from transbridge.paratranz.project_catalog import (
     ParaTranzCatalogCancellation,
     ParaTranzCatalogKey,
@@ -62,15 +62,17 @@ class ParaTranzTargetDialog(QDialog):
         self._ctx = ctx
         self._catalog = catalog
         self._config_revision = config_revision
-        self._binding_selection = binding_selection
+        self.binding_selection = binding_selection
         self.verified_project: ParaTranzProject | None = None
-        self._config = copy(ctx.config)
+        self._source_config = ctx.config
+        self._config = binding_selection.request_config if binding_selection is not None else copy(ctx.config)
         self._endpoint = normalize_paratranz_endpoint(self._config.base_url)
         self._account_id = None
         if ctx.current_user is not None:
             self._account_id = ctx.current_user.get("id")
         if self._account_id is None:
             self._account_id = getattr(self._config, "user_id", None)
+        self._waiting_for_account = bool(self._config.token) and self._account_id is None
         self._projects = ()
         self._generation = 0
         self._workers: list[ApiWorker] = []
@@ -101,6 +103,45 @@ class ParaTranzTargetDialog(QDialog):
         self._ok = buttons.button(QDialogButtonBox.StandardButton.Ok)
         self._ok.setEnabled(False)
         self._list.currentItemChanged.connect(lambda *_: self._ok.setEnabled(self.selected_project() is not None))
+        if self._waiting_for_account:
+            self._status.setText("正在等待 ParaTranz 账号验证。若验证失败，请在设置中重新验证连接。")
+            ctx.user_changed.connect(self._account_verified)
+            ctx.config_changed.connect(self._connection_changed)
+        else:
+            self._load()
+
+    def _connection_changed(self, _config) -> None:
+        if self._waiting_for_account:
+            self._waiting_for_account = False
+            self._status.setText("ParaTranz 连接配置已变化，请重新选择同步目标。")
+
+    def _account_verified(self, user) -> None:
+        account_id = user.get("id") if isinstance(user, dict) else None
+        if not self._waiting_for_account or type(account_id) is not int or account_id <= 0:
+            return
+        config = self._ctx.config
+        if (
+            config is not self._source_config
+            or normalize_paratranz_endpoint(config.base_url) != self._endpoint
+            or config.token != self._config.token
+            or getattr(config, "user_id", None) not in (None, account_id)
+        ):
+            self._connection_changed(config)
+            return
+        self._waiting_for_account = False
+        if self.binding_selection is not None:
+            try:
+                selection = BindingSelection.capture(self._ctx)
+                self.binding_selection.require_same_local_project(selection)
+            except ValueError as exc:
+                self._status.setText(str(exc))
+                return
+            self.binding_selection = selection
+            self._config = selection.request_config
+        else:
+            self._config.user_id = account_id
+        self._account_id = account_id
+        self._status.setText("正在加载我的项目…")
         self._load()
 
     def selected_project(self) -> dict | None:
@@ -116,7 +157,7 @@ class ParaTranzTargetDialog(QDialog):
         project = self.selected_project()
         if project is None or not self._list.isEnabled():
             return
-        if self._binding_selection is None:
+        if self.binding_selection is None:
             super().accept()
             return
         self._list.setEnabled(False)
@@ -128,7 +169,7 @@ class ParaTranzTargetDialog(QDialog):
         cancellation = ParaTranzCatalogCancellation()
         self._cancellation = cancellation
         worker = ApiWorker(
-            self._binding_selection.member_project,
+            self.binding_selection.member_project,
             self._catalog,
             project["id"],
             cancellation=cancellation,
@@ -157,6 +198,7 @@ class ParaTranzTargetDialog(QDialog):
     def reject(self) -> None:
         if self._closing:
             return
+        self._waiting_for_account = False
         self.verified_project = None
         self._generation += 1
         if self._cancellation is not None:
@@ -183,10 +225,15 @@ class ParaTranzTargetDialog(QDialog):
         cancellation = ParaTranzCatalogCancellation()
         self._cancellation = cancellation
 
+        key = (
+            self.binding_selection.catalog_key
+            if self.binding_selection is not None
+            else ParaTranzCatalogKey(config.base_url, self._account_id, self._config_revision)
+        )
+
         def fetch():
             service = ParaTranzService.from_config(config)
             try:
-                key = ParaTranzCatalogKey(config.base_url, self._account_id, self._config_revision)
                 return self._catalog.list_my_projects(service, key, cancellation=cancellation).projects
             finally:
                 service.close()
@@ -284,6 +331,8 @@ class RemoteTargetView(QWidget):
         ctx.config_changed.connect(self._on_config_changed)
         ctx.user_changed.connect(lambda _user: self.refresh())
         ctx.project_changed.connect(self._on_project_changed)
+        if (signal := getattr(ctx, "project_editability_changed", None)) is not None:
+            signal.connect(self._update_actions)
         self.refresh()
 
     def refresh(self) -> None:
@@ -296,16 +345,20 @@ class RemoteTargetView(QWidget):
         self._label.setAccessibleDescription(detail)
         ComponentStyle.apply_state(self._label, SemanticState(state.semantic_state))
         self._choose.setText(state.action_text)
-        editable = self._can_edit_binding()
-        self._choose.setEnabled(editable)
-        self._choose.setToolTip("" if editable else "请先打开一个可用的本地工程。")
         self._more.setVisible(state.can_clear)
-        self._more.setEnabled(editable)
-        self._clear.setEnabled(editable and state.can_clear)
+        self._update_actions()
         self.state_changed.emit(state)
 
+    def _update_actions(self) -> None:
+        reason = binding_unavailable_reason(self._ctx)
+        editable = not reason
+        self._choose.setEnabled(editable)
+        self._choose.setToolTip(reason)
+        self._more.setEnabled(editable)
+        self._clear.setEnabled(editable and self.state.can_clear)
+
     def choose_target(self) -> None:
-        if not self._can_edit_binding():
+        if binding_unavailable_reason(self._ctx):
             return
         try:
             selection = BindingSelection.capture(self._ctx)
@@ -324,7 +377,7 @@ class RemoteTargetView(QWidget):
         if (
             self._ctx.active_project_id != selection.local_project_id
             or self._project_generation != project_generation
-            or not self._can_edit_binding()
+            or binding_unavailable_reason(self._ctx)
         ):
             QMessageBox.warning(self, "工程已变化", "本地工程已变化或正在切换，请重新选择 ParaTranz 同步目标。")
             return
@@ -340,7 +393,7 @@ class RemoteTargetView(QWidget):
             QMessageBox.warning(self, "配置已变化", "ParaTranz 账号或服务配置已变化，请重新选择同步目标。")
             return
         try:
-            result = selection.bind(self._ctx, project)
+            result = dialog.binding_selection.bind(self._ctx, project)
         except (RuntimeError, ValueError) as exc:
             QMessageBox.critical(self, "绑定失败", str(exc))
             return
@@ -351,7 +404,7 @@ class RemoteTargetView(QWidget):
         self.binding_changed.emit()
 
     def clear_target(self) -> None:
-        if not self._can_edit_binding() or not self.state.can_clear:
+        if binding_unavailable_reason(self._ctx) or not self.state.can_clear:
             return
         try:
             result = self._ctx.clear_paratranz_binding()
@@ -363,13 +416,6 @@ class RemoteTargetView(QWidget):
             QMessageBox.critical(self, "解除失败", message)
             return
         self.binding_changed.emit()
-
-    def _can_edit_binding(self) -> bool:
-        return (
-            self._ctx.active_project_id is not None
-            and not getattr(self._ctx, "project_opening", False)
-            and not getattr(self._ctx, "project_view_failed", False)
-        )
 
     def _on_project_changed(self) -> None:
         self._project_generation += 1

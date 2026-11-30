@@ -14,8 +14,10 @@ from transbridge.application.projections import ProjectionSnapshot, ProjectionSt
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 from transbridge.ui import context as context_module
+from transbridge.ui.paratranz.project_panel import ProjectListPanel
 from transbridge.ui.project_view_binding import ProjectViewState, prepare_project_view
 from transbridge.ui.projection_types import CollectionSlot
+from transbridge.ui.workbench.remote_target_view import RemoteTargetView
 
 _APP = QApplication.instance() or QApplication([])
 
@@ -63,6 +65,46 @@ def _publish_in_worker(store, snapshot):
     worker.start()
     worker.join(timeout=2)
     assert not worker.is_alive()
+
+
+@pytest.mark.parametrize("entrypoint", ["workbench", "management"])
+def test_binding_button_follows_project_open_transaction(monkeypatch, entrypoint):
+    monkeypatch.setattr(context_module.ParatranzConfig, "create_or_load", lambda: SimpleNamespace(token=""))
+    store = ProjectionStore()
+    context = context_module.AppContext(project_projection=store)
+    if entrypoint == "workbench":
+        widget = RemoteTargetView(context)
+        button = widget._choose
+    else:
+        widget = ProjectListPanel(context)
+        widget._on_projects_loaded([{"id": 42, "name": "Remote"}])
+        widget._list.setCurrentRow(0)
+        button = widget._bind_btn
+    try:
+        assert not button.isEnabled()
+        token = context.begin_project_open()
+        opened = _snapshot("new")
+        store.rebuild(opened)
+        assert context.install_project_open(token, opened, ())
+        assert not button.isEnabled()
+        assert context.finish_project_open(token)
+        assert button.isEnabled()
+
+        retry = context.begin_project_open()
+        assert not button.isEnabled()
+        context.project_view_failed = True
+        assert context.finish_project_open(retry)
+        assert not button.isEnabled()
+        retry = context.begin_project_open()
+        assert context.install_project_open(retry, opened, ())
+        assert context.finish_project_open(retry)
+        assert button.isEnabled()
+
+        store.rebuild(None)
+        assert not button.isEnabled()
+    finally:
+        widget.close()
+        context.close_projection()
 
 
 def test_install_publishes_only_complete_context_and_one_active_collection(binding):

@@ -42,6 +42,7 @@ class AppContext(QObject):
     project_list_changed = pyqtSignal()  # 请求刷新项目列表（ParaTranz）
     workspace_changed = pyqtSignal()  # 持久化项目列表变动
     project_installed = pyqtSignal()  # Complete project view installed
+    project_editability_changed = pyqtSignal()  # Active project or its open/failed state changed
     project_changed = pyqtSignal()  # 翻译项目/Variant 目录投影变动
     text_encodings_changed = pyqtSignal()  # 当前工程文本语言与编码变动
     paratranz_binding_changed = pyqtSignal(object)  # 当前本地工程的 ParaTranz 绑定投影
@@ -523,7 +524,9 @@ class AppContext(QObject):
 
     @project_view_failed.setter
     def project_view_failed(self, failed: bool) -> None:
-        self._project_view.failed = bool(failed)
+        if self._project_view.failed != bool(failed):
+            self._project_view.failed = bool(failed)
+            self.project_editability_changed.emit()
 
     def begin_project_open(self) -> int:
         return self._project_view.begin()

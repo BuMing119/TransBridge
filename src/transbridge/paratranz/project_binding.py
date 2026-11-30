@@ -13,6 +13,16 @@ from .project_catalog import ParaTranzCatalogKey
 from .service import ParaTranzService
 
 
+def binding_unavailable_reason(context) -> str:
+    if getattr(context, "project_opening", False):
+        return "本地工程正在加载，请稍候。"
+    if getattr(context, "project_view_failed", False):
+        return "工作台恢复失败，请重新打开本地工程。"
+    if not getattr(context, "active_project_id", None):
+        return "请先打开可用的本地工程，再选择 ParaTranz 同步目标。"
+    return ""
+
+
 @dataclass(frozen=True, slots=True)
 class BindingSelection:
     local_project_id: str
@@ -24,13 +34,8 @@ class BindingSelection:
 
     @classmethod
     def capture(cls, context):
-        project_id = getattr(context, "active_project_id", None)
-        if (
-            not project_id
-            or getattr(context, "project_opening", False)
-            or getattr(context, "project_view_failed", False)
-        ):
-            raise ValueError("请先打开可用的本地工程，再选择 ParaTranz 同步目标。")
+        if reason := binding_unavailable_reason(context):
+            raise ValueError(reason)
         config = context.config
         user = getattr(context, "current_user", None) or {}
         account_id = user.get("id")
@@ -40,8 +45,9 @@ class BindingSelection:
             raise ValueError("ParaTranz 当前账号和连接账号不一致，请重新验证连接。")
         key = ParaTranzCatalogKey(config.base_url, account_id, getattr(config, "config_revision", 0))
         snapshot = config.copy_for_execution() if hasattr(config, "copy_for_execution") else copy(config)
+        snapshot.user_id = account_id
         return cls(
-            project_id,
+            context.active_project_id,
             getattr(context, "project_revision", None),
             getattr(context, "project_open_generation", None),
             key,
@@ -53,14 +59,17 @@ class BindingSelection:
         with closing(ParaTranzService.from_config(self.request_config)) as service:
             return catalog.find_member_project(service, self.catalog_key, project_id, cancellation=cancellation)
 
-    def bind(self, context, member_project: ParaTranzProject, *, capture_commit=None):
-        current = self.capture(context)
+    def require_same_local_project(self, current: "BindingSelection") -> None:
         if (
             self.local_project_id != current.local_project_id
             or self.local_revision != current.local_revision
             or self.open_generation != current.open_generation
         ):
             raise ValueError("当前本地工程在选择期间发生变化，请重新选择同步目标。")
+
+    def bind(self, context, member_project: ParaTranzProject, *, capture_commit=None):
+        current = self.capture(context)
+        self.require_same_local_project(current)
         if self.config is not current.config or self.catalog_key != current.catalog_key:
             raise ValueError("ParaTranz 账号或连接配置已变化，请重新选择同步目标。")
         now = datetime.now().astimezone().isoformat()

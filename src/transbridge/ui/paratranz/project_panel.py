@@ -27,7 +27,7 @@ from PyQt6.QtWidgets import (
 from transbridge.application.ports.paratranz import ExternalServiceCategory, ExternalServiceError, ParaTranzProject
 from transbridge.paratranz.api.paratranz_project_api import ParatranzProjectAPI
 from transbridge.paratranz.management_queries import browse_projects
-from transbridge.paratranz.project_binding import BindingSelection
+from transbridge.paratranz.project_binding import BindingSelection, binding_unavailable_reason
 from transbridge.paratranz.project_catalog import (
     ParaTranzCatalogCancellation,
     ParaTranzProjectCatalog,
@@ -137,6 +137,8 @@ class ProjectListPanel(QWidget):
         self._init_ui()
         ctx.config_changed.connect(self._on_config_changed)
         ctx.project_list_changed.connect(self._request_project_list)
+        if (signal := getattr(ctx, "project_editability_changed", None)) is not None:
+            signal.connect(self._update_bind_button)
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
@@ -298,7 +300,7 @@ class ProjectListPanel(QWidget):
 
     def _update_bind_button(self):
         self._bind_btn.setEnabled(
-            self._list.isEnabled() and bool(self._list.selectedItems()) and self._ctx.active_project_id is not None
+            self._list.isEnabled() and bool(self._list.selectedItems()) and not binding_unavailable_reason(self._ctx)
         )
 
     def _update_status(self):

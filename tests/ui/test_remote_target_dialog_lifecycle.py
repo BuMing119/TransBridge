@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import partial
 from types import SimpleNamespace
 
 from PyQt6.QtWidgets import QApplication
@@ -31,7 +32,8 @@ class _Signal:
 class _ControlledWorker:
     instances = []
 
-    def __init__(self, _fn, *args, **kwargs) -> None:
+    def __init__(self, fn, *args, route_http_errors=True, cancel_read_on_close=None, **kwargs) -> None:
+        self.run_request = partial(fn, *args, **kwargs)
         self.result = _Signal()
         self.error = _Signal()
         self.finished = _Signal()
@@ -142,6 +144,76 @@ def binding_view(qapp):
     view.close()
 
 
+def test_open_picker_resumes_after_first_verified_account_and_binds(binding_view, monkeypatch):
+    context, view, operations = binding_view
+    context.current_user = context.config.user_id = None
+    context.config.config_revision = 3
+    request_accounts = []
+    monkeypatch.setattr(remote_target_view, "ApiWorker", _ControlledWorker)
+
+    def from_config(config):
+        def list_projects(*, uid, cancellation):
+            request_accounts.append((config.user_id, uid))
+            return (ParaTranzProject(99, "选择的项目"),)
+
+        return SimpleNamespace(list_projects=list_projects, close=lambda: None)
+
+    def choose(dialog):
+        assert not dialog._workers and not dialog._ok.isEnabled()
+        assert "账号" in dialog._status.text()
+        context.config.user_id = 7
+        context.config.config_revision += 1
+        context.current_user = {"id": 7}
+        context.user_changed.emit(context.current_user)
+        context.user_changed.emit(context.current_user)
+        (load,) = dialog._workers
+        load.result.emit(load.run_request())
+        load.finish()
+        assert dialog._list.count() == 1
+        dialog._list.setCurrentRow(0)
+        dialog._ok.click()
+        (verify,) = dialog._workers
+        verify.result.emit(verify.run_request())
+        verify.finish()
+        return dialog.result()
+
+    monkeypatch.setattr(remote_target_view.ParaTranzService, "from_config", from_config)
+    monkeypatch.setattr(remote_target_view.ParaTranzTargetDialog, "exec", choose)
+    view.choose_target()
+    assert [(binding.project_id, binding.account_user_id) for binding in operations] == [(99, 7)]
+    assert request_accounts == [(7, "my"), (7, "my")]
+
+
+@pytest.mark.parametrize("change", ["cancelled", "replaced_config", "changed_token", "changed_endpoint", "reopened"])
+def test_pending_picker_ignores_late_verification_after_context_changes(binding_view, monkeypatch, change):
+    context, view, operations = binding_view
+    context.current_user = context.config.user_id = None
+    context.project_open_generation = 1
+    _ControlledWorker.instances.clear()
+    monkeypatch.setattr(remote_target_view, "ApiWorker", _ControlledWorker)
+    dialog = remote_target_view.ParaTranzTargetDialog(
+        context, view._catalog, 0, binding_selection=remote_target_view.BindingSelection.capture(context)
+    )
+    if change == "cancelled":
+        dialog.reject()
+    elif change == "replaced_config":
+        context.config = SimpleNamespace(**vars(context.config))
+        context.config_changed.emit(context.config)
+    elif change == "changed_token":
+        context.config.token = "updated"
+    elif change == "changed_endpoint":
+        context.config.base_url = "https://example.com"
+    else:
+        context.project_open_generation += 1
+    context.config.user_id = 7
+    context.current_user = {"id": 7}
+    context.user_changed.emit(context.current_user)
+    assert not _ControlledWorker.instances and not dialog._ok.isEnabled()
+    assert not operations
+    dialog.reject()
+    dialog.deleteLater()
+
+
 @pytest.mark.parametrize("change", ["other_project", "closed_project", "switched_back", "opening", "failed_view"])
 def test_picker_does_not_bind_after_local_project_context_changes(binding_view, monkeypatch, change):
     context, view, operations = binding_view
@@ -238,6 +310,7 @@ def test_inline_binding_and_overflow_clear_use_existing_local_commands_once(bind
             exec=lambda: 1,
             verified_project=ParaTranzProject(99, "选择的项目"),
             target_context=("https://paratranz.cn", 7, 0),
+            binding_selection=kwargs["binding_selection"],
         ),
     )
     view._choose.click()

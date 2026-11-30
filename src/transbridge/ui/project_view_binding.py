@@ -228,7 +228,9 @@ class ProjectViewBinding:
             self._installed_snapshot = None
             self._pending = _UNSET
             self._lock.notify_all()
-            return self._token
+            token = self._token
+        self.context.project_editability_changed.emit()
+        return token
 
     def install_working_sources(self, identity, *, additions=(), removals=(), view_token=None):
         """Install a pending catalogue from the working copy without reopening SQLite."""
@@ -357,6 +359,7 @@ class ProjectViewBinding:
             self._deliver(*pending)
         with self._lock:
             self._lock.notify_all()
+        self.context.project_editability_changed.emit()
         return True
 
     def _require_gui_thread(self):
@@ -414,6 +417,8 @@ class ProjectViewBinding:
             context.dirty_changed.emit()
         if old.project_identity != state.project_identity:
             context.project_changed.emit()
+        if old.project_id != state.project_id and not self.opening:
+            context.project_editability_changed.emit()
         if old.variant_id != state.variant_id and state.variant_id is not None:
             context.variant_changed.emit(state.variant_id)
         if old.binding != state.binding:
