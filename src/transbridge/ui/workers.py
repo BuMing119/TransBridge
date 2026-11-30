@@ -5,8 +5,10 @@ ApiWorker: 通用后台工作线程。
 """
 
 from collections.abc import Callable
+from dataclasses import dataclass, field
 import logging
 import re
+from time import monotonic_ns
 import traceback
 
 from PyQt6.QtCore import QCoreApplication, QObject, QThread, pyqtSignal
@@ -17,6 +19,29 @@ _logger = logging.getLogger(__name__)
 
 
 # ── 全局 HTTP 错误信号总线 ──────────────────────────────────────────────────
+
+
+@dataclass(frozen=True, repr=False)
+class ParaTranzRequestConnection:
+    """Only the connection that produced a 401 may request authentication."""
+
+    config: object
+    endpoint: str
+    token: str
+    account: int | None
+    started: int = field(default_factory=monotonic_ns)
+
+    @classmethod
+    def capture(cls, config):
+        return cls(config, getattr(config, "base_url", ""), config.token, getattr(config, "user_id", None))
+
+    def matches(self, config) -> bool:
+        return (
+            config is self.config
+            and self.endpoint == getattr(config, "base_url", "")
+            and self.token == config.token
+            and (self.account is None or self.account == getattr(config, "user_id", None))
+        )
 
 
 class _HttpErrorBus(QObject):

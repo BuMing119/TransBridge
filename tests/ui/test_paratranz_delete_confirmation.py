@@ -76,6 +76,7 @@ def test_cloud_removal_requires_explicit_choice(
         project_list_changed=_Signal(),
         paratranz_permissions_changed=_Signal(),
         is_admin=lambda: True,
+        paratranz_member_permission=lambda: 3,
     )
     # This fake remote state changes only when the original deletion request runs.
     remote = {"selected": {"id": expected_args[-1]}}

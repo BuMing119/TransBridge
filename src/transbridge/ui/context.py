@@ -693,23 +693,25 @@ class AppContext(QObject):
         self._current_project["_members"] = list(members)
         self.paratranz_permissions_changed.emit()
 
+    def paratranz_member_permission(self) -> int:
+        """Return the current account's verified project permission, or zero for a nonmember."""
+        if not self._current_project or not self._current_user:
+            return 0
+        uid = self._current_user.get("id")
+        if type(uid) is not int or uid <= 0:
+            return 0
+        if self._current_project.get("uid") == uid:
+            return 10
+        for m in self._current_project.get("_members", []):
+            if m.get("uid") == uid:
+                permission = m.get("permission", 1)
+                return permission if type(permission) is int and permission in (1, 2, 3, 10) else 0
+        return 0
+
     def is_admin(self) -> bool:
         """当前用户是否为当前项目的管理员或所有者。"""
-        if not self._current_project or not self._current_user:
-            return False
-        uid = self._current_user.get("id")
-        if self._current_project.get("uid") == uid:
-            return True  # 项目所有者
-        for m in self._current_project.get("_members", []):
-            if m.get("uid") == uid and m.get("permission", 1) >= 3:
-                return True
-        return False
+        return self.paratranz_member_permission() >= 3
 
     def is_member(self) -> bool:
         """当前用户是否为当前项目的成员（含所有者）。"""
-        if not self._current_project or not self._current_user:
-            return False
-        uid = self._current_user.get("id")
-        if self._current_project.get("uid") == uid:
-            return True
-        return any(m.get("uid") == uid for m in self._current_project.get("_members", []))
+        return self.paratranz_member_permission() >= 1

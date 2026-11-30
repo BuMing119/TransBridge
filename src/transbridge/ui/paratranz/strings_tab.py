@@ -28,7 +28,8 @@ from ._delete_confirmation import confirm_cloud_removal
 from ._layout_stability import configure_stable_table_columns
 from ._strings_common import _STAGE_LABELS, _extract_list
 from .string_detail_dialog import StringDetailDialog
-from .string_dialogs import _BatchStageDialog, _CreateStringDialog
+from .string_dialogs import _CreateStringDialog
+from .string_stage_actions import StringStageActions
 
 
 class StringsTab(QWidget):
@@ -51,6 +52,7 @@ class StringsTab(QWidget):
         self._files_gen = 0
         self._strings_gen = 0
         self._loaded_query: dict | None = None
+        self._stage_actions = StringStageActions(self)
         self._init_ui()
         ctx.project_selected.connect(self._on_project_changed)
         ctx.paratranz_permissions_changed.connect(self._refresh_permissions)
@@ -296,7 +298,7 @@ class StringsTab(QWidget):
     def _on_selection_changed(self):
         rows = {i.row() for i in self._table.selectedItems()}
         is_admin = self._ctx.is_admin()
-        self._batch_stage_btn.setEnabled(len(rows) >= 1 and is_admin)
+        self._batch_stage_btn.setEnabled(self._stage_actions.available())
         self._batch_del_btn.setEnabled(len(rows) >= 1 and is_admin)
 
     def _refresh_permissions(self):
@@ -324,28 +326,7 @@ class StringsTab(QWidget):
             self.load_strings()
 
     def _batch_set_stage(self):
-        pid = self._project_id
-        rows = list({i.row() for i in self._table.selectedItems()})
-        ids = [self._table.item(r, 0).data(Qt.ItemDataRole.UserRole).get("id") for r in rows]
-
-        dlg = _BatchStageDialog(len(ids), self)
-        if not dlg.exec():
-            return
-        if pid != self._project_id:
-            self._query_status.setText("项目已切换，未提交此前的词条修改。请重新选择词条。")
-            return
-        target_stage = dlg.get_stage()
-        config = self._ctx.config
-
-        def _update():
-            api = ParatranzStringsAPI(token=config.token, config=config)
-            return api.batch_strings(pid, "update", ids, stage=target_stage)
-
-        w = ApiWorker(_update)
-        w.result.connect(lambda _: self.load_strings() if self._project_id == pid else None)
-        w.error.connect(lambda e: QMessageBox.critical(self, "操作失败", e) if self._project_id == pid else None)
-        w.start()
-        self._workers.append(w)
+        self._stage_actions.run()
 
     def _batch_delete(self):
         pid = self._project_id

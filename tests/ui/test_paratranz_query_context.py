@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox
 import pytest
 
 from tests.ui.responsive_layout_support import settle_layout, themed_layout_app as themed_layout_app
-from transbridge.ui.paratranz import strings_tab
+from transbridge.ui.paratranz import string_stage_actions, strings_tab
 
 
 class _Context(QObject):
@@ -27,12 +27,17 @@ class _Context(QObject):
     def is_admin(self):
         return True
 
+    def paratranz_member_permission(self):
+        return 3
+
 
 class _Worker(QObject):
     result = pyqtSignal(object)
     error = pyqtSignal(str)
+    exception = pyqtSignal(object)
+    finished = pyqtSignal()
 
-    def __init__(self, call):
+    def __init__(self, call, **_kwargs):
         super().__init__()
         self.call = call
 
@@ -48,6 +53,7 @@ _REAL_WARNING = QMessageBox.warning
 @pytest.fixture
 def view(layout_app, monkeypatch):
     monkeypatch.setattr(strings_tab, "ApiWorker", _Worker)
+    monkeypatch.setattr(string_stage_actions, "ApiWorker", _Worker)
     notices = []
     monkeypatch.setattr(QMessageBox, "warning", lambda *_args: notices.append(_args))
     monkeypatch.setattr(QMessageBox, "critical", lambda *_args: notices.append(_args))
@@ -256,10 +262,12 @@ def test_confirmed_operations_keep_the_target_and_ignore_late_callbacks_in_anoth
     widget._table.selectRow(0)
     calls = []
     api = SimpleNamespace(
+        close=lambda: None,
         create_string=lambda *args, **kwargs: calls.append(("create", args, kwargs)),
         batch_strings=lambda *args, **kwargs: calls.append(("batch", args, kwargs)),
     )
     monkeypatch.setattr(strings_tab, "ParatranzStringsAPI", lambda **_kwargs: api)
+    monkeypatch.setattr(string_stage_actions, "ParatranzStringsAPI", lambda **_kwargs: api)
 
     def accept():
         dialog = QApplication.activeModalWidget()

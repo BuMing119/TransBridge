@@ -100,23 +100,22 @@ class _CreateStringDialog(QDialog):
 class _BatchStageDialog(QDialog):
     """批量设置状态对话框：选择目标 stage 后确认。"""
 
-    def __init__(self, count: int, parent=None):
+    def __init__(self, count: int, stages: tuple[int, ...], parent=None):
         super().__init__(parent)
         self.setWindowTitle("批量设置状态")
         self.setMinimumWidth(300)
         layout = QVBoxLayout(self)
 
-        layout.addWidget(QLabel(f"将选中的 <b>{count}</b> 条词条的状态设置为："))
+        layout.addWidget(QLabel(f"为选中的 {count} 条词条选择目标状态"))
 
         self._stage_combo = QComboBox()
-        for val, name in _STAGE_LABELS.items():
-            if val != -2:
-                self._stage_combo.addItem(name, val)
+        for stage in stages:
+            self._stage_combo.addItem(_STAGE_LABELS[stage], stage)
         layout.addWidget(self._stage_combo)
 
         btn_row = QHBoxLayout()
         btn_row.addStretch()
-        ok_btn = QPushButton("确认")
+        ok_btn = QPushButton("更新")
         ok_btn.setDefault(True)
         ok_btn.clicked.connect(self.accept)
         cancel_btn = QPushButton("取消")
