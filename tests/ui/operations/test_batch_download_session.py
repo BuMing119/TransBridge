@@ -161,6 +161,15 @@ def states(case):
     }
 
 
+def test_fixed_source_catalog_only_offers_requested_file(case):
+    source = case.sources[1]
+    options = case.session.load_sources(lambda *_: None, case.cancel, source_id=source.source_id)
+    assert [(item.source_id, item.selected) for item in options] == [(source.source_id, True)]
+    with pytest.raises(ValueError, match="请重新选择源文件"):
+        case.session.load_sources(lambda *_: None, case.cancel, source_id="missing")
+    assert not case.gateway.calls
+
+
 def test_source_catalog_opens_without_hydration_and_preselects_only_current_plugin(case, monkeypatch):
     current, other = case.sources
     case.context.collection = current.entries

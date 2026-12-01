@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from PyQt6.QtWidgets import QDialog, QMessageBox
 
-from transbridge.paratranz.project_upload import CategorizedUploadSession
+from transbridge.paratranz.project_upload import CategorizedUploadSession, upload_namespaces
 
 from .categorized_upload_dialog import CategorizedUploadDialog
 from .upload_mode_dialog import UploadModeDialog
@@ -16,7 +16,9 @@ def open_categorized_upload(context, parent=None, *, batch: bool = False):
     return open_file_upload(context, parent, batch=batch, categorized=True)
 
 
-def open_file_upload(context, parent=None, *, batch=False, categorized: bool | None = None, **values):
+def open_file_upload(
+    context, parent=None, *, batch=False, categorized: bool | None = None, choose_layout=False, **values
+):
     try:
         if values:
             from .download_context import DownloadContext
@@ -24,18 +26,24 @@ def open_file_upload(context, parent=None, *, batch=False, categorized: bool | N
             context = DownloadContext(context, values)
         namespace = None
         if batch is False:
-            namespaces = {entry.identity.namespace for entry in context.collection or ()}
+            namespaces = upload_namespaces(context.collection)
             if len(namespaces) != 1:
                 raise ValueError("单独分类上传需要当前插件的唯一来源，请先选择一个插件。")
             namespace = namespaces.pop()
         if batch is None:
             session = CategorizedUploadSession(context, categorized=bool(categorized), select_sources=True)
         else:
-            session = CategorizedUploadSession(context, source_namespace=namespace, categorized=bool(categorized))
+            slot_id = getattr(getattr(context, "active_slot", None), "source_id", None)
+            session = CategorizedUploadSession(
+                context,
+                source_namespace=namespace,
+                source_ids=(slot_id,) if batch is False and slot_id else None,
+                categorized=bool(categorized),
+            )
         access = initial_policy(session, parent)
         if access is None:
             return None
-        if batch is None and categorized is None:
+        if (batch is None or choose_layout) and categorized is None:
             choice = UploadModeDialog(
                 parent, access=access, edit=lambda current, owner: edit_policy(session, current, owner)
             )

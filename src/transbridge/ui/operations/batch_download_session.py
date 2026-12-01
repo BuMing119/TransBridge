@@ -1,6 +1,8 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Adapt the shared project download use case to a Qt window and task runtime."""
 
+from functools import partial
+
 from PyQt6.QtWidgets import QMessageBox
 
 from transbridge.application.sync.project_download import ProjectDownloadSession
@@ -29,6 +31,8 @@ class BatchDownloadSession(ProjectDownloadSession):
 
 
 def open_batch_download(context, runtime, parent=None, *, values=None):
+    values = dict(values or {})
+    source_id = values.pop("fixed_source_id", None)
     try:
         if values:
             from .download_context import DownloadContext
@@ -42,7 +46,7 @@ def open_batch_download(context, runtime, parent=None, *, values=None):
         context.project_name or "当前工程",
         str(context.active_variant or "当前版本"),
         session.target.project_name or str(session.target.project_id),
-        load_sources=session.load_sources,
+        load_sources=session.load_sources if source_id is None else partial(session.load_sources, source_id=source_id),
         compare=session.compare,
         apply=session.apply,
         discard=getattr(session, "discard", None),

@@ -9,6 +9,7 @@ from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication, QDialogButtonBox, QMessageBox
 import pytest
 
+from transbridge.application.io.identity import SourceNamespace
 from transbridge.paratranz.project_policy import PolicyAccess
 from transbridge.ui.coordinators.operation_coordinator import OperationCoordinator
 from transbridge.ui.operations import categorized_upload_bridge
@@ -21,14 +22,19 @@ def qapp():
     return QApplication.instance() or QApplication([])
 
 
-@pytest.mark.parametrize("entrypoint", ["card", "menu"])
+@pytest.mark.parametrize("entrypoint", ["card", "menu", "desk"])
 @pytest.mark.parametrize("mode", ["plain", "categorized", "cancel"])
 def test_upload_entry_asks_for_mode_before_opening_the_file_window(qapp, monkeypatch, entrypoint, mode):
     choices = []
     sessions = []
     dialogs = []
+    namespace = SourceNamespace("selected")
     context = SimpleNamespace(
-        collection=[object()], slots={"a": object(), "b": object()}, project_name="Project", active_variant="Variant"
+        collection=[SimpleNamespace(identity=SimpleNamespace(namespace=namespace))],
+        active_slot=SimpleNamespace(source_id="selected-id"),
+        slots={"a": object(), "b": object()},
+        project_name="Project",
+        active_variant="Variant",
     )
     session = SimpleNamespace(
         target=SimpleNamespace(project_name="Remote"),
@@ -39,8 +45,8 @@ def test_upload_entry_asks_for_mode_before_opening_the_file_window(qapp, monkeyp
         check_policy_target=lambda: None,
     )
 
-    def create_session(owner, *, categorized, select_sources):
-        sessions.append((owner, categorized, select_sources))
+    def create_session(owner, **options):
+        sessions.append((owner, options))
         return session
 
     def open_dialog(project, version, target, **options):
@@ -74,10 +80,17 @@ def test_upload_entry_asks_for_mode_before_opening_the_file_window(qapp, monkeyp
     try:
         if entrypoint == "menu":
             OperationCoordinator(host).upload()
+        elif entrypoint == "desk":
+            facade.begin_upload(context, batch=False, choose_layout=True)
         else:
             card.btn.click()
         assert choices == [(False, 1)]
-        assert sessions == [(context, False, True)]
+        if entrypoint == "desk":
+            assert sessions == [
+                (context, {"source_namespace": namespace, "source_ids": ("selected-id",), "categorized": False})
+            ]
+        else:
+            assert sessions == [(context, {"categorized": False, "select_sources": True})]
         if mode == "cancel":
             assert dialogs == []
         else:
@@ -86,7 +99,7 @@ def test_upload_entry_asks_for_mode_before_opening_the_file_window(qapp, monkeyp
             [(project, version, target, options)] = dialogs
             assert (project, version, target) == ("Project", "Variant", "Remote")
             assert options["categorized"] is categorized
-            assert options["load_catalog"] is session.load_source_catalog
+            assert options["load_catalog"] is (None if entrypoint == "desk" else session.load_source_catalog)
             assert options["upload"] is session.upload
         assert card.btn.text() == "上传…"
         assert card.batch_btn.isHidden()

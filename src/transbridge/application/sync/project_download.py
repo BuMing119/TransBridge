@@ -122,7 +122,7 @@ class ProjectDownloadSession:
             if not stale or attempt:
                 raise RuntimeError("；".join(item.message for item in result.diagnostics) or "无法读取当前工程来源。")
 
-    def load_sources(self, progress, cancel):
+    def load_sources(self, progress, cancel, *, source_id=None):
         progress(0, 0, "正在读取当前版本的插件目录…")
         if cancel.is_set():
             raise TaskCancelled("已取消读取插件。")
@@ -136,6 +136,11 @@ class ProjectDownloadSession:
                 break
         _require_success(result, "无法读取当前版本的插件目录。")
         entries = tuple(result.value or ())
+        if source_id is not None:
+            for source in entries:
+                if source.source_id == source_id:
+                    return (DownloadSourceOption(source.source_id, source.label, source.count),)
+            raise ValueError("当前文件已不在可下载列表中，请重新选择源文件。")
         current = {entry.identity.namespace for entry in (getattr(self.context, "collection", None) or ())}
         return tuple(
             DownloadSourceOption(

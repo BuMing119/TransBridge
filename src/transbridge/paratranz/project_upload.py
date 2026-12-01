@@ -18,11 +18,20 @@ from transbridge.application.file_upload import (
     wire_records,
 )
 from transbridge.application.file_upload_execution import comparison_plan
+from transbridge.application.io.identity import SourceNamespace
 from transbridge.application.projects.remote_binding import normalize_paratranz_endpoint
 from transbridge.application.projects.source_content import source_content_identity
 from transbridge.application.upload_policy import POLICY_FILENAME
 from transbridge.paratranz.file_transport import UploadCancellation
 from transbridge.paratranz.project_policy import ProjectUploadGateway, publish_policy, read_access
+
+
+def upload_namespaces(collection) -> set[SourceNamespace]:
+    """Use a paged source's bound namespace without reading every row in the GUI thread."""
+    namespace = getattr(getattr(getattr(collection, "source", None), "info", None), "namespace", None)
+    if isinstance(namespace, SourceNamespace):
+        return {namespace} if collection else set()
+    return {entry.identity.namespace for entry in collection or ()}
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,12 +113,11 @@ class CategorizedUploadSession:
         self.source_namespace = source_namespace
         self.select_sources = select_sources
         slots = () if select_sources else tuple(getattr(context, "slots", {}).values())
+        scopes = [(slot, upload_namespaces(slot.collection)) for slot in slots]
         if source_namespace is not None:
-            slots = tuple(
-                slot for slot in slots if any(entry.identity.namespace == source_namespace for entry in slot.collection)
-            )
-        ids = {slot.source_id for slot in slots if getattr(slot, "source_id", None)}
-        namespaces = {entry.identity.namespace.value for slot in slots for entry in slot.collection}
+            scopes = [(slot, keys) for slot, keys in scopes if source_namespace in keys]
+        ids = {slot.source_id for slot, _ in scopes if getattr(slot, "source_id", None)}
+        namespaces = {key.value for _, keys in scopes for key in keys}
         ids.update(
             source["source_id"]
             for source in getattr(context, "project_sources", ())

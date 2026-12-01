@@ -224,7 +224,10 @@ def test_upload_and_retry_recheck_current_cloud_policy_before_writing(harness, m
     monkeypatch.setattr(remote, "inventory", lambda pid: {**inventory(pid), POLICY_FILENAME: 999})
     policy = replace(default_upload_policy(), rules=dict.fromkeys(default_upload_policy().rules, OperationRule()))
     monkeypatch.setattr(
-        remote, "get_file_content", lambda *a, **kw: json.dumps(upload_policy_entries(policy)).encode(), raising=False
+        remote,
+        "get_file_content",
+        lambda _pid, _fid: {"content": json.dumps(upload_policy_entries(policy))},
+        raising=False,
     )
     monkeypatch.setattr(remote, "get_my_user", lambda: {"id": 7}, raising=False)
     monkeypatch.setattr(remote, "get_project", lambda pid: {"id": pid, "uid": 7}, raising=False)
