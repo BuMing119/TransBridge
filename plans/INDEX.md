@@ -10,6 +10,8 @@
 
 ## 当前实施
 
+- [简易模式文件工作台](file-desk/plan.md) S01 至 S04 已实现。[开始页与模式切换](../docs/changelogs/file-desk/story-04/2026-12-01-001-start-page-and-mode-switch.md)记录标准开始页、共享参考选择和返回原页面的验证。
+
 - [project-text-encoding S14](project-text-encoding/plan.md#s14对话目录重建遵循快照读取事实2026-11-20)：对话目录重建已复用 `snapshot_read_options()`，保持快照编码、语言及策略；加载专项 23 passed，索引/来源发布/后台交付组 42 passed，全仓 Ruff/格式通过。范围及证据见[增量记录](../docs/changelogs/project-text-encoding/story-14-dialogue-snapshot-reading/2026-11-20-001-dialogue-catalog-read-facts.md)（2026-11-20）。
 
 - [project-text-encoding S13](project-text-encoding/plan.md#s13xt-windows-码页优先与旧库降级2026-11-20)：XT 原生码页优先、旧库降级和版本化来源事实已实现；解析/I-O/项目组 1503 passed、3 skipped，迁移/FOMOD 71 passed，全仓 Ruff/格式通过。实际用户 ESP / XT 可执行程序未联验，见[增量记录](../docs/changelogs/project-text-encoding/story-13-xt-native-reading/2026-11-20-001-xt-windows-reading-and-legacy-fallback.md)（2026-11-20）。

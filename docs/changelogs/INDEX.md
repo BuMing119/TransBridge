@@ -1,5 +1,25 @@
 # 变更日志索引
 
+- 2026-12-01 [精简简易模式「沿用已有译文」卡片，移除独立参考文件行](file-desk/story-01-to-03/2026-12-01-004-simplify-import-card.md)。
+
+- 2026-12-01 [简易模式同工程多文件切换与最近文件二级子菜单](file-desk/story-01-to-03/2026-12-01-003-multi-source-switcher.md)。
+
+- 2026-12-01 [简易模式单文件工作台视觉与交互重做](file-desk/story-01-to-03/2026-12-01-002-file-desk-workspace-redesign.md)。
+
+- 2026-12-01 [主菜单靠左，模式切换和账号固定在顶栏右侧](file-desk/story-04/2026-12-01-007-header-layout.md)。
+
+- 2026-12-01 [标准开始页按参考稿重做，接入工程进度、搜索与拖放](file-desk/story-04/2026-12-01-006-desktop-start-workspace.md)。此前的[双栏分组](file-desk/story-04/2026-12-01-004-start-control-groups.md)和[单栏版本](file-desk/story-04/2026-12-01-005-single-column-start.md)留作历史记录。
+
+- 2026-12-01 [桌面开始页的工程列表与新建按钮组](file-desk/story-04/2026-12-01-004-start-control-groups.md)。
+
+- 2026-12-01 [标准开始页的工程布局与列表高度](file-desk/story-04/2026-12-01-003-responsive-start-layout.md)。
+
+- 2026-12-01 [安装包翻译入口归入「翻译」菜单](file-desk/story-04/2026-12-01-002-fomod-menu-entry.md)。
+
+- 2026-12-01 [标准开始页与常驻模式切换](file-desk/story-04/2026-12-01-001-start-page-and-mode-switch.md)。
+
+- 2026-12-01 [从源文件进入简易模式](file-desk/story-01-to-03/2026-12-01-001-file-desk.md)。
+
 - 2026-12-01 [从「打开工程」导入工程包](start-center-launch-hub/story-06-project-window-opening/2026-12-01-003-import-package-from-picker.md)。
 
 - 2026-12-01 [按名称打开本地工程](start-center-launch-hub/story-06-project-window-opening/2026-12-01-002-open-local-project-by-name.md)。
