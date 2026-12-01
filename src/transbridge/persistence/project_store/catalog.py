@@ -3,8 +3,11 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import replace
+from datetime import UTC, datetime
 import json
 import logging
 from pathlib import Path
@@ -14,6 +17,7 @@ from uuid import uuid4
 from transbridge.application.contracts import Diagnostic, DiagnosticSeverity, DomainError, ErrorCategory
 from transbridge.application.projects.management import ProjectDeletion
 from transbridge.application.projects.recent_catalog import ProjectCatalogEntry, ProjectCatalogSnapshot
+from transbridge.application.workbench_statistics import StatisticsSummary
 from transbridge.persistence.project_catalog_document import project_name_key
 from transbridge.persistence.v2.atomic_documents import AtomicDocumentStore
 from transbridge.persistence.v2.filesystem import OsPersistenceFilesystem
@@ -22,6 +26,7 @@ from transbridge.persistence.v2.models import ReadOnlyWriteRefused
 from transbridge.persistence.v2.session_write_lease import persistence_write_lease
 
 from .connection import project_connection, project_mutation_lease
+from .entry_codec import DEFAULT_STATE_JOIN, VISIBLE_STATE, unpack_text
 from .format import (
     PROJECT_FILENAME,
     PROJECT_FORMAT,
@@ -64,6 +69,10 @@ class ProjectCatalog:
         self.projects = projects
         self.active = active
 
+    def file_sources(self, project_id: str):
+        """Read source references and stored fingerprints without loading translations."""
+        return self.projects.store_for(ProjectId(project_id)).sources(native_fields=False)
+
     @contextmanager
     def publish_name(self, name: str, *, excluding: ProjectId | None = None) -> Iterator[None]:
         """Serialize the final name check and publication across workspace writers."""
@@ -87,6 +96,13 @@ class ProjectCatalog:
             ) from exc
 
     def list_projects(self, *, require_readable: bool = False) -> ProjectCatalogSnapshot:
+        return self._list(require_readable=require_readable, include_progress=False)
+
+    def list_project_overviews(self) -> ProjectCatalogSnapshot:
+        """Include saved-version progress for the background desktop directory reader."""
+        return self._list(require_readable=False, include_progress=True)
+
+    def _list(self, *, require_readable: bool, include_progress: bool) -> ProjectCatalogSnapshot:
         diagnostics = []
         try:
             active = self.active.read()
@@ -101,6 +117,11 @@ class ProjectCatalog:
             try:
                 with project_connection(path) as connection:
                     summary = read_summary(connection)
+                    entry = ProjectCatalogEntry(
+                        summary.identity.value, summary.name, str(path), summary.identity == active, True
+                    )
+                    if include_progress:
+                        entry = _with_overview(entry, connection, summary.active_variant, path)
             except (ValueError, ProjectStoreError) as exc:
                 if (
                     require_readable
@@ -120,13 +141,48 @@ class ProjectCatalog:
                     _catalog_diagnostic("PROJECT_CATALOG_IDENTITY_MISMATCH", "项目身份与所属目录不一致。")
                 )
                 continue
-            entries.append(
-                ProjectCatalogEntry(summary.identity.value, summary.name, str(path), summary.identity == active, True)
-            )
+            entries.append(entry)
         return ProjectCatalogSnapshot(
             tuple(sorted(entries, key=lambda entry: (entry.name.casefold(), entry.project_id))),
             tuple(diagnostics),
         )
+
+
+def _with_overview(entry, connection, variant, path: Path) -> ProjectCatalogEntry:
+    rows = connection.execute(
+        "SELECT ps.namespace, s.name FROM project_source ps JOIN source s ON s.id = ps.source_id ORDER BY ps.ordinal"
+    ).fetchall()
+    sources = tuple((str(row[0]), unpack_text(row[1])) for row in rows)
+    display = sources[0][1] if sources else ""
+    if len(sources) > 1:
+        display = f"{display} 等 {len(sources)} 个文件"
+    stages = connection.execute(
+        f"""
+        SELECT COALESCE(vs.stage, ds.stage, 0), COUNT(*)
+        FROM project_source ps JOIN source_entry e ON e.source_id = ps.source_id
+        LEFT JOIN entry_state vs ON vs.entry_id = e.id AND vs.variant_id = ?
+        {DEFAULT_STATE_JOIN}
+        WHERE {VISIBLE_STATE}
+        GROUP BY 1
+        """,
+        (variant.value,),
+    )
+    stats = StatisticsSummary.from_stage_counts(Counter(dict(stages)))
+    try:
+        updated_at = datetime.fromtimestamp(path.stat().st_mtime, UTC).isoformat()
+    except OSError as exc:
+        logger.warning("Could not read the file update time of project %s: %s", entry.project_id, exc)
+        updated_at = ""
+    return replace(
+        entry,
+        source_name=display,
+        total=stats.total,
+        translated=stats.completed,
+        proofread=stats.proofread,
+        questionable=stats.needs_review,
+        updated_at=updated_at,
+        sources=sources,
+    )
 
 
 def _catalog_diagnostic(code: str, message: str) -> Diagnostic:

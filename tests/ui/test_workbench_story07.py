@@ -84,7 +84,7 @@ def test_summary_click_filter_preserves_other_filter_state_and_entry_identity() 
 
     result = presenter.apply(entries, {})
 
-    assert summary == StatisticsSummary(total=3, untranslated=1, needs_review=1, completed=1)
+    assert summary == StatisticsSummary(total=3, untranslated=1, needs_review=1, completed=1, proofread=1)
     assert review.categories == current.categories
     assert review.search_key == current.search_key
     assert result == [entries[1]]
@@ -104,7 +104,7 @@ def test_summary_uses_canonical_stage_meaning_even_when_translation_text_is_empt
     summary = StatisticsSummary.from_entries(entries)
     presenter = FiltersPresenter()
 
-    assert summary == StatisticsSummary(total=7, untranslated=1, needs_review=1, completed=4, hidden=1)
+    assert summary == StatisticsSummary(total=7, untranslated=1, needs_review=1, completed=4, hidden=1, proofread=2)
 
     expected_stages = {
         "untranslated": {STAGE_UNTRANSLATED},

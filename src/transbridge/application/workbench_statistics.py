@@ -48,8 +48,11 @@ class StatisticsSummary:
     needs_review: int
     completed: int
     hidden: int = 0
+    proofread: int = 0
 
     def __post_init__(self) -> None:
+        if not 0 <= self.proofread <= self.completed:
+            raise ValueError("Proofread entries must be included in completed translations")
         if min(self.total, self.untranslated, self.needs_review, self.completed, self.hidden) < 0:
             raise ValueError("Workbench statistics cannot be negative")
         if self.untranslated + self.needs_review + self.completed + self.hidden != self.total:
@@ -66,7 +69,8 @@ class StatisticsSummary:
         review = stages[STAGE_QUESTIONABLE]
         hidden = stages[STAGE_HIDDEN]
         # The workbench also groups unrecognized external stages with untranslated entries.
-        return cls(total, total - completed - review - hidden, review, completed, hidden)
+        proofread = stages[STAGE_CHECKED] + stages[STAGE_REVIEWED]
+        return cls(total, total - completed - review - hidden, review, completed, hidden, proofread)
 
     @property
     def translation_rate(self) -> float:

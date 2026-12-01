@@ -19,6 +19,13 @@ class ProjectCatalogEntry:
     active: bool
     available: bool
     reason: str | None = None
+    source_name: str = ""
+    total: int | None = None
+    translated: int | None = None
+    updated_at: str = ""
+    proofread: int = 0
+    questionable: int = 0
+    sources: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         if not self.project_id or not self.name or not self.path:
