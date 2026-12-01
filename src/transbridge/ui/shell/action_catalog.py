@@ -333,7 +333,7 @@ DEFAULT_ACTION_CATALOG = ActionCatalog((
     ),
     ActionDescriptor(
         IntentId.PUBLISH_FOMOD,
-        "FOMOD 安装包翻译…",
+        "翻译 FOMOD 安装包…",
         ActionSection.TRANSLATION,
         danger=DangerLevel.CAUTION,
     ),

@@ -261,15 +261,18 @@ def test_start_center_content_is_bounded_top_aligned_and_responsive() -> None:
 
     landing = view._landing_page
     content = view._content
-    assert content.width() <= 1_400
+    assert content.width() <= 960
     assert abs(content.geometry().center().x() - landing.rect().center().x()) <= 2
     assert content.y() <= 36
-    assert view._task_panel.y() == view._projects_panel.y()
-    assert view._task_panel.geometry().right() < view._projects_panel.geometry().left()
+    current = landing._current.geometry()
+    assert view._task_panel.y() == current.top()
+    assert current.left() == view._projects_panel.x()
+    assert current.bottom() < view._projects_panel.y()
+    assert view._projects_panel.geometry().right() < view._task_panel.geometry().left()
 
     view.resize(720, 900)
     _APP.processEvents()
 
-    assert view._projects_panel.y() > view._task_panel.y()
+    assert view._task_panel.y() > view._projects_panel.geometry().bottom()
     assert view._content.width() <= landing.width()
     view.close()

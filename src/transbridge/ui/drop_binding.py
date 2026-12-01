@@ -48,6 +48,9 @@ class SafeDropBinding(QObject):
             return False
         if not self._owns_receiver(watched) or not _has_file_urls(event):
             return False
+        if isinstance(watched, QWidget) and _disabled_target_at(watched, event):
+            event.ignore()
+            return True
         event.acceptProposedAction()
         if event.type() is QEvent.Type.Drop:
             paths = _local_paths(event)
@@ -99,6 +102,17 @@ class SafeDropBinding(QObject):
 def _has_file_urls(event: QEvent) -> bool:
     mime_data = getattr(event, "mimeData", lambda: None)()
     return bool(mime_data is not None and mime_data.hasUrls() and any(url.isLocalFile() for url in mime_data.urls()))
+
+
+def _disabled_target_at(receiver: QWidget, event: QEvent) -> bool:
+    # Qt routes a drag over a disabled child to its nearest accepting ancestor.
+    # A dedicated drop control must still honour the same state as its click action.
+    widget = receiver.childAt(event.position().toPoint()) or receiver
+    while widget is not None:
+        if widget.property("tbLocalDropTarget"):
+            return not widget.isEnabled()
+        widget = widget.parentWidget()
+    return False
 
 
 def _local_paths(event: QEvent) -> tuple[str, ...]:

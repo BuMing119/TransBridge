@@ -37,6 +37,12 @@ from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import QWidget
 
 _ICON_PATHS: dict[str, tuple[str, ...]] = {
+    "player-play": ("M7 4v16l13 -8z",),
+    "moon": ("M12 3a9 9 0 1 0 9 9a7 7 0 0 1 -9 -9",),
+    "sun": (
+        "M8 12a4 4 0 1 0 8 0a4 4 0 0 0 -8 0",
+        "M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11l1.5 1.5M19 5l-1.5 1.5m-11 11L5 19",
+    ),
     "home": (
         "M19 8.71l-5.333 -4.148a2.666 2.666 0 0 0 -3.274 0l-5.334 4.148"
         "a2.665 2.665 0 0 0 -1.029 2.105v7.2a2 2 0 0 0 2 2h12c1.1 0 2 -.9 2 -2"
@@ -44,6 +50,8 @@ _ICON_PATHS: dict[str, tuple[str, ...]] = {
         "M16 21c0 -2.21 -1.79 -4 -4 -4s-4 1.79 -4 4",
     ),
     "folder": ("M5 4h4l2 3h8a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-11a2 2 0 0 1 2 -2",),
+    "file-plus": ("M14 2H6a2 2 0 0 0 -2 2v16a2 2 0 0 0 2 2h6", "M14 2v6h6l-6 -6", "M20 8v4", "M18 14v8m-4 -4h8"),
+    "cloud-upload": ("M6 17a4 4 0 0 1 -1 -7.87a7 7 0 0 1 13.52 -1.02A4.5 4.5 0 0 1 19 17", "M12 21v-9m-4 4l4 -4l4 4"),
     "package": (
         "M12 3l8 4.5v9l-8 4.5l-8 -4.5v-9l8 -4.5",
         "M12 12l8 -4.5",

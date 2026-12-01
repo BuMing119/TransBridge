@@ -207,7 +207,7 @@ msgid "检查更新"
 msgstr ""
 
 #: ui/shell/menu_builder.py
-msgid "FOMOD 安装包翻译…"
+msgid "翻译 FOMOD 安装包…"
 msgstr ""
 
 #: ui/shell/menu_builder.py

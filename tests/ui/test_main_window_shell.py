@@ -359,7 +359,7 @@ def test_progressive_menu_bar_reveals_existing_top_level_actions_in_place() -> N
     bar.bind_existing_menus()
     assert not bar.is_expanded
     assert bar.compact_action.isVisible()
-    assert bar.compact_action.text() == "☰"
+    assert bar.compact_action.text().split() == ["≡", "菜单"]
     assert "TransBridge" not in bar.compact_action.text()
     assert not any(action.isVisible() for action in bar.menu_actions)
     window.resize(900, 500)

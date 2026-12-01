@@ -8,6 +8,7 @@ import logging
 
 from transbridge.application.projects import ProjectCatalogEntry
 from transbridge.application.tasks import OwnerRef
+from transbridge.application.workbench_statistics import StatisticsSummary, scope_statistics
 from transbridge.ui.workers import ApiWorker
 
 from .start_center import RecentProjectViewState, RecoveryItemViewState
@@ -20,6 +21,7 @@ class StartCenterDirectorySnapshot:
     projects: tuple[ProjectCatalogEntry, ...] = ()
     recovery: tuple[RecoveryItemViewState, ...] = ()
     diagnostic: str = ""
+    active_progress: StatisticsSummary | None = None
 
     def project_rows(self, active_project_id: str | None) -> tuple[RecentProjectViewState, ...]:
         # Another GUI process can change the shared startup pointer without
@@ -32,18 +34,26 @@ class StartCenterDirectorySnapshot:
                 available=item.available,
                 reason=item.reason or "",
                 active=item.project_id == active_project_id,
+                source_name=item.source_name,
+                total=item.total,
+                translated=item.translated,
+                proofread=item.proofread,
+                questionable=item.questionable,
+                updated_at=item.updated_at,
+                sources=item.sources,
             )
             for item in self.projects
         )
 
 
-def read_start_center_directory(use_cases, context) -> StartCenterDirectorySnapshot:
+def read_start_center_directory(use_cases, context, collection=None) -> StartCenterDirectorySnapshot:
     projects = ()
     recovery = ()
     diagnostics = []
     try:
         if "project_catalog" in use_cases.names():
-            catalog = use_cases.resolve("project_catalog").list_projects()
+            reader = use_cases.resolve("project_catalog")
+            catalog = getattr(reader, "list_project_overviews", reader.list_projects)()
             projects = catalog.projects
             diagnostics.extend(f"{item.code}: {item.message}" for item in catalog.diagnostics)
     except Exception:
@@ -72,7 +82,17 @@ def read_start_center_directory(use_cases, context) -> StartCenterDirectorySnaps
         except Exception:
             logger.exception("Failed to project recoverable tasks for the start center")
             diagnostics.append("任务恢复状态暂时不可用。")
-    return StartCenterDirectorySnapshot(projects, recovery, "\n".join(diagnostics))
+    progress = None
+    if collection is not None:
+        try:
+            if hasattr(collection, "statistics"):
+                progress = scope_statistics(collection).summary
+            else:
+                progress = StatisticsSummary.from_entries(collection)
+        except Exception:
+            logger.exception("Could not read current source progress")
+            diagnostics.append("当前文件的翻译进度暂时不可用。")
+    return StartCenterDirectorySnapshot(projects, recovery, "\n".join(diagnostics), progress)
 
 
 class StartCenterDirectoryLoader:
@@ -84,8 +104,8 @@ class StartCenterDirectoryLoader:
         self._worker: ApiWorker | None = None
         self._pending = None
 
-    def request(self, revision: int, use_cases, context) -> None:
-        self._pending = revision, use_cases, context
+    def request(self, revision: int, use_cases, context, collection=None) -> None:
+        self._pending = revision, use_cases, context, collection
         self._start_pending()
 
     def invalidate(self) -> None:
@@ -94,12 +114,13 @@ class StartCenterDirectoryLoader:
     def _start_pending(self) -> None:
         if self._worker is not None or self._pending is None or self._is_closing():
             return
-        revision, use_cases, context = self._pending
+        revision, use_cases, context, collection = self._pending
+        source_revision = getattr(collection, "collection_revision", None)
         self._pending = None
         try:
-            worker = ApiWorker(read_start_center_directory, use_cases, context, route_http_errors=False)
+            worker = ApiWorker(read_start_center_directory, use_cases, context, collection, route_http_errors=False)
             self._worker = worker
-            worker.result.connect(lambda value: self._deliver(revision, value))
+            worker.result.connect(lambda value: self._deliver(revision, value, collection, source_revision))
             worker.error.connect(lambda error: self._failed(revision, error))
             worker.finished.connect(self._finished)
             worker.start()
@@ -108,9 +129,9 @@ class StartCenterDirectoryLoader:
             logger.exception("Failed to start the start center directory reader")
             self._failed(revision, str(exc))
 
-    def _deliver(self, revision: int, snapshot: StartCenterDirectorySnapshot) -> None:
+    def _deliver(self, revision, snapshot, collection=None, source_revision=None) -> None:
         if not self._is_closing():
-            self._on_snapshot(revision, snapshot)
+            self._on_snapshot(revision, snapshot, collection, source_revision)
 
     def _failed(self, revision: int, error: str) -> None:
         self._deliver(revision, StartCenterDirectorySnapshot(diagnostic=f"开始页目录暂时不可用：{error}"))

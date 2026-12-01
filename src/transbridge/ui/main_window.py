@@ -20,6 +20,7 @@ from .coordinators.source_input_coordinator import SourceInputCoordinator
 from .foundation.adapters import ThemeView
 from .foundation.components import ComponentKind, ComponentStyle
 from .shell.action_catalog import IntentId
+from .shell.file_desk_controller import FileDeskController
 from .shell.intent_composition import ShellIntentComposition
 from .shell.menu_builder import MenuBuilder
 from .shell.navigation_rail import WorkspaceShell
@@ -168,10 +169,9 @@ class MainWindow(QMainWindow):
         self._init_central()
         self.update_controller.bind_navigation(self._mode_tabs.navigation)
         self._init_start_center_controller()
+        self._file_desk = FileDeskController(self)
         self._status_presenter = StatusPresenter(self, self._ctx)
         self._status_presenter.start()
-        self._mode_tabs.navigation.set_user(self._ctx.current_user)
-        self._ctx.user_changed.connect(self._mode_tabs.navigation.set_user)
         self._intent_composition.start()
         self._user_label = self._status_presenter.user_label
         self._project_label = self._status_presenter.project_label
@@ -202,6 +202,8 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, lambda: self._open_initial_import_when_idle(initial_import_path))
         else:
             self._project_coordinator.init_workspace(initial_project_path=initial_project_path)
+            if not initial_project_path:
+                self._file_desk.restore_mode()
 
         # 自动保存 — 编辑操作触发防抖
         self._window_lifecycle.start()
@@ -230,6 +232,7 @@ class MainWindow(QMainWindow):
             if project_saves is not None:
                 project_saves.close()
             self._dialogue_editor.close()
+            self._file_desk.close()
             self._intent_composition.close()
             if self._theme_view is not None:
                 self._theme_view.close()
@@ -329,12 +332,15 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self._mode_tabs)
 
     def _init_start_center_controller(self) -> None:
+        from .shell.start_page_actions import bind_start_page_actions
+
         self._start_center_controller = StartCenterController(
             self,
             self._start_center,
             dispatch=self._intent_composition.dispatch,
         )
         self._start_center_controller.start()
+        bind_start_page_actions(self)
         self._project_transfer_coordinator.project_imported.connect(self._start_center_controller.refresh_directory)
         self._mode_tabs.start_requested.connect(
             lambda: self._start_center_controller.show(user_requested=bool(self._ctx.project_name))
@@ -349,6 +355,7 @@ class MainWindow(QMainWindow):
 
     def show_start_center_recovery_failed(self, code: str, message: str) -> None:
         self._start_center_controller.show_recovery_failed(code, message)
+        self._file_desk.report_restore_error(f"上次文件恢复失败：{message}")
 
     def show_start_center(self, *, user_requested: bool = False) -> None:
         self._start_center_controller.show(user_requested=user_requested)

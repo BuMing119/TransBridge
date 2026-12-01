@@ -13,6 +13,8 @@ from transbridge.ui.drop_router import DropResolutionStatus
 from .action_catalog import IntentId
 from .plugin_drop_dialog import PluginDropDialog
 
+_FILE_DESK_DROP_KINDS = frozenset({"plugin", "xt", "eet", "sst", "json", "strings"})
+
 
 class ShellDropController:
     def __init__(self, host, dispatch):
@@ -29,6 +31,24 @@ class ShellDropController:
         if self._closed:
             return
         candidate = resolution.candidate
+        file_desk = getattr(self._host, "_file_desk", None)
+        if (
+            file_desk is not None
+            and file_desk.active
+            and resolution.status is DropResolutionStatus.CANDIDATE
+            and candidate is not None
+        ):
+            payload = candidate.payload_mapping()
+            path = payload.get("path", "")
+            drop_kind = payload.get("drop_kind", "")
+            if path and drop_kind in _FILE_DESK_DROP_KINDS:
+                if not self._busy():
+                    file_desk.open_dropped_path(path, format_hint=payload.get("format_id") or None)
+                return
+            if path and drop_kind == "project-database":
+                if not self._busy():
+                    file_desk.open_recent_project(path)
+                return
         if candidate is not None and candidate.intent_id is IntentId.PROJECT_CREATE:
             self._plugin(candidate.payload_mapping()["path"])
             return

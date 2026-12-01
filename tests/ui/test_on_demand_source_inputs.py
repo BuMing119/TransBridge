@@ -154,17 +154,20 @@ def test_plugin_write_binds_only_the_current_operation(shared_plugin_window, mon
         monkeypatch.setattr(Path, "resolve", resolve_selected)
     prompts, resumed, messages = [], [], []
     monkeypatch.setattr(case.window, "show_message", lambda text, **_: messages.append(text))
-    monkeypatch.setattr(
-        QFileDialog,
-        "getOpenFileName",
-        lambda _host, title, *_: (prompts.append(title) or ("" if selection == "cancel" else str(selected)), ""),
-    )
+
+    def choose(_host, title, *_):
+        prompts.append(title)
+        if selection == "cancel" or len(prompts) > 1:
+            return "", ""
+        return str(selected), ""
+
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", choose)
     monkeypatch.setattr(facade._coordinator, "begin_write", lambda scope, **_: resumed.append(scope))
 
     facade.begin_write(context, output_format=FormatId.PLUGIN_SSE.value)
     _until(lambda: case.window.foreground_worker is None)
 
-    assert len(prompts) == 1
+    assert len(prompts) == (2 if selection in {"wrong", "unreadable"} else 1)
     assert context.active_slot is original_slot and original_slot.source_snapshot.content is None
     assert case.services.project_lifecycle.active.variant.snapshot() == before
     if selection == "matching":
@@ -173,12 +176,11 @@ def test_plugin_write_binds_only_the_current_operation(shared_plugin_window, mon
         assert scope.slots[source_id].source_snapshot.content == expected
     else:
         assert not resumed
-        if selection in {"wrong", "unreadable"}:
-            assert messages
-            if selection == "unreadable":
-                assert any("无权读取工程来源文件" in message for message in messages)
-        else:
-            assert not messages
+        if selection == "wrong":
+            assert "工程来源内容与预期指纹不一致" in prompts[1]
+        if selection == "unreadable":
+            assert "无权读取工程来源文件" in prompts[1]
+        assert not messages
 
 
 @pytest.mark.parametrize("shared_plugin_window", ["multiple"], indirect=True)
@@ -191,7 +193,12 @@ def test_batch_plugin_inputs_cover_both_sources_or_cancel_without_binding(
     facade = case.window.operation_plan_facade
     sources = tuple(context.slots)
     assert len(sources) == 2
-    paths = {path.name: path for path in (case.plugin, case.other_plugin)}
+    paths = {}
+    # Separate directories require a second choice even after checking the first plugin's siblings.
+    for path in (case.plugin, case.other_plugin):
+        folder = case.root / path.stem
+        folder.mkdir()
+        paths[path.name] = path.rename(folder / path.name)
     selection = iter(paths[slot.label] for slot in context.slots.values())
     chosen, resumed = [], []
     before = case.services.project_lifecycle.active.variant.snapshot()
@@ -253,9 +260,14 @@ def test_generic_export_offers_output_format_without_the_original_plugin(
 
 def test_generic_native_export_prompts_only_on_submit_and_can_retry_after_cancel(shared_plugin_window, monkeypatch):
     case = shared_plugin_window
-    target = case.root / "out.esp"
+    output = case.root / "exports"
+    output.mkdir()
+    target = output / case.plugin.name
     original = case.plugin.read_bytes()
-    selections = iter(("", str(case.plugin)))
+    folder = case.root / "moved"
+    folder.mkdir()
+    moved = case.plugin.rename(folder / case.plugin.name)
+    selections = iter(("", str(moved)))
     prompts = []
 
     def choose(_host, title, *_args):
@@ -268,8 +280,11 @@ def test_generic_native_export_prompts_only_on_submit_and_can_retry_after_cancel
     (dialog,) = facade._coordinator._owned_windows.values()
     try:
         assert not prompts
-        dialog._field_edits["target_path"].setText(str(target))
+        directory = dialog._field_edits["output_directory"]
+        assert directory.isVisible()
+        directory.setText(str(output))
         dialog._confirm_button.click()
+        _until(lambda: bool(prompts) and case.window.foreground_worker is None)
         assert len(prompts) == 1
         assert dialog.isVisible() and dialog._confirm_button.isEnabled()
         assert not target.exists()
@@ -278,7 +293,7 @@ def test_generic_native_export_prompts_only_on_submit_and_can_retry_after_cancel
         _until(lambda: dialog._checks.property("tbStatusId") == "completed")
         assert target.stat().st_size > 0
         assert len(prompts) == 2
-        assert case.plugin.read_bytes() == original
+        assert moved.read_bytes() == original
         assert case.window.context.active_slot.source_snapshot.content is None
     finally:
         dialog.close()

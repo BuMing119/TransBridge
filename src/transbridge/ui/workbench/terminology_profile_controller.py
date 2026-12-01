@@ -23,6 +23,7 @@ class TerminologyProfileUiController(QObject):
     """Preview a target scheme while retaining the variant's applied revision."""
 
     state_changed = pyqtSignal(object)
+    write_readiness_changed = pyqtSignal()
 
     def __init__(self, ctx, factory, bar: TerminologyProfileBar, preview, parent=None, *, thread_pool=None) -> None:
         super().__init__(parent)
@@ -39,6 +40,8 @@ class TerminologyProfileUiController(QObject):
         self._refresh_pending = False
         self._preview_selection = _READ
         coordinator = getattr(preview, "terminology_preview", None)
+        if coordinator is not None:
+            coordinator.write_readiness_changed.connect(self.write_readiness_changed)
         cache_for = getattr(factory, "alignment_cache_for", None)
         if coordinator is not None and callable(cache_for):
             coordinator.set_cache_provider(lambda: None if self.identity is None else cache_for(*self.identity))
@@ -70,6 +73,29 @@ class TerminologyProfileUiController(QObject):
     @property
     def refresh_pending(self) -> bool:
         return self._refresh_pending
+
+    @property
+    def write_pending(self) -> bool:
+        preview = getattr(self._preview, "terminology_preview", None)
+        return self.refresh_pending or bool(preview and preview.pending)
+
+    @property
+    def write_ready(self) -> bool:
+        if self.refresh_pending or not self.state.enabled or self.identity != self._state_identity:
+            return False
+        preview = getattr(self._preview, "terminology_preview", None)
+        return preview is None or preview.write_ready
+
+    @property
+    def write_error(self) -> str:
+        if self.refresh_pending or self.write_ready:
+            return ""
+        if not self.state.enabled:
+            return self.state.detail
+        preview = getattr(self._preview, "terminology_preview", None)
+        if preview is not None and preview.error:
+            return preview.message
+        return "" if self.write_pending else "正文已变化，请刷新文件后再导出。"
 
     @property
     def identity(self) -> tuple[str, str] | None:
@@ -343,6 +369,7 @@ class TerminologyProfileUiController(QObject):
         self._bar.render(state)
         self._alignment.set_state(state)
         self.state_changed.emit(state)
+        self.write_readiness_changed.emit()
 
 
 __all__ = ["TerminologyProfileUiController"]

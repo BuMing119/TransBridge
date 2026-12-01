@@ -136,3 +136,23 @@ def test_late_directory_read_does_not_render_after_navigation_or_close(landing, 
 
     assert landing.stack.currentWidget() is current
     assert len(landing.states) == before
+
+
+@pytest.mark.parametrize("change_during_read", [False, True])
+def test_active_source_progress_respects_collection_revision(landing, change_during_read):
+    class Rows(list):
+        collection_revision = 0
+
+    rows = Rows(SimpleNamespace(stage=stage) for stage in (2, 1, 3))
+    landing.host.context.active_slot = SimpleNamespace(collection=rows, reference_path="D:/mods/Actors.esp")
+    landing.controller.show_empty()
+    _wait_for(landing.entered.is_set)
+    if change_during_read:
+        rows.collection_revision += 1
+    landing.release.set()
+    _wait_for(lambda: not landing.registry.busy)
+    state = landing.states[-1]
+    assert state.active_source_name == "Actors.esp"
+    assert state.active_total == 3
+    assert state.active_translated == (None if change_during_read else 2)
+    assert state.active_proofread == state.active_questionable == (0 if change_during_read else 1)

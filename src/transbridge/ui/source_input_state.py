@@ -43,24 +43,26 @@ def ensure_source_input(
     source_keys=None,
     parent=None,
     on_scope_ready=None,
+    on_finished=None,
     allow_partial=False,
     operation_label="本次操作",
 ):
     if not missing_source_keys(context, requirement, source_keys):
         return True
     coordinator = getattr(context, "source_input_coordinator", None)
-    return (
-        False
-        if coordinator is None
-        else coordinator.ensure(
-            requirement,
-            source_keys,
-            resume=resume,
-            parent=parent,
-            on_scope_ready=on_scope_ready,
-            allow_partial=allow_partial,
-            operation_label=operation_label,
-        )
+    if coordinator is None:
+        if on_finished is not None:
+            on_finished(False)
+        return False
+    return coordinator.ensure(
+        requirement,
+        source_keys,
+        resume=resume,
+        parent=parent,
+        on_scope_ready=on_scope_ready,
+        on_finished=on_finished,
+        allow_partial=allow_partial,
+        operation_label=operation_label,
     )
 
 

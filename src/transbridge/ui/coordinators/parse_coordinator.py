@@ -13,6 +13,7 @@ from transbridge.converter.translation_entry_collection import TranslationEntryC
 from ..context import CollectionSlot
 from ..source_hydration import reading_entries_from_hydration, source_slot_key
 from ..text_encoding import context_text_encodings
+from ..workbench.translation_references import TranslationReferences
 from ..workers import ApiWorker
 from .parse_migration import prepare_parse_migrations
 
@@ -23,6 +24,7 @@ class ParseCoordinator:
     def __init__(self, host) -> None:
         self._host = host
         self._owned_dialogs: set[object] = set()
+        self.references = TranslationReferences()
 
     def parse_plugin(self):
         """Compatibility action name; the shell now opens the unified file window."""
@@ -49,6 +51,9 @@ class ParseCoordinator:
         from ..workbench.translation_import_dialog import TranslationImportDialog
 
         dlg = TranslationImportDialog(slot, parent=self._host)
+        identity = self.references.identity(self._host.context)
+        if source_path is None:
+            self.references.prefill(identity, dlg)
         if source_path is not None and not dlg.prefill_migration_source(source_path, drop_kind or "", format_id):
             self._host.show_message("DROP_MIGRATION_ADAPTER_UNAVAILABLE: 已识别该来源，但当前工程尚无对应迁移适配器。")
             return
@@ -80,6 +85,9 @@ class ParseCoordinator:
                     "MIGRATION_MIXED_LEGACY_UNSUPPORTED: 插件/JSON/SST 导入请与 EET/XT/Strings 来源分开执行。"
                 )
                 return
+            self.references.select(
+                identity, getattr(cfg, "import_source_path", None), getattr(cfg, "import_format_hint", None)
+            )
             self._run_migrate(slot, cfg)
 
         self._owned_dialogs.add(dlg)

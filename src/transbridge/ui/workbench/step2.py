@@ -329,6 +329,7 @@ class Step2PreviewWidget(WorkflowPresentationMixin, QWidget):
                 self._build_label_tags()
             return
         if not content_changed and self._entry_refresh.try_refresh(collection):
+            self._terminology_preview.set_entries(self._entries)
             return
         self._progress.setRange(0, 100)
         if collection is None:

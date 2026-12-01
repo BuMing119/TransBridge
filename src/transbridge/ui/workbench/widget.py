@@ -194,6 +194,12 @@ class WorkbenchWidget(QWidget):
 
         self._workflow_actions.open_management_menu()
 
+    def choose_file_desk_target(self, parent: QWidget) -> None:
+        self._remote_target.choose_target(file_desk_parent=parent)
+
+    def clear_file_desk_target(self) -> None:
+        self._remote_target.clear_target()
+
     # ── Step2 progress proxy ──────────────────────────────────
 
     def show_step2_progress(self, total: int, msg: str = ""):

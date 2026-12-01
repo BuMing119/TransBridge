@@ -14,6 +14,20 @@ def projected_variant_name(variants, active_id) -> str | None:
     return next((str(item["name"]) for item in variants if str(item["id"]) == str(active_id)), None)
 
 
+def active_source_name(context) -> str:
+    """Resolve the same user-facing file name for the start page and file desk."""
+    slot = context.active_slot
+    if slot is None:
+        return ""
+    if slot.reference_path:
+        return PureWindowsPath(slot.reference_path).name
+    if slot.source_id:
+        for source in context.project_sources:
+            if source.get("source_id") == slot.source_id and source.get("display_name"):
+                return str(source["display_name"])
+    return slot.content_name(context.active_key)
+
+
 @dataclass(slots=True)
 class CollectionSlot:
     """One parsed collection and the source metadata required by UI adapters."""

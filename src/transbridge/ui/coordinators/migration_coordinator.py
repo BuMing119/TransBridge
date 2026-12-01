@@ -14,7 +14,7 @@ from transbridge.application.io.eet_source import probe_eet_format
 from transbridge.application.io.migration_import import MigrationImportError
 from transbridge.application.io.migration_snapshot import detached_entries
 from transbridge.application.io.translation_import import changed_translation_states, prepare_translation_import
-from transbridge.converter.translation_entry import TranslationEntry
+from transbridge.converter.translation_entry import STAGE_HIDDEN, TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 from transbridge.persistence.project_store.format import ProjectStorageConflict
 from transbridge.persistence.v2.ids import ProjectId, VariantId, VariantRef
@@ -82,7 +82,7 @@ def _paths(slot):
     )
 
 
-def run_migration(host, slot, config, *, source_keys=None) -> None:
+def run_migration(host, slot, config, *, source_keys=None, on_finished=None) -> None:
     context = host.context
     keys = (
         tuple(context.slots)
@@ -90,12 +90,25 @@ def run_migration(host, slot, config, *, source_keys=None) -> None:
         else tuple(key for key, value in context.slots.items() if value is slot)
     )
     scope = SourceInputScope(context, keys if source_keys is None else source_keys)
+
+    def resume():
+        if context.active_slot is None or all(context.active_slot is not scoped for scoped in scope.slots.values()):
+            if on_finished is not None:
+                on_finished(0)
+            return
+        run_migration(host, context.active_slot, config, source_keys=scope.source_keys, on_finished=on_finished)
+
+    def input_finished(ready):
+        if not ready and on_finished is not None:
+            on_finished(0)
+
     if not ensure_source_input(
         context,
         "originals",
         source_keys=tuple(scope.slots),
-        resume=lambda: run_migration(host, context.active_slot, config, source_keys=scope.source_keys),
+        resume=resume,
         parent=host,
+        on_finished=input_finished,
     ):
         return
     cfg = deepcopy(config)
@@ -233,10 +246,16 @@ def run_migration(host, slot, config, *, source_keys=None) -> None:
             host.show_message(f"迁移完成{formats}，{scope}新增 {len(states)} 条译文{suffix}")
         if not authoritative:
             context.collection_changed.emit(slot.collection)
+        if on_finished is not None:
+            on_finished(
+                sum(stage != STAGE_HIDDEN and bool(translation.strip()) for translation, stage in states.values())
+            )
 
     def failed(message):
         host.workbench.hide_step2_progress()
         host.show_message(f"{'导入失败' if single_source else '迁移失败'}：{message}")
+        if on_finished is not None:
+            on_finished(0)
 
     def completed(result):
         try:

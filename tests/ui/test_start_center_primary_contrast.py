@@ -4,8 +4,7 @@ from collections import Counter
 from types import SimpleNamespace
 
 from PyQt6.QtCore import QPoint
-from PyQt6.QtGui import QPalette
-from PyQt6.QtWidgets import QLabel
+from PyQt6.QtGui import QColor, QIcon, QPalette
 import pytest
 
 from tests.ui.responsive_layout_support import settle_layout, themed_layout_app as themed_layout_app
@@ -15,6 +14,7 @@ from transbridge.ui.foundation.builtins import create_builtin_registry
 from transbridge.ui.foundation.model import ThemeScheme
 from transbridge.ui.foundation.theme_service import ThemeApplyStatus, ThemePreference, ThemeService
 from transbridge.ui.shell.start_center import StartCenterViewState, StartCenterWidget, StartDestinationState
+from transbridge.ui.shell.start_page_actions import bind_start_page_actions
 
 
 def _opaque_colour(pixmap):
@@ -59,30 +59,47 @@ def test_primary_card_has_readable_text_and_icons_across_theme_switch_and_disabl
             sample = primary.mapTo(view, QPoint(primary.width() // 2, 4))
             assert view.grab().toImage().pixelColor(sample).name() == background
             assert contrast_ratio(expected, background) >= 4.5
-            labels = primary.findChildren(QLabel)
-            text_labels = [label for label in labels if label.text()]
-            artwork = [label for label in labels if not label.pixmap().isNull()]
-            assert len(text_labels) == 2
-            assert len(artwork) == 2
-            for label in text_labels:
-                # Inspect glyphs inside the complete rendered card, not an isolated label background.
-                colours = _rendered_colours(view, label)
-                assert colours[expected] >= 10, (current, label.text(), colours.most_common(5))
-            assert all(_opaque_colour(label.pixmap()) == expected for label in artwork)
+            # Antialiased small Chinese glyphs need not contain many fully opaque foreground pixels.
+            target_rgb = QColor(expected).getRgb()[:3]
+            colours = _rendered_colours(view, primary)
+            near_foreground = sum(
+                count
+                for value, count in colours.items()
+                if max(abs(a - b) for a, b in zip(QColor(value).getRgb()[:3], target_rgb, strict=True)) <= 20
+            )
+            assert near_foreground >= 10, (current, expected, colours.most_common(5))
             primary.setEnabled(False)
             settle_layout(layout_app)
-            disabled = layout_app.palette().color(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text).name()
-            # Retain the existing disabled QSS text role instead of applying the enabled on-accent colour.
-            disabled_text = layout_app.palette().color(QPalette.ColorRole.Text).name()
-            assert all(_rendered_colours(view, label)[disabled_text] >= 10 for label in text_labels)
-            assert all(_opaque_colour(label.pixmap()) == disabled for label in artwork)
+            disabled_background = layout_app.palette().color(QPalette.ColorRole.Button).name()
+            assert view.grab().toImage().pixelColor(sample).name() == disabled_background
             primary.setEnabled(True)
             settle_layout(layout_app)
             assert view.grab().toImage().pixelColor(sample).name() == background
-            assert all(_rendered_colours(view, label)[expected] >= 10 for label in text_labels)
-            assert all(_opaque_colour(label.pixmap()) == expected for label in artwork)
     finally:
         view.close()
+        service.close()
+
+
+def test_start_page_theme_button_switches_and_persists_both_schemes(layout_app):
+    saved = []
+    preferences = SimpleNamespace(
+        load=lambda: SimpleNamespace(theme_mode=ThemeMode.LIGHT, theme_id=DEFAULT_THEME_ID, diagnostics=()),
+        save_theme_preference=lambda mode, key: saved.append((mode, key)) or SimpleNamespace(saved=True),
+    )
+    service = ThemeService(layout_app, create_builtin_registry(), preferences)
+    view = StartCenterWidget()
+    try:
+        service.start()
+        bind_start_page_actions(SimpleNamespace(start_center=view, ui_foundation=SimpleNamespace(theme=service)))
+        button = view._landing_page._theme_button
+        for mode, scheme in ((ThemeMode.DARK, ThemeScheme.DARK), (ThemeMode.LIGHT, ThemeScheme.LIGHT)):
+            button.click()
+            settle_layout(layout_app)
+            assert service.snapshot().effective_scheme == scheme
+            assert saved[-1] == (mode, DEFAULT_THEME_ID)
+    finally:
+        view.close()
+        view.deleteLater()
         service.close()
 
 
@@ -93,36 +110,24 @@ def test_secondary_task_card_icons_refresh_with_theme_and_enabled_state(layout_a
     service = ThemeService(layout_app, create_builtin_registry(), preferences)
     service.start()
     view = StartCenterWidget()
-    view.render(StartCenterViewState(StartDestinationState.START_CENTER_EMPTY, revision=1))
+    view.render(
+        StartCenterViewState(StartDestinationState.START_CENTER_USER_REQUESTED, revision=1, active_project_name="Mod")
+    )
     view.resize(720, 580)
     view.show()
     settle_layout(layout_app)
-    cards = [
-        card for card in view.findChildren(type(view.choose_plugin_button)) if card is not view.choose_plugin_button
-    ]
-    assert len(cards) >= 2
     try:
         for mode in (ThemeMode.LIGHT, ThemeMode.DARK, ThemeMode.LIGHT):
             service.set_preference(ThemePreference(mode, DEFAULT_THEME_ID), persist=False)
             settle_layout(layout_app)
-            for card in cards:
-                artwork = [label for label in card.findChildren(QLabel) if not label.pixmap().isNull()]
-                assert len(artwork) == 2
-                for enabled in (True, False, True):
-                    card.setEnabled(enabled)
-                    settle_layout(layout_app)
-                    for label in artwork:
-                        role = (
-                            QPalette.ColorRole.Shadow
-                            if label.property("tbStartActionArrow")
-                            else QPalette.ColorRole.Text
-                        )
-                        expected = (
-                            layout_app.palette().color(role)
-                            if enabled
-                            else layout_app.palette().color(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text)
-                        )
-                        assert _opaque_colour(label.pixmap()) == expected.name()
+            icon = view._landing_page._new_from_file.icon()
+            for group, icon_mode in (
+                (QPalette.ColorGroup.Active, QIcon.Mode.Normal),
+                (QPalette.ColorGroup.Disabled, QIcon.Mode.Disabled),
+            ):
+                role = QPalette.ColorRole.Link if group == QPalette.ColorGroup.Active else QPalette.ColorRole.Text
+                expected = layout_app.palette().color(group, role).name()
+                assert _opaque_colour(icon.pixmap(16, 16, icon_mode)) == expected
     finally:
         view.close()
         view.deleteLater()

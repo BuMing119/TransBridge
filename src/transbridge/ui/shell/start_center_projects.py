@@ -1,115 +1,60 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Local-project panel for the task-oriented start center."""
+"""Compact local project catalog and existing window-opening choices."""
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 from PyQt6.QtCore import QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QFont, QKeyEvent, QMouseEvent
+from PyQt6.QtGui import QKeyEvent, QMouseEvent
 from PyQt6.QtWidgets import (
+    QApplication,
+    QBoxLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMenu,
     QProgressBar,
+    QPushButton,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
-from transbridge.ui.foundation.accessibility import configure_accessible_widget, update_accessible_state
-from transbridge.ui.foundation.components import (
-    ComponentDensity,
-    ComponentKind,
-    ComponentStyle,
-    ElidedLabel,
-    SemanticState,
-    StatusBadge,
-    ThemedCard,
-)
+from transbridge.ui.foundation.accessibility import update_accessible_state
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 from transbridge.ui.foundation.tabler_icons import tabler_icon
 
 from .project_open_choice_dialog import ProjectOpenChoiceDialog
+from .start_project_row import PROJECT_ROLE, ProjectRowDelegate, progress_percent, project_summary
+from .start_translation_progress import stage_description
+
+if TYPE_CHECKING:
+    from .start_center import RecentProjectViewState
 
 PROJECT_PATH_ROLE = int(Qt.ItemDataRole.UserRole)
-PROJECT_ACTIVE_ROLE = PROJECT_PATH_ROLE + 1
 PROJECT_NAME_ROLE = PROJECT_PATH_ROLE + 2
 PROJECT_ID_ROLE = PROJECT_PATH_ROLE + 3
-
-
-def _heading(text: str, parent: QWidget) -> QLabel:
-    label = QLabel(text, parent)
-    font = QFont(label.font())
-    font.setPointSizeF(16.0)
-    font.setWeight(QFont.Weight.DemiBold)
-    label.setFont(font)
-    label.setProperty("tbStartPanelHeading", True)
-    ComponentStyle.apply_static(label, ComponentKind.LABEL)
-    configure_accessible_widget(label, name=text)
-    return label
-
-
-class _ProjectRow(QWidget):
-    """Visual companion for a QListWidgetItem; the item owns interaction."""
-
-    def __init__(self, project: object, parent: QWidget | None = None) -> None:
-        super().__init__(parent)
-        name = str(getattr(project, "name", ""))
-        path = str(getattr(project, "path", ""))
-        available = bool(getattr(project, "available", False))
-        active = bool(getattr(project, "active", False))
-        reason = str(getattr(project, "reason", "")).strip()
-        self.setProperty("tbProjectActive", active)
-        self.setProperty("tbProjectAvailable", available)
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
-
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(18, 14, 18, 14)
-        layout.setSpacing(16)
-        icon = QLabel(self)
-        icon_id = "alert-triangle" if not available else "folder"
-        semantic = "accent" if active else "navigation"
-        icon.setPixmap(tabler_icon(icon, icon_id, 30, semantic=semantic).pixmap(QSize(30, 30)))
-        icon.setFixedSize(40, 40)
-        icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        icon.setAccessibleName("不可用工程" if not available else ("当前工程" if active else "本地工程"))
-        layout.addWidget(icon, alignment=Qt.AlignmentFlag.AlignTop)
-
-        text_column = QVBoxLayout()
-        text_column.setContentsMargins(0, 0, 0, 0)
-        text_column.setSpacing(2)
-        name_label = ElidedLabel(name, self)
-        ComponentStyle.apply_static(name_label, ComponentKind.LABEL)
-        name_label.setProperty("tbStartProjectName", True)
-        text_column.addWidget(name_label)
-        if path:
-            path_label = ElidedLabel(path, self)
-            ComponentStyle.apply_static(path_label, ComponentKind.LABEL, ComponentDensity.COMPACT)
-            path_label.setProperty("tbSecondaryText", True)
-            path_label.setProperty("tbStartProjectPath", True)
-            text_column.addWidget(path_label)
-        layout.addLayout(text_column, 1)
-
-        if not available:
-            layout.addWidget(StatusBadge(reason or "工程不可用", SemanticState.WARNING, self))
-        elif active:
-            layout.addWidget(StatusBadge("正在使用", SemanticState.INFO, self))
-        if available:
-            arrow = QLabel(self)
-            arrow.setProperty("tbStartProjectArrow", True)
-            arrow.setPixmap(tabler_icon(arrow, "chevron-right", 22).pixmap(QSize(22, 22)))
-            arrow.setFixedSize(32, 32)
-            arrow.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            layout.addWidget(arrow)
-
-        description = "；".join(part for part in (path, reason) if part)
-        configure_accessible_widget(self, name=name, description=description or "可打开的本地工程")
 
 
 class _ProjectList(QListWidget):
     """Invoke project rows consistently with one mouse click or Enter."""
 
     project_invoked = pyqtSignal(object)
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        hint = super().sizeHint()
+        if self.count():
+            hint.setHeight(self.count() * self.sizeHintForRow(0) + 2 * self.frameWidth())
+        return hint
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        hint = super().minimumSizeHint().boundedTo(self.sizeHint())
+        if self.count():
+            hint.setHeight(min(self.count(), 2) * self.sizeHintForRow(0) + 2 * self.frameWidth())
+        return hint
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
         item = self.itemAt(event.position().toPoint())
@@ -118,57 +63,72 @@ class _ProjectList(QListWidget):
             self.project_invoked.emit(item)
 
     def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 - Qt override
-        if event.key() in {Qt.Key.Key_Enter, Qt.Key.Key_Return}:
-            item = self.currentItem()
-            if item is not None:
-                self.project_invoked.emit(item)
-                event.accept()
-                return
+        if event.key() in {Qt.Key.Key_Enter, Qt.Key.Key_Return} and self.currentItem() is not None:
+            self.project_invoked.emit(self.currentItem())
+            event.accept()
+            return
         super().keyPressEvent(event)
 
 
-class StartCenterProjectsPanel(ThemedCard):
-    """Render local projects and expose explicit window-opening choices."""
-
+class StartCenterProjectsPanel(QWidget):
     open_current_requested = pyqtSignal(str)
     open_new_window_requested = pyqtSignal(str)
-    return_to_current_requested = pyqtSignal()
     delete_requested = pyqtSignal(str, str)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("startCenterProjectsPanel")
-        self._interaction_enabled = True
-        self._opening = False
         self._project_dialog: ProjectOpenChoiceDialog | None = None
-
+        self._projects: tuple[RecentProjectViewState, ...] = ()
+        self._has_current = False
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 24, 0, 24)
-        layout.setSpacing(20)
-        header = QHBoxLayout()
-        header.setContentsMargins(28, 0, 28, 0)
-        header.addWidget(_heading("本地工程", self))
-        header.addStretch(1)
-        self.project_count = QLabel(self)
-        ComponentStyle.apply_static(self.project_count, ComponentKind.LABEL, ComponentDensity.COMPACT)
-        header.addWidget(self.project_count)
-        layout.addLayout(header)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+        self._header = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        layout.addLayout(self._header)
+        heading = QHBoxLayout()
+        self.title = QLabel("本地工程", self)
+        self.title.setProperty("tbStartPanelHeading", True)
+        heading.addWidget(self.title)
+        self.count_badge = QLabel("0", self)
+        self.count_badge.setObjectName("startProjectCount")
+        self.count_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        heading.addWidget(self.count_badge)
+        heading.addStretch()
+        self._header.addLayout(heading, 1)
+        controls = QHBoxLayout()
+        self.search = QLineEdit(self)
+        self.search.setObjectName("startProjectSearch")
+        self.search.setAccessibleName("搜索本地工程")
+        self.search.setPlaceholderText("搜索工程…")
+        self.search.setClearButtonEnabled(True)
+        self.search.setMaximumWidth(185)
+        ComponentStyle.apply_static(self.search, ComponentKind.INPUT)
+        self._search_icon = self.search.addAction(
+            tabler_icon(self.search, "search", 14), QLineEdit.ActionPosition.LeadingPosition
+        )
+        self.search.textChanged.connect(self._apply_filter)
+        controls.addWidget(self.search)
+        self.browse_button = QPushButton("打开已有工程…", self)
+        self.browse_button.setProperty("tbStartBrowse", True)
+        ComponentStyle.apply_static(self.browse_button, ComponentKind.BUTTON)
+        controls.addWidget(self.browse_button)
+        self._header.addLayout(controls)
 
         self.progress_container = QWidget(self)
-        progress_layout = QVBoxLayout(self.progress_container)
-        progress_layout.setContentsMargins(28, 0, 28, 0)
-        progress_layout.setSpacing(8)
+        progress = QVBoxLayout(self.progress_container)
+        progress.setContentsMargins(0, 0, 0, 0)
         self.progress_label = QLabel(self.progress_container)
-        ComponentStyle.apply_static(self.progress_label, ComponentKind.LABEL, ComponentDensity.COMPACT)
-        configure_accessible_widget(self.progress_label, name="工程打开进度")
-        progress_layout.addWidget(self.progress_label)
+        self.progress_label.setWordWrap(True)
+        self.progress_label.setAccessibleName("工程打开进度")
+        progress.addWidget(self.progress_label)
         self.progress_bar = QProgressBar(self.progress_container)
         self.progress_bar.setRange(0, 0)
         self.progress_bar.setTextVisible(False)
         self.progress_bar.setAccessibleName("正在打开本地工程")
         ComponentStyle.apply_static(self.progress_bar, ComponentKind.PROGRESS)
         self.progress_bar.setFixedHeight(4)
-        progress_layout.addWidget(self.progress_bar)
+        progress.addWidget(self.progress_bar)
         self.progress_container.hide()
         layout.addWidget(self.progress_container)
 
@@ -176,98 +136,101 @@ class StartCenterProjectsPanel(ThemedCard):
         self.project_list.setObjectName("startCenterProjectList")
         self.project_list.setAccessibleName("本地工程")
         self.project_list.setUniformItemSizes(True)
-        self.project_list.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
+        self.project_list.setItemDelegate(ProjectRowDelegate(self.project_list))
+        self.project_list.setMouseTracking(True)
+        self.project_list.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        self.project_list.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.project_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.project_list.setIconSize(QSize(18, 18))
         self.project_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.project_list.setMinimumHeight(400)
-        ComponentStyle.apply_static(self.project_list, ComponentKind.TABLE)
         self.project_list.project_invoked.connect(self._activate_project)
         self.project_list.customContextMenuRequested.connect(self._show_project_menu)
-        layout.addWidget(self.project_list, 1)
+        layout.addWidget(self.project_list)
+        self.projects_empty = QLabel("暂无本地工程", self)
+        self.projects_empty.setProperty("tbSecondary", True)
+        layout.addWidget(self.projects_empty)
+        QApplication.instance().paletteChanged.connect(self._refresh_icons)
 
-        self.projects_empty = QWidget(self)
-        self.projects_empty.setProperty("tbStartEmptyState", True)
-        ComponentStyle.apply_static(self.projects_empty, ComponentKind.EMPTY_STATE)
-        configure_accessible_widget(
-            self.projects_empty,
-            name="没有本地工程",
-            description="选择插件、翻译 FOMOD 或打开 TransBridge 工程即可开始",
+    def render(self, projects: tuple[RecentProjectViewState, ...], *, current: bool) -> None:
+        self._projects = projects
+        self._has_current = current
+        self.title.setText("其他本地工程" if current else "本地工程")
+        self.search.setVisible(bool(projects) or bool(self.search.text()))
+        self._apply_filter()
+
+    def resizeEvent(self, event):  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        self._header.setDirection(
+            QBoxLayout.Direction.TopToBottom if event.size().width() < 470 else QBoxLayout.Direction.LeftToRight
         )
-        empty_layout = QVBoxLayout(self.projects_empty)
-        empty_layout.setContentsMargins(24, 24, 24, 24)
-        empty_layout.setSpacing(10)
-        empty_layout.addStretch(1)
-        empty_icon = QLabel(self.projects_empty)
-        empty_icon.setPixmap(tabler_icon(empty_icon, "folder", 46, semantic="accent").pixmap(QSize(46, 46)))
-        empty_icon.setFixedSize(56, 56)
-        empty_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        empty_layout.addWidget(empty_icon, alignment=Qt.AlignmentFlag.AlignHCenter)
-        empty_title = QLabel("尚无本地工程", self.projects_empty)
-        empty_title.setProperty("tbStartEmptyTitle", True)
-        empty_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        empty_layout.addWidget(empty_title)
-        empty_description = QLabel("从左侧创建翻译任务，或打开保存在本机的 TransBridge 工程。", self.projects_empty)
-        empty_description.setProperty("tbStartEmptyDescription", True)
-        empty_description.setWordWrap(True)
-        empty_description.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        empty_layout.addWidget(empty_description)
-        empty_layout.addStretch(1)
-        layout.addWidget(self.projects_empty, 1)
 
-    def render(self, projects: tuple[object, ...]) -> None:
+    def _apply_filter(self):
+        query = self.search.text().strip().casefold()
+        projects = [p for p in self._projects if query in p.name.casefold() or query in p.source_name.casefold()]
+        selected = self.project_list.currentItem()
+        selected_id = selected.data(PROJECT_ID_ROLE) if selected else None
+        scroll = self.project_list.verticalScrollBar().value()
         self.project_list.clear()
         for project in projects:
-            name = str(getattr(project, "name", ""))
-            path = str(getattr(project, "path", ""))
-            available = bool(getattr(project, "available", False))
-            active = bool(getattr(project, "active", False))
-            reason = str(getattr(project, "reason", "")).strip()
-            state_text = reason if not available else ("正在使用" if active else "可打开")
-            item = QListWidgetItem()
-            item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{name}，{state_text}")
-            item.setData(PROJECT_PATH_ROLE, path)
-            item.setData(PROJECT_ACTIVE_ROLE, active)
-            item.setData(PROJECT_NAME_ROLE, name)
-            item.setData(PROJECT_ID_ROLE, str(getattr(project, "project_key", "")))
-            item.setSizeHint(QSize(0, 120 if path else 96))
-            if not available:
+            item = QListWidgetItem(project.name if project.available else f"{project.name} · {project.reason}")
+            item.setData(PROJECT_PATH_ROLE, project.path)
+            item.setData(PROJECT_NAME_ROLE, project.name)
+            item.setData(PROJECT_ID_ROLE, project.project_key)
+            item.setData(PROJECT_ROLE, project)
+            pct = progress_percent(project)
+            details = [project.name, project.source_name, project_summary(project)]
+            breakdown = ""
+            if pct is not None:
+                details.append(f"已翻译 {pct}%")
+                breakdown = stage_description(project.translated, project.proofread, project.questionable)
+                details.append(breakdown)
+            if project.available:
+                details.append("可打开")
+            item.setData(Qt.ItemDataRole.AccessibleTextRole, "，".join(filter(None, details)))
+            item.setToolTip(
+                "\n".join(filter(None, (project.source_name, project.path, breakdown)))
+                if project.available
+                else project.reason
+            )
+            if not project.available:
                 item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEnabled & ~Qt.ItemFlag.ItemIsSelectable)
-                item.setToolTip(reason)
-                item.setStatusTip(reason)
-            else:
-                item.setToolTip(f"返回 {name}" if active else f"选择 {name} 的打开方式")
             self.project_list.addItem(item)
-            self.project_list.setItemWidget(item, _ProjectRow(project, self.project_list))
-
-        count = len(projects)
-        self.project_count.setText(f"共 {count} 个工程")
-        self.project_count.setAccessibleName(f"本地工程共 {count} 个")
+            if project.project_key == selected_id:
+                self.project_list.setCurrentItem(item)
+        if projects:
+            self._refresh_icons(QApplication.palette())
+            self.project_list.verticalScrollBar().setValue(scroll)
+        self.project_list.updateGeometry()
         self.project_list.setVisible(bool(projects))
+        self.count_badge.setText(str(len(projects)))
+        self.count_badge.setAccessibleName(f"显示 {len(projects)} 个工程")
+        empty_text = "暂无其他本地工程" if self._has_current else "暂无本地工程"
+        self.projects_empty.setText("没有匹配的工程" if query else empty_text)
         self.projects_empty.setVisible(not projects)
-        self._apply_enabled_state()
+
+    def _refresh_icons(self, palette):
+        self._search_icon.setIcon(tabler_icon(self.search, "search", 14, palette=palette))
+        folder = tabler_icon(self, "folder", 18, semantic="accent", palette=palette)
+        completed = tabler_icon(self, "folder", 18, semantic="success", palette=palette)
+        unavailable = tabler_icon(self, "alert-triangle", 18, palette=palette)
+        for index in range(self.project_list.count()):
+            item = self.project_list.item(index)
+            if not item.flags() & Qt.ItemFlag.ItemIsEnabled:
+                item.setIcon(unavailable)
+            else:
+                item.setIcon(completed if progress_percent(item.data(PROJECT_ROLE)) == 100 else folder)
 
     def set_interaction_enabled(self, enabled: bool) -> None:
-        self._interaction_enabled = enabled
-        self._apply_enabled_state()
+        self.project_list.setEnabled(enabled)
 
     def set_opening(self, message: str | None) -> None:
-        self._opening = message is not None
-        if message is None:
-            self.progress_label.clear()
-            self.progress_container.hide()
-        else:
-            self.progress_label.setText(message)
+        self.progress_label.setText(message or "")
+        self.progress_container.setVisible(message is not None)
+        if message:
             update_accessible_state(self.progress_label, message)
-            self.progress_container.show()
-        self._apply_enabled_state()
-
-    def _apply_enabled_state(self) -> None:
-        self.project_list.setEnabled(self._interaction_enabled and not self._opening)
 
     def _activate_project(self, item: QListWidgetItem) -> None:
-        if not self.project_list.isEnabled() or not bool(item.flags() & Qt.ItemFlag.ItemIsEnabled):
-            return
-        if bool(item.data(PROJECT_ACTIVE_ROLE)):
-            self.return_to_current_requested.emit()
+        if not self.project_list.isEnabled() or not item.flags() & Qt.ItemFlag.ItemIsEnabled:
             return
         path = str(item.data(PROJECT_PATH_ROLE))
         name = str(item.data(PROJECT_NAME_ROLE))
@@ -286,21 +249,8 @@ class StartCenterProjectsPanel(ThemedCard):
 
     def _show_project_menu(self, position) -> None:
         item = self.project_list.itemAt(position)
-        if item is None:
-            return
-        project_id = str(item.data(PROJECT_ID_ROLE) or "")
-        name = str(item.data(PROJECT_NAME_ROLE) or "")
-        if not project_id or not name:
-            return
-        menu = QMenu(self)
-        menu.addAction("删除本地工程…", lambda: self.delete_requested.emit(project_id, name))
-        menu.exec(self.project_list.viewport().mapToGlobal(position))
-
-
-__all__ = [
-    "PROJECT_ACTIVE_ROLE",
-    "PROJECT_ID_ROLE",
-    "PROJECT_NAME_ROLE",
-    "PROJECT_PATH_ROLE",
-    "StartCenterProjectsPanel",
-]
+        if item is not None:
+            menu = QMenu(self)
+            project_id, name = item.data(PROJECT_ID_ROLE), item.data(PROJECT_NAME_ROLE)
+            menu.addAction("删除本地工程…", lambda: self.delete_requested.emit(project_id, name))
+            menu.exec(self.project_list.viewport().mapToGlobal(position))

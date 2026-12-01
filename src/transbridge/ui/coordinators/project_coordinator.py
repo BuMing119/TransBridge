@@ -116,28 +116,50 @@ class ProjectCoordinator:
         dialog.package_selected.connect(self._host.project_transfer_coordinator.import_transbridge)
         dialog.open()
 
-    def open_project_path(self, path: str) -> None:
+    def open_project_path(self, path: str, *, on_finished=None) -> None:
         """Open a selected/recent Project through the same lifecycle intent."""
+
+        def finish(success):
+            nonlocal on_finished
+            callback, on_finished = on_finished, None
+            if callback is not None:
+                callback(success)
 
         if (
             getattr(self._host.context, "project_opening", False)
             or getattr(self._host, "project_open_worker", None) is not None
         ):
             self._host.show_message("已有项目正在后台打开，请稍候。")
+            finish(False)
             return
         if self._host.current_project_opener is None or self._host.runtime_context is None:
             self._host.show_message("当前项目打开服务不可用。")
+            finish(False)
             return
         accepted, dirty_decision = self.confirm_project_switch()
         if not accepted:
+            finish(False)
             return
-        self._start_current_project_open(
+
+        def opened(_result):
+            if on_finished is None:
+                self._show_workbench()
+            else:
+                finish(True)
+
+        def failed(code, message):
+            self._host.show_message(f"{code}: {message}")
+            finish(False)
+
+        started = self._start_current_project_open(
             lambda: self._prepare("prepare_path", path, self._host.runtime_context),
             dirty_decision=dirty_decision,
             success_verb="已打开",
-            on_success=lambda _opened: self._show_workbench(),
+            on_success=opened,
+            on_failure=failed if on_finished is not None else None,
         )
-        return
+        if not started:
+            finish(False)
 
     def confirm_project_switch(self):
         """Use the same save/discard/cancel decision for every Project navigation."""

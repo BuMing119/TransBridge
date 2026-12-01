@@ -7,7 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QLabel
+from PyQt6.QtWidgets import QApplication, QLabel, QPushButton
 
 from transbridge.application.contracts import DomainError, ErrorCategory, OperationResult, RequestContext
 from transbridge.application.projects import ProjectCatalogEntry, ProjectCatalogSnapshot
@@ -255,11 +255,12 @@ def test_start_center_renders_one_primary_action_and_unavailable_recent_reason()
         )
     )
 
-    assert widget.choose_plugin_button.accessibleName() == "选择来源文件"
-    assert widget._empty_button.text() == "高级：创建空工程（不导入文件）"
+    assert widget.choose_plugin_button.accessibleName() == "选择源文件"
+    assert widget._empty_button.text() == "创建空工程"
+    assert widget._return_button.isHidden() and widget._landing_page._new_from_file.isHidden()
     assert widget._recent_list.count() == 1
     item = widget._recent_list.item(0)
-    assert item.text() == ""
+    assert "Missing" in item.text()
     assert "工程记录不存在或不可访问" in item.data(Qt.ItemDataRole.AccessibleTextRole)
     assert item.toolTip() == "工程记录不存在或不可访问"
     assert not item.flags() & Qt.ItemFlag.ItemIsEnabled
@@ -306,7 +307,8 @@ def test_return_to_start_center_only_changes_shell_display_context() -> None:
     controller.show(user_requested=True)
 
     assert shown == [view]
-    assert "仍保持打开，有未保存修改" in view._status_label.text()
+    assert "有未保存的修改" in view._status_label.text()
+    assert view._landing_page._project_title.full_text == "ActiveMod"
     view.close()
 
 
@@ -329,14 +331,14 @@ def test_start_center_buttons_forward_one_canonical_intent() -> None:
 
     view.choose_plugin_button.click()
     view._open_button.click()
-    view._fomod_button.click()
+    assert not any("FOMOD" in button.text() for button in view._landing_page.findChildren(QPushButton))
+    assert not any(label.text() == "工具" for label in view._landing_page.findChildren(QLabel))
     view._task_center_button.click()
     view._empty_button.click()
 
     assert requests == [
         (IntentId.PROJECT_CREATE, {"mode": "plugin"}),
         (IntentId.PROJECT_OPEN, None),
-        (IntentId.PUBLISH_FOMOD, None),
         (IntentId.TASK_OPEN_ACTIVITY, None),
     ]
     assert view._source_label.text() == "无源文件（空工程）"
@@ -356,6 +358,7 @@ def test_start_center_project_rows_and_recovery_summary_keep_real_action_semanti
             StartDestinationState.START_CENTER_USER_REQUESTED,
             revision=1,
             active_project_name="ActiveMod",
+            active_source_detail="Active.esp · 949 条原文",
             recent_projects=(
                 RecentProjectViewState("active", "ActiveMod", "D:/active.json", True, active=True),
                 RecentProjectViewState("other", "OtherMod", "D:/other.json", True),
@@ -368,18 +371,17 @@ def test_start_center_project_rows_and_recovery_summary_keep_real_action_semanti
         )
     )
 
-    active_item = widget._project_list.item(0)
-    other_item = widget._project_list.item(1)
-    missing_item = widget._project_list.item(2)
+    assert widget._project_list.count() == 2
+    other_item = widget._project_list.item(0)
+    missing_item = widget._project_list.item(1)
     widget.resize(1_440, 900)
     widget.show()
     _APP.processEvents()
 
-    QTest.mouseClick(
-        widget._project_list.viewport(),
-        Qt.MouseButton.LeftButton,
-        pos=widget._project_list.visualItemRect(active_item).center(),
-    )
+    assert widget._return_button.isVisible() and widget._return_button.text() == "继续翻译"
+    assert widget._landing_page._project_detail.full_text == "Active.esp · 949 条原文"
+    assert widget.choose_plugin_button.isHidden() and widget._landing_page._new_from_file.isVisible()
+    QTest.mouseClick(widget._return_button, Qt.MouseButton.LeftButton)
     QTest.mouseClick(
         widget._project_list.viewport(),
         Qt.MouseButton.LeftButton,
@@ -402,7 +404,7 @@ def test_start_center_project_rows_and_recovery_summary_keep_real_action_semanti
 
     assert returned == [True]
     assert opened == ["D:/other.json"]
-    assert active_item.text() == other_item.text() == missing_item.text() == ""
+    assert other_item.text() == "OtherMod"
     assert other_item.data(Qt.ItemDataRole.AccessibleTextRole) == "OtherMod，可打开"
     assert not missing_item.flags() & Qt.ItemFlag.ItemIsEnabled
     assert "工程记录不存在" in missing_item.data(Qt.ItemDataRole.AccessibleTextRole)
@@ -468,7 +470,6 @@ def test_start_center_empty_and_restoring_states_do_not_leave_dead_sections_or_c
     assert not widget._open_button.isEnabled()
     assert not widget._empty_button.isEnabled()
     assert not widget._project_list.isEnabled()
-    assert not widget._fomod_button.isEnabled()
     widget.close()
 
 
@@ -505,7 +506,6 @@ def test_start_center_project_dialog_can_launch_a_new_window_and_show_thin_openi
     assert not widget._project_list.isEnabled()
     assert not widget.choose_plugin_button.isEnabled()
     assert not widget._open_button.isEnabled()
-    assert not widget._fomod_button.isEnabled()
 
     widget.set_project_opening(None)
     assert widget._project_open_progress.isHidden()
@@ -567,6 +567,24 @@ def test_start_center_controller_switches_pages_inside_the_persistent_workspace_
 
     assert shown == [view]
     assert indices == [0]
+    view.close()
+
+
+def test_returning_to_landing_keeps_restore_error_until_another_project_opens() -> None:
+    view = StartCenterWidget()
+    context = SimpleNamespace(project_name=None, active_project_id=None, dirty=False)
+    host = SimpleNamespace(
+        context=context, app_runtime=None, mode_tabs=SimpleNamespace(setCurrentWidget=lambda _: None)
+    )
+    controller = StartCenterController(host, view)
+    controller.show_recovery_failed("PROJECT_MISSING", "工程已移动")
+    controller.resume_landing()
+    assert "工程已移动" in view._status_label.text()
+    context.project_name = "另一份工程"
+    context.active_project_id = "other"
+    controller.resume_landing()
+    assert view._status_label.isHidden() and not view._return_button.isHidden()
+    assert view._landing_page._project_title.full_text == context.project_name
     view.close()
 
 

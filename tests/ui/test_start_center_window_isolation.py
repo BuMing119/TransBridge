@@ -14,8 +14,9 @@ from transbridge.application.contracts import RequestContext
 from transbridge.application.projects import ProjectCatalogEntry, ProjectCatalogSnapshot, ProjectProvisioningRequest
 from transbridge.bootstrap.persistence import build_persistence_v2_services
 from transbridge.ui.context import AppContext
+from transbridge.ui.shell.start_center import StartCenterViewState, StartCenterWidget, StartDestinationState
 from transbridge.ui.shell.start_center_directory import read_start_center_directory
-from transbridge.ui.shell.start_center_projects import PROJECT_ID_ROLE, StartCenterProjectsPanel
+from transbridge.ui.shell.start_center_projects import PROJECT_ID_ROLE
 
 _APP = QApplication.instance() or QApplication([])
 
@@ -60,22 +61,30 @@ def test_shared_catalog_routes_projects_using_each_surviving_window(tmp_path, mo
             projects = read_start_center_directory(registry, None).project_rows(context.active_project_id)
             assert [item.project_key for item in projects if item.active] == [context.active_project_id]
 
-            panel = StartCenterProjectsPanel()
-            panels.append(panel)
-            panel.render(projects)
+            view = StartCenterWidget()
+            panels.append(view)
+            view.render(
+                StartCenterViewState(
+                    StartDestinationState.START_CENTER_USER_REQUESTED,
+                    1,
+                    recent_projects=projects,
+                    active_project_name=context.project_name,
+                )
+            )
+            panel = view._projects_panel
             returned = []
             opened = []
-            panel.return_to_current_requested.connect(lambda: returned.append(True))
+            view.return_to_current_requested.connect(lambda: returned.append(True))
             panel.open_current_requested.connect(opened.append)
+            view._return_button.click()
+            assert returned == [True] and view._landing_page._project_title.full_text == context.project_name
             for row in range(panel.project_list.count()):
                 item = panel.project_list.item(row)
                 panel._activate_project(item)
-                if item.data(PROJECT_ID_ROLE) == context.active_project_id:
-                    assert returned == [True]
-                else:
-                    dialog = panel._project_dialog
-                    assert dialog is not None
-                    dialog.current_window_button.click()
+                assert item.data(PROJECT_ID_ROLE) != context.active_project_id
+                dialog = panel._project_dialog
+                assert dialog is not None
+                dialog.current_window_button.click()
             other = next(item for item in projects if not item.active)
             assert opened == [other.path]
     finally:

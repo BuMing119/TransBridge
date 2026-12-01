@@ -14,6 +14,7 @@ from transbridge.ui.coordinators.guided_project_coordinator import (
     GuidedProjectDraftState,
 )
 from transbridge.ui.coordinators.project_creation_operation import ProjectCreationOperation
+from transbridge.ui.projection_types import active_source_name
 from transbridge.ui.shell.action_catalog import IntentId
 from transbridge.ui.workbench.file_source_formats import (
     FILE_FILTER_HINTS,
@@ -42,6 +43,7 @@ class StartCenterController:
         self._project_window_launcher = project_window_launcher or launch_project_in_new_window
         self._directory = StartCenterDirectorySnapshot()
         self._landing_state: StartCenterViewState | None = None
+        self._landing_project_id: str | None = None
         self._directory_loader = StartCenterDirectoryLoader(
             self._apply_directory, is_closing=lambda: getattr(host, "close_pending", False)
         )
@@ -62,7 +64,6 @@ class StartCenterController:
             )
         )
         view.create_empty_requested.connect(self.create_empty)
-        view.open_fomod_requested.connect(lambda: self._submit(IntentId.PUBLISH_FOMOD))
         view.task_center_requested.connect(lambda: self._submit(IntentId.TASK_OPEN_ACTIVITY))
         view.return_to_current_requested.connect(self.show_workbench)
         view.return_to_landing_requested.connect(lambda: self.show(user_requested=bool(host.context.project_name)))
@@ -117,6 +118,36 @@ class StartCenterController:
             return
         self._host.central_stack.setCurrentWidget(self._host.mode_tabs)
 
+    def resume_landing(self) -> None:
+        """Refresh the visible landing in place; guided drafts own their own state."""
+        if self._landing_state is None:
+            return
+        self._revision += 1
+        context = self._host.context
+        project_id = getattr(context, "active_project_id", None)
+        state = self._landing_state
+        if context.project_name and (
+            state.destination is StartDestinationState.START_CENTER_EMPTY
+            or (project_id and project_id != self._landing_project_id)
+        ):
+            state = replace(
+                state,
+                destination=StartDestinationState.START_CENTER_USER_REQUESTED,
+                diagnostic_code="",
+                diagnostic_message="",
+            )
+        self._landing_project_id = project_id
+        self._landing_state = replace(
+            state,
+            revision=self._revision,
+            active_total=None,
+            active_translated=None,
+            active_proofread=0,
+            active_questionable=0,
+        )
+        self._render_directory()
+        self.refresh_directory()
+
     def choose_source(self) -> None:
         """Choose plugin sources inside the unified Project creation flow."""
 
@@ -166,8 +197,6 @@ class StartCenterController:
                 if path
                 else self._host.project_coordinator.open_project()
             )
-        if intent_id is IntentId.PUBLISH_FOMOD:
-            return self._host.tool_windows.open_fomod()
         raise KeyError(intent_id)
 
     def _dispatch(self, operation, message, on_result, on_error) -> bool:
@@ -325,12 +354,10 @@ class StartCenterController:
         diagnostic_message: str = "",
     ) -> None:
         self._revision += 1
-        context = self._host.context
+        self._landing_project_id = getattr(self._host.context, "active_project_id", None)
         self._landing_state = StartCenterViewState(
             destination=destination,
             revision=self._revision,
-            active_project_name=context.project_name,
-            dirty=context.dirty,
             diagnostic_code=diagnostic_code,
             diagnostic_message=diagnostic_message,
         )
@@ -345,22 +372,57 @@ class StartCenterController:
     def refresh_directory(self) -> None:
         runtime = self._host.app_runtime
         if runtime is not None and self._landing_state is not None:
-            self._directory_loader.request(self._landing_state.revision, runtime.use_cases, self._host.runtime_context)
+            slot = getattr(self._host.context, "active_slot", None)
+            self._directory_loader.request(
+                self._landing_state.revision,
+                runtime.use_cases,
+                self._host.runtime_context,
+                slot.collection if slot else None,
+            )
 
-    def _apply_directory(self, revision: int, snapshot: StartCenterDirectorySnapshot) -> None:
+    def _apply_directory(
+        self, revision: int, snapshot: StartCenterDirectorySnapshot, collection=None, source_revision=None
+    ) -> None:
         if self._landing_state is None or self._landing_state.revision != revision:
             return
         stack = getattr(self._host, "central_stack", None)
         if stack is not None and stack.currentWidget() is not self._view:
             return
         self._directory = snapshot
+        slot = getattr(self._host.context, "active_slot", None)
+        progress = snapshot.active_progress
+        if not (
+            slot is not None
+            and slot.collection is collection
+            and source_revision == getattr(collection, "collection_revision", None)
+            and progress is not None
+        ):
+            progress = None
+        self._landing_state = replace(
+            self._landing_state,
+            active_translated=progress.completed if progress is not None else None,
+            active_proofread=progress.proofread if progress is not None else 0,
+            active_questionable=progress.needs_review if progress is not None else 0,
+            active_total=progress.total if progress is not None else None,
+        )
         self._render_directory()
 
     def _render_directory(self) -> None:
         context = self._host.context
+        slot = getattr(context, "active_slot", None)
+        name = active_source_name(context) if slot is not None else ""
+        total = self._landing_state.active_total
+        if total is None and slot is not None:
+            total = len(slot.collection)
+        detail = f"{name} · {total} 条原文" if slot is not None else ""
         self._view.render(
             replace(
                 self._landing_state,
+                active_project_name=context.project_name,
+                active_source_detail=detail,
+                active_source_name=name,
+                active_total=total,
+                dirty=context.dirty,
                 recent_projects=self._directory.project_rows(getattr(context, "active_project_id", None)),
                 recovery_items=self._directory.recovery,
                 recovery_diagnostic_message=self._directory.diagnostic,

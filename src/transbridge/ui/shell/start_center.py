@@ -39,6 +39,13 @@ class RecentProjectViewState:
     available: bool
     reason: str = ""
     active: bool = False
+    source_name: str = ""
+    total: int | None = None
+    translated: int | None = None
+    updated_at: str = ""
+    proofread: int = 0
+    questionable: int = 0
+    sources: tuple[tuple[str, str], ...] = ()
 
     def __post_init__(self) -> None:
         if not self.project_key.strip() or not self.name.strip():
@@ -73,6 +80,12 @@ class StartCenterViewState:
     diagnostic_code: str = ""
     diagnostic_message: str = ""
     recovery_diagnostic_message: str = ""
+    active_source_detail: str = ""
+    active_source_name: str = ""
+    active_total: int | None = None
+    active_translated: int | None = None
+    active_proofread: int = 0
+    active_questionable: int = 0
 
     def __post_init__(self) -> None:
         if self.revision < 0:
@@ -91,8 +104,10 @@ class StartCenterWidget(QWidget):
     open_recent_in_new_window_requested = pyqtSignal(str)
     recovery_details_requested = pyqtSignal(str)
     task_center_requested = pyqtSignal()
+    open_directory_requested = pyqtSignal(str)
+    project_settings_requested = pyqtSignal()
+    toggle_theme_requested = pyqtSignal()
     create_empty_requested = pyqtSignal()
-    open_fomod_requested = pyqtSignal()
     return_to_current_requested = pyqtSignal()
     project_name_changed = pyqtSignal(str)
     variant_name_changed = pyqtSignal(str)
@@ -128,9 +143,11 @@ class StartCenterWidget(QWidget):
         page.open_recent_requested.connect(self.open_recent_requested)
         page.open_recent_in_new_window_requested.connect(self.open_recent_in_new_window_requested)
         page.create_empty_requested.connect(self.create_empty_requested)
-        page.open_fomod_requested.connect(self.open_fomod_requested)
         page.return_to_current_requested.connect(self.return_to_current_requested)
         page.task_center_requested.connect(self.task_center_requested)
+        page.open_directory_requested.connect(self.open_directory_requested)
+        page.project_settings_requested.connect(self.project_settings_requested)
+        page.toggle_theme_requested.connect(self.toggle_theme_requested)
         page.delete_project_requested.connect(self.delete_project_requested)
 
         # Compatibility names retained for existing coordinators and focused
@@ -138,7 +155,6 @@ class StartCenterWidget(QWidget):
         self.choose_plugin_button = page.choose_plugin_button
         self._open_button = page._open_button
         self._empty_button = page._empty_button
-        self._fomod_button = page._fomod_button
         self._status_label = page._status_label
         self._return_button = page._return_button
         self._recent_list = page._project_list
@@ -152,6 +168,9 @@ class StartCenterWidget(QWidget):
         self._project_open_progress = page._projects_panel.progress_container
         self._project_open_progress_bar = page._projects_panel.progress_bar
         return page
+
+    def set_theme_switch_available(self, available: bool) -> None:
+        self._landing_page.set_theme_switch_available(available)
 
     def set_creation_available(self, available: bool, reason: str = "") -> None:
         """Apply the guided-project capability without losing it on rerender."""

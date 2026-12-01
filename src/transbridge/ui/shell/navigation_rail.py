@@ -86,6 +86,10 @@ class _AccountEntryButton(QPushButton):
 
     invoked_by_mouse = False
 
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt API
+        hint = super().sizeHint()
+        return hint if self.layout() is None else hint.expandedTo(self.layout().sizeHint())
+
     def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802 - Qt override
         self.invoked_by_mouse = True
         super().mousePressEvent(event)
@@ -101,6 +105,7 @@ class NavigationRail(QFrame):
 
     page_requested = pyqtSignal(int)
     intent_requested = pyqtSignal(str)
+    account_connection_requested = pyqtSignal()
 
     def __init__(self, parent: QWidget | None = None, *, theme_view=None) -> None:
         super().__init__(parent)
@@ -130,6 +135,7 @@ class NavigationRail(QFrame):
         self._add_intent(layout, "关于", "info-circle", IntentId.HELP_ABOUT)
 
         self._user_panel = _AccountEntryButton(self)
+        self._in_header = False
         self._user_panel.setObjectName("tbNavigationUser")
         self._user_panel.setProperty("tbAccountEntry", True)
         self._user_panel.setFlat(True)
@@ -258,14 +264,18 @@ class NavigationRail(QFrame):
 
     def set_user(self, user: dict | None) -> None:
         if not user:
-            self._user_name.setText("本地用户")
-            self._user_name.setToolTip("本地用户")
+            label = "连接 ParaTranz" if self._in_header else "本地用户"
+            self._user_name.setText(label)
+            self._user_name.setToolTip(label)
             self._user_state.setText("本地模式")
             self._presence_dot.setProperty("tbConnectionState", "local")
             self._user_state.setAccessibleDescription("当前未连接 ParaTranz")
             self._provider_action.setText("ParaTranz · 未连接")
             self._provider_action.setToolTip("配置 ParaTranz 连接")
             self._paratranz_connected = False
+            if self._in_header:
+                self._user_panel.setAccessibleName("连接 ParaTranz 账号")
+                self._account_hint.hide()
             self._set_avatar_fallback("本地用户")
             self._refresh_dynamic_style(self._presence_dot)
             return
@@ -286,6 +296,9 @@ class NavigationRail(QFrame):
         self._provider_action.setText(f"ParaTranz · {menu_name}")
         self._provider_action.setToolTip("查看 ParaTranz 账户信息")
         self._paratranz_connected = True
+        if self._in_header:
+            self._user_panel.setAccessibleName(f"ParaTranz 账号 · {display_name}")
+            self._account_hint.setVisible(not self._avatar.isHidden())
         self._set_avatar_fallback(display_name)
         self._refresh_dynamic_style(self._presence_dot)
         payload = user.get("_avatar_bytes")
@@ -293,9 +306,32 @@ class NavigationRail(QFrame):
             self._apply_avatar_payload(bytes(payload))
 
     def _show_account_menu(self) -> None:
-        menu_height = self._account_menu.sizeHint().height()
-        anchor = self._user_panel.mapToGlobal(QPoint(0, -menu_height - 4))
+        if self._in_header and not self._paratranz_connected:
+            self.account_connection_requested.emit()
+            return
+        menu_size = self._account_menu.sizeHint()
+        offset = (
+            QPoint(self._user_panel.width() - menu_size.width(), self._user_panel.height())
+            if self._in_header
+            else QPoint(0, -menu_size.height() - 4)
+        )
+        anchor = self._user_panel.mapToGlobal(offset)
         self._account_menu.popup(anchor)
+
+    def take_header_account(self) -> QPushButton:
+        self._in_header = True
+        self.layout().removeWidget(self._user_panel)
+        self._user_panel.setObjectName("shellParaTranzAccount")
+        self._user_panel.layout().setContentsMargins(6, 7, 10, 7)
+        self._user_panel.setMinimumHeight(36)
+        self._user_name.setMaximumWidth(110)
+        self._presence_dot.hide()
+        self._user_state.hide()
+        return self._user_panel
+
+    def set_compact_account(self, compact: bool) -> None:
+        self._avatar.setVisible(not compact)
+        self._account_hint.setVisible(not compact and self._paratranz_connected)
 
     def _release_mouse_account_focus(self) -> None:
         if not self._user_panel.invoked_by_mouse:
@@ -374,6 +410,7 @@ class WorkspaceShell(QWidget):
         layout.setSpacing(0)
         self.navigation = NavigationRail(self, theme_view=theme_view)
         self.pages = QStackedWidget(self)
+        self._standard_page: QWidget | None = None
         self.pages.setAccessibleName("主工作区")
         layout.addWidget(self.navigation)
         layout.addWidget(self.pages, 1)
@@ -391,10 +428,27 @@ class WorkspaceShell(QWidget):
         return self.pages.addWidget(widget)
 
     def setCurrentIndex(self, index: int) -> None:  # noqa: N802 - QTabWidget compatibility
-        self.pages.setCurrentIndex(index)
+        if (page := self.pages.widget(index)) is not None:
+            self.setCurrentWidget(page)
 
     def setCurrentWidget(self, widget: QWidget) -> None:  # noqa: N802 - QStackedWidget compatibility
-        self.pages.setCurrentWidget(widget)
+        if self._standard_page is None:
+            self.pages.setCurrentWidget(widget)
+        else:
+            # A standard-mode background open can finish while the user is in simple mode.
+            self._standard_page = widget
+
+    def show_simple_page(self, page: QWidget) -> None:
+        if self._standard_page is None:
+            self._standard_page = self.pages.currentWidget()
+            if self.pages.indexOf(page) == -1:
+                self.pages.addWidget(page)
+            self.pages.setCurrentWidget(page)
+
+    def restore_standard_page(self) -> None:
+        if self._standard_page is not None:
+            page, self._standard_page = self._standard_page, None
+            self.pages.setCurrentWidget(page)
 
     def currentIndex(self) -> int:  # noqa: N802 - QTabWidget compatibility
         return self.pages.currentIndex()

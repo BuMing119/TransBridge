@@ -21,6 +21,7 @@ class ProgressiveMenuBar(QMenuBar):
     """Keep one authoritative menu tree while switching its top-level presentation."""
 
     expanded_changed = pyqtSignal(bool)
+    compact_width_changed = pyqtSignal(bool)
 
     def __init__(
         self,
@@ -37,8 +38,9 @@ class ProgressiveMenuBar(QMenuBar):
 
         self._menu_actions: tuple[QAction, ...] = ()
         self._expanded = False
+        self._standard_menus = True
         self._keyboard_focus_active = False
-        self._compact_action = QAction("☰", self)
+        self._compact_action = QAction("≡  菜单", self)
         self._compact_action.setToolTip("展开主菜单")
         self._compact_action.setStatusTip("显示完整应用菜单")
         self._compact_action.triggered.connect(self.expand)
@@ -80,7 +82,7 @@ class ProgressiveMenuBar(QMenuBar):
 
     def expand(self) -> None:
         self._collapse_timer.stop()
-        if self._expanded:
+        if self._expanded or not self._standard_menus:
             return
         self._expanded = True
         self._compact_action.setVisible(False)
@@ -104,7 +106,7 @@ class ProgressiveMenuBar(QMenuBar):
         self._expanded = False
         for action in self._menu_actions:
             action.setVisible(False)
-        self._compact_action.setVisible(True)
+        self._compact_action.setVisible(self._standard_menus)
         self.setProperty("tbMenuExpanded", False)
         self.updateGeometry()
         self.update()
@@ -113,6 +115,20 @@ class ProgressiveMenuBar(QMenuBar):
     def schedule_collapse(self) -> None:
         if self._expanded and not self._has_open_menu():
             self._collapse_timer.start()
+
+    def set_standard_menus(self, visible: bool) -> None:
+        if self._standard_menus == visible:
+            return
+        self._standard_menus = visible
+        self.collapse()
+        self._compact_action.setVisible(visible)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus if visible else Qt.FocusPolicy.NoFocus)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(event)
+        compact = event.size().width() < 560
+        if compact != (event.oldSize().width() < 560) or not event.oldSize().isValid():
+            self.compact_width_changed.emit(compact)
 
     def enterEvent(self, event: QEnterEvent) -> None:  # noqa: N802 - Qt API
         self._collapse_timer.stop()

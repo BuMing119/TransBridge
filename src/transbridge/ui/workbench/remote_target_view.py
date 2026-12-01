@@ -360,7 +360,7 @@ class RemoteTargetView(QWidget):
         self._more.setEnabled(editable)
         self._clear.setEnabled(editable and self.state.can_clear)
 
-    def choose_target(self) -> None:
+    def choose_target(self, *, file_desk_parent: QWidget | None = None) -> None:
         if binding_unavailable_reason(self._ctx):
             return
         try:
@@ -369,8 +369,22 @@ class RemoteTargetView(QWidget):
             QMessageBox.warning(self, "无法绑定", str(exc))
             return
         project_generation = self._project_generation
+        options = {}
+        if file_desk_parent is not None:
+            file_count = len(self._ctx.project_sources)
+            explanation = (
+                f"一起打开的 {file_count} 个源文件会共用此 ParaTranz 项目。"
+                if file_count > 1
+                else "选择当前文件使用的 ParaTranz 项目。"
+            )
+            options.update(explanation=explanation, confirmation_text="使用此项目")
         dialog = ParaTranzTargetDialog(
-            self._ctx, self._catalog, self._config_revision, self, binding_selection=selection
+            self._ctx,
+            self._catalog,
+            self._config_revision,
+            file_desk_parent or self,
+            binding_selection=selection,
+            **options,
         )
         if not dialog.exec():
             return

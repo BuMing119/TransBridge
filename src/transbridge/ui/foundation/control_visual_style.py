@@ -35,6 +35,31 @@ def compile_control_visual_styles(snapshot: ThemeSnapshot | ThemeDefinition) -> 
     radius = round(primitive.radii.md)
     height = round(primitive.sizes.control_height) - 2
     return f"""
+QFrame#shellModeSelector {{
+    background: palette(midlight);
+    border: 1px solid palette(mid);
+    border-radius: {round(primitive.radii.lg)}px;
+}}
+QFrame#shellModeSelector QPushButton {{
+    font-family: "Microsoft YaHei UI";
+    min-height: {height}px;
+    padding: 0 12px;
+    color: palette(shadow);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: {radius}px;
+}}
+QFrame#shellModeSelector QPushButton:hover {{ background: palette(light); }}
+QFrame#shellModeSelector QPushButton:checked {{
+    color: palette(link);
+    background: palette(base);
+    border-color: palette(mid);
+    font-weight: 600;
+}}
+QFrame#shellModeSelector QPushButton:focus {{ border-color: palette(link); }}
+QMenuBar#tbProgressiveMenuBar[tbComponentKind="menu"]::item {{
+    padding: {round(height / 2)}px 9px;
+}}
 {_selectors(_BUTTONS)} {{
     color: palette(text);
     background: palette(base);

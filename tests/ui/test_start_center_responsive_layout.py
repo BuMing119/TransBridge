@@ -37,7 +37,6 @@ def test_short_start_center_keeps_window_size_and_bottom_actions_reachable(layou
         assert (view.width(), view.height()) == size
         scroll = view._landing_page._scroll_area
         assert scroll.horizontalScrollBar().maximum() == 0
-        assert scroll.verticalScrollBar().maximum() > 0
         scroll.ensureWidgetVisible(view._task_center_button)
         settle_layout(layout_app)
         button = view._task_center_button
@@ -88,11 +87,11 @@ def test_start_center_reflows_from_viewport_and_settles_at_breakpoint(layout_app
     view.show()
     try:
         landing = view._landing_page
-        for width in (1920, 1050, 1039, 720, 1060, 1920):
+        for width in (1920, 760, 739, 720, 760, 1920):
             view.resize(width, 650)
             settle_layout(layout_app)
             scroll = landing._scroll_area
-            compact = scroll.viewport().width() < 1040
+            compact = scroll.viewport().width() < 740
             assert landing._is_compact == compact
             assert landing._body_layout.direction() == (
                 QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight
@@ -103,5 +102,85 @@ def test_start_center_reflows_from_viewport_and_settles_at_breakpoint(layout_app
             geometry = (scroll.viewport().size(), scroll.widget().size(), scroll.verticalScrollBar().maximum())
             settle_layout(layout_app)
             assert geometry == (scroll.viewport().size(), scroll.widget().size(), scroll.verticalScrollBar().maximum())
+    finally:
+        view.close()
+
+
+def test_project_list_uses_available_height_and_shrinks_to_its_rows(layout_app):
+    view = StartCenterWidget()
+    projects = tuple(RecentProjectViewState(str(i), f"工程 {i}", f"D:/mods/{i}", True) for i in range(10))
+    state = StartCenterViewState(
+        StartDestinationState.START_CENTER_USER_REQUESTED, 1, recent_projects=projects, active_project_name="当前模组"
+    )
+    view.render(state)
+    view.resize(1280, 1120)
+    view.show()
+    try:
+        landing = view._landing_page
+        catalog = view._project_list
+        settle_layout(layout_app)
+        assert view._return_button.x() == landing._current.mark.x()
+        assert view._return_button.y() > landing._project_detail.geometry().bottom()
+        last = catalog.item(catalog.count() - 1)
+        assert catalog.viewport().rect().contains(catalog.visualItemRect(last))
+        assert catalog.verticalScrollBar().maximum() == 0
+
+        for width, height in ((1280, 480), (700, 600)):
+            view.resize(width, height)
+            settle_layout(layout_app)
+            assert catalog.verticalScrollBar().maximum() > 0
+            catalog.scrollToBottom()
+            settle_layout(layout_app)
+            assert catalog.viewport().rect().contains(catalog.visualItemRect(last))
+            scroll = landing._scroll_area
+            scroll.ensureWidgetVisible(view._empty_button)
+            settle_layout(layout_app)
+            assert (
+                scroll
+                .viewport()
+                .rect()
+                .contains(view._empty_button.rect().translated(view._empty_button.mapTo(scroll.viewport(), QPoint())))
+            )
+
+        view.render(replace(state, revision=2, recent_projects=projects[:2]))
+        for width, height in ((700, 600), (1280, 850)):
+            view.resize(width, height)
+            settle_layout(layout_app)
+            assert catalog.verticalScrollBar().maximum() == 0
+            assert catalog.viewport().height() == catalog.visualItemRect(catalog.item(1)).bottom() + 1
+    finally:
+        view.close()
+
+
+def test_catalog_and_creation_group_have_independent_sizes(layout_app):
+    view = StartCenterWidget()
+    state = StartCenterViewState(
+        StartDestinationState.START_CENTER_USER_REQUESTED,
+        revision=1,
+        active_project_name="Current",
+        recent_projects=(RecentProjectViewState("other", "Other", "D:/mods/Other", True),),
+    )
+    view.resize(1120, 700)
+    view.render(state)
+    view.show()
+    try:
+        settle_layout(layout_app)
+        landing = view._landing_page
+        catalog = view._project_list
+        create = landing._new_from_file
+        panel = landing._task_panel
+        assert catalog.width() == landing._current.width()
+        assert 1.8 < catalog.width() / panel.width() < 2.2
+        assert catalog.sizeHintForRow(0) >= 60
+        assert catalog.verticalScrollBar().maximum() == 0
+        assert create.width() == view._empty_button.width() == panel.width()
+        assert create.height() == view._empty_button.height() >= 65
+        assert create.geometry().bottom() < view._empty_button.y()
+        assert panel.drop_button.y() > view._empty_button.geometry().bottom()
+
+        view.render(replace(state, revision=2, active_project_name=None))
+        settle_layout(layout_app)
+        assert create.isHidden() and view.choose_plugin_button.isVisible()
+        assert view._empty_button.isVisible() and panel.drop_button.isVisible()
     finally:
         view.close()

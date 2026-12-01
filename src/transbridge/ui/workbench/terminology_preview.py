@@ -122,6 +122,7 @@ class TerminologyPreviewCoordinator(QObject):
     """Own profile identity, bounded capture, cancellation and atomic display results."""
 
     changed = pyqtSignal()
+    write_readiness_changed = pyqtSignal()
     alignment_status_changed = pyqtSignal()
     alignment_consent_required = pyqtSignal()
 
@@ -149,6 +150,7 @@ class TerminologyPreviewCoordinator(QObject):
         self._signals.finished.connect(self._finished, Qt.ConnectionType.QueuedConnection)
         self._signals.aligned.connect(self._aligned, Qt.ConnectionType.QueuedConnection)
         self._signals.progress.connect(self._alignment_progress, Qt.ConnectionType.QueuedConnection)
+        self.changed.connect(self.write_readiness_changed)
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._capture_batch)
@@ -257,6 +259,10 @@ class TerminologyPreviewCoordinator(QObject):
         self.alignment_message = "AI 定位已取消，保留此前完整预览。"
         self.changed.emit()
 
+    @property
+    def write_ready(self):
+        return not self.pending and not self.error and self._is_current()
+
     def capture_projector(self):
         if self.pending or not self._is_current():
             raise RuntimeError("译名方案预览尚未完成或正文已变化，请等待预览完成后再保存或导出。")
@@ -288,6 +294,7 @@ class TerminologyPreviewCoordinator(QObject):
         self._chunks, self._offset = [], 0
         if self.pending:
             self._timer.start(0)
+        self.write_readiness_changed.emit()
 
     def _is_current(self):
         if self._closing_owner is not None:
