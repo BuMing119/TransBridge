@@ -1,5 +1,11 @@
 # 变更日志索引
 
+- 2026-12-02 [工作台布局瘦身、下拉控件语义、表格可读性与条件批量操作栏优化](unplanned/workbench-ui-polish/2026-12-02-001-workbench-layout-and-visual-polish.md)。
+
+- 2026-12-02 [重构「功能与术语帮助」与「关于 TransBridge」并补齐帮助菜单入口](unplanned/help-and-about/2026-12-02-001-help-center-and-about-dialog.md)。
+
+- 2026-12-01 [上传弹窗增量预览缓存与按需读取优化](paratranz-categorized-upload/story-01-to-05/2026-12-01-006-incremental-preview-and-scoped-reads.md)。
+
 - 2026-12-01 [精简简易模式「沿用已有译文」卡片，移除独立参考文件行](file-desk/story-01-to-03/2026-12-01-004-simplify-import-card.md)。
 
 - 2026-12-01 [简易模式同工程多文件切换与最近文件二级子菜单](file-desk/story-01-to-03/2026-12-01-003-multi-source-switcher.md)。
