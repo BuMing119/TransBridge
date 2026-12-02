@@ -93,6 +93,7 @@ class ShellIntentComposition:
             show_user=callback(IntentId.SETTINGS_ACCOUNT),
             show_mails=callback(IntentId.SETTINGS_MESSAGES),
             show_about=callback(IntentId.HELP_ABOUT),
+            check_update=callback(IntentId.HELP_CHECK_UPDATE),
             manual_save=callback(IntentId.PROJECT_SAVE),
             show_context_help=callback(IntentId.HELP_CONTEXT),
             show_task_activity=callback(IntentId.TASK_OPEN_ACTIVITY),

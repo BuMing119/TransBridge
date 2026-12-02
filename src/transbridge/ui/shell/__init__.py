@@ -6,6 +6,7 @@ from __future__ import annotations
 from importlib import import_module
 
 _EXPORTS = {
+    "AboutDialog": "about_dialog",
     "ActionAvailability": "action_catalog",
     "ActionCatalog": "action_catalog",
     "ActionDescriptor": "action_catalog",
@@ -23,6 +24,7 @@ _EXPORTS = {
     "CommandPaletteDialog": "command_palette_qt",
     "ContextHelpController": "context_help",
     "DEFAULT_CONTEXT_HELP": "context_help",
+    "HelpSection": "context_help",
     "ContextHelpPanel": "context_help_qt",
     "IntentDispatchResult": "intent_router",
     "IntentRouter": "intent_router",

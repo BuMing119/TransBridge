@@ -60,6 +60,7 @@ class MenuCallbacks:
     open_project_properties: VoidCallback = lambda: None
     save_dictionary: VoidCallback = lambda: None
     apply_dictionary: VoidCallback = lambda: None
+    check_update: VoidCallback = lambda: None
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,6 +215,8 @@ class MenuBuilder:
         settings_menu.addMenu(dictionary_settings)
         help_menu = bar.addMenu(self._gettext("帮助"))
         self._intent_action(help_menu, IntentId.HELP_CONTEXT, callbacks.show_context_help)
+        help_menu.addSeparator()
+        self._intent_action(help_menu, IntentId.HELP_CHECK_UPDATE, callbacks.check_update)
         self._intent_action(help_menu, IntentId.HELP_ABOUT, callbacks.show_about)
 
         # These handles predate the management windows; existing callers can

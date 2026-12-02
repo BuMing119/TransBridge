@@ -56,6 +56,7 @@ def _callbacks(calls: list[str]) -> MenuCallbacks:
         show_user=callback("user"),
         show_mails=callback("mails"),
         show_about=callback("about"),
+        check_update=callback("check_update"),
         manual_save=callback("save"),
         exit_app=callback("exit"),
         manage_variants=callback("versions"),
@@ -178,7 +179,11 @@ def test_menu_tree_has_the_approved_six_groups_and_keeps_legacy_handles() -> Non
                 "翻译词典",
             ),
         ),
-        ("帮助", ActionSection.HELP, (IntentId.HELP_CONTEXT, IntentId.HELP_ABOUT)),
+        (
+            "帮助",
+            ActionSection.HELP,
+            (IntentId.HELP_CONTEXT, None, IntentId.HELP_CHECK_UPDATE, IntentId.HELP_ABOUT),
+        ),
     )
     actions = {}
     shortcuts = []
@@ -208,7 +213,7 @@ def test_menu_tree_has_the_approved_six_groups_and_keeps_legacy_handles() -> Non
                 if action.shortcut().toString():
                     shortcuts.append(action.shortcut().toString())
             assert tuple(actual) == expected
-        assert sorted(shortcuts) == ["Ctrl+Q", "Ctrl+R", "Ctrl+S", "Ctrl+Shift+I"]
+        assert sorted(shortcuts) == ["Ctrl+Q", "Ctrl+R", "Ctrl+S", "Ctrl+Shift+I", "F1"]
         for intent in (IntentId.PROJECT_VARIANT_MANAGE, IntentId.PROJECT_SNAPSHOT_MANAGE, IntentId.PROJECT_PROPERTIES):
             actions[intent].trigger()
         assert not handles.variant_menu.isVisible()

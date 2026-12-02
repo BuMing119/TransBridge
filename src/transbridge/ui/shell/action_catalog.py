@@ -376,9 +376,28 @@ DEFAULT_ACTION_CATALOG = ActionCatalog((
         IntentId.SETTINGS_ACCOUNT, "账户信息…", ActionSection.SYNC_PUBLISH, aliases=("ParaTranz 账户信息",)
     ),
     ActionDescriptor(IntentId.SETTINGS_MESSAGES, "私信…", ActionSection.SYNC_PUBLISH, aliases=("ParaTranz 私信",)),
-    ActionDescriptor(IntentId.HELP_CONTEXT, "功能与术语帮助", ActionSection.HELP),
-    ActionDescriptor(IntentId.HELP_ABOUT, "关于 TransBridge", ActionSection.HELP),
-    ActionDescriptor(IntentId.HELP_CHECK_UPDATE, "检查更新", ActionSection.HELP),
+    ActionDescriptor(
+        IntentId.HELP_CONTEXT,
+        "功能与术语帮助",
+        ActionSection.HELP,
+        shortcut="F1",
+        aliases=("帮助", "术语", "使用指南", "快捷键"),
+        status_tip="打开功能与术语帮助，浏览或搜索使用说明",
+    ),
+    ActionDescriptor(
+        IntentId.HELP_ABOUT,
+        "关于 TransBridge",
+        ActionSection.HELP,
+        aliases=("版本", "许可", "开源协议", "关于"),
+        status_tip="查看 TransBridge 版本、致谢、开源许可与环境信息",
+    ),
+    ActionDescriptor(
+        IntentId.HELP_CHECK_UPDATE,
+        "检查更新",
+        ActionSection.HELP,
+        aliases=("更新", "新版本", "软件更新"),
+        status_tip="检查 GitHub 发布的 TransBridge 新版本",
+    ),
     ActionDescriptor(IntentId.APP_EXIT, "退出", ActionSection.PROJECT, shortcut="Ctrl+Q"),
     ActionDescriptor(
         IntentId.TASK_OPEN_ACTIVITY,

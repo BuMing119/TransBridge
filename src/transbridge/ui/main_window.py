@@ -2,7 +2,7 @@
 import logging
 
 from PyQt6.QtCore import QTimer, pyqtSignal
-from PyQt6.QtWidgets import QMainWindow, QMessageBox
+from PyQt6.QtWidgets import QMainWindow
 
 from transbridge import __version__
 
@@ -510,8 +510,18 @@ class MainWindow(QMainWindow):
         )
 
     def show_about(self):
-        QMessageBox.about(
-            self,
-            "关于 TransBridge",
-            f"TransBridge v{__version__}\n\nESP 插件翻译辅助工具，对接 ParaTranz 平台。",
-        )
+        from .shell.about_dialog import AboutDialog
+
+        dialog = getattr(self, "_about_dialog", None)
+        if dialog is None:
+            update_controller = getattr(self, "update_controller", None)
+            on_check_update = getattr(update_controller, "check_manually", None)
+            dialog = AboutDialog(
+                self,
+                version=__version__,
+                on_check_update=on_check_update if callable(on_check_update) else None,
+            )
+            self._about_dialog = dialog
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
