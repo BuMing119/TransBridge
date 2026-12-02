@@ -6,33 +6,29 @@ TermsTab: 术语管理标签页。
 from contextlib import closing
 import math
 
-from PyQt6.QtCore import QSize, Qt
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QCheckBox,
-    QComboBox,
-    QDialog,
-    QDialogButtonBox,
-    QFormLayout,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QSpinBox,
     QTableWidget,
     QTableWidgetItem,
-    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
 from transbridge.paratranz.api.paratranz_history_api import ParatranzHistoryAPI
 from transbridge.paratranz.api.paratranz_terms_api import ParatranzTermsAPI
-from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState, reserve_text_width
+from transbridge.ui.foundation.components import SemanticState, reserve_text_width
+from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
 
 from ..workers import ApiWorker, ParaTranzOperation
 from ._delete_confirmation import confirm_cloud_removal
-from ._layout_stability import configure_stable_table_columns
+from ._ui_primitives import style_paratranz_button, style_paratranz_input, style_paratranz_table
+from .term_dialogs import TermFormDialog, TermHistoryDialog
 
 
 def _extract_list(data) -> list:
@@ -43,120 +39,6 @@ def _extract_list(data) -> list:
             if isinstance(data.get(k), list):
                 return data[k]
     return []
-
-
-class TermFormDialog(QDialog):
-    def __init__(self, term: dict | None = None, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("添加术语" if term is None else "编辑术语")
-        self._is_new = term is None
-        self.setMinimumWidth(360)
-        self._init_ui(term or {})
-
-    def _init_ui(self, term: dict):
-        layout = QVBoxLayout(self)
-        form = QFormLayout()
-
-        self._term_input = QLineEdit(term.get("term", ""))
-        form.addRow("原文 *", self._term_input)
-
-        self._trans_input = QLineEdit(term.get("translation", ""))
-        form.addRow("译文 *", self._trans_input)
-
-        self._pos_combo = QComboBox()
-        self._pos_combo.addItems(["", "noun", "verb", "adj", "adv"])
-        pos = term.get("pos", "")
-        idx = self._pos_combo.findText(pos)
-        if idx >= 0:
-            self._pos_combo.setCurrentIndex(idx)
-        form.addRow("词性", self._pos_combo)
-
-        self._note_input = QTextEdit(term.get("note", ""))
-        self._note_input.setMaximumHeight(70)
-        form.addRow("注释", self._note_input)
-
-        self._case_check = QCheckBox("大小写敏感")
-        self._case_check.setChecked(bool(term.get("caseSensitive", False)))
-        form.addRow("", self._case_check)
-
-        layout.addLayout(form)
-
-        btn_row = QHBoxLayout()
-        btn_row.addStretch()
-        ok_btn = QPushButton("添加术语" if self._is_new else "保存修改")
-        ComponentStyle.apply_static(ok_btn, ComponentKind.BUTTON)
-        ComponentStyle.apply_state(ok_btn, SemanticState.PRIMARY)
-        ok_btn.clicked.connect(self._validate)
-        cancel_btn = QPushButton("取消")
-        ComponentStyle.apply_static(cancel_btn, ComponentKind.BUTTON)
-        cancel_btn.clicked.connect(self.reject)
-        btn_row.addWidget(ok_btn)
-        btn_row.addWidget(cancel_btn)
-        layout.addLayout(btn_row)
-
-    def _validate(self):
-        if not self._term_input.text().strip() or not self._trans_input.text().strip():
-            QMessageBox.warning(self, "提示", "原文和译文不能为空")
-            return
-        self.accept()
-
-    def get_data(self) -> dict:
-        return {
-            "term": self._term_input.text().strip(),
-            "translation": self._trans_input.text().strip(),
-            "pos": self._pos_combo.currentText() or None,
-            "note": self._note_input.toPlainText().strip() or None,
-            "caseSensitive": self._case_check.isChecked(),
-        }
-
-
-class TermHistoryDialog(QDialog):
-    """展示单条术语修改历史的对话框。"""
-
-    def __init__(self, term_name: str, history: list, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(f"术语历史 — {term_name}")
-        self.resize(QSize(760, 420))
-        self._init_ui(history)
-
-    def _init_ui(self, history: list):
-        layout = QVBoxLayout(self)
-
-        self._table = QTableWidget(0, 6)
-        self._table.setHorizontalHeaderLabels(["时间", "操作者", "操作类型", "修改字段", "修改前", "修改后"])
-        hh = self._table.horizontalHeader()
-        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
-        hh.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
-        self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self._table.setWordWrap(False)
-        layout.addWidget(self._table)
-
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
-
-        self._fill(history)
-
-    def _fill(self, history: list):
-        self._table.setRowCount(len(history))
-        for row, entry in enumerate(history):
-            user = entry.get("user") or {}
-            nickname = user.get("nickname") or str(entry.get("uid", ""))
-            created_at = (entry.get("createdAt") or "")[:19].replace("T", " ")
-            operation = entry.get("operation") or ""
-            field = entry.get("field") or ""
-            from_val = str(entry.get("from") or "")
-            to_val = str(entry.get("to") or "")
-
-            for col, val in enumerate([created_at, nickname, operation, field, from_val, to_val]):
-                item = QTableWidgetItem(val)
-                item.setToolTip(val)
-                self._table.setItem(row, col, item)
 
 
 class TermsTab(QWidget):
@@ -173,52 +55,69 @@ class TermsTab(QWidget):
         self._context_gen = 0
         self._page = 1
         self._total = 0
+        self._active_search = ""
         self._init_ui()
         ctx.project_selected.connect(self._on_project_changed)
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
 
-        # 工具栏
-        toolbar = QHBoxLayout()
+        # 工具栏（流式布局；保留 刷新 -> 添加术语 的 Tab 顺序）
+        toolbar = FilterFlowLayout()
+        toolbar.setSpacing(6)
         self._refresh_btn = QPushButton("刷新")
+        style_paratranz_button(self._refresh_btn)
         self._refresh_btn.clicked.connect(self.load_terms)
         self._add_btn = QPushButton("添加术语")
+        style_paratranz_button(self._add_btn, SemanticState.PRIMARY)
         self._add_btn.clicked.connect(self._add_term)
         self._edit_btn = QPushButton("编辑")
+        style_paratranz_button(self._edit_btn)
         self._edit_btn.clicked.connect(self._edit_term)
         self._edit_btn.setEnabled(False)
         self._del_btn = QPushButton("删除")
         self._del_btn.setAccessibleName("删除所选 ParaTranz 术语")
-        ComponentStyle.apply_static(self._del_btn, ComponentKind.BUTTON)
-        ComponentStyle.apply_state(self._del_btn, SemanticState.ERROR)
+        style_paratranz_button(self._del_btn, SemanticState.ERROR)
         self._del_btn.clicked.connect(self._delete_term)
         self._del_btn.setEnabled(False)
         self._history_btn = QPushButton("查看历史")
+        style_paratranz_button(self._history_btn)
         self._history_btn.clicked.connect(self._view_history)
         self._history_btn.setEnabled(False)
         for btn in (self._refresh_btn, self._add_btn, self._edit_btn, self._del_btn, self._history_btn):
             toolbar.addWidget(btn)
-        toolbar.addStretch()
+        self._search_input = QLineEdit()
+        self._search_input.setPlaceholderText("搜索术语…")
+        self._search_input.setClearButtonEnabled(True)
+        self._search_input.setMinimumWidth(140)
+        self._search_input.setAccessibleName("搜索术语")
+        style_paratranz_input(self._search_input)
+        self._search_input.returnPressed.connect(self._apply_search)
+        self._search_input.textChanged.connect(self._on_search_text_changed)
+        toolbar.addWidget(self._search_input)
         layout.addLayout(toolbar)
 
         # 术语表
         self._table = QTableWidget(0, 6)
         self._table.setHorizontalHeaderLabels(["原文", "译文", "词性", "注释", "变体", "大小写敏感"])
-        configure_stable_table_columns(
+        style_paratranz_table(
             self._table,
-            fixed_widths={2: 90, 3: 200, 4: 160, 5: 110},
+            fixed_widths={2: 68, 3: 150, 4: 115, 5: 84},
             stretch_columns=(0, 1),
         )
         self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self._table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self._table.setToolTip("双击术语可快速编辑")
         self._table.itemSelectionChanged.connect(self._on_selection_changed)
+        self._table.itemDoubleClicked.connect(lambda _item: self._edit_term())
         layout.addWidget(self._table, stretch=1)
 
-        # 翻页栏
+        # 翻页栏（左侧固定锚定上下页+页码标签，右侧提供页码跳转）
         page_bar = QHBoxLayout()
-        self._prev_btn = QPushButton("< 上页")
+        page_bar.setSpacing(8)
+        self._prev_btn = QPushButton("上一页")
+        style_paratranz_button(self._prev_btn)
         self._prev_btn.setEnabled(False)
         self._prev_btn.clicked.connect(self._go_prev)
         self._page_label = QLabel("第 1 页")
@@ -228,14 +127,31 @@ class TermsTab(QWidget):
             ("第 1 页", "第 9999 页 / 共 999999999 条"),
         )
         self._page_label.setFixedWidth(page_label_width)
-        self._next_btn = QPushButton("下页 >")
+        self._next_btn = QPushButton("下一页")
+        style_paratranz_button(self._next_btn)
         self._next_btn.setEnabled(False)
         self._next_btn.clicked.connect(self._go_next)
-        page_bar.addStretch()
         page_bar.addWidget(self._prev_btn)
         page_bar.addWidget(self._page_label)
         page_bar.addWidget(self._next_btn)
         page_bar.addStretch()
+        jump_lbl = QLabel("跳至")
+        jump_lbl.setProperty("tbParaTranzMuted", True)
+        self._page_spin = QSpinBox()
+        self._page_spin.setRange(1, 9999)
+        self._page_spin.setKeyboardTracking(False)
+        self._page_spin.setMinimumWidth(64)
+        self._page_spin.setEnabled(False)
+        style_paratranz_input(self._page_spin)
+        if (line_edit := self._page_spin.lineEdit()) is not None:
+            line_edit.returnPressed.connect(self._jump_to_page)
+        self._jump_btn = QPushButton("跳转")
+        style_paratranz_button(self._jump_btn)
+        self._jump_btn.setEnabled(False)
+        self._jump_btn.clicked.connect(self._jump_to_page)
+        page_bar.addWidget(jump_lbl)
+        page_bar.addWidget(self._page_spin)
+        page_bar.addWidget(self._jump_btn)
         layout.addLayout(page_bar)
 
     def _on_project_changed(self, project):
@@ -245,11 +161,26 @@ class TermsTab(QWidget):
         self._project_id = project.get("id") if project else None
         self._page = 1
         self._total = 0
+        self._active_search = ""
+        self._search_input.clear()
         self._table.setRowCount(0)
         self._terms = []
         self._on_selection_changed()
         self._update_page_controls()
         if self._project_id:
+            self.load_terms()
+
+    def _apply_search(self):
+        if not self._project_id:
+            return
+        self._active_search = self._search_input.text().strip()
+        self._page = 1
+        self.load_terms()
+
+    def _on_search_text_changed(self, text: str):
+        if not text.strip() and self._active_search and self._project_id:
+            self._active_search = ""
+            self._page = 1
             self.load_terms()
 
     def load_terms(self):
@@ -258,12 +189,16 @@ class TermsTab(QWidget):
         config = self._ctx.config
         pid = self._project_id
         page = self._page
+        keyword = self._active_search
         self._gen += 1
         gen = self._gen
 
         def _fetch():
             api = ParatranzTermsAPI(token=config.token, config=config)
-            return api.list_terms(pid, page=page, page_size=self._PAGE_SIZE)
+            kwargs = {"page": page, "page_size": self._PAGE_SIZE}
+            if keyword:
+                kwargs["text"] = keyword
+            return api.list_terms(pid, **kwargs)
 
         def _on_done(resp):
             if self._gen != gen:
@@ -306,6 +241,17 @@ class TermsTab(QWidget):
         self._page_label.setText(f"第 {self._page} 页 / 共 {self._total} 条")
         self._prev_btn.setEnabled(self._page > 1)
         self._next_btn.setEnabled(self._page < total_pages)
+        self._page_spin.setRange(1, total_pages)
+        self._page_spin.setValue(min(self._page, total_pages))
+        can_jump = bool(self._project_id) and total_pages > 1
+        self._page_spin.setEnabled(can_jump)
+        self._jump_btn.setEnabled(can_jump)
+
+    def _jump_to_page(self):
+        target = self._page_spin.value()
+        if target != self._page and self._project_id:
+            self._page = target
+            self.load_terms()
 
     def _go_prev(self):
         if self._page > 1:

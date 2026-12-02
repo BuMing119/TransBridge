@@ -20,10 +20,19 @@ from PyQt6.QtWidgets import (
 )
 
 from transbridge.paratranz.api.paratranz_contribution_api import ParatranzScoresAPI
-from transbridge.ui.foundation.components import reserve_text_width
+from transbridge.ui.foundation.components import SemanticState, reserve_text_width
+from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
 
 from ..workers import ApiWorker, ParaTranzOperation
-from ._layout_stability import configure_stable_table_columns
+from ._ui_primitives import (
+    format_paratranz_timestamp,
+    make_inline_filter_group,
+    right_align_item,
+    style_paratranz_button,
+    style_paratranz_card_group,
+    style_paratranz_input,
+    style_paratranz_table,
+)
 
 
 def _extract_list(data) -> list:
@@ -60,74 +69,80 @@ class ContributionTab(QWidget):
         layout = QVBoxLayout(self)
 
         # 筛选栏
-        filter_row = QHBoxLayout()
-        filter_row.addWidget(QLabel("用户ID:"))
+        from PyQt6.QtWidgets import QDateEdit
+
+        filters = FilterFlowLayout()
+        filters.setSpacing(8)
         self._uid_input = QLineEdit()
         self._uid_input.setPlaceholderText("留空查全部")
-        self._uid_input.setFixedWidth(80)
-        filter_row.addWidget(self._uid_input)
+        self._uid_input.setFixedWidth(90)
+        style_paratranz_input(self._uid_input)
+        filters.addWidget(make_inline_filter_group("用户 ID", self._uid_input, self))
 
-        filter_row.addWidget(QLabel("类型:"))
         self._op_combo = QComboBox()
         for val, name in (("", "全部"), ("translate", "翻译"), ("edit", "编辑"), ("review", "审核")):
             self._op_combo.addItem(name, val)
-        filter_row.addWidget(self._op_combo)
+        style_paratranz_input(self._op_combo)
+        filters.addWidget(make_inline_filter_group("类型", self._op_combo, self))
 
-        filter_row.addWidget(QLabel("页码:"))
         self._page_spin = QSpinBox()
         self._page_spin.setRange(1, 9999)
-        self._page_spin.setFixedWidth(60)
-        filter_row.addWidget(self._page_spin)
+        self._page_spin.setFixedWidth(68)
+        style_paratranz_input(self._page_spin)
+        filters.addWidget(make_inline_filter_group("页码", self._page_spin, self))
 
-        # 时间段筛选
-        from PyQt6.QtWidgets import QDateEdit
-
-        filter_row2 = QHBoxLayout()
-        filter_row2.addWidget(QLabel("开始日期:"))
+        start_wrap = QWidget(self)
+        start_row = QHBoxLayout(start_wrap)
+        start_row.setContentsMargins(0, 0, 0, 0)
+        start_row.setSpacing(4)
         self._start_date = QDateEdit()
         self._start_date.setDisplayFormat("yyyy-MM-dd")
         self._start_date.setSpecialValueText("不限")
         self._start_date.setDate(QDate(2000, 1, 1))
         self._start_date.setMinimumDate(QDate(2000, 1, 1))
         self._start_date.setCalendarPopup(True)
-        self._start_date.setFixedWidth(110)
-        filter_row2.addWidget(self._start_date)
-
+        self._start_date.setFixedWidth(118)
+        style_paratranz_input(self._start_date)
         self._start_enabled = QPushButton("启用")
+        style_paratranz_button(self._start_enabled)
         self._start_enabled.setCheckable(True)
-        self._start_enabled.setFixedWidth(46)
         self._start_date.setEnabled(False)
         self._start_enabled.toggled.connect(self._start_date.setEnabled)
-        filter_row2.addWidget(self._start_enabled)
+        start_row.addWidget(self._start_date)
+        start_row.addWidget(self._start_enabled)
+        filters.addWidget(make_inline_filter_group("开始日期", start_wrap, self))
 
-        filter_row2.addWidget(QLabel("结束日期:"))
+        end_wrap = QWidget(self)
+        end_row = QHBoxLayout(end_wrap)
+        end_row.setContentsMargins(0, 0, 0, 0)
+        end_row.setSpacing(4)
         self._end_date = QDateEdit()
         self._end_date.setDisplayFormat("yyyy-MM-dd")
         self._end_date.setDate(QDate.currentDate())
         self._end_date.setCalendarPopup(True)
-        self._end_date.setFixedWidth(110)
+        self._end_date.setFixedWidth(118)
         self._end_date.setEnabled(False)
-        filter_row2.addWidget(self._end_date)
-
+        style_paratranz_input(self._end_date)
         self._end_enabled = QPushButton("启用")
+        style_paratranz_button(self._end_enabled)
         self._end_enabled.setCheckable(True)
-        self._end_enabled.setFixedWidth(46)
         self._end_enabled.toggled.connect(self._end_date.setEnabled)
-        filter_row2.addWidget(self._end_enabled)
+        end_row.addWidget(self._end_date)
+        end_row.addWidget(self._end_enabled)
+        filters.addWidget(make_inline_filter_group("结束日期", end_wrap, self))
 
         refresh_btn = QPushButton("查询")
+        style_paratranz_button(refresh_btn, SemanticState.PRIMARY)
         refresh_btn.clicked.connect(self.load_scores)
-        filter_row2.addWidget(refresh_btn)
-        filter_row2.addStretch()
-        layout.addLayout(filter_row)
-        layout.addLayout(filter_row2)
+        filters.addWidget(refresh_btn)
+        layout.addLayout(filters)
 
         # 明细表格
         self._table = QTableWidget(0, 6)
         self._table.setHorizontalHeaderLabels(["时间", "用户 ID", "操作类型", "基准值", "乘数", "贡献值"])
-        configure_stable_table_columns(
+        style_paratranz_table(
             self._table,
-            fixed_widths={0: 160, 1: 100, 3: 100, 4: 100, 5: 110},
+            fixed_widths={0: 155, 1: 95, 3: 90, 4: 90, 5: 100},
             stretch_columns=(2,),
         )
         self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -135,7 +150,7 @@ class ContributionTab(QWidget):
         layout.addWidget(self._table, stretch=1)
 
         # 汇总面板
-        summary_box = QGroupBox("汇总（当前筛选数据）")
+        summary_box = style_paratranz_card_group(QGroupBox("汇总（当前筛选数据）"))
         summary_layout = QHBoxLayout(summary_box)
         self._lbl_total_scores = QLabel("总贡献值：—")
         self._lbl_count = QLabel("条数：—")
@@ -195,7 +210,7 @@ class ContributionTab(QWidget):
         for row, s in enumerate(scores):
             base = s.get("base", 0)
             cells = [
-                str(s.get("createdAt", ""))[:19],
+                format_paratranz_timestamp(s.get("createdAt")),
                 str(s.get("uid", "—")),
                 _infer_operation(base),
                 str(base),
@@ -203,7 +218,8 @@ class ContributionTab(QWidget):
                 str(s.get("value", "—")),
             ]
             for col, val in enumerate(cells):
-                self._table.setItem(row, col, QTableWidgetItem(val))
+                item = right_align_item(val) if col in (1, 3, 4, 5) else QTableWidgetItem(val)
+                self._table.setItem(row, col, item)
         self._update_summary()
 
     def _update_summary(self):

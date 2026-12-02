@@ -5,10 +5,10 @@ FilesTab: 文件管理标签页，列表 + 文件详情 + 上传/更新/下载�
 
 from pathlib import Path
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QFileDialog,
-    QFormLayout,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -25,10 +25,17 @@ from PyQt6.QtWidgets import (
 
 from transbridge.paratranz.api.paratranz_files_api import ParatranzFilesAPI
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, ElidedLabel, SemanticState
+from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
 
 from ..workers import ApiWorker, ParaTranzOperation
 from ._delete_confirmation import confirm_cloud_removal
-from ._layout_stability import configure_stable_table_columns
+from ._ui_primitives import (
+    format_paratranz_timestamp,
+    right_align_item,
+    style_paratranz_button,
+    style_paratranz_card_group,
+    style_paratranz_table,
+)
 
 
 def _fmt_pct(translated, total):
@@ -38,6 +45,8 @@ def _fmt_pct(translated, total):
 
 
 class FilesTab(QWidget):
+    file_activated = pyqtSignal(int)
+
     def __init__(self, ctx, parent=None):
         super().__init__(parent)
         self._ctx = ctx
@@ -54,53 +63,41 @@ class FilesTab(QWidget):
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
+        layout.setSpacing(8)
 
-        # 工具栏
-        toolbar = QVBoxLayout()
+        # 工具栏（宽屏单行、窄屏自动流式换行，保持 Tab 顺序）
+        toolbar = FilterFlowLayout()
+        toolbar.setSpacing(6)
         self._refresh_btn = QPushButton("刷新")
+        style_paratranz_button(self._refresh_btn)
         self._refresh_btn.clicked.connect(self.load_files)
         self._upload_btn = QPushButton("上传新文件")
+        style_paratranz_button(self._upload_btn, SemanticState.PRIMARY)
         self._upload_btn.clicked.connect(self._upload_new)
         self._reupload_btn = QPushButton("更新原文")
+        style_paratranz_button(self._reupload_btn)
         self._reupload_btn.clicked.connect(self._reupload)
         self._import_btn = QPushButton("导入译文")
+        style_paratranz_button(self._import_btn)
         self._import_btn.clicked.connect(self._import_translation)
         self._download_btn = QPushButton("下载翻译")
+        style_paratranz_button(self._download_btn)
         self._download_btn.clicked.connect(self._download_translation)
         self._delete_btn = QPushButton("删除文件")
         self._delete_btn.setAccessibleName("删除所选 ParaTranz 文件")
-        ComponentStyle.apply_static(self._delete_btn, ComponentKind.BUTTON)
-        ComponentStyle.apply_state(self._delete_btn, SemanticState.ERROR)
+        style_paratranz_button(self._delete_btn, SemanticState.ERROR)
         self._delete_btn.clicked.connect(self._delete_file)
 
-        for buttons in (
-            (self._refresh_btn, self._upload_btn, self._reupload_btn),
-            (self._import_btn, self._download_btn, self._delete_btn),
+        for button in (
+            self._refresh_btn,
+            self._upload_btn,
+            self._reupload_btn,
+            self._import_btn,
+            self._download_btn,
+            self._delete_btn,
         ):
-            row = QHBoxLayout()
-            for button in buttons:
-                row.addWidget(button)
-            row.addStretch()
-            toolbar.addLayout(row)
+            toolbar.addWidget(button)
         layout.addLayout(toolbar)
-
-        # 进度行
-        self._progress_slot = QWidget()
-        progress_row = QHBoxLayout(self._progress_slot)
-        progress_row.setContentsMargins(0, 0, 0, 0)
-        self._progress_bar = QProgressBar()
-        self._progress_bar.setRange(0, 0)  # 不确定模式
-        self._progress_bar.setFixedHeight(14)
-        self._progress_bar.hide()
-        self._progress_lbl = ElidedLabel("")
-        self._progress_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        self._progress_lbl.hide()
-        progress_row.addWidget(self._progress_bar, stretch=1)
-        progress_row.addWidget(self._progress_lbl, stretch=2)
-        self._progress_slot.setFixedHeight(
-            max(self._progress_bar.sizeHint().height(), self._progress_lbl.sizeHint().height())
-        )
-        layout.addWidget(self._progress_slot)
 
         # 主分割区
         splitter = QSplitter(Qt.Orientation.Vertical)
@@ -118,37 +115,72 @@ class FilesTab(QWidget):
             "进度",
             "最后修改",
         ])
-        configure_stable_table_columns(
+        style_paratranz_table(
             self._table,
-            fixed_widths={1: 90, 2: 90, 3: 90, 4: 90, 5: 90, 6: 80, 7: 110},
+            fixed_widths={1: 72, 2: 72, 3: 68, 4: 72, 5: 72, 6: 64, 7: 108},
             stretch_columns=(0,),
         )
         self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self._table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self._table.setToolTip("双击文件可在词条页按该文件筛选")
         self._table.itemSelectionChanged.connect(self._on_selection_changed)
+        self._table.itemDoubleClicked.connect(self._on_double_clicked)
         splitter.addWidget(self._table)
 
         # 下半：文件详情
-        self._detail_box = QGroupBox("文件详情 · 选择文件查看详情")
-        detail_layout = QFormLayout(self._detail_box)
+        self._detail_box = style_paratranz_card_group(QGroupBox("文件详情 · 选择文件查看详情"))
+        detail_layout = QGridLayout(self._detail_box)
+        detail_layout.setHorizontalSpacing(14)
+        detail_layout.setVerticalSpacing(6)
         self._det_id = QLabel("—")
         self._det_hash = QLabel("—")
         self._det_words = QLabel("—")
         self._det_created = QLabel("—")
         self._det_updated = QLabel("—")
-        for label, widget in (
-            ("文件 ID", self._det_id),
-            ("原文 MD5", self._det_hash),
-            ("总词数", self._det_words),
-            ("创建时间", self._det_created),
-            ("更新时间", self._det_updated),
-        ):
-            detail_layout.addRow(label + ":", widget)
+
+        def _muted(text: str) -> QLabel:
+            lbl = QLabel(text)
+            lbl.setProperty("tbParaTranzMuted", True)
+            return lbl
+
+        detail_layout.addWidget(_muted("文件 ID:"), 0, 0)
+        detail_layout.addWidget(self._det_id, 0, 1)
+        detail_layout.addWidget(_muted("总词数:"), 0, 2)
+        detail_layout.addWidget(self._det_words, 0, 3)
+        detail_layout.addWidget(_muted("创建时间:"), 1, 0)
+        detail_layout.addWidget(self._det_created, 1, 1)
+        detail_layout.addWidget(_muted("更新时间:"), 1, 2)
+        detail_layout.addWidget(self._det_updated, 1, 3)
+        detail_layout.addWidget(_muted("原文 MD5:"), 2, 0)
+        detail_layout.addWidget(self._det_hash, 2, 1, 1, 3)
+        detail_layout.setColumnStretch(1, 1)
+        detail_layout.setColumnStretch(3, 1)
         splitter.addWidget(self._detail_box)
-        splitter.setSizes([400, 160])
+        splitter.setSizes([460, 110])
 
         layout.addWidget(splitter, stretch=1)
+
+        # 进度行放在分割区底部，避免常规状态下挤压工具栏与表格间距
+        self._progress_slot = QWidget()
+        progress_row = QHBoxLayout(self._progress_slot)
+        progress_row.setContentsMargins(0, 0, 0, 0)
+        self._progress_bar = QProgressBar()
+        self._progress_bar.setRange(0, 0)  # 不确定模式
+        self._progress_bar.setFixedHeight(10)
+        ComponentStyle.apply_static(self._progress_bar, ComponentKind.PROGRESS)
+        self._progress_bar.hide()
+        self._progress_lbl = ElidedLabel("")
+        self._progress_lbl.setProperty("tbParaTranzMuted", True)
+        self._progress_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._progress_lbl.hide()
+        progress_row.addWidget(self._progress_bar, stretch=1)
+        progress_row.addWidget(self._progress_lbl, stretch=2)
+        self._progress_slot.setFixedHeight(
+            max(self._progress_bar.sizeHint().height(), self._progress_lbl.sizeHint().height())
+        )
+        self._progress_slot.hide()
+        layout.addWidget(self._progress_slot)
 
         self._update_buttons(False)
 
@@ -224,7 +256,7 @@ class FilesTab(QWidget):
                 f.get("modifiedAt", "")[:10] if f.get("modifiedAt") else "—",
             ]
             for col, val in enumerate(cells):
-                item = QTableWidgetItem(val)
+                item = right_align_item(val) if 1 <= col <= 6 else QTableWidgetItem(val)
                 item.setData(Qt.ItemDataRole.UserRole, f)
                 self._table.setItem(row, col, item)
         self._on_selection_changed()
@@ -235,6 +267,17 @@ class FilesTab(QWidget):
             return None
         return rows[0].data(Qt.ItemDataRole.UserRole)
 
+    def file_name(self, file_id: int) -> str:
+        return next((f["name"] for f in self._files if f.get("id") == file_id and f.get("name")), str(file_id))
+
+    def _on_double_clicked(self, item: QTableWidgetItem) -> None:
+        file_data = item.data(Qt.ItemDataRole.UserRole)
+        if not isinstance(file_data, dict):
+            file_data = self._selected_file()
+        file_id = file_data.get("id") if isinstance(file_data, dict) else None
+        if isinstance(file_id, int) and not isinstance(file_id, bool):
+            self.file_activated.emit(file_id)
+
     def _on_selection_changed(self):
         f = self._selected_file()
         self._update_buttons(f is not None)
@@ -243,8 +286,8 @@ class FilesTab(QWidget):
             self._det_id.setText(str(f.get("id", "—")))
             self._det_hash.setText(f.get("hash", "—") or "—")
             self._det_words.setText(str(f.get("words", "—")))
-            self._det_created.setText(str(f.get("createdAt", "—"))[:19])
-            self._det_updated.setText(str(f.get("updatedAt", "—"))[:19])
+            self._det_created.setText(format_paratranz_timestamp(f.get("createdAt")))
+            self._det_updated.setText(format_paratranz_timestamp(f.get("updatedAt")))
         else:
             self._detail_box.setTitle("文件详情 · 选择文件查看详情")
             for label in (self._det_id, self._det_hash, self._det_words, self._det_created, self._det_updated):
@@ -254,6 +297,7 @@ class FilesTab(QWidget):
         self._operation_busy = True
         self._progress_lbl.set_full_text(msg)
         self._progress_lbl.setToolTip(msg)
+        self._progress_slot.show()
         self._progress_bar.show()
         self._progress_lbl.show()
         self._set_op_buttons_enabled(False)
@@ -262,6 +306,7 @@ class FilesTab(QWidget):
         self._operation_busy = False
         self._progress_bar.hide()
         self._progress_lbl.hide()
+        self._progress_slot.hide()
         self._progress_lbl.set_full_text("")
         self._progress_lbl.setToolTip("")
         f = self._selected_file()

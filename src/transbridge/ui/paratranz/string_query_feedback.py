@@ -11,7 +11,10 @@ from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
 
 from transbridge.application.ports.paratranz import ExternalServiceError
 from transbridge.paratranz.paratranz_client import RetryCooldown
+from transbridge.ui.foundation.components import SemanticState
 from transbridge.ui.workers import get_http_error_bus
+
+from ._ui_primitives import style_paratranz_button
 
 
 def connection(config):
@@ -33,8 +36,10 @@ class StringQueryFeedback(QWidget):
         self.status.setWordWrap(True)
         self.status.setAccessibleName("词条查询状态")
         self.login = QPushButton("重新登录", self)
+        style_paratranz_button(self.login, SemanticState.PRIMARY)
         self.login.clicked.connect(self._relogin)
         self.cancel = QPushButton("取消", self)
+        style_paratranz_button(self.cancel)
         self.cancel.clicked.connect(tab._cancel_query)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)

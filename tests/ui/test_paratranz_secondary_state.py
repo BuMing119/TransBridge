@@ -344,7 +344,7 @@ def test_export_metadata_reads_latest_object_instead_of_admin_history_list(views
     worker.result.emit(worker.callback())
     assert calls == [1]
     assert view._lbl_total.text() == "7"
-    assert view._lbl_time.text() == "2026-11-03T00:00:00"
+    assert view._lbl_time.text() == "2026-11-03 00:00:00"
 
 
 def test_export_clearing_project_rejects_late_metadata(views):

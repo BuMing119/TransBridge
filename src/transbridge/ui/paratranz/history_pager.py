@@ -5,6 +5,9 @@ from PyQt6.QtCore import QSignalBlocker, Qt, pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QSpinBox, QVBoxLayout, QWidget
 
 from transbridge.paratranz.management_queries import HISTORY_LAST_PAGE, HISTORY_PAGE_SIZE
+from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
+
+from ._ui_primitives import style_paratranz_button, style_paratranz_input
 
 
 class HistoryPager(QWidget):
@@ -15,23 +18,33 @@ class HistoryPager(QWidget):
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
         self.status = QLabel("请先选择项目", self)
+        self.status.setProperty("tbParaTranzMuted", True)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        row = QHBoxLayout()
+        row = FilterFlowLayout()
+        row.setSpacing(6)
         self.previous = QPushButton("上一页", self)
+        style_paratranz_button(self.previous)
         self.next = QPushButton("下一页", self)
+        style_paratranz_button(self.next)
         self.page = QSpinBox(self)
         self.page.setRange(1, HISTORY_LAST_PAGE)
         self.page.setKeyboardTracking(False)
         self.page.setAccessibleName("历史记录页码")
+        style_paratranz_input(self.page)
+        page_group = QWidget(self)
+        page_layout = QHBoxLayout(page_group)
+        page_layout.setContentsMargins(0, 0, 0, 0)
+        page_layout.setSpacing(4)
+        page_layout.addWidget(QLabel("第", page_group))
+        page_layout.addWidget(self.page)
+        page_layout.addWidget(QLabel("页", page_group))
         row.addWidget(self.previous)
-        row.addWidget(QLabel("第", self))
-        row.addWidget(self.page)
-        row.addWidget(QLabel("页", self))
+        row.addWidget(page_group)
         row.addWidget(self.next)
-        row.addStretch(1)
         layout.addLayout(row)
         self.previous.clicked.connect(lambda: self.page_requested.emit(max(1, self.page.value() - 1)))
         self.next.clicked.connect(lambda: self.page_requested.emit(self.page.value() + 1))

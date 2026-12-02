@@ -19,11 +19,11 @@ from PyQt6.QtWidgets import (
 )
 
 from transbridge.paratranz.api.paratranz_members_api import ParatranzMembersAPI
-from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
+from transbridge.ui.foundation.components import SemanticState
 
 from ..workers import ApiWorker, ParaTranzOperation
 from ._delete_confirmation import confirm_cloud_removal
-from ._layout_stability import configure_stable_table_columns
+from ._ui_primitives import right_align_item, style_paratranz_button, style_paratranz_input, style_paratranz_table
 
 _PERM_LABELS = {1: "翻译者", 2: "校对者", 3: "管理员", 4: "所有者"}
 
@@ -56,13 +56,14 @@ class MembersTab(QWidget):
 
         toolbar = QHBoxLayout()
         self._refresh_btn = QPushButton("刷新")
+        style_paratranz_button(self._refresh_btn)
         self._refresh_btn.clicked.connect(self.load_members)
         self._add_btn = QPushButton("添加成员")
+        style_paratranz_button(self._add_btn, SemanticState.PRIMARY)
         self._add_btn.clicked.connect(self._add_member)
         self._remove_btn = QPushButton("移除成员")
         self._remove_btn.setAccessibleName("移除所选 ParaTranz 成员")
-        ComponentStyle.apply_static(self._remove_btn, ComponentKind.BUTTON)
-        ComponentStyle.apply_state(self._remove_btn, SemanticState.ERROR)
+        style_paratranz_button(self._remove_btn, SemanticState.ERROR)
         self._remove_btn.clicked.connect(self._remove_member)
         self._remove_btn.setEnabled(False)
         for btn in (self._refresh_btn, self._add_btn, self._remove_btn):
@@ -72,9 +73,9 @@ class MembersTab(QWidget):
 
         self._table = QTableWidget(0, 7)
         self._table.setHorizontalHeaderLabels(["昵称", "用户名", "权限", "PP 贡献", "翻译数", "编辑数", "备注"])
-        configure_stable_table_columns(
+        style_paratranz_table(
             self._table,
-            fixed_widths={0: 160, 1: 160, 2: 90, 3: 100, 4: 90, 5: 90},
+            fixed_widths={0: 150, 1: 140, 2: 88, 3: 90, 4: 80, 5: 80},
             stretch_columns=(6,),
         )
         self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -141,7 +142,7 @@ class MembersTab(QWidget):
                 m.get("note", "") or "",
             ]
             for col, val in enumerate(cells):
-                item = QTableWidgetItem(val)
+                item = right_align_item(val) if col in (3, 4, 5) else QTableWidgetItem(val)
                 item.setData(Qt.ItemDataRole.UserRole, m)
                 self._table.setItem(row, col, item)
 
@@ -156,15 +157,19 @@ class MembersTab(QWidget):
         layout = QFormLayout(dlg)
         uid_input = QLineEdit()
         uid_input.setPlaceholderText("用户 ID（整数）")
+        style_paratranz_input(uid_input)
         perm_combo = QComboBox()
         for val, name in _PERM_LABELS.items():
             if val < 4:
                 perm_combo.addItem(name, val)
+        style_paratranz_input(perm_combo)
         layout.addRow("用户 ID *", uid_input)
         layout.addRow("权限", perm_combo)
         btn_row = QHBoxLayout()
         ok_btn = QPushButton("添加")
+        style_paratranz_button(ok_btn, SemanticState.PRIMARY)
         cancel_btn = QPushButton("取消")
+        style_paratranz_button(cancel_btn)
         btn_row.addStretch()
         btn_row.addWidget(ok_btn)
         btn_row.addWidget(cancel_btn)

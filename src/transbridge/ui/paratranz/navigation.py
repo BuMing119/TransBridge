@@ -2,7 +2,7 @@
 """Task groups backed by the original, stable ParaTranz page indices."""
 
 from PyQt6.QtCore import QSignalBlocker, Qt, pyqtSignal
-from PyQt6.QtWidgets import QHBoxLayout, QTabBar, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QTabBar, QVBoxLayout, QWidget
 
 from transbridge.ui.foundation.components import ElidedLabel
 
@@ -22,11 +22,24 @@ class ParaTranzNavigation(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(6)
+        header = QHBoxLayout()
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(8)
         self.project_label = ElidedLabel("尚未选择项目", self)
+        self.project_label.setProperty("tbParaTranzHeading", True)
         self.project_label.setTextFormat(Qt.TextFormat.PlainText)
         self.project_label.setAccessibleName("当前浏览的 ParaTranz 项目")
-        layout.addWidget(self.project_label)
+        self.sync_status_badge = QLabel("当前同步目标", self)
+        self.sync_status_badge.setProperty("tbParaTranzChip", True)
+        self.sync_status_badge.setProperty("tbSemanticState", "info")
+        self.sync_status_badge.setAccessibleName("当前本地工程同步目标")
+        self.sync_status_badge.hide()
+        header.addWidget(self.project_label, 1)
+        header.addWidget(self.sync_status_badge)
+        layout.addLayout(header)
         self.groups = QTabBar(self)
+        self.groups.setProperty("tbParaTranzNav", "primary")
+        self.groups.setDrawBase(False)
         self.groups.setAccessibleName("ParaTranz 工作分类")
         self.groups.setExpanding(False)
         for label, _pages in PAGE_GROUPS:
@@ -34,6 +47,8 @@ class ParaTranzNavigation(QWidget):
         layout.addWidget(self.groups)
         secondary = QHBoxLayout()
         self.pages = QTabBar(self)
+        self.pages.setProperty("tbParaTranzNav", "secondary")
+        self.pages.setDrawBase(False)
         self.pages.setAccessibleName("当前分类中的页面")
         self.pages.setExpanding(False)
         policy = self.pages.sizePolicy()
@@ -65,12 +80,13 @@ class ParaTranzNavigation(QWidget):
                 self.pages.setVisible(len(pages) > 1)
             return
 
-    def set_project(self, project: dict | None) -> None:
+    def set_project(self, project: dict | None, *, is_sync_target: bool = False) -> None:
         name = str(project.get("name") or "未命名项目") if project else "尚未选择项目"
         text = f"当前浏览：{name}" if project else name
         self.project_label.set_full_text(text)
         self.project_label.setToolTip(text)
         self.project_label.setAccessibleDescription(text)
+        self.sync_status_badge.setVisible(bool(project) and is_sync_target)
         self.groups.setEnabled(bool(project))
         self.pages.setEnabled(bool(project))
 

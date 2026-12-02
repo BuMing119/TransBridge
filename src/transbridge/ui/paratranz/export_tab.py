@@ -4,9 +4,11 @@ ExportTab: 导出管理标签页，显示最近导出信息、触发新导出、
 """
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QFileDialog,
-    QFormLayout,
+    QFrame,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -19,9 +21,15 @@ from PyQt6.QtWidgets import (
 
 from transbridge.paratranz.api.paratranz_export_api import ParatranzExportAPI
 from transbridge.paratranz.workflow.artifact import ArtifactWorkflow
-from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, ElidedLabel
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, ElidedLabel, SemanticState
 
 from ..workers import ApiWorker, ParaTranzOperation
+from ._ui_primitives import (
+    format_export_duration,
+    format_paratranz_timestamp,
+    style_paratranz_button,
+    style_paratranz_card_group,
+)
 from .artifact_destination import choose_artifact_destination
 
 _DOWNLOAD_DENIED = "当前账号无法读取项目的导出包，请检查云端项目的下载权限。"
@@ -44,69 +52,109 @@ class ExportTab(QWidget):
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
+        layout.setSpacing(10)
 
         # 最近导出信息
-        info_box = QGroupBox("最近导出信息")
-        form = QFormLayout(info_box)
-        self._lbl_time = QLabel("—")
+        info_box = style_paratranz_card_group(QGroupBox("最近导出信息"))
+        info_layout = QVBoxLayout(info_box)
+        info_layout.setSpacing(10)
+
+        info_header = QHBoxLayout()
+        self._info_status = QLabel("选择项目查看导出信息")
+        self._info_status.setProperty("tbParaTranzMuted", True)
+        self._info_status.setTextFormat(Qt.TextFormat.PlainText)
+        self._info_status.setWordWrap(True)
+        self._refresh_btn = QPushButton("刷新导出信息")
+        style_paratranz_button(self._refresh_btn)
+        self._refresh_btn.setEnabled(False)
+        self._refresh_btn.clicked.connect(self.load_artifacts)
+        info_header.addWidget(self._info_status, stretch=1)
+        info_header.addWidget(self._refresh_btn)
+        info_layout.addLayout(info_header)
+
+        kpi_row = QHBoxLayout()
+        kpi_row.setSpacing(8)
         self._lbl_total = QLabel("—")
         self._lbl_translated = QLabel("—")
         self._lbl_reviewed = QLabel("—")
-        self._lbl_duration = QLabel("—")
-        for label, widget in (
-            ("导出时间", self._lbl_time),
+        for title, value_lbl in (
             ("词条总数", self._lbl_total),
             ("已翻译", self._lbl_translated),
             ("已审核", self._lbl_reviewed),
-            ("压缩耗时", self._lbl_duration),
         ):
-            form.addRow(label + ":", widget)
-        self._info_status = QLabel("选择项目查看导出信息")
-        self._info_status.setTextFormat(Qt.TextFormat.PlainText)
-        self._info_status.setWordWrap(True)
-        form.addRow(self._info_status)
-        self._refresh_btn = QPushButton("刷新导出信息")
-        ComponentStyle.apply_static(self._refresh_btn, ComponentKind.BUTTON)
-        self._refresh_btn.setEnabled(False)
-        self._refresh_btn.clicked.connect(self.load_artifacts)
-        form.addRow(self._refresh_btn)
+            tile = QFrame(info_box)
+            tile.setProperty("tbParaTranzKpiTile", True)
+            tile_layout = QVBoxLayout(tile)
+            tile_layout.setContentsMargins(10, 8, 10, 8)
+            tile_layout.setSpacing(2)
+            value_lbl.setProperty("tbParaTranzKpiValue", True)
+            value_font = QFont(value_lbl.font())
+            value_font.setPointSizeF(max(13.0, value_font.pointSizeF() + 3.0))
+            value_lbl.setFont(value_font)
+            value_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            caption = QLabel(title, tile)
+            caption.setProperty("tbParaTranzMuted", True)
+            caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            tile_layout.addWidget(value_lbl)
+            tile_layout.addWidget(caption)
+            kpi_row.addWidget(tile, stretch=1)
+        info_layout.addLayout(kpi_row)
+
+        meta_grid = QGridLayout()
+        meta_grid.setHorizontalSpacing(14)
+        meta_grid.setVerticalSpacing(4)
+        time_cap = QLabel("导出时间:")
+        time_cap.setProperty("tbParaTranzMuted", True)
+        dur_cap = QLabel("压缩耗时:")
+        dur_cap.setProperty("tbParaTranzMuted", True)
+        self._lbl_time = QLabel("—")
+        self._lbl_duration = QLabel("—")
+        meta_grid.addWidget(time_cap, 0, 0)
+        meta_grid.addWidget(self._lbl_time, 0, 1)
+        meta_grid.addWidget(dur_cap, 0, 2)
+        meta_grid.addWidget(self._lbl_duration, 0, 3)
+        meta_grid.setColumnStretch(1, 1)
+        meta_grid.setColumnStretch(3, 1)
+        info_layout.addLayout(meta_grid)
         layout.addWidget(info_box)
 
         # 操作区
-        action_box = QGroupBox("操作")
+        action_box = style_paratranz_card_group(QGroupBox("操作"))
         action_layout = QVBoxLayout(action_box)
+        action_layout.setSpacing(8)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+        self._download_btn = QPushButton("下载导出包")
+        style_paratranz_button(self._download_btn, SemanticState.PRIMARY)
+        self._download_btn.clicked.connect(self._download_artifacts)
+        self._trigger_btn = QPushButton("触发新导出")
+        style_paratranz_button(self._trigger_btn)
+        self._trigger_btn.clicked.connect(self._trigger_export)
+        btn_row.addWidget(self._download_btn)
+        btn_row.addWidget(self._trigger_btn)
+        btn_row.addStretch()
+        action_layout.addLayout(btn_row)
 
         self._status_slot = QWidget()
         status_layout = QVBoxLayout(self._status_slot)
         status_layout.setContentsMargins(0, 0, 0, 0)
-        status_layout.setSpacing(2)
+        status_layout.setSpacing(4)
 
         self._progress_bar = QProgressBar()
         self._progress_bar.setRange(0, 0)
-        self._progress_bar.setFixedHeight(14)
+        self._progress_bar.setFixedHeight(10)
+        ComponentStyle.apply_static(self._progress_bar, ComponentKind.PROGRESS)
         self._progress_bar.hide()
         status_layout.addWidget(self._progress_bar)
 
         self._status_lbl = ElidedLabel("")
+        self._status_lbl.setProperty("tbParaTranzMuted", True)
         status_layout.addWidget(self._status_lbl)
         self._status_slot.setFixedHeight(
             self._progress_bar.sizeHint().height() + status_layout.spacing() + self._status_lbl.sizeHint().height()
         )
         action_layout.addWidget(self._status_slot)
-
-        btn_row = QHBoxLayout()
-        self._trigger_btn = QPushButton("触发新导出")
-        self._trigger_btn.setFixedHeight(32)
-        self._trigger_btn.clicked.connect(self._trigger_export)
-        self._download_btn = QPushButton("下载导出包")
-        self._download_btn.setFixedHeight(32)
-        self._download_btn.clicked.connect(self._download_artifacts)
-        for button in (self._trigger_btn, self._download_btn):
-            ComponentStyle.apply_static(button, ComponentKind.BUTTON)
-        btn_row.addWidget(self._trigger_btn)
-        btn_row.addWidget(self._download_btn)
-        btn_row.addStretch()
-        action_layout.addLayout(btn_row)
         layout.addWidget(action_box)
 
         layout.addStretch()
@@ -211,12 +259,11 @@ class ExportTab(QWidget):
             self._info_status.setText("暂无导出记录")
             return
         self._info_status.clear()
-        self._lbl_time.setText(str(artifact.get("createdAt", "—"))[:19])
+        self._lbl_time.setText(format_paratranz_timestamp(artifact.get("createdAt")))
         self._lbl_total.setText(str(artifact.get("total", "—")))
         self._lbl_translated.setText(str(artifact.get("translated", "—")))
         self._lbl_reviewed.setText(str(artifact.get("reviewed", "—")))
-        duration = artifact.get("duration")
-        self._lbl_duration.setText(f"{duration} ms" if duration else "—")
+        self._lbl_duration.setText(format_export_duration(artifact.get("duration")))
 
     def _set_busy(self, busy: bool, msg: str = ""):
         self._busy = busy

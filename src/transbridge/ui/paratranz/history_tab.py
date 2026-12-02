@@ -7,7 +7,6 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
-    QFormLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -23,10 +22,36 @@ from PyQt6.QtWidgets import (
 
 from transbridge.paratranz.api.paratranz_history_api import ParatranzHistoryAPI
 from transbridge.paratranz.management_queries import read_file_revision_page
+from transbridge.ui.foundation.components import SemanticState
+from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
 
 from ..workers import ApiWorker, ParaTranzOperation
-from ._layout_stability import configure_stable_table_columns
+from ._ui_primitives import (
+    format_paratranz_timestamp,
+    make_inline_filter_group,
+    right_align_item,
+    style_paratranz_button,
+    style_paratranz_input,
+    style_paratranz_table,
+)
 from .history_pager import HistoryPager
+
+_OPERATION_LABELS = {
+    "edit": "编辑",
+    "create": "创建",
+    "delete": "删除",
+    "import": "导入",
+    "review": "审核",
+    "update": "更新",
+}
+_FIELD_LABELS = {
+    "translation": "译文",
+    "original": "原文",
+    "stage": "状态",
+    "context": "上下文",
+    "key": "键名",
+    "note": "注释",
+}
 
 
 def _extract_list(data) -> list:
@@ -54,6 +79,7 @@ class HistoryTab(QWidget):
         layout = QVBoxLayout(self)
 
         self._tabs = QTabWidget()
+        self._tabs.setProperty("tbParaTranzSubTabs", True)
         self._tabs.addTab(self._build_history_tab(), "词条变更历史")
         self._tabs.addTab(self._build_revision_tab(), "文件上传历史")
         layout.addWidget(self._tabs)
@@ -62,28 +88,32 @@ class HistoryTab(QWidget):
         w = QWidget()
         layout = QVBoxLayout(w)
 
-        # 筛选栏
-        filters = QFormLayout()
-        filters.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        filter_row = QHBoxLayout()
+        # 筛选栏（紧凑流式单行，窄屏自动换行）
+        filters = FilterFlowLayout()
+        filters.setSpacing(8)
         self._type_combo = QComboBox()
         for val, name in (("", "全部"), ("text", "词条"), ("term", "术语"), ("import", "导入"), ("comment", "评论")):
             self._type_combo.addItem(name, val)
-        filter_row.addWidget(self._type_combo, 1)
+        style_paratranz_input(self._type_combo)
+        filters.addWidget(make_inline_filter_group("类型", self._type_combo, w))
 
         self._uid_input = QLineEdit()
         self._uid_input.setPlaceholderText("可选")
+        self._uid_input.setFixedWidth(88)
+        style_paratranz_input(self._uid_input)
+        filters.addWidget(make_inline_filter_group("用户 ID", self._uid_input, w))
 
         self._tid_input = QLineEdit()
         self._tid_input.setPlaceholderText("可选")
         self._tid_input.setToolTip("仅词条历史支持按词条 ID 查询；指定后不分页。")
+        self._tid_input.setFixedWidth(88)
+        style_paratranz_input(self._tid_input)
+        filters.addWidget(make_inline_filter_group("词条 ID", self._tid_input, w))
 
         self._hist_refresh_btn = QPushButton("查询")
+        style_paratranz_button(self._hist_refresh_btn, SemanticState.PRIMARY)
         self._hist_refresh_btn.clicked.connect(self.load_history)
-        filter_row.addWidget(self._hist_refresh_btn)
-        filters.addRow("类型", filter_row)
-        filters.addRow("用户 ID", self._uid_input)
-        filters.addRow("词条 ID", self._tid_input)
+        filters.addWidget(self._hist_refresh_btn)
         layout.addLayout(filters)
 
         self._hist_table = QTableWidget(0, 7)
@@ -96,12 +126,13 @@ class HistoryTab(QWidget):
             "修改前",
             "修改后",
         ])
-        configure_stable_table_columns(
+        style_paratranz_table(
             self._hist_table,
-            fixed_widths={0: 150, 1: 140, 2: 110, 3: 220, 4: 100},
+            fixed_widths={0: 154, 1: 88, 2: 72, 3: 135, 4: 74},
             stretch_columns=(5, 6),
         )
         self._hist_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._hist_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self._hist_table.itemDoubleClicked.connect(self._on_hist_row_double_clicked)
         layout.addWidget(self._hist_table, stretch=1)
         self._hist_pager = HistoryPager(w)
@@ -118,6 +149,7 @@ class HistoryTab(QWidget):
 
         rev_toolbar = QHBoxLayout()
         self._rev_refresh_btn = QPushButton("刷新")
+        style_paratranz_button(self._rev_refresh_btn)
         self._rev_refresh_btn.clicked.connect(self.load_revisions)
         rev_toolbar.addWidget(self._rev_refresh_btn)
         rev_toolbar.addStretch()
@@ -125,12 +157,13 @@ class HistoryTab(QWidget):
 
         self._rev_table = QTableWidget(0, 7)
         self._rev_table.setHorizontalHeaderLabels(["时间", "文件", "操作类型", "操作者 ID", "新增", "更新", "删除"])
-        configure_stable_table_columns(
+        style_paratranz_table(
             self._rev_table,
-            fixed_widths={0: 150, 2: 110, 3: 110, 4: 80, 5: 80, 6: 80},
+            fixed_widths={0: 145, 2: 90, 3: 90, 4: 72, 5: 72, 6: 72},
             stretch_columns=(1,),
         )
         self._rev_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._rev_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         layout.addWidget(self._rev_table, stretch=1)
         self._rev_pager = HistoryPager(w)
         self._rev_pager.page_requested.connect(self._request_revision_page)
@@ -213,12 +246,14 @@ class HistoryTab(QWidget):
             target = r.get("target") or {}
             from_full = str(r.get("from", ""))
             to_full = str(r.get("to", ""))
+            raw_op = str(r.get("operation", "—"))
+            raw_field = str(r.get("field", "—"))
             cells = [
-                str(r.get("createdAt", ""))[:19],
+                format_paratranz_timestamp(r.get("createdAt")),
                 user.get("nickname", str(r.get("uid", "—"))) if isinstance(user, dict) else "—",
-                str(r.get("operation", "—")),
+                _OPERATION_LABELS.get(raw_op.lower(), raw_op),
                 target.get("key", "—") if isinstance(target, dict) else "—",
-                str(r.get("field", "—")),
+                _FIELD_LABELS.get(raw_field.lower(), raw_field),
                 from_full[:60],
                 to_full[:60],
             ]
@@ -265,17 +300,19 @@ class HistoryTab(QWidget):
     def _on_revisions_loaded(self, records: list):
         self._rev_table.setRowCount(len(records))
         for row, r in enumerate(records):
+            raw_type = str(r.get("type", "—"))
             cells = [
-                str(r.get("createdAt", ""))[:19],
+                format_paratranz_timestamp(r.get("createdAt")),
                 r.get("name", "—"),
-                str(r.get("type", "—")),
+                _OPERATION_LABELS.get(raw_type.lower(), raw_type),
                 str(r.get("uid", "—")),
                 str(r.get("insert", 0)),
                 str(r.get("update", 0)),
                 str(r.get("remove", 0)),
             ]
             for col, val in enumerate(cells):
-                self._rev_table.setItem(row, col, QTableWidgetItem(val))
+                item = right_align_item(val) if col in (3, 4, 5, 6) else QTableWidgetItem(val)
+                self._rev_table.setItem(row, col, item)
 
     def _on_hist_row_double_clicked(self, item: QTableWidgetItem):
         row = item.row()
@@ -295,6 +332,7 @@ class HistoryTab(QWidget):
         left_layout.addWidget(QLabel("修改前："))
         left_edit = QTextEdit()
         left_edit.setReadOnly(True)
+        style_paratranz_input(left_edit)
         left_edit.setPlainText(from_val or "（空）")
         left_layout.addWidget(left_edit)
         splitter.addWidget(left_box)
@@ -304,12 +342,14 @@ class HistoryTab(QWidget):
         right_layout.addWidget(QLabel("修改后："))
         right_edit = QTextEdit()
         right_edit.setReadOnly(True)
+        style_paratranz_input(right_edit)
         right_edit.setPlainText(to_val or "（空）")
         right_layout.addWidget(right_edit)
         splitter.addWidget(right_box)
 
         layout.addWidget(splitter)
         close_btn = QPushButton("关闭")
+        style_paratranz_button(close_btn)
         close_btn.clicked.connect(dlg.accept)
         layout.addWidget(close_btn, alignment=Qt.AlignmentFlag.AlignRight)
         dlg.exec()

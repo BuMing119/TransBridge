@@ -6,20 +6,14 @@ OverviewTab: 项目概览标签页，展示基本信息与翻译进度统计。
 from contextlib import closing
 from copy import copy
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QEvent, Qt
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
-    QComboBox,
-    QDialog,
-    QFormLayout,
-    QGroupBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QMessageBox,
-    QProgressBar,
     QPushButton,
-    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -28,10 +22,14 @@ from transbridge.application.ports.paratranz import ParaTranzProject
 from transbridge.paratranz.api.paratranz_files_api import ParatranzFilesAPI
 from transbridge.paratranz.api.paratranz_project_api import ParatranzProjectAPI
 from transbridge.paratranz.service import ParaTranzService
-from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, ElidedLabel, SemanticState
+from transbridge.ui.foundation.components import ElidedLabel, SemanticState
+from transbridge.ui.foundation.components.translation_progress_legend import TranslationProgressLegend
+from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
 
 from ..workers import ApiWorker, ParaTranzOperation
 from ._delete_confirmation import confirm_cloud_removal
+from ._ui_primitives import SegmentedOverviewProgressBar, style_paratranz_button
+from .project_dialogs import EditProjectDialog
 
 
 def _extract_list(data) -> list:
@@ -49,90 +47,6 @@ _REVIEW_LABELS = {0: "无须校对", 1: "一次校对", 2: "二次校对"}
 _JOIN_LABELS = {0: "公开加入", 1: "申请加入", 2: "测试加入", 3: "私密"}
 
 
-class EditProjectDialog(QDialog):
-    def __init__(self, project: dict, parent=None):
-        super().__init__(parent)
-        self._project = project
-        self.setWindowTitle("编辑项目信息")
-        self.setMinimumWidth(400)
-        self._init_ui()
-        self._populate(project)
-
-    def _init_ui(self):
-        layout = QVBoxLayout(self)
-        form = QFormLayout()
-
-        self._name = QLineEdit()
-        self._name.setPlaceholderText("必填")
-        form.addRow("项目名称 *", self._name)
-
-        self._desc = QTextEdit()
-        self._desc.setMaximumHeight(70)
-        form.addRow("项目说明", self._desc)
-
-        self._game = QLineEdit()
-        form.addRow("所属游戏", self._game)
-
-        def _combo(items):
-            cb = QComboBox()
-            cb.addItems(items)
-            return cb
-
-        self._privacy = _combo(["公开 (0)", "内部 (1)", "私密 (2)"])
-        form.addRow("隐私设置", self._privacy)
-        self._download = _combo(["公开 (0)", "内部 (1)", "私密 (2)"])
-        form.addRow("下载权限", self._download)
-        self._issue_mode = _combo(["公开 (0)", "内部 (1)", "私密 (2)"])
-        form.addRow("讨论权限", self._issue_mode)
-        self._review_mode = _combo(["无须 (0)", "一次 (1)", "二次 (2)"])
-        form.addRow("校对等级", self._review_mode)
-        self._join_mode = _combo(["公开 (0)", "申请 (1)", "测试 (2)", "私密 (3)"])
-        form.addRow("加入方式", self._join_mode)
-
-        layout.addLayout(form)
-
-        btn_row = QHBoxLayout()
-        btn_row.addStretch()
-        ok_btn = QPushButton("保存修改")
-        ComponentStyle.apply_static(ok_btn, ComponentKind.BUTTON)
-        ComponentStyle.apply_state(ok_btn, SemanticState.PRIMARY)
-        ok_btn.clicked.connect(self._validate)
-        cancel_btn = QPushButton("取消")
-        ComponentStyle.apply_static(cancel_btn, ComponentKind.BUTTON)
-        cancel_btn.clicked.connect(self.reject)
-        btn_row.addWidget(ok_btn)
-        btn_row.addWidget(cancel_btn)
-        layout.addLayout(btn_row)
-
-    def _populate(self, p: dict):
-        self._name.setText(p.get("name", ""))
-        self._desc.setPlainText(p.get("desc") or p.get("description") or "")
-        self._game.setText(p.get("game") or "")
-        self._privacy.setCurrentIndex(p.get("privacy", 0))
-        self._download.setCurrentIndex(p.get("download", 0))
-        self._issue_mode.setCurrentIndex(p.get("issueMode", 0))
-        self._review_mode.setCurrentIndex(p.get("reviewMode", 0))
-        self._join_mode.setCurrentIndex(p.get("joinMode", 0))
-
-    def _validate(self):
-        if not self._name.text().strip():
-            QMessageBox.warning(self, "提示", "项目名称不能为空")
-            return
-        self.accept()
-
-    def get_data(self) -> dict:
-        return {
-            "name": self._name.text().strip(),
-            "desc": self._desc.toPlainText().strip(),
-            "game": self._game.text().strip() or None,
-            "privacy": self._privacy.currentIndex(),
-            "download": self._download.currentIndex(),
-            "issueMode": self._issue_mode.currentIndex(),
-            "reviewMode": self._review_mode.currentIndex(),
-            "joinMode": self._join_mode.currentIndex(),
-        }
-
-
 class OverviewTab(QWidget):
     def __init__(self, ctx, parent=None):
         super().__init__(parent)
@@ -146,41 +60,96 @@ class OverviewTab(QWidget):
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
+        layout.setSpacing(12)
 
-        # 基本信息
-        info_box = QGroupBox("项目信息")
-        self._info_form = QFormLayout(info_box)
+        # 顶部 Hero 摘要卡片
+        hero_card = QFrame(self)
+        hero_card.setProperty("tbParaTranzCard", True)
+        hero_layout = QVBoxLayout(hero_card)
+        hero_layout.setContentsMargins(16, 14, 16, 14)
+        hero_layout.setSpacing(10)
+
+        hero_header = QHBoxLayout()
+        hero_header.setSpacing(8)
         self._lbl_name = ElidedLabel("—")
-        self._lbl_desc = QLabel("—")
-        self._lbl_desc.setWordWrap(True)
+        self._lbl_name.setProperty("tbParaTranzHeading", True)
+        name_font = QFont(self._lbl_name.font())
+        name_font.setPointSizeF(max(12.0, name_font.pointSizeF() + 2.5))
+        name_font.setWeight(QFont.Weight.DemiBold)
+        self._lbl_name.setFont(name_font)
+        hero_header.addWidget(self._lbl_name, 1)
+
+        self._edit_btn = QPushButton("编辑项目信息")
+        style_paratranz_button(self._edit_btn)
+        self._edit_btn.clicked.connect(self._edit_project)
+        self._del_btn = QPushButton("删除项目")
+        self._del_btn.setAccessibleName("删除当前 ParaTranz 项目")
+        style_paratranz_button(self._del_btn, SemanticState.ERROR)
+        self._del_btn.clicked.connect(self._delete_project)
+        hero_header.addWidget(self._edit_btn)
+        hero_header.addWidget(self._del_btn)
+        hero_layout.addLayout(hero_header)
+
+        meta_flow = FilterFlowLayout()
+        meta_flow.setSpacing(6)
         self._lbl_game = QLabel("—")
         self._lbl_privacy = QLabel("—")
         self._lbl_review = QLabel("—")
         self._lbl_join = QLabel("—")
         self._lbl_members = QLabel("—")
-        for label_text, widget in (
-            ("项目名称", self._lbl_name),
-            ("项目说明", self._lbl_desc),
-            ("所属游戏", self._lbl_game),
-            ("隐私设置", self._lbl_privacy),
-            ("校对模式", self._lbl_review),
-            ("加入方式", self._lbl_join),
-            ("成员数量", self._lbl_members),
+        for prefix, value_lbl in (
+            ("游戏", self._lbl_game),
+            ("隐私", self._lbl_privacy),
+            ("校对", self._lbl_review),
+            ("加入", self._lbl_join),
+            ("成员", self._lbl_members),
         ):
-            self._info_form.addRow(label_text + ":", widget)
-        layout.addWidget(info_box)
+            chip = QFrame(hero_card)
+            chip.setProperty("tbParaTranzChip", True)
+            chip_layout = QHBoxLayout(chip)
+            chip_layout.setContentsMargins(8, 2, 8, 2)
+            chip_layout.setSpacing(4)
+            prefix_lbl = QLabel(f"{prefix}:", chip)
+            prefix_lbl.setProperty("tbParaTranzMuted", True)
+            chip_layout.addWidget(prefix_lbl)
+            chip_layout.addWidget(value_lbl)
+            meta_flow.addWidget(chip)
+        hero_layout.addLayout(meta_flow)
 
-        # 进度统计
-        prog_box = QGroupBox("翻译进度")
-        prog_layout = QVBoxLayout(prog_box)
+        self._lbl_desc = QLabel("—")
+        self._lbl_desc.setProperty("tbParaTranzMuted", True)
+        self._lbl_desc.setWordWrap(True)
+        hero_layout.addWidget(self._lbl_desc)
+        layout.addWidget(hero_card)
 
-        self._prog_bar = QProgressBar()
-        self._prog_bar.setRange(0, 100)
-        self._prog_bar.setTextVisible(True)
+        # 翻译进度卡片
+        prog_card = QFrame(self)
+        prog_card.setProperty("tbParaTranzCard", True)
+        prog_layout = QVBoxLayout(prog_card)
+        prog_layout.setContentsMargins(16, 14, 16, 14)
+        prog_layout.setSpacing(10)
+
+        prog_header = QHBoxLayout()
+        prog_title = QLabel("翻译进度", prog_card)
+        prog_title.setProperty("tbParaTranzHeading", True)
+        self._prog_summary_lbl = ElidedLabel("请先选择项目", prog_card)
+        self._prog_summary_lbl.setProperty("tbParaTranzMuted", True)
+        self._prog_summary_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        prog_header.addWidget(prog_title)
+        prog_header.addWidget(self._prog_summary_lbl, 1)
+        prog_layout.addLayout(prog_header)
+
+        self._prog_bar = SegmentedOverviewProgressBar(prog_card)
         prog_layout.addWidget(self._prog_bar)
 
+        self._prog_legend = TranslationProgressLegend(prog_card)
+        self._prog_legend.refresh_palette(self.palette())
+        prog_layout.addWidget(self._prog_legend)
+
         stats_grid = QHBoxLayout()
+        stats_grid.setSpacing(8)
         self._stat_labels: dict[str, QLabel] = {}
+        self._stat_pct_labels: dict[str, QLabel] = {}
         for key, text in (
             ("total", "总词条"),
             ("translated", "已翻译"),
@@ -188,41 +157,56 @@ class OverviewTab(QWidget):
             ("checked", "已检查"),
             ("reviewed", "已审核"),
         ):
-            col = QVBoxLayout()
+            tile = QFrame(prog_card)
+            tile.setProperty("tbParaTranzKpiTile", True)
+            col = QVBoxLayout(tile)
+            col.setContentsMargins(10, 10, 10, 10)
+            col.setSpacing(2)
             col.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-            val_lbl = QLabel("—")
+
+            val_lbl = QLabel("—", tile)
+            val_lbl.setProperty("tbParaTranzKpiValue", True)
+            val_font = QFont(val_lbl.font())
+            val_font.setPointSizeF(max(13.0, val_font.pointSizeF() + 3.0))
+            val_lbl.setFont(val_font)
             val_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            name_lbl = QLabel(text)
+
+            pct_lbl = QLabel("—", tile)
+            pct_lbl.setProperty("tbParaTranzMuted", True)
+            pct_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
+            name_lbl = QLabel(text, tile)
+            name_lbl.setProperty("tbParaTranzMuted", True)
             name_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
             caption_font = QFont(name_lbl.font())
             caption_font.setPointSizeF(max(8.0, caption_font.pointSizeF() - 1.0))
+            pct_lbl.setFont(caption_font)
             name_lbl.setFont(caption_font)
-            ComponentStyle.apply_state(name_lbl, SemanticState.INFO)
+
             col.addWidget(val_lbl)
+            col.addWidget(pct_lbl)
             col.addWidget(name_lbl)
-            stats_grid.addLayout(col)
+            stats_grid.addWidget(tile, 1)
             self._stat_labels[key] = val_lbl
+            self._stat_pct_labels[key] = pct_lbl
 
         prog_layout.addLayout(stats_grid)
-        layout.addWidget(prog_box)
-
-        # 操作按钮（仅管理员可见）
-        self._admin_row = QHBoxLayout()
-        self._edit_btn = QPushButton("编辑项目信息")
-        self._edit_btn.clicked.connect(self._edit_project)
-        self._del_btn = QPushButton("删除项目")
-        self._del_btn.setAccessibleName("删除当前 ParaTranz 项目")
-        ComponentStyle.apply_static(self._del_btn, ComponentKind.BUTTON)
-        ComponentStyle.apply_state(self._del_btn, SemanticState.ERROR)
-        self._del_btn.clicked.connect(self._delete_project)
-        self._admin_row.addWidget(self._edit_btn)
-        self._admin_row.addWidget(self._del_btn)
-        self._admin_row.addStretch()
-        layout.addLayout(self._admin_row)
+        layout.addWidget(prog_card)
 
         layout.addStretch()
 
         self._set_empty()
+
+    def changeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.ApplicationPaletteChange):
+            if hasattr(self, "_prog_legend"):
+                self._prog_legend.refresh_palette(self.palette())
+
+    def _set_progress_message(self, message: str) -> None:
+        self._prog_bar.setFormat(message)
+        self._prog_summary_lbl.set_full_text(message)
+        self._prog_summary_lbl.setToolTip(message)
 
     def _set_empty(self):
         self._show_project_name("")
@@ -236,9 +220,11 @@ class OverviewTab(QWidget):
         ):
             lbl.setText("—")
             lbl.setToolTip("")
-        self._prog_bar.setValue(0)
-        self._prog_bar.setFormat("请先选择项目")
+        self._prog_bar.clear_counts()
+        self._set_progress_message("请先选择项目")
         for lbl in self._stat_labels.values():
+            lbl.setText("—")
+        for lbl in self._stat_pct_labels.values():
             lbl.setText("—")
         self._edit_btn.setVisible(False)
         self._del_btn.setVisible(False)
@@ -321,8 +307,11 @@ class OverviewTab(QWidget):
         self._gen += 1
         gen = self._gen
 
-        self._prog_bar.setFormat("加载中…")
+        self._set_progress_message("加载中…")
+        self._prog_bar.clear_counts()
         for lbl in self._stat_labels.values():
+            lbl.setText("…")
+        for lbl in self._stat_pct_labels.values():
             lbl.setText("…")
 
         def _fetch():
@@ -340,28 +329,34 @@ class OverviewTab(QWidget):
 
             if total > 0:
                 pct = int(translated / total * 100)
-                self._prog_bar.setValue(pct)
-                self._prog_bar.setFormat(f"{pct}%  （已翻译 {translated} / 共 {total}）")
+                self._prog_bar.set_counts(total, translated, checked, disputed)
+                self._set_progress_message(f"{pct}%  （已翻译 {translated} / 共 {total}）")
             else:
-                self._prog_bar.setValue(0)
-                self._prog_bar.setFormat("暂无数据")
+                self._prog_bar.clear_counts()
+                self._set_progress_message("暂无数据")
 
-            def _fmt(n, t):
-                if t > 0:
-                    return f"{n}\n({int(n / t * 100)}%)"
-                return str(n)
+            def _pct(n, t):
+                return f"{int(n / t * 100)}%" if t > 0 else "—"
 
             self._stat_labels["total"].setText(str(total))
-            self._stat_labels["translated"].setText(_fmt(translated, total))
-            self._stat_labels["disputed"].setText(_fmt(disputed, total))
-            self._stat_labels["checked"].setText(_fmt(checked, total))
-            self._stat_labels["reviewed"].setText(_fmt(reviewed, total))
+            self._stat_pct_labels["total"].setText("100%" if total > 0 else "—")
+            for key, count in (
+                ("translated", translated),
+                ("disputed", disputed),
+                ("checked", checked),
+                ("reviewed", reviewed),
+            ):
+                self._stat_labels[key].setText(str(count))
+                self._stat_pct_labels[key].setText(_pct(count, total))
 
         def _on_error(_):
             if self._gen != gen:
                 return
-            self._prog_bar.setFormat("加载失败")
+            self._prog_bar.clear_counts()
+            self._set_progress_message("加载失败")
             for lbl in self._stat_labels.values():
+                lbl.setText("—")
+            for lbl in self._stat_pct_labels.values():
                 lbl.setText("—")
 
         w = ApiWorker(ParaTranzOperation(config, _fetch, _on_error))

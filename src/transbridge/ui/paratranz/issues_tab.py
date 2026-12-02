@@ -23,9 +23,10 @@ from PyQt6.QtWidgets import (
 )
 
 from transbridge.paratranz.api.paratranz_issues_api import ParatranzIssuesAPI
-from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, ElidedLabel, SemanticState
+from transbridge.ui.foundation.components import ElidedLabel, SemanticState
 
 from ..workers import ApiWorker, ParaTranzOperation
+from ._ui_primitives import style_paratranz_button, style_paratranz_input
 
 
 def _extract_list(data) -> list:
@@ -47,17 +48,21 @@ class NewIssueDialog(QDialog):
         form = QFormLayout()
         self._title_input = QLineEdit()
         self._title_input.setPlaceholderText("必填")
+        style_paratranz_input(self._title_input)
         form.addRow("标题 *", self._title_input)
         self._content_input = QTextEdit()
         self._content_input.setPlaceholderText("支持 Markdown")
         self._content_input.setMinimumHeight(100)
+        style_paratranz_input(self._content_input)
         form.addRow("内容", self._content_input)
         layout.addLayout(form)
         btn_row = QHBoxLayout()
         btn_row.addStretch()
         ok_btn = QPushButton("发起")
+        style_paratranz_button(ok_btn, SemanticState.PRIMARY)
         ok_btn.clicked.connect(self._validate)
         cancel_btn = QPushButton("取消")
+        style_paratranz_button(cancel_btn)
         cancel_btn.clicked.connect(self.reject)
         btn_row.addWidget(ok_btn)
         btn_row.addWidget(cancel_btn)
@@ -109,6 +114,8 @@ class IssuesTab(QWidget):
         # 状态切换
         tab_row = QHBoxLayout()
         self._tab_bar = QTabBar()
+        self._tab_bar.setProperty("tbParaTranzSegmented", True)
+        self._tab_bar.setDrawBase(False)
         self._tab_bar.addTab("讨论中")
         self._tab_bar.addTab("已关闭")
         self._tab_bar.currentChanged.connect(self._on_status_changed)
@@ -117,20 +124,22 @@ class IssuesTab(QWidget):
 
         toolbar = QHBoxLayout()
         refresh_btn = QPushButton("刷新")
+        style_paratranz_button(refresh_btn)
         refresh_btn.clicked.connect(lambda: self.load_issues())
         self._new_btn = QPushButton("新建讨论")
+        style_paratranz_button(self._new_btn, SemanticState.PRIMARY)
         self._new_btn.clicked.connect(self._create_issue)
-        for button in (refresh_btn, self._new_btn):
-            ComponentStyle.apply_static(button, ComponentKind.BUTTON)
         toolbar.addWidget(refresh_btn)
         toolbar.addStretch()
         toolbar.addWidget(self._new_btn)
         left_layout.addLayout(toolbar)
 
         self._list = QListWidget()
+        self._list.setProperty("tbParaTranzList", True)
         self._list.currentItemChanged.connect(self._on_issue_clicked)
         left_layout.addWidget(self._list, stretch=1)
         self._list_status = QLabel("选择项目查看讨论")
+        self._list_status.setProperty("tbParaTranzMuted", True)
         self._list_status.setTextFormat(Qt.TextFormat.PlainText)
         self._list_status.setWordWrap(True)
         left_layout.addWidget(self._list_status)
@@ -138,7 +147,7 @@ class IssuesTab(QWidget):
         self._previous_btn = QPushButton("上一页")
         self._next_btn = QPushButton("下一页")
         for button in (self._previous_btn, self._next_btn):
-            ComponentStyle.apply_static(button, ComponentKind.BUTTON)
+            style_paratranz_button(button)
             button.setEnabled(False)
             paging.addWidget(button)
         paging.addStretch()
@@ -151,8 +160,11 @@ class IssuesTab(QWidget):
         # 右侧：详情
         right = QWidget()
         right_layout = QVBoxLayout(right)
-        right_layout.setContentsMargins(4, 0, 0, 0)
+        right_layout.setContentsMargins(8, 0, 0, 0)
+        right_layout.setSpacing(6)
 
+        title_row = QHBoxLayout()
+        title_row.setSpacing(8)
         self._title_lbl = ElidedLabel("（选择一个讨论查看详情）")
         title_font = QFont(self._title_lbl.font())
         title_font.setPointSizeF(max(11.0, title_font.pointSizeF() + 1.0))
@@ -160,41 +172,49 @@ class IssuesTab(QWidget):
         self._title_lbl.setFont(title_font)
         self._title_lbl.setFixedHeight(self._title_lbl.fontMetrics().height() + 4)
         self._title_lbl.setAccessibleName("讨论标题")
-        ComponentStyle.apply_static(self._title_lbl, ComponentKind.LABEL)
-        right_layout.addWidget(self._title_lbl)
+        self._close_btn = QPushButton("关闭讨论")
+        style_paratranz_button(self._close_btn)
+        self._close_btn.clicked.connect(self._toggle_close)
+        title_row.addWidget(self._title_lbl, stretch=1)
+        title_row.addWidget(self._close_btn)
+        right_layout.addLayout(title_row)
 
         self._content_view = QTextEdit()
         self._content_view.setReadOnly(True)
+        self._content_view.setPlaceholderText("选择左侧讨论查看正文与回复")
         self._content_view.setMaximumHeight(120)
+        style_paratranz_input(self._content_view)
         right_layout.addWidget(self._content_view)
 
-        right_layout.addWidget(QLabel("回复列表："))
+        replies_heading = QLabel("回复列表")
+        replies_heading.setProperty("tbParaTranzMuted", True)
+        right_layout.addWidget(replies_heading)
         self._replies_view = QTextEdit()
         self._replies_view.setReadOnly(True)
+        self._replies_view.setPlaceholderText("暂无回复内容")
+        style_paratranz_input(self._replies_view)
         right_layout.addWidget(self._replies_view, stretch=1)
         self._detail_retry = QPushButton("重试加载回复")
-        ComponentStyle.apply_static(self._detail_retry, ComponentKind.BUTTON)
+        style_paratranz_button(self._detail_retry)
         self._detail_retry.clicked.connect(self._load_issue_detail)
         self._detail_retry.hide()
         right_layout.addWidget(self._detail_retry, alignment=Qt.AlignmentFlag.AlignRight)
 
-        right_layout.addWidget(QLabel("发送回复："))
+        reply_heading = QLabel("发送回复")
+        reply_heading.setProperty("tbParaTranzMuted", True)
+        right_layout.addWidget(reply_heading)
         self._reply_input = QTextEdit()
         self._reply_input.setMaximumHeight(70)
         self._reply_input.setPlaceholderText("支持 Markdown")
+        style_paratranz_input(self._reply_input)
         right_layout.addWidget(self._reply_input)
 
         btn_row = QHBoxLayout()
         btn_row.addStretch()
         self._reply_btn = QPushButton("发送回复")
+        style_paratranz_button(self._reply_btn, SemanticState.PRIMARY)
         self._reply_btn.clicked.connect(self._send_reply)
-        self._close_btn = QPushButton("关闭讨论")
-        self._close_btn.clicked.connect(self._toggle_close)
-        for button in (self._reply_btn, self._close_btn):
-            ComponentStyle.apply_static(button, ComponentKind.BUTTON)
-        ComponentStyle.apply_state(self._reply_btn, SemanticState.PRIMARY)
         btn_row.addWidget(self._reply_btn)
-        btn_row.addWidget(self._close_btn)
         right_layout.addLayout(btn_row)
 
         splitter.addWidget(right)

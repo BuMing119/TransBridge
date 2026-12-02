@@ -5,13 +5,14 @@ ParaTranzWidget: ParaTranz 管理模式整体布局。
 """
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QLabel, QPushButton, QSplitter, QStackedWidget, QTabWidget, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFrame, QLabel, QPushButton, QSplitter, QStackedWidget, QTabWidget, QVBoxLayout, QWidget
 
 from transbridge.ui.foundation.accessibility import configure_accessible_widget
 from transbridge.ui.foundation.adapters import ThemeSubscription, ThemeView
-from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
 from transbridge.ui.foundation.theme_service import ThemeSnapshot
 
+from ._ui_primitives import safe_bound_project_id, style_paratranz_button
 from .contribution_tab import ContributionTab
 from .export_tab import ExportTab
 from .files_tab import FilesTab
@@ -36,6 +37,9 @@ class ParaTranzWidget(QWidget):
         self._init_ui()
         ctx.project_selected.connect(self._sync_project)
         ctx.config_changed.connect(lambda _config: self._sync_project(self._ctx.current_project))
+        for signal_name in ("paratranz_binding_changed", "project_installed"):
+            if (signal := getattr(ctx, signal_name, None)) is not None:
+                signal.connect(self._refresh_sync_target_state)
         self._sync_project(ctx.current_project)
         if theme_view is not None:
             self._theme_subscription = theme_view.subscribe(self, self._apply_theme)
@@ -87,18 +91,27 @@ class ParaTranzWidget(QWidget):
         self._tabs.tabBar().hide()
         self._navigation.page_requested.connect(self._tabs.setCurrentIndex)
         self._tabs.currentChanged.connect(self._navigation.select_page)
+        self._files.file_activated.connect(self._open_file_strings)
 
         self._content = QStackedWidget(right)
         self._empty = QWidget(self._content)
         empty_layout = QVBoxLayout(self._empty)
         empty_layout.addStretch()
-        self._empty_message = QLabel(self._empty)
+        empty_card = QFrame(self._empty)
+        empty_card.setProperty("tbParaTranzCard", True)
+        empty_card.setMaximumWidth(460)
+        card_layout = QVBoxLayout(empty_card)
+        card_layout.setContentsMargins(24, 24, 24, 24)
+        card_layout.setSpacing(12)
+        self._empty_message = QLabel(empty_card)
         self._empty_message.setWordWrap(True)
         self._empty_message.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        empty_layout.addWidget(self._empty_message)
-        self._choose_project = QPushButton("选择左侧项目", self._empty)
+        card_layout.addWidget(self._empty_message)
+        self._choose_project = QPushButton("选择左侧项目", empty_card)
+        style_paratranz_button(self._choose_project, SemanticState.PRIMARY)
         self._choose_project.clicked.connect(lambda: self._project_panel._list.setFocus())
-        empty_layout.addWidget(self._choose_project, alignment=Qt.AlignmentFlag.AlignHCenter)
+        card_layout.addWidget(self._choose_project, alignment=Qt.AlignmentFlag.AlignHCenter)
+        empty_layout.addWidget(empty_card, alignment=Qt.AlignmentFlag.AlignHCenter)
         empty_layout.addStretch()
         self._content.addWidget(self._empty)
         self._content.addWidget(self._tabs)
@@ -112,7 +125,9 @@ class ParaTranzWidget(QWidget):
     def _sync_project(self, project) -> None:
         connected = bool(self._ctx.config.token)
         selected = project if connected else None
-        self._navigation.set_project(selected)
+        bound_id = safe_bound_project_id(self._ctx)
+        is_sync_target = bool(selected is not None and bound_id is not None and selected.get("id") == bound_id)
+        self._navigation.set_project(selected, is_sync_target=is_sync_target)
         self._content.setCurrentWidget(self._tabs if selected else self._empty)
         self._choose_project.setVisible(connected)
         self._empty_message.setText(
@@ -120,6 +135,15 @@ class ParaTranzWidget(QWidget):
             if connected
             else "尚未连接 ParaTranz。\n请先在通用设置 → ParaTranz 中配置并验证 Token，再刷新项目列表。"
         )
+
+    def _refresh_sync_target_state(self, *_args) -> None:
+        connected = bool(self._ctx.config.token)
+        selected = self._ctx.current_project if connected else None
+        bound_id = safe_bound_project_id(self._ctx)
+        is_sync_target = bool(selected is not None and bound_id is not None and selected.get("id") == bound_id)
+        self._navigation.set_project(selected, is_sync_target=is_sync_target)
+        if hasattr(self._project_panel, "refresh_binding_state"):
+            self._project_panel.refresh_binding_state()
 
     def _apply_theme(self, snapshot: ThemeSnapshot) -> None:
         assert self._theme_view is not None
@@ -142,3 +166,7 @@ class ParaTranzWidget(QWidget):
     def switch_to_mine(self):
         """切换项目列表到「我参与的」视图。"""
         self._project_panel.switch_to_mine()
+
+    def _open_file_strings(self, file_id: int) -> None:
+        self._tabs.setCurrentWidget(self._strings)
+        self._strings.filter_by_file(file_id, self._files.file_name(file_id))

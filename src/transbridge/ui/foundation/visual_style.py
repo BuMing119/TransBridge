@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from .control_visual_style import compile_control_visual_styles
 from .file_desk_style import compile_file_desk_style
+from .paratranz_panel_style import compile_paratranz_panel_style
 from .start_center_style import compile_start_center_style
 from .task_visual_style import compile_task_visual_styles
 
@@ -271,6 +272,8 @@ QMenuBar[tbComponentKind="menu"]::item:pressed {{
 {compile_start_center_style(snapshot)}
 
 {compile_file_desk_style(snapshot)}
+
+{compile_paratranz_panel_style(snapshot)}
 QPushButton[tbProjectOpenMode="true"] {{
     min-height: 88px;
     max-height: 88px;
@@ -338,6 +341,10 @@ QLabel[tbStageBadge="true"][tbSemanticState="info"] {{
 QLabel[tbStageBadge="true"][tbSemanticState="warning"] {{
     color: {warning.canonical};
     border-color: {warning.canonical};
+}}
+QLabel[tbStageBadge="true"][tbSemanticState="error"] {{
+    color: {error.canonical};
+    border-color: {error.canonical};
 }}
 QComboBox[tbComponentKind="input"]::drop-down {{
     border: 0;

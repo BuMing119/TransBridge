@@ -32,9 +32,11 @@ from transbridge.paratranz.project_catalog import (
     ParaTranzCatalogCancellation,
     ParaTranzProjectCatalog,
 )
-from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
+from transbridge.ui.foundation.components import SemanticState
 
 from ..workers import ApiWorker, ParaTranzOperation
+from ._ui_primitives import safe_bound_project_id, style_paratranz_button, style_paratranz_input
+from .project_item_delegate import SUBTITLE_ROLE, SYNC_TARGET_ROLE, ProjectItemDelegate
 
 
 class NewProjectDialog(QDialog):
@@ -50,24 +52,30 @@ class NewProjectDialog(QDialog):
 
         self._name = QLineEdit()
         self._name.setPlaceholderText("必填")
+        style_paratranz_input(self._name)
         form.addRow("项目名称 *", self._name)
 
         self._desc = QTextEdit()
         self._desc.setMaximumHeight(70)
+        style_paratranz_input(self._desc)
         form.addRow("项目说明", self._desc)
 
         self._source = QLineEdit("en")
+        style_paratranz_input(self._source)
         form.addRow("源语言", self._source)
 
         self._dest = QLineEdit("zh-CN")
+        style_paratranz_input(self._dest)
         form.addRow("目标语言", self._dest)
 
         self._game = QLineEdit()
+        style_paratranz_input(self._game)
         form.addRow("所属游戏", self._game)
 
         def _combo(items):
             cb = QComboBox()
             cb.addItems(items)
+            style_paratranz_input(cb)
             return cb
 
         self._privacy = _combo(["公开 (0)", "内部 (1)", "私密 (2)"])
@@ -86,11 +94,10 @@ class NewProjectDialog(QDialog):
         btn_row = QHBoxLayout()
         btn_row.addStretch()
         ok_btn = QPushButton("创建项目")
-        ComponentStyle.apply_static(ok_btn, ComponentKind.BUTTON)
-        ComponentStyle.apply_state(ok_btn, SemanticState.PRIMARY)
+        style_paratranz_button(ok_btn, SemanticState.PRIMARY)
         ok_btn.clicked.connect(self._validate)
         cancel_btn = QPushButton("取消")
-        ComponentStyle.apply_static(cancel_btn, ComponentKind.BUTTON)
+        style_paratranz_button(cancel_btn)
         cancel_btn.clicked.connect(self.reject)
         btn_row.addWidget(ok_btn)
         btn_row.addWidget(cancel_btn)
@@ -143,9 +150,13 @@ class ProjectListPanel(QWidget):
     def _init_ui(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(6)
 
         # 视图切换
         self._tab_bar = QTabBar()
+        self._tab_bar.setProperty("tbParaTranzSegmented", True)
+        self._tab_bar.setDrawBase(False)
+        self._tab_bar.setExpanding(True)
         self._tab_bar.addTab("全部项目")
         self._tab_bar.addTab("我参与的")
         self._tab_bar.currentChanged.connect(self._request_project_list)
@@ -156,16 +167,18 @@ class ProjectListPanel(QWidget):
         self._search.setPlaceholderText("搜索项目…")
         self._search.setClearButtonEnabled(True)
         self._search.setAccessibleName("搜索 ParaTranz 项目")
+        style_paratranz_input(self._search)
         self._search.textChanged.connect(self._apply_filter)
         layout.addWidget(self._search)
 
         # 工具栏
         toolbar = QHBoxLayout()
+        toolbar.setSpacing(6)
         refresh_btn = QPushButton("刷新")
-        refresh_btn.setMinimumHeight(26)
+        style_paratranz_button(refresh_btn)
         refresh_btn.clicked.connect(self.load_projects)
         new_btn = QPushButton("新建")
-        new_btn.setMinimumHeight(26)
+        style_paratranz_button(new_btn, SemanticState.PRIMARY)
         new_btn.clicked.connect(self._create_project)
         toolbar.addWidget(refresh_btn)
         toolbar.addStretch()
@@ -174,12 +187,16 @@ class ProjectListPanel(QWidget):
 
         # 项目列表
         self._list = QListWidget()
+        self._list.setProperty("tbParaTranzList", True)
+        self._list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._delegate = ProjectItemDelegate(self._list)
+        self._list.setItemDelegate(self._delegate)
         self._list.currentItemChanged.connect(self._on_item_clicked)
         self._list.itemSelectionChanged.connect(self._update_bind_button)
         layout.addWidget(self._list, stretch=1)
 
         self._bind_btn = QPushButton("设为同步目标")
-        self._bind_btn.setMinimumHeight(26)
+        style_paratranz_button(self._bind_btn)
         self._bind_btn.setEnabled(False)
         self._bind_btn.setAccessibleName("设为当前工程同步目标")
         self._bind_btn.setToolTip("只有点击此按钮才会修改本地工程绑定；浏览项目不会改变同步目标")
@@ -187,6 +204,7 @@ class ProjectListPanel(QWidget):
         layout.addWidget(self._bind_btn)
 
         self._status = QLabel(self._load_status or "")
+        self._status.setProperty("tbParaTranzMuted", True)
         self._status.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._status.setWordWrap(True)
         layout.addWidget(self._status)
@@ -277,9 +295,23 @@ class ProjectListPanel(QWidget):
             self._ctx.mine_project_ids = {p["id"] for p in projects if p.get("id") is not None}
         self._apply_filter()
 
+    def _bound_project_id(self) -> int | None:
+        return safe_bound_project_id(self._ctx)
+
+    def refresh_binding_state(self) -> None:
+        bound_id = self._bound_project_id()
+        for row in range(self._list.count()):
+            item = self._list.item(row)
+            if item is None:
+                continue
+            project = item.data(Qt.ItemDataRole.UserRole) or {}
+            item.setData(SYNC_TARGET_ROLE, bound_id is not None and project.get("id") == bound_id)
+        self._list.viewport().update()
+
     def _apply_filter(self):
         keyword = self._search.text().strip().lower()
         current_id = (self._ctx.current_project or {}).get("id")
+        bound_id = self._bound_project_id()
         with QSignalBlocker(self._list):
             self._list.clear()
             for p in self._all_projects:
@@ -291,6 +323,9 @@ class ProjectListPanel(QWidget):
                 src = p.get("source", "?")
                 dest = p.get("dest", "?")
                 _, member_count = ParaTranzProject.overview_fields(p)
+                member_text = f"成员 {member_count}" if member_count is not None else "成员 —"
+                item.setData(SUBTITLE_ROLE, f"{src} → {dest}  ·  {member_text}")
+                item.setData(SYNC_TARGET_ROLE, bound_id is not None and p.get("id") == bound_id)
                 item.setToolTip(f"{src} → {dest}  |  成员数: {member_count if member_count is not None else '?'}")
                 self._list.addItem(item)
                 if current_id is not None and p.get("id") == current_id:
@@ -379,6 +414,7 @@ class ProjectListPanel(QWidget):
                 QMessageBox.critical(self, "绑定失败", message)
                 return
             self._ctx.mine_project_ids = {*getattr(self._ctx, "mine_project_ids", ()), project_id}
+            self.refresh_binding_state()
             QMessageBox.information(self, "绑定成功", "已将所选项目设为当前本地工程的默认同步目标。")
 
         def _on_validation_error(error: str):
