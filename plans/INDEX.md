@@ -10,6 +10,8 @@
 
 ## 当前实施
 
+- [paratranz-panel-ui-polish](paratranz-panel-ui-polish/plan.md)：S01～S03 已实现并完成 QA（视觉统一与列宽/导出修复、导航与统一分页、列表卡片化/概览多段进度/术语搜索/文件跳转），371 项 ParaTranz 与视觉壳回归、3 项样式表测试及 Ruff 检查通过，见[增量记录](../docs/changelogs/paratranz-panel-ui-polish/story-01-to-03/2026-12-02-001-paratranz-panel-ui-polish.md)。
+
 - [简易模式文件工作台](file-desk/plan.md) S01 至 S04 已实现。[开始页与模式切换](../docs/changelogs/file-desk/story-04/2026-12-01-001-start-page-and-mode-switch.md)记录标准开始页、共享参考选择和返回原页面的验证。
 
 - [project-text-encoding S14](project-text-encoding/plan.md#s14对话目录重建遵循快照读取事实2026-11-20)：对话目录重建已复用 `snapshot_read_options()`，保持快照编码、语言及策略；加载专项 23 passed，索引/来源发布/后台交付组 42 passed，全仓 Ruff/格式通过。范围及证据见[增量记录](../docs/changelogs/project-text-encoding/story-14-dialogue-snapshot-reading/2026-11-20-001-dialogue-catalog-read-facts.md)（2026-11-20）。

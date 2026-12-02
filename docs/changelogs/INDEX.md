@@ -1,5 +1,15 @@
 # 变更日志索引
 
+- 2026-12-03 [修正阅读顺序测试中助手首次填写译文的状态预期](paratranz-categorized-upload/story-28/2026-12-03-006-assistant-edit-stage-after-sort.md)。
+
+- 2026-12-03 [修复词条编辑器字段徽章的文字重影](unplanned/workbench-ui-polish/2026-12-03-008-entry-editor-field-badge-paint.md)。
+
+- 2026-12-03 [修复 ParaTranz 文件跳转、词条翻页和术语搜索](paratranz-panel-ui-polish/story-01-to-03/2026-12-03-002-file-navigation-and-paging.md)。
+
+- 2026-12-02 [统一词条编辑弹窗上下文字段表样式与工作台 7 状态行配色](unplanned/workbench-ui-polish/2026-12-02-007-entry-editor-tables-unified-stage-colors.md)。
+
+- 2026-12-02 [ParaTranz 管理面板三阶段 UI 优化](paratranz-panel-ui-polish/story-01-to-03/2026-12-02-001-paratranz-panel-ui-polish.md)。
+
 - 2026-12-02 [修复导航按钮悬停变黑、选中闪灰和高 DPI 像素取样](unplanned/navigation-rail-polish/2026-12-02-002-navigation-hover-and-selection-blending.md)。
 
 - 2026-12-02 [左侧导航栏按方案 A（Win11 Fluent 精致风）重构视觉与对齐网格](unplanned/navigation-rail-polish/2026-12-02-001-fluent-navigation-rail-plan-a.md)。
