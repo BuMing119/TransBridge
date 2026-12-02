@@ -1,5 +1,13 @@
 # 变更日志索引
 
+- 2026-12-02 [修复导航按钮悬停变黑、选中闪灰和高 DPI 像素取样](unplanned/navigation-rail-polish/2026-12-02-002-navigation-hover-and-selection-blending.md)。
+
+- 2026-12-02 [左侧导航栏按方案 A（Win11 Fluent 精致风）重构视觉与对齐网格](unplanned/navigation-rail-polish/2026-12-02-001-fluent-navigation-rail-plan-a.md)。
+
+- 2026-12-02 [修复工作台「字段」列文字重影](unplanned/workbench-ui-polish/2026-12-02-006-field-badge-double-paint.md)。
+
+- 2026-12-02 [工作台词条表改用「字段」列、平铺行背景与左侧状态色条](unplanned/workbench-ui-polish/2026-12-02-005-workbench-table-field-column-and-stage-row-colors.md)。
+
 - 2026-12-02 [第三批 UI 冗余说明精简与收口清理](maintenance/ui-persistent-copy-cleanup/2026-12-02-003-final-batch.md)。
 
 - 2026-12-02 [第二批 UI 冗余复述与常驻教学文案清理](maintenance/ui-persistent-copy-cleanup/2026-12-02-002-second-batch.md)。
