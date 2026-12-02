@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections import Counter, OrderedDict
+from dataclasses import dataclass
 from pathlib import Path
 from threading import RLock
 
@@ -14,7 +15,7 @@ from transbridge.application.projects.source_extraction import hydrate_extracted
 from transbridge.application.projects.source_hydration_cache import SourceReadHydration
 from transbridge.application.translation.result_merge import source_locator_signature
 from transbridge.parser.plugin.dialogue_order_binary import DialogueOrderCancelled
-from transbridge.persistence.v2.ids import ProjectId
+from transbridge.persistence.v2.ids import ProjectId, VariantId
 from transbridge.persistence.v2.variant import SourceFingerprint
 
 from .connection import project_connection
@@ -22,9 +23,20 @@ from .format import ProjectStorageConflict
 from .reads import iter_source_read_entries, read_entries, read_namespace_counts, read_sources, require_variant
 
 _CACHE_LIMIT = 16
+_CACHE_ROW_LIMIT = 50_000
+
+type _DatabaseSignature = tuple[int, int, bytes]
+type _SourceCacheKey = tuple[Path, ProjectId, VariantId, SourceNamespace]
 
 
-def _db_file_signature(path: Path) -> tuple[int, int, bytes] | None:
+@dataclass(frozen=True, slots=True)
+class _CachedSourceRead:
+    signature: _DatabaseSignature
+    hydration: SourceReadHydration
+    includes_dialogue_order: bool
+
+
+def _db_file_signature(path: Path) -> _DatabaseSignature | None:
     try:
         stat = path.stat()
         if stat.st_size < 28:
@@ -41,7 +53,7 @@ class ProjectSourceReads:
     def __init__(self, projects, lifecycle) -> None:
         self.projects = projects
         self.lifecycle = lifecycle
-        self._cache: OrderedDict[tuple, SourceReadHydration] = OrderedDict()
+        self._cache: OrderedDict[_SourceCacheKey, _CachedSourceRead] = OrderedDict()
         self._cache_lock = RLock()
 
     def source(self, variant, namespace, *, include_dialogue_order=False, cancellation=None) -> SourceReadHydration:
@@ -65,28 +77,20 @@ class ProjectSourceReads:
             return SourceReadHydration(SourceFingerprint(namespace, fingerprint.sha256), tuple(entries), dialogue)
 
         path = self.projects.store_for(variant.ref.project_id).path
-        signature = _db_file_signature(path)
-        cache_key = (
-            str(path),
-            signature,
-            variant.ref.project_id.value,
-            variant.ref.identity.value,
-            namespace.value,
-            fingerprint.sha256,
-            bool(include_dialogue_order),
-        )
-        if signature is not None:
-            with self._cache_lock:
-                cached = self._cache.get(cache_key)
-                if cached is not None:
+        cache_key = (path, variant.ref.project_id, variant.ref.identity, namespace)
+        with self._cache_lock:
+            signature = _db_file_signature(path)
+            cached = self._cache.get(cache_key)
+            if cached is not None:
+                if cached.signature != signature:
+                    del self._cache[cache_key]
+                elif cached.hydration.fingerprint == fingerprint and (
+                    not include_dialogue_order or cached.includes_dialogue_order
+                ):
                     self._cache.move_to_end(cache_key)
-                    return cached
-                if not include_dialogue_order:
-                    rich_key = (*cache_key[:-1], True)
-                    cached_rich = self._cache.get(rich_key)
-                    if cached_rich is not None:
-                        self._cache.move_to_end(rich_key)
-                        return SourceReadHydration(cached_rich.fingerprint, cached_rich.entries, None)
+                    if not include_dialogue_order and cached.includes_dialogue_order:
+                        return SourceReadHydration(fingerprint, cached.hydration.entries, None)
+                    return cached.hydration
 
         with project_connection(path) as connection:
             require_variant(connection, variant.ref.identity)
@@ -113,13 +117,30 @@ class ProjectSourceReads:
                 ErrorCategory.CANCELLED, "DIALOGUE_ORDER_CANCELLED", "已取消对话排序准备。", cause=exc
             ) from exc
         hydration = SourceReadHydration(SourceFingerprint(namespace, fingerprint.sha256), tuple(entries), dialogue)
-        if signature is not None and _db_file_signature(path) == signature:
-            with self._cache_lock:
-                self._cache[cache_key] = hydration
-                self._cache.move_to_end(cache_key)
-                while len(self._cache) > _CACHE_LIMIT:
-                    self._cache.popitem(last=False)
+        if signature is not None and len(hydration.entries) <= _CACHE_ROW_LIMIT:
+            self._publish_cached_source(cache_key, _CachedSourceRead(signature, hydration, include_dialogue_order))
         return hydration
+
+    def _publish_cached_source(self, key: _SourceCacheKey, candidate: _CachedSourceRead) -> None:
+        with self._cache_lock:
+            # Validate at publication so an earlier read cannot displace a newer result.
+            if _db_file_signature(key[0]) != candidate.signature:
+                return
+            previous = self._cache.get(key)
+            if (
+                previous is not None
+                and previous.signature == candidate.signature
+                and previous.hydration.fingerprint == candidate.hydration.fingerprint
+                and previous.includes_dialogue_order
+                and not candidate.includes_dialogue_order
+            ):
+                return
+            self._cache[key] = candidate
+            self._cache.move_to_end(key)
+            rows = sum(len(item.hydration.entries) for item in self._cache.values())
+            while len(self._cache) > _CACHE_LIMIT or rows > _CACHE_ROW_LIMIT:
+                _, removed = self._cache.popitem(last=False)
+                rows -= len(removed.hydration.entries)
 
     def namespace_counts(self, variant) -> Counter[SourceNamespace]:
         """Count visible entries per namespace via SQL aggregation plus in-memory overlay."""

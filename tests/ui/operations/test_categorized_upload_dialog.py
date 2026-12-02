@@ -355,6 +355,44 @@ def test_unchecking_only_loading_plugin_cancels_obsolete_load_cleanly(qapp, work
         subject.close()
 
 
+@pytest.mark.parametrize("user_cancel", [False, True])
+def test_cancelled_preview_exception_follows_latest_selection_unless_user_cancelled(qapp, worker_queue, user_cancel):
+    calls = []
+
+    def preview(_progress, cancel, *, source_ids):
+        calls.append(source_ids)
+        if cancel.is_set():
+            raise RuntimeError("读取已中断")
+        return tuple(source for source in _sources() if source.source_id in source_ids)
+
+    subject = _dialog(
+        load_catalog=lambda *_: (SourceOption("a", "A.esp", (), True), SourceOption("b", "B.esp", (), False)),
+        load_preview=preview,
+        batch=None,
+    )
+    try:
+        qapp.processEvents()
+        worker_queue[-1].complete()
+        subject._load_sources()
+        subject._source_list.item(0).setCheckState(Qt.CheckState.Unchecked)
+        subject._source_list.item(1).setCheckState(Qt.CheckState.Checked)
+        if user_cancel:
+            subject.reject()
+        worker_queue[-1].complete()
+        assert calls == [("a",)]
+        if user_cancel:
+            assert "已取消读取" in subject._transfer.status.text()
+            assert subject._worker is None and not subject._preview_timer.isActive()
+        else:
+            assert "失败" not in subject._transfer.status.text()
+            worker_queue[-1].complete()
+            assert calls == [("a",), ("b",)]
+            assert subject.selection().file_keys == ("b:items",)
+            assert subject._upload_button.isEnabled()
+    finally:
+        subject.close()
+
+
 def test_checking_files_updates_summary_without_rebuilding_tree_or_reloading(qapp, worker_queue):
     calls = []
 

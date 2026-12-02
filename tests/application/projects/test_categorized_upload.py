@@ -1,5 +1,7 @@
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from itertools import count
+from threading import Event
 
 import pytest
 
@@ -279,14 +281,15 @@ def test_scoped_snapshot_reads_only_selected_sources_via_deferred_for_sources(pr
 
 
 def test_stored_source_reads_caches_unchanged_db_and_respects_cancellation(project, monkeypatch):
-    from threading import Event
-
     services, service, context, first, _second = project
     variant = services.project_lifecycle.active.variant.snapshot()
     first_ns = next(item.namespace for item in service.catalog(context).value if item.label == first.name)
 
+    before_upgrade = service._stored_sources.source(variant, first_ns)
     rich = service._stored_sources.source(variant, first_ns, include_dialogue_order=True)
     assert rich.dialogue_order is not None
+    assert rich.entries == before_upgrade.entries
+    assert len(service._stored_sources._cache) == 1
 
     monkeypatch.setattr(
         source_reads,
@@ -325,6 +328,106 @@ def test_stored_source_reads_caches_unchanged_db_and_respects_cancellation(proje
     )
     assert read_calls == [first_ns]
     assert refreshed == rich
+
+
+@pytest.mark.parametrize("project", [1500], indirect=True)
+def test_stored_source_reads_release_previous_db_generations_after_saves(project):
+    services, service, context, first, _second = project
+    first_ns = next(item.namespace for item in service.catalog(context).value if item.label == first.name)
+    stored = service._stored_sources
+    hydration = stored.source(services.project_lifecycle.active.variant.snapshot(), first_ns)
+    key = hydration.entries[0].entry_key
+    assert len(hydration.entries) == 1500
+
+    for index in range(6):
+        edited = services.gui_project_commands.update_entry(key, context, translation=f"第 {index + 1} 版", stage=3)
+        assert edited.is_success, edited.diagnostics
+        saved = services.gui_project_commands.save(context)
+        assert saved.is_success, saved.diagnostics
+        variant = services.project_lifecycle.active.variant.snapshot()
+
+        updated = stored.source(variant, first_ns)
+
+        assert updated is not hydration
+        assert len(updated.entries) == 1500
+        assert len(stored._cache) == 1
+        assert stored.source(variant, first_ns) is updated
+        hydration = updated
+
+
+def test_stored_source_reads_do_not_replace_new_cache_with_late_old_read(project, monkeypatch):
+    services, service, context, first, _second = project
+    first_ns = next(item.namespace for item in service.catalog(context).value if item.label == first.name)
+    stored = service._stored_sources
+    old_variant = services.project_lifecycle.active.variant.snapshot()
+    before = stored.source(old_variant, first_ns)
+    decoding = Event()
+    resume = Event()
+    original = source_reads.dialogue_order_from_snapshot
+
+    def pause_first_decode(snapshot, **kwargs):
+        if not decoding.is_set():
+            decoding.set()
+            assert resume.wait(10)
+        return original(snapshot, **kwargs)
+
+    monkeypatch.setattr(source_reads, "dialogue_order_from_snapshot", pause_first_decode)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        old_read = executor.submit(stored.source, old_variant, first_ns, include_dialogue_order=True)
+        try:
+            assert decoding.wait(10)
+            edited = services.gui_project_commands.update_entry(
+                before.entries[0].entry_key, context, translation="新译文", stage=3
+            )
+            assert edited.is_success, edited.diagnostics
+            saved = services.gui_project_commands.save(context)
+            assert saved.is_success, saved.diagnostics
+            new_variant = services.project_lifecycle.active.variant.snapshot()
+            current = stored.source(new_variant, first_ns, include_dialogue_order=True)
+        finally:
+            resume.set()
+        assert old_read.result(timeout=10) is not current
+
+    assert len(stored._cache) == 1
+    assert stored.source(new_variant, first_ns, include_dialogue_order=True) is current
+    assert stored.source(new_variant, first_ns).entries is current.entries
+
+
+@pytest.mark.parametrize("project", [4], indirect=True)
+@pytest.mark.parametrize(("limit", "capacity"), [("_CACHE_LIMIT", 1), ("_CACHE_ROW_LIMIT", 4)])
+def test_stored_source_reads_evict_oldest_at_either_cache_limit(project, monkeypatch, limit, capacity):
+    services, service, context, first, second = project
+    variant = services.project_lifecycle.active.variant.snapshot()
+    catalog = {item.label: item.namespace for item in service.catalog(context).value}
+    stored = service._stored_sources
+    monkeypatch.setattr(source_reads, limit, capacity)
+
+    first_read = stored.source(variant, catalog[first.name])
+    second_read = stored.source(variant, catalog[second.name])
+
+    assert len(first_read.entries) == 4
+    assert len(second_read.entries) == 1
+    assert stored.source(variant, catalog[second.name]) is second_read
+    assert stored.source(variant, catalog[first.name]) is not first_read
+    assert stored.source(variant, catalog[second.name]) is not second_read
+
+
+@pytest.mark.parametrize("project", [4], indirect=True)
+def test_stored_source_reads_oversized_sources_without_evicting_cached_sources(project, monkeypatch):
+    services, service, context, first, second = project
+    variant = services.project_lifecycle.active.variant.snapshot()
+    catalog = {item.label: item.namespace for item in service.catalog(context).value}
+    stored = service._stored_sources
+    monkeypatch.setattr(source_reads, "_CACHE_ROW_LIMIT", 3)
+
+    small = stored.source(variant, catalog[second.name])
+    large = stored.source(variant, catalog[first.name])
+    reread = stored.source(variant, catalog[first.name])
+
+    assert len(large.entries) == 4
+    assert reread == large
+    assert reread is not large
+    assert stored.source(variant, catalog[second.name]) is small
 
 
 def test_catalog_counts_use_sql_aggregation_with_unsaved_edit_and_tombstone_overlay(project, monkeypatch):

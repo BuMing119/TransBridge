@@ -97,11 +97,12 @@ def test_transfer_dialog_long_context_and_diagnostics(layout_app, monkeypatch, d
     )
     names = {key: LONG_NAME if key == field else "Default" for key in ("project", "variant", "target")}
     view = dialog_type(names["project"], names["variant"], names["target"], **callbacks)
+    status = view._status if isinstance(view, BatchDownloadDialog) else view._transfer.status
     view.resize(850, 750)
     view.show()
     try:
         if field == "status":
-            view._status.setText(LONG_ERROR)
+            status.setText(LONG_ERROR)
             view._summary.setText(LONG_PATH)
         settle_layout(layout_app)
         assert view.width() == 850
@@ -109,8 +110,9 @@ def test_transfer_dialog_long_context_and_diagnostics(layout_app, monkeypatch, d
         if field != "status":
             assert names[field] in scope.text()
         else:
-            assert view._status.text() == LONG_ERROR
-        _assert_resizable(layout_app, view, (scope, view._status, view._summary))
+            assert status.isVisible() and status.text() == LONG_ERROR
+            assert view._summary.text() == LONG_PATH
+        _assert_resizable(layout_app, view, (scope, status, view._summary))
     finally:
         view.close()
 

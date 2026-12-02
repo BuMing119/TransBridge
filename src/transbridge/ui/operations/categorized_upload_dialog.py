@@ -401,17 +401,16 @@ class CategorizedUploadDialog(QDialog):
                 self._change_selection.show()
             else:
                 self._render_receipt(outcome)
+        elif was_obsolete:
+            self._transfer.set_status("", SemanticState.INFO)
+            follow_up = True
+        elif self._cancel_event.is_set():
+            self._transfer.set_status(
+                f"已取消读取{'插件' if phase == 'catalog' else self._file_label}", SemanticState.INFO
+            )
         elif self._error is not None:
             action = "读取插件目录" if phase == "catalog" else f"读取{self._file_label}"
             self._transfer.set_status(f"{action}失败：{self._error}", SemanticState.ERROR)
-        elif self._cancel_event.is_set():
-            if was_obsolete and self._load_catalog is not None and phase == "load":
-                self._transfer.set_status("", SemanticState.INFO)
-                follow_up = True
-            else:
-                self._transfer.set_status(
-                    f"已取消读取{'插件' if phase == 'catalog' else self._file_label}", SemanticState.INFO
-                )
         elif outcome is None:
             self._transfer.set_status("未能读取上传范围", SemanticState.ERROR)
         elif phase == "catalog" or (phase == "load" and self._load_catalog is None):
