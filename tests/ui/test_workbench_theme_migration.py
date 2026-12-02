@@ -8,7 +8,7 @@ from time import perf_counter
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import QEvent, QPersistentModelIndex, Qt
-from PyQt6.QtGui import QPalette
+from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import QApplication, QLineEdit, QStyleOptionViewItem
 import pytest
 
@@ -27,7 +27,7 @@ from transbridge.ui.workbench.cards.upload_card import UploadCard
 from transbridge.ui.workbench.cards.write_card import WriteCard
 from transbridge.ui.workbench.filters_presenter import FilterState
 from transbridge.ui.workbench.step2 import Step2PreviewWidget
-from transbridge.ui.workbench.translation_table import COL_CONTEXT, COL_TRANSLATION
+from transbridge.ui.workbench.translation_table import COL_CONTEXT, COL_ORIGINAL, COL_TRANSLATION
 from transbridge.ui.workbench.widget import WorkbenchWidget
 
 
@@ -159,8 +159,9 @@ def test_filter_and_stage_states_have_text_and_accessible_metadata(
     widget._filters_view.apply_state(FilterState(focus_labeled=True))
     assert widget._filters_view.focus_button.isChecked()
     assert widget._filters_view.focus_button.accessibleDescription() == "已启用"
-    assert "已翻译" in widget._table.model().index(0, COL_CONTEXT).data(Qt.ItemDataRole.DisplayRole)
-    assert "未翻译" in widget._table.model().index(1, COL_CONTEXT).data(Qt.ItemDataRole.DisplayRole)
+    assert widget._table.model().index(0, COL_CONTEXT).data(Qt.ItemDataRole.DisplayRole) == "NPC_:FULL"
+    assert "已翻译" in widget._table.model().index(0, COL_CONTEXT).data(Qt.ItemDataRole.ToolTipRole)
+    assert "未翻译" in widget._table.model().index(1, COL_CONTEXT).data(Qt.ItemDataRole.ToolTipRole)
     assert widget._table.accessibleDescription()
 
     widget.close()
@@ -183,14 +184,21 @@ def test_status_cell_text_and_theme_visual_follow_the_same_stage(
     entry = collection.get_by_id("0")
 
     widget._on_stage_change(entry, STAGE_QUESTIONABLE)
-    option = QStyleOptionViewItem()
-    index = widget._table.model().index(0, COL_CONTEXT)
-    widget._table.itemDelegate().initStyleOption(option, index)
-    expected = theme_view.domain_brushes(service.snapshot()).stage(str(STAGE_QUESTIONABLE))
+    for column in (COL_CONTEXT, COL_ORIGINAL):
+        option = QStyleOptionViewItem()
+        index = widget._table.model().index(0, column)
+        widget._table.itemDelegate().initStyleOption(option, index)
+        assert option.backgroundBrush.color() == QColor("#FFF7E0")
 
-    assert "有疑问" in widget._table.model().index(0, COL_CONTEXT).data(Qt.ItemDataRole.DisplayRole)
-    assert option.backgroundBrush.color() == expected.background.color()
-    assert option.palette.brush(option.palette.ColorRole.Text).color() == expected.foreground.color()
+    assert widget._table.model().index(0, COL_CONTEXT).data(Qt.ItemDataRole.DisplayRole) == "NPC_:FULL"
+    assert "有疑问" in widget._table.model().index(0, COL_CONTEXT).data(Qt.ItemDataRole.ToolTipRole)
+
+    service.set_preference(ThemePreference(ThemeMode.DARK, DEFAULT_THEME_ID), persist=False)
+    for column in (COL_CONTEXT, COL_ORIGINAL):
+        option = QStyleOptionViewItem()
+        index = widget._table.model().index(0, column)
+        widget._table.itemDelegate().initStyleOption(option, index)
+        assert option.backgroundBrush.color() == QColor("#31281B")
 
     widget.close()
     project.close()

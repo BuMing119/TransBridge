@@ -5,8 +5,8 @@ from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QSize, Qt
-from PyQt6.QtGui import QFocusEvent, QFont, QFontMetrics, QPalette, QPixmap
+from PyQt6.QtCore import QPoint, QSize, Qt
+from PyQt6.QtGui import QColor, QFocusEvent, QFont, QFontMetrics, QImage, QPainter, QPalette, QPixmap
 from PyQt6.QtWidgets import QApplication, QHBoxLayout, QLabel, QMessageBox, QStyleOptionViewItem, QWidget
 
 from transbridge.application.projects import (
@@ -17,7 +17,10 @@ from transbridge.application.projects import (
 from transbridge.config.ui_preferences import DEFAULT_THEME_ID, ThemeMode
 from transbridge.converter.translation_entry import (
     STAGE_CHECKED,
+    STAGE_HIDDEN,
+    STAGE_LOCKED,
     STAGE_QUESTIONABLE,
+    STAGE_REVIEWED,
     STAGE_TRANSLATED,
     STAGE_UNTRANSLATED,
     TranslationEntry,
@@ -34,10 +37,12 @@ from transbridge.ui.workbench.selection_actions_bar import SelectionActionsBar
 from transbridge.ui.workbench.step2 import Step2PreviewWidget
 from transbridge.ui.workbench.table_presenter import RenderSession
 from transbridge.ui.workbench.translation_table import (
+    COL_CHECK,
     COL_CONTEXT,
     COL_INDEX,
     COL_KEY,
     COL_MARK,
+    COL_ORIGINAL,
     COL_TRANSLATION,
     TranslationTable,
 )
@@ -118,18 +123,16 @@ def test_delegate_distinguishes_translated_pills_middle_elides_keys_and_italiciz
         untranslated = _entry(1, STAGE_UNTRANSLATED, "")
         translated = _entry(2, STAGE_TRANSLATED, "已译文本")
         doubt = _entry(3, STAGE_QUESTIONABLE, "疑问文本")
-        table.start_render(RenderSession(1, None, (untranslated, translated, doubt)), {}, {})
+        hidden = _entry(4, STAGE_HIDDEN, "隐藏文本")
+        table.start_render(RenderSession(1, None, (untranslated, translated, doubt, hidden)), {}, {})
         delegate = table._theme_delegate
 
-        assert (
-            delegate._stage_backgrounds[str(STAGE_TRANSLATED)] != delegate._stage_backgrounds[str(STAGE_UNTRANSLATED)]
-        )
-        assert (
-            delegate._stage_foregrounds[str(STAGE_TRANSLATED)] != delegate._stage_foregrounds[str(STAGE_UNTRANSLATED)]
-        )
-        assert (
-            delegate._stage_backgrounds[str(STAGE_QUESTIONABLE)] != delegate._stage_backgrounds[str(STAGE_UNTRANSLATED)]
-        )
+        assert delegate.row_background_color(STAGE_UNTRANSLATED) is None
+        assert delegate.accent_bar_color(STAGE_UNTRANSLATED) is None
+        assert delegate.row_background_color(STAGE_TRANSLATED) == QColor("#EFF6FF")
+        assert delegate.accent_bar_color(STAGE_TRANSLATED) == QColor("#3B82F6")
+        assert delegate.row_background_color(STAGE_QUESTIONABLE) == QColor("#FFF7E0")
+        assert delegate.accent_bar_color(STAGE_QUESTIONABLE) == QColor("#D97706")
 
         key_opt = QStyleOptionViewItem()
         delegate.initStyleOption(key_opt, table.model().index(0, COL_KEY))
@@ -143,8 +146,177 @@ def test_delegate_distinguishes_translated_pills_middle_elides_keys_and_italiciz
         delegate.initStyleOption(filled_trans_opt, table.model().index(1, COL_TRANSLATION))
         assert not filled_trans_opt.font.italic()
 
+        hidden_opt = QStyleOptionViewItem()
+        delegate.initStyleOption(hidden_opt, table.model().index(3, COL_ORIGINAL))
+        assert hidden_opt.palette.color(QPalette.ColorRole.Text) == QColor("#64748B")
+        assert hidden_opt.palette.color(QPalette.ColorRole.HighlightedText) != QColor("#64748B")
+
+        assert delegate._background(untranslated, COL_ORIGINAL) is None
+        assert delegate._background(translated, COL_ORIGINAL) == delegate._stage_backgrounds[str(STAGE_TRANSLATED)]
         assert delegate._background(translated, COL_CONTEXT) == delegate._stage_backgrounds[str(STAGE_TRANSLATED)]
         table.close()
+
+    _with_theme(check)
+
+
+def test_field_column_order_formatting_flat_rows_and_header_menu() -> None:
+    assert COL_KEY < COL_CONTEXT < COL_ORIGINAL < COL_TRANSLATION
+    table = TranslationTable(on_progress=lambda *_: None, on_batch=lambda: None)
+    try:
+        assert not table.alternatingRowColors()
+        assert table.model().headerData(COL_CONTEXT, Qt.Orientation.Horizontal) == "字段"
+        entries = (
+            TranslationEntry("e1", "k1", "Orig 1", "", STAGE_UNTRANSLATED, "FLOR:RNAM"),
+            TranslationEntry("e2", "k2", "Orig 2", "译文", STAGE_REVIEWED, "INFO:NAM1|00012345"),
+            TranslationEntry("e3", "k3", "Orig 3", "", STAGE_LOCKED, None),
+        )
+        table.start_render(RenderSession(1, None, entries), {}, {})
+        assert table.model().index(0, COL_CONTEXT).data(Qt.ItemDataRole.DisplayRole) == "FLOR:RNAM"
+        assert table.model().index(1, COL_CONTEXT).data(Qt.ItemDataRole.DisplayRole) == "INFO:NAM1"
+        assert table.model().index(2, COL_CONTEXT).data(Qt.ItemDataRole.DisplayRole) == ""
+        tip1 = table.model().index(1, COL_CONTEXT).data(Qt.ItemDataRole.ToolTipRole)
+        assert "INFO:NAM1" in tip1 and "00012345" in tip1 and "已审核" in tip1
+
+        from PyQt6.QtWidgets import QMenu
+
+        seen_titles: list[str] = []
+        original_exec = QMenu.exec
+
+        def capture_menu(self_menu, *_args, **_kwargs):
+            seen_titles.extend(action.text() for action in self_menu.actions())
+            return None
+
+        QMenu.exec = capture_menu
+        try:
+            table._on_header_context_menu(QPoint(5, 5))
+        finally:
+            QMenu.exec = original_exec
+        assert "显示字段列" in seen_titles
+        assert "显示类型 / 状态列" not in seen_titles
+    finally:
+        table.close()
+
+
+def test_field_text_is_drawn_only_by_the_badge(monkeypatch) -> None:
+    table = TranslationTable(on_progress=lambda *_: None, on_batch=lambda: None)
+    try:
+        entries = (
+            _entry(1, STAGE_TRANSLATED),
+            TranslationEntry("id-2", "k2", "Original 2", "", STAGE_TRANSLATED, None),
+        )
+        table.start_render(RenderSession(1, None, entries), {}, {})
+        delegate = table.itemDelegate()
+
+        def render_field(row: int) -> QImage:
+            image = QImage(table.columnWidth(COL_CONTEXT), table.rowHeight(row), QImage.Format.Format_RGB32)
+            image.fill(Qt.GlobalColor.white)
+            option = QStyleOptionViewItem()
+            option.initFrom(table)
+            option.widget = table
+            option.rect = image.rect()
+            with QPainter(image) as painter:
+                delegate.paint(painter, option, table.model().index(row, COL_CONTEXT))
+            return image
+
+        empty_field = render_field(1)
+        assert render_field(0) != empty_field
+        monkeypatch.setattr(delegate, "_paint_field_badge", lambda *args, **kwargs: None)
+        assert render_field(0) == empty_field
+    finally:
+        table.close()
+
+
+def test_all_seven_stage_colors_and_offscreen_pixels_switch_between_light_and_dark() -> None:
+    original_style, original_palette = _APP.styleSheet(), QPalette(_APP.palette())
+    preferences = SimpleNamespace(
+        load=lambda: SimpleNamespace(theme_mode=ThemeMode.LIGHT, theme_id=DEFAULT_THEME_ID, diagnostics=())
+    )
+    service = ThemeService(_APP, create_builtin_registry(), preferences)
+    service.start()
+    theme_view = ThemeView(service)
+    table = TranslationTable(on_progress=lambda *_: None, on_batch=lambda: None, theme_view=theme_view)
+    try:
+        entries = (
+            TranslationEntry("s0", "k0", "O0", "", STAGE_UNTRANSLATED, "FLOR:RNAM"),
+            TranslationEntry("s1", "k1", "O1", "T1", STAGE_TRANSLATED, "FLOR:RNAM"),
+            TranslationEntry("s2", "k2", "O2", "T2", STAGE_QUESTIONABLE, "FLOR:RNAM"),
+            TranslationEntry("s3", "k3", "O3", "T3", STAGE_CHECKED, "FLOR:RNAM"),
+            TranslationEntry("s5", "k5", "O5", "T5", STAGE_REVIEWED, "FLOR:RNAM"),
+            TranslationEntry("s9", "k9", "O9", "T9", STAGE_LOCKED, "FLOR:RNAM"),
+            TranslationEntry("sh", "kh", "Oh", "Th", STAGE_HIDDEN, "FLOR:RNAM"),
+        )
+        table.resize(920, 340)
+        table.show()
+        table.start_render(RenderSession(1, None, entries), {}, {})
+        table.selectRow(5)  # select locked row to verify accent bar survives selection
+        _APP.processEvents()
+
+        light_expected = {
+            1: ("#EFF6FF", "#3B82F6"),
+            2: ("#FFF7E0", "#D97706"),
+            3: ("#ECFAFB", "#0891B2"),
+            4: ("#EDFBF2", "#16A34A"),
+            5: ("#FEF0F0", "#DC2626"),
+            6: ("#F3F5F8", "#94A3B8"),
+        }
+        img = table.viewport().grab().toImage()
+        scale = img.devicePixelRatio()
+
+        def pixel_at(x: int, y: int) -> QColor:
+            return img.pixelColor(round(x * scale), round(y * scale))
+
+        row0_rect = table.visualRect(table.model().index(0, COL_ORIGINAL))
+        assert pixel_at(row0_rect.right() - 12, row0_rect.center().y()) == QColor("#FFFFFF")
+
+        for row, (bg_hex, accent_hex) in light_expected.items():
+            check_rect = table.visualRect(table.model().index(row, COL_CHECK))
+            assert pixel_at(check_rect.left() + 1, check_rect.center().y()) == QColor(accent_hex)
+            if row != 5:
+                orig_rect = table.visualRect(table.model().index(row, COL_ORIGINAL))
+                assert pixel_at(orig_rect.right() - 12, orig_rect.center().y()) == QColor(bg_hex)
+
+        service.set_preference(ThemePreference(ThemeMode.DARK, DEFAULT_THEME_ID), persist=False)
+        _APP.processEvents()
+        img = table.viewport().grab().toImage()
+        scale = img.devicePixelRatio()
+
+        dark_expected = {
+            1: ("#1B2838", "#60A5FA"),
+            2: ("#31281B", "#FBBF24"),
+            3: ("#182D32", "#22D3EE"),
+            4: ("#1A2E25", "#4ADE80"),
+            5: ("#331F22", "#F87171"),
+            6: ("#252931", "#64748B"),
+        }
+        for row, (bg_hex, accent_hex) in dark_expected.items():
+            check_rect = table.visualRect(table.model().index(row, COL_CHECK))
+            assert pixel_at(check_rect.left() + 1, check_rect.center().y()) == QColor(accent_hex)
+            if row != 5:
+                orig_rect = table.visualRect(table.model().index(row, COL_ORIGINAL))
+                assert pixel_at(orig_rect.right() - 12, orig_rect.center().y()) == QColor(bg_hex)
+    finally:
+        table.close()
+        theme_view.close()
+        service.close()
+        _APP.setStyleSheet(original_style)
+        _APP.setPalette(original_palette)
+
+
+def test_summary_pills_display_stage_legend_dots_except_total() -> None:
+    def check(theme_view: ThemeView) -> None:
+        view = StatisticsSummaryView(theme_view=theme_view)
+        try:
+            view.set_summary(StatisticsSummary(total=100, untranslated=40, needs_review=10, completed=50))
+            assert view._buttons["total"].icon().isNull()
+            for key in ("untranslated", "review", "completed"):
+                btn = view._buttons[key]
+                assert not btn.icon().isNull()
+                bold_font = QFont(btn.font())
+                bold_font.setBold(True)
+                needed = QFontMetrics(bold_font).horizontalAdvance(btn.text()) + btn.iconSize().width() + 6
+                assert btn.minimumWidth() > needed
+        finally:
+            view.close()
 
     _with_theme(check)
 

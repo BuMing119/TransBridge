@@ -3,10 +3,11 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QFont, QFontMetrics
+from PyQt6.QtCore import QRectF, QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QMenu, QPushButton, QToolButton, QWidget
 
+from transbridge.converter.translation_entry import STAGE_QUESTIONABLE, STAGE_TRANSLATED
 from transbridge.ui.foundation.components import (
     ComponentKind,
     ComponentStyle,
@@ -16,10 +17,31 @@ from transbridge.ui.foundation.components import (
 )
 from transbridge.ui.shell.action_catalog import IntentId
 from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
+from transbridge.ui.workbench.stage_row_palette import is_dark_theme_snapshot, stage_palette_for_scheme
 from transbridge.ui.workbench.workflow_presenter import (
     ContextActionViewState,
     StatisticsSummary,
 )
+
+
+def _legend_dot_icon(color, *, outlined: bool = False) -> QIcon:
+    size = 8
+    scale = 2
+    pixmap = QPixmap(size * scale, size * scale)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    pixmap.setDevicePixelRatio(scale)
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    if outlined:
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(color, 1.5))
+        painter.drawEllipse(QRectF(1.75, 1.75, 4.5, 4.5))
+    else:
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        painter.drawEllipse(QRectF(1.0, 1.0, 6.0, 6.0))
+    painter.end()
+    return QIcon(pixmap)
 
 
 class StatisticsSummaryView(QWidget):
@@ -32,18 +54,42 @@ class StatisticsSummaryView(QWidget):
         layout = FilterFlowLayout(self)
         layout.setSpacing(8)
         self._buttons: dict[str, QPushButton] = {}
+        self._is_dark = False
         summary = StatisticsSummary(0, 0, 0, 0)
         for metric in summary.metrics():
             key = metric.key
             button = QPushButton(self)
             button.setCheckable(True)
+            button.setIconSize(QSize(8, 8))
             button.setProperty("tbSummaryItem", True)
             button.setProperty("summaryKey", key)
             button.clicked.connect(lambda checked=False, value=key: self.filter_requested.emit(value))
             layout.addWidget(button)
             self._buttons[key] = button
+        if theme_view is not None:
+            self._is_dark = is_dark_theme_snapshot(theme_view.snapshot())
+            theme_view.subscribe(self, self._apply_theme)
+        self._sync_legend_icons()
         self.set_summary(summary)
         self.set_stage_filter(frozenset())
+
+    def _apply_theme(self, snapshot) -> None:
+        is_dark = is_dark_theme_snapshot(snapshot)
+        if is_dark == self._is_dark:
+            return
+        self._is_dark = is_dark
+        self._sync_legend_icons()
+        self._sync_button_widths()
+
+    def _sync_legend_icons(self) -> None:
+        palette = stage_palette_for_scheme(self._is_dark)
+        icons = {
+            "untranslated": _legend_dot_icon(palette.untranslated_dot, outlined=True),
+            "review": _legend_dot_icon(palette.stages[STAGE_QUESTIONABLE].accent_bar),
+            "completed": _legend_dot_icon(palette.stages[STAGE_TRANSLATED].accent_bar),
+        }
+        for key, button in self._buttons.items():
+            button.setIcon(icons.get(key, QIcon()))
 
     def set_summary(self, summary: StatisticsSummary) -> None:
         for metric in summary.metrics():
@@ -67,8 +113,9 @@ class StatisticsSummaryView(QWidget):
             bold_font = QFont(button.font())
             bold_font.setBold(True)
             text_width = QFontMetrics(bold_font).horizontalAdvance(button.text())
-            # Account for horizontal pill padding (12px * 2) + 1px border each side + safety slack
-            button.setMinimumWidth(text_width + 28)
+            icon_width = (button.iconSize().width() + 6) if not button.icon().isNull() else 0
+            # Account for horizontal pill padding (12px * 2) + 1px border each side + safety slack + optional dot
+            button.setMinimumWidth(text_width + 28 + icon_width)
             button.updateGeometry()
         if (layout := self.layout()) is not None:
             layout.invalidate()

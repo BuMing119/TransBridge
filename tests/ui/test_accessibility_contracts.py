@@ -163,8 +163,11 @@ def test_translation_table_supports_keyboard_edit_and_visible_text_status() -> N
 
     assert table.accessibleName() == "翻译词条表"
     assert table.editTriggers() & QAbstractItemView.EditTrigger.EditKeyPressed
-    assert STAGE_LABELS[STAGE_QUESTIONABLE] in table.model().index(0, COL_CONTEXT).data(Qt.ItemDataRole.DisplayRole)
-    assert table.model().headerData(COL_CONTEXT, Qt.Orientation.Horizontal) == "类型 / 状态"
+    context_index = table.model().index(0, COL_CONTEXT)
+    assert context_index.data(Qt.ItemDataRole.DisplayRole) == "NPC_:FULL"
+    assert STAGE_LABELS[STAGE_QUESTIONABLE] in context_index.data(Qt.ItemDataRole.ToolTipRole)
+    assert STAGE_LABELS[STAGE_QUESTIONABLE] in context_index.data(Qt.ItemDataRole.AccessibleDescriptionRole)
+    assert table.model().headerData(COL_CONTEXT, Qt.Orientation.Horizontal) == "字段"
     table.close_rendering()
     table.close()
 

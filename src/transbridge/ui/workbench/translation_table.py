@@ -102,7 +102,7 @@ class TranslationTable(QTableView):
         header = self.horizontalHeader()
         header.setMinimumSectionSize(28)
         header.setSectionResizeMode(COL_CHECK, QHeaderView.ResizeMode.Fixed)
-        self.setColumnWidth(COL_CHECK, 30)
+        self.setColumnWidth(COL_CHECK, 32)
         header.setSectionResizeMode(COL_INDEX, QHeaderView.ResizeMode.Interactive)
         self._resizing_index = True
         try:
@@ -113,10 +113,10 @@ class TranslationTable(QTableView):
         self.setColumnWidth(COL_MARK, 48)
         header.setSectionResizeMode(COL_KEY, QHeaderView.ResizeMode.Interactive)
         self.setColumnWidth(COL_KEY, 180)
+        header.setSectionResizeMode(COL_CONTEXT, QHeaderView.ResizeMode.Interactive)
+        self.setColumnWidth(COL_CONTEXT, 104)
         header.setSectionResizeMode(COL_ORIGINAL, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(COL_TRANSLATION, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(COL_CONTEXT, QHeaderView.ResizeMode.Fixed)
-        self.setColumnWidth(COL_CONTEXT, 150)
         header.sectionResized.connect(self._on_header_section_resized)
         header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         header.customContextMenuRequested.connect(self._on_header_context_menu)
@@ -124,7 +124,7 @@ class TranslationTable(QTableView):
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerItem)
-        self.setAlternatingRowColors(True)
+        self.setAlternatingRowColors(False)
         self.setShowGrid(False)
         self.setWordWrap(False)
         self.setTextElideMode(Qt.TextElideMode.ElideRight)
@@ -200,7 +200,7 @@ class TranslationTable(QTableView):
             (COL_INDEX, "显示序号 (#)"),
             (COL_MARK, "显示标签列"),
             (COL_KEY, "显示 Key 列"),
-            (COL_CONTEXT, "显示类型 / 状态列"),
+            (COL_CONTEXT, "显示字段列"),
         )
         for col, title in columns:
             action = menu.addAction(title)

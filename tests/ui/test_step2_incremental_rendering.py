@@ -174,7 +174,8 @@ def test_translation_projection_update_does_not_restart_full_render(monkeypatch)
     assert collection.get_by_id("0").translation == "Translated"
     assert collection.get_by_id("0").stage == STAGE_TRANSLATED
     assert widget._table.model().index(0, COL_TRANSLATION).data(Qt.ItemDataRole.DisplayRole) == "Translated"
-    assert "已翻译" in widget._table.model().index(0, COL_CONTEXT).data(Qt.ItemDataRole.DisplayRole)
+    assert widget._table.model().index(0, COL_CONTEXT).data(Qt.ItemDataRole.DisplayRole) == "NPC_:FULL"
+    assert "已翻译" in widget._table.model().index(0, COL_CONTEXT).data(Qt.ItemDataRole.ToolTipRole)
     context.close_projection()
 
 
@@ -206,7 +207,8 @@ def test_stage_change_updates_one_row_without_restarting_render(monkeypatch) -> 
         assert collection.get(entry.identity).stage == STAGE_QUESTIONABLE
         persisted = next(row for row in project.aggregate.snapshot().entries if row.entry_key == entry.identity)
         assert persisted.stage.value == STAGE_QUESTIONABLE
-        assert "有疑问" in table.model().index(1, COL_CONTEXT).data(Qt.ItemDataRole.DisplayRole)
+        assert table.model().index(1, COL_CONTEXT).data(Qt.ItemDataRole.DisplayRole) == "NPC_:FULL"
+        assert "有疑问" in table.model().index(1, COL_CONTEXT).data(Qt.ItemDataRole.ToolTipRole)
         assert widget._summary.needs_review == 1
     finally:
         widget.close()

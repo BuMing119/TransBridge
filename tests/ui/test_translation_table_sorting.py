@@ -172,14 +172,14 @@ def test_context_sorts_category_then_numeric_stage():
     entries = tuple(
         replace(entry, context=context, stage=stage)
         for entry, (context, stage) in zip(
-            _entries(4), [("NPC_:FULL", 2), ("INFO:NAM1", 0), ("NPC_:FULL", 0), ("NPC_:FULL", 1)], strict=True
+            _entries(4), [("NPC_:FULL", 2), ("INFO:NAM1|0001", 0), ("NPC_:FULL", 0), ("NPC_:FULL", 1)], strict=True
         )
     )
-    from transbridge.ui.workbench.filters_presenter import entry_category
+    from transbridge.ui.workbench.translation_cell_text import entry_field_code
 
-    expected = tuple(sorted(range(4), key=lambda row: (entry_category(entries[row]), entries[row].stage)))
+    expected = tuple(sorted(range(4), key=lambda row: (entry_field_code(entries[row]).casefold(), entries[row].stage)))
     assert ordered_source_rows(entries, {}, COL_CONTEXT) == expected
-    assert expected.index(2) < expected.index(3) < expected.index(0)
+    assert expected.index(1) < expected.index(2) < expected.index(3) < expected.index(0)
 
 
 def test_sort_preserves_selection_outside_the_visible_viewport(table):
@@ -230,7 +230,7 @@ def test_locate_and_refresh_entry_use_sorted_identity(table):
     changed = replace(entries[0], translation="Changed", stage=STAGE_TRANSLATED)
     assert table.update_rendered_entry(changed, preferred_row=0) == 599
     assert table.model().index(599, COL_TRANSLATION).data(Qt.ItemDataRole.DisplayRole) == "Changed"
-    assert "已翻译" in table.model().index(599, COL_CONTEXT).data(Qt.ItemDataRole.DisplayRole)
+    assert "已翻译" in table.model().index(599, COL_CONTEXT).data(Qt.ItemDataRole.ToolTipRole)
     assert table.model().index(0, COL_TRANSLATION).data(Qt.ItemDataRole.DisplayRole) == "（无译文）"
 
 

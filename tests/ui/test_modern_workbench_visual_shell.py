@@ -275,18 +275,21 @@ def test_translation_table_uses_dense_columns_without_persistent_cell_widgets() 
             COL_INDEX,
             COL_MARK,
             COL_KEY,
+            COL_CONTEXT,
             COL_ORIGINAL,
             COL_TRANSLATION,
-            COL_CONTEXT,
         )
-    ] == ["", "#", "标签", "Key", "原文", "译文", "类型 / 状态"]
+    ] == ["", "#", "标签", "Key", "字段", "原文", "译文"]
     header = table.horizontalHeader()
     assert header.sectionResizeMode(COL_CHECK) is QHeaderView.ResizeMode.Fixed
     assert header.sectionResizeMode(COL_INDEX) is QHeaderView.ResizeMode.Interactive
     assert header.sectionResizeMode(COL_MARK) is QHeaderView.ResizeMode.Interactive
+    assert header.sectionResizeMode(COL_CONTEXT) is QHeaderView.ResizeMode.Interactive
+    assert not table.alternatingRowColors()
     assert all(table.indexWidget(table.model().index(0, column)) is None for column in range(NUM_COLUMNS))
     assert table.model().index(0, COL_INDEX).data(Qt.ItemDataRole.DisplayRole) == "1"
-    assert "已翻译" in table.model().index(0, COL_CONTEXT).data(Qt.ItemDataRole.DisplayRole)
+    assert table.model().index(0, COL_CONTEXT).data(Qt.ItemDataRole.DisplayRole) == "WRLD:FULL"
+    assert "已翻译" in table.model().index(0, COL_CONTEXT).data(Qt.ItemDataRole.ToolTipRole)
 
     table.model().setData(table.model().index(0, COL_CHECK), Qt.CheckState.Checked, Qt.ItemDataRole.CheckStateRole)
     assert table.selected_entry_ids() == (entry.id,)

@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import QTableView
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.ui.project_labels import entry_label_key
 
-from .filters_presenter import entry_category
+from .translation_cell_text import entry_field_code
 from .translation_table_columns import COL_CONTEXT, COL_INDEX, COL_KEY, COL_MARK, COL_ORIGINAL, COL_TRANSLATION
 
 _SORT_HINTS = {
@@ -20,7 +20,7 @@ _SORT_HINTS = {
     COL_KEY: "按完整 Key 排序（忽略大小写）",
     COL_ORIGINAL: "按完整原文排序（忽略大小写）",
     COL_TRANSLATION: "按完整译文排序（忽略大小写，空译文升序时在前）",
-    COL_CONTEXT: "先按类型名称，再按翻译状态顺序排序",
+    COL_CONTEXT: "先按字段名称，再按翻译状态顺序排序",
 }
 
 
@@ -34,7 +34,7 @@ def _sort_value(entry, entry_labels, column):
     if column == COL_TRANSLATION:
         return (entry.translation or "").casefold()
     if column == COL_CONTEXT:
-        return entry_category(entry), entry.stage
+        return entry_field_code(entry).casefold(), entry.stage
     raise ValueError(f"Unsupported translation table sort column: {column}")
 
 

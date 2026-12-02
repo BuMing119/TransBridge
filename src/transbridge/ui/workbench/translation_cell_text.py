@@ -12,6 +12,12 @@ def full_text_tooltip(text: str) -> str:
     return f'<qt><div style="white-space: pre-wrap;">{escape(text)}</div></qt>' if text else ""
 
 
+def entry_field_code(entry: TranslationEntry) -> str:
+    """Return the compact record:subrecord tag (e.g. ``FLOR:RNAM``) for table display."""
+
+    return (entry.context or "").split("|", 1)[0].strip()
+
+
 def translation_cell_text(
     entry: TranslationEntry,
     projected: object | None,

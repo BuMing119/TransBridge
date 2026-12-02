@@ -106,7 +106,7 @@ def test_cancel_translation_is_a_direct_action_and_resets_only_clicked_entry(pre
     assert entries[0].to_dict() == before[0]
     assert entries[2].to_dict() == before[2]
     assert widget._table.model().index(1, COL_TRANSLATION).data(Qt.ItemDataRole.DisplayRole) == "（无译文）"
-    assert "未翻译" in widget._table.model().index(1, COL_CONTEXT).data(Qt.ItemDataRole.DisplayRole)
+    assert "未翻译" in widget._table.model().index(1, COL_CONTEXT).data(Qt.ItemDataRole.ToolTipRole)
     assert widget._summary.untranslated == 1
     assert "1 条" in confirmations[0]
     assert widget._ctx.dirty
@@ -464,7 +464,7 @@ def test_authoritative_stage_batch_commits_once_and_keeps_translations_and_other
     for row, entry in enumerate(entries):
         assert entry.translation == states[entry.identity].translation == f"译文 {row}"
         assert entry.stage == states[entry.identity].stage.value == STAGE_CHECKED
-        assert "已检查" in widget._table.model().index(row, COL_CONTEXT).data(Qt.ItemDataRole.DisplayRole)
+        assert "已检查" in widget._table.model().index(row, COL_CONTEXT).data(Qt.ItemDataRole.ToolTipRole)
     assert not warnings
 
 

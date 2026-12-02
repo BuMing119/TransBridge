@@ -14,9 +14,10 @@ from transbridge.ui.source_input_state import original_known
 from .filters_presenter import entry_category
 from .resident_rows import ResidentTableRows
 from .table_presenter import RenderSession
-from .translation_cell_text import full_text_tooltip, translation_cell_text
+from .translation_cell_text import entry_field_code, full_text_tooltip, translation_cell_text
 from .translation_table_columns import (
     COL_CHECK,
+    COL_CONTEXT,
     COL_INDEX,
     COL_KEY,
     COL_MARK,
@@ -25,7 +26,7 @@ from .translation_table_columns import (
     NUM_COLUMNS,
 )
 
-_HEADERS = ("", "#", "标签", "Key", "原文", "译文", "类型 / 状态")
+_HEADERS = ("", "#", "标签", "Key", "字段", "原文", "译文")
 
 
 class TranslationTableModel(QAbstractTableModel):
@@ -196,16 +197,20 @@ class TranslationTableModel(QAbstractTableModel):
         if role == Qt.ItemDataRole.TextAlignmentRole:
             if column == COL_INDEX:
                 return Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-            if column in (COL_CHECK, COL_MARK):
+            if column in (COL_CHECK, COL_MARK, COL_CONTEXT):
                 return Qt.AlignmentFlag.AlignCenter
         if role == Qt.ItemDataRole.EditRole and column == COL_TRANSLATION:
             return entry.translation or ""
+        if role == Qt.ItemDataRole.AccessibleDescriptionRole and column == COL_CONTEXT:
+            return self._context_status_note(entry)
         if role == Qt.ItemDataRole.ToolTipRole:
             if column == COL_MARK:
                 labels = self._labels(entry)
                 return "\n".join(self.label_library[label]["name"] for label in labels if label in self.label_library)
             if column == COL_KEY:
                 return full_text_tooltip(entry.key or "")
+            if column == COL_CONTEXT:
+                return self._context_tooltip(entry)
             if column == COL_ORIGINAL:
                 if not original_known(entry):
                     return "此条目仅保存了译文；需要原文的操作可选择文件补充输入。"
@@ -224,19 +229,13 @@ class TranslationTableModel(QAbstractTableModel):
             return str(count) if count else ""
         if column == COL_KEY:
             return entry.key or ""
+        if column == COL_CONTEXT:
+            return entry_field_code(entry)
         if column == COL_ORIGINAL:
             return (entry.original or "") if original_known(entry) else "原文待补充"
         if column == COL_TRANSLATION:
             return self._translation_content(entry)[0]
-        projected = self._projected_translation(entry)
-        derived = (
-            " · 术语待确认"
-            if tuple(getattr(projected, "diagnostics", ()))
-            else " · 已应用译名方案"
-            if bool(getattr(projected, "is_derived", False))
-            else ""
-        )
-        return f"{entry_category(entry)} · {STAGE_LABELS.get(entry.stage, f'状态 {entry.stage}')}{derived}"
+        return ""
 
     def flags(self, index):
         if not self._owns_index(index):
@@ -293,6 +292,31 @@ class TranslationTableModel(QAbstractTableModel):
 
     def _projected_translation(self, entry):
         return self.projection.get(entry.identity.serialize()) if self.projection else None
+
+    def _context_status_note(self, entry) -> str:
+        stage_text = f"状态：{STAGE_LABELS.get(entry.stage, f'状态 {entry.stage}')}"
+        projected = self._projected_translation(entry)
+        if tuple(getattr(projected, "diagnostics", ())):
+            return f"{stage_text} · 术语待确认"
+        if bool(getattr(projected, "is_derived", False)):
+            return f"{stage_text} · 已应用译名方案"
+        return stage_text
+
+    def _context_tooltip(self, entry) -> str:
+        lines: list[str] = []
+        field_code = entry_field_code(entry)
+        raw_context = (entry.context or "").strip()
+        if field_code:
+            suffix = f"（{raw_context}）" if "|" in raw_context and raw_context != field_code else ""
+            lines.append(f"字段：{field_code}{suffix}")
+        lines.append(f"分类：{entry_category(entry)}")
+        lines.append(f"状态：{STAGE_LABELS.get(entry.stage, f'状态 {entry.stage}')}")
+        projected = self._projected_translation(entry)
+        if tuple(getattr(projected, "diagnostics", ())):
+            lines.append("术语待确认")
+        elif bool(getattr(projected, "is_derived", False)):
+            lines.append("已应用译名方案")
+        return "\n".join(lines)
 
     def _translation_content(self, entry):
         return translation_cell_text(

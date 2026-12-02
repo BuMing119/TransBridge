@@ -176,7 +176,7 @@ class Step2PreviewWidget(WorkflowPresentationMixin, QWidget):
         outer.addWidget(self._terminology_status)
 
         # 可点击的紧凑摘要；它只改变 FilterState，不直接操作数据。
-        self._summary_view = StatisticsSummaryView(self)
+        self._summary_view = StatisticsSummaryView(self, theme_view=self._theme_view)
         self._summary_view.filter_requested.connect(self._on_summary_filter_requested)
         self._summary_view.summary_changed.connect(self.summary_changed)
 
