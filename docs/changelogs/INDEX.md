@@ -1,5 +1,15 @@
 # 变更日志索引
 
+- 2026-12-02 [工作台右上角 ParaTranz 同步目标改为轻量幽灵选择器](unplanned/workbench-ui-polish/2026-12-02-004-paratranz-target-ghost-selector.md)。
+
+- 2026-12-02 [AI 结束摘要的有疑问计数回归测试](maintenance/ui-workflow-chain-closure/2026-12-02-005-ai-review-count-test.md)。
+
+- 2026-12-02 [工作台 QA 第三批修复](maintenance/ui-workflow-chain-closure/2026-12-02-004-workbench-qa-third-batch.md)。
+
+- 2026-12-02 [工作台 QA 第二批修复](maintenance/ui-workflow-chain-closure/2026-12-02-003-workbench-qa-second-batch.md)。
+
+- 2026-12-02 [工作台 QA 第一批修复](maintenance/ui-workflow-chain-closure/2026-12-02-002-workbench-qa-first-batch.md)。
+
 - 2026-12-02 [统一工作台与开始页分段进度条并修复右上角 ParaTranz 项目胶囊截断](unplanned/workbench-ui-polish/2026-12-02-003-workbench-progress-and-paratranz-pill.md)。
 
 - 2026-12-02 [词条编辑器连续翻译与审核流（V2）及记录面板自适应高度优化](unplanned/workbench-ui-polish/2026-12-02-002-entry-editor-continuous-flow.md)。
