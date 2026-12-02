@@ -124,6 +124,7 @@ def test_manager_lists_metadata_and_selects_installed_model(tmp_path: Path) -> N
     dialog = EmbeddingModelManagerDialog(store)
 
     model_list = dialog.findChild(QListWidget, "modelList")
+    assert "下载完成后会自动设为当前模型。" in {label.text() for label in dialog.findChildren(QLabel)}
     assert model_list is not None
     assert model_list.count() == 2
     assert "推荐" in model_list.item(0).text()

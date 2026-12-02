@@ -52,7 +52,8 @@ class TextEncodingFields(QWidget):
             label = dict(TEXT_ENCODINGS)[fallback]
             self.read_notice.setText(f"每条文本先按 UTF-8 读取，无法读取的条目使用 {label}。")
         else:
-            self.read_notice.setText(f"按 {dict(TEXT_ENCODINGS)[codec]} 读取文本。")
+            self.read_notice.clear()
+        self.layout().setRowVisible(self.read_notice, bool(fallback))
 
     def value(self) -> TextEncodings:
         return TextEncodings(

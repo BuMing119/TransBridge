@@ -76,10 +76,27 @@ def test_sync_panel_renders_unknown_result_with_reconcile_only() -> None:
     panel.render_sync(TerminologySyncViewState(result=result))
 
     assert "未知远端状态" in panel.summary.text()
+    assert not panel.summary.isHidden()
     assert not panel.retry_button.isHidden()
     assert not panel.retry_button.isEnabled()
     assert not panel.reconcile_button.isHidden()
     assert panel.reconcile_button.isEnabled()
+
+
+def test_sync_summary_leaves_no_idle_row_and_shows_progress_and_failure(monkeypatch) -> None:
+    panel = TerminologySyncPanel(_presenter(_ResultService(_unknown_result())))
+    assert panel.summary.isHidden()
+    assert not panel.summary.text()
+    monkeypatch.setattr(panel, "_pool", SimpleNamespace(start=lambda _call: None))
+    panel.backup_button.click()
+    assert not panel.summary.isHidden()
+    assert panel.summary.text() == "正在检查目标并生成同步计划…"
+    panel._failed(ValueError("连接失败"))
+    assert not panel.summary.isHidden()
+    assert "连接失败" in panel.summary.text()
+    panel.render_sync(TerminologySyncViewState())
+    assert panel.summary.isHidden()
+    assert not panel.summary.text()
 
 
 def test_terminal_activity_requests_authoritative_result_off_the_render_callback() -> None:
@@ -99,6 +116,8 @@ def test_terminal_activity_requests_authoritative_result_off_the_render_callback
 
     panel.render_activity(activity)  # type: ignore[arg-type]
 
+    assert not panel.summary.isHidden()
+    assert "terminology sync" in panel.summary.text()
     ref = JobRef("job-1", "owner", "run")
     assert service.result_refs == [ref]
     assert completed[0][0] == "result"

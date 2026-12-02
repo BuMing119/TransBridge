@@ -40,6 +40,7 @@ class TerminologyWorkflowBar(QWidget):
         self.publish_button.hide()
         layout.addLayout(row)
         self.detail = QLabel("", self)
+        self.detail.hide()
         self.detail.setWordWrap(True)
         self.detail.setProperty("tbSecondary", True)
         layout.addWidget(self.detail)
@@ -59,6 +60,7 @@ class TerminologyWorkflowBar(QWidget):
         title, detail = self._state.display_copy(pending)
         self.title.setText("正在编辑术语" if self._editing and not pending else title)
         self.detail.setText(detail)
+        self.detail.setVisible(bool(detail))
 
     def set_editing(self, editing):
         self._editing = editing

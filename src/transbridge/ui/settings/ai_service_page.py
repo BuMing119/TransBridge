@@ -26,7 +26,7 @@ class AiServicePage(SettingsPage):
         self._config = config
         form = QFormLayout(self)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        note = QLabel("这些设置供所有 AI 任务共用。任务窗口只显示服务状态，不显示密钥。", self)
+        note = QLabel("供所有 AI 任务共用。", self)
         note.setWordWrap(True)
         form.addRow(note)
 
@@ -87,7 +87,7 @@ class AiServicePage(SettingsPage):
         self.auto_compaction_check = QCheckBox("接近容量时自动生成分段摘要", self)
         self.auto_compaction_check.setChecked(bool(getattr(config, "assistant_auto_compaction", True)))
         form.addRow("助手自动摘要", self.auto_compaction_check)
-        summary_note = QLabel("关闭后保留完整历史，不滚动裁剪旧消息；达到上下文容量限制时会暂停并提示处理。", self)
+        summary_note = QLabel("关闭后保留完整历史，达到上下文容量上限时会暂停。", self)
         summary_note.setWordWrap(True)
         form.addRow(summary_note)
         self.prompt_cache_check = QCheckBox("启用受支持服务的助手提示缓存", self)
@@ -140,7 +140,7 @@ class AiServicePage(SettingsPage):
             return
         text = f"生效容量：{capacity.window:,} token；来源：{capacity.source}。"
         if config.assistant_context_window and automatic.window > capacity.window:
-            text += f" 此官方模型自动容量为 {automatic.window:,}；可点击“使用自动容量”。"
+            text += f" 此官方模型自动容量为 {automatic.window:,}。"
         self.context_capacity_note.setText(text)
 
     def apply_to_draft(self) -> None:

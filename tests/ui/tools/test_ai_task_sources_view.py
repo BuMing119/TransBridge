@@ -50,6 +50,7 @@ def test_task_sources_preserve_user_order_and_checks_when_counts_change(qapp: QA
     ctx = _context()
     panel = TaskSourcesView(ctx)
     panel.select_all_button.click()
+    assert panel.list.toolTip() == "拖拽可调整处理顺序"
     first = panel.list.takeItem(0)
     panel.list.addItem(first)
     panel.set_counts({"first": 0, "second": 1})

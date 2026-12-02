@@ -6,7 +6,7 @@ from threading import Event
 
 from PyQt6.QtCore import QEvent, Qt, QThread, QTimer
 from PyQt6.QtGui import QKeyEvent
-from PyQt6.QtWidgets import QApplication, QWidget
+from PyQt6.QtWidgets import QApplication, QLabel, QWidget
 import pytest
 
 from tests.ui.tools.smart_assistant.test_request_lifecycle_panel import _requests, _until
@@ -53,6 +53,9 @@ def test_preview_remove_clear_and_session_isolation(environment, tmp_path):
     chat._upload_binding.open_manager()
     preview = chat._upload_binding._dialog
     assert preview.preview.toPlainText() == "Full original text"
+    assert "每次发送会使用当前附件快照；移除仅影响后续发送，未发送附件退出后不恢复。" in {
+        label.text() for label in preview.findChildren(QLabel)
+    }
     panel._on_create_session("Second")
     _until(lambda: panel._current_session_id() != first_session)
     assert chat._upload_binding.snapshot() is None

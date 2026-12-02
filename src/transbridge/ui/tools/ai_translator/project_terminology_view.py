@@ -27,12 +27,6 @@ class ProjectTerminologyPanel(QGroupBox):
         self.version_label = ElidedLabel("", self)
         self.version_label.setAccessibleName("当前项目术语版本")
         layout.addWidget(self.version_label)
-        hint = QLabel(
-            "使用已发布的项目术语和所选译名方案。",
-            self,
-        )
-        hint.setWordWrap(True)
-        layout.addWidget(hint)
         actions = QHBoxLayout()
         self.open_button = QPushButton("查看项目术语库…", self)
         self.open_button.setAccessibleName("查看当前项目术语库")

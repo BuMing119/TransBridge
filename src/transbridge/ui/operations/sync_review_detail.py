@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QEvent, Qt
 from PyQt6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -97,9 +97,7 @@ class SyncReviewDetail(QWidget):
         cards = QHBoxLayout(self.comparison)
         cards.setContentsMargins(0, 0, 0, 0)
         cards.setSpacing(12)
-        self.local = TranslationComparisonCard("我的内容", self.comparison, context_title="补充说明（工程中已有）")
-        local_source = _label("当前工程中的翻译", self.local)
-        self.local.source.addWidget(local_source)
+        self.local = TranslationComparisonCard("工程中的译文", self.comparison, context_title="补充说明（工程中已有）")
         self.remote = TranslationComparisonCard(
             "ParaTranz 上的内容", self.comparison, context_title="补充说明（云端提供）"
         )
@@ -107,7 +105,10 @@ class SyncReviewDetail(QWidget):
         self.candidates.setMinimumWidth(0)
         self.candidates.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.candidates.setMinimumContentsLength(8)
-        local_source.setFixedHeight(self.candidates.sizeHint().height())
+        self._selector_space = QWidget(self.local)
+        self._selector_space.setFixedHeight(self.candidates.sizeHint().height())
+        self.local.source.addWidget(self._selector_space)
+        self.candidates.installEventFilter(self)
         configure_accessible_widget(self.candidates, name="选择 ParaTranz 上对应的内容")
         self.remote.source.addWidget(self.candidates)
         cards.addWidget(self.local, 1)
@@ -142,6 +143,11 @@ class SyncReviewDetail(QWidget):
         self.details_toggle.toggled.connect(self.details.setVisible)
         root.addWidget(self.details)
         self.candidates.currentIndexChanged.connect(self.show_candidate)
+
+    def eventFilter(self, watched, event):  # noqa: N802 - Qt override
+        if watched is self.candidates and event.type() == QEvent.Type.Resize:
+            self._selector_space.setFixedHeight(event.size().height())
+        return super().eventFilter(watched, event)
 
     def show_row(self, row: SyncReviewRow | None, decision: str, selected_count: int) -> None:
         self.row = row
@@ -223,10 +229,7 @@ class SyncReviewDetail(QWidget):
             self.choice.setText("还没决定，这条暂时不会同步。")
         consequence = self.direction.consequence
         if candidate is not None and candidate.source_count > 1:
-            consequence += (
-                f"\n这 {candidate.source_count:,} 条云端记录内容相同，本次只采用共同译文。"
-                "以后上传时，若仍有多个目标，需要另行确认。"
-            )
+            consequence += f"\n这 {candidate.source_count:,} 条云端记录内容相同，本次只采用共同译文。"
         if (
             not row.can_select_remote
             or not any(item.selectable for item in row.candidates)

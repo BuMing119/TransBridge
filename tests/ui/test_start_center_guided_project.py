@@ -514,7 +514,7 @@ def test_start_center_project_dialog_can_launch_a_new_window_and_show_thin_openi
     widget.close()
 
 
-def test_project_open_dialog_mode_cards_keep_two_line_geometry_under_application_skin() -> None:
+def test_project_open_dialog_centers_each_mode_and_explains_its_consequence_on_hover() -> None:
     from transbridge.config.ui_preferences import DEFAULT_THEME_ID, ThemeMode
     from transbridge.ui.foundation.builtins import create_builtin_registry
     from transbridge.ui.foundation.theme_service import ThemeService
@@ -535,16 +535,16 @@ def test_project_open_dialog_mode_cards_keep_two_line_geometry_under_application
         dialog.show()
         _APP.processEvents()
 
-        for button in (dialog.current_window_button, dialog.new_window_button):
+        assert "请选择如何打开这个本地工程。" not in [label.text() for label in dialog.findChildren(QLabel)]
+        for button, consequence in (
+            (dialog.current_window_button, "关闭当前工程视图并切换到所选工程"),
+            (dialog.new_window_button, "保留当前窗口，同时打开独立窗口"),
+        ):
             assert button.height() >= 88
-            labels = [
-                label
-                for label in button.findChildren(QLabel)
-                if label.property("tbProjectOpenModeTitle") or label.property("tbProjectOpenModeDescription")
-            ]
-            assert len(labels) == 2
-            assert all(label.geometry().top() >= 0 for label in labels)
-            assert all(label.geometry().bottom() < button.height() for label in labels)
+            assert button.toolTip() == button.accessibleDescription() == consequence
+            labels = [label for label in button.findChildren(QLabel) if label.text()]
+            assert len(labels) == 1 and labels[0].text() == button.accessibleName()
+            assert abs(labels[0].geometry().center().y() - button.rect().center().y()) <= 1
     finally:
         dialog.close()
         service.close()

@@ -7,7 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import Qt, QUrl
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QLabel
 import pytest
 
 from transbridge.application.update_service import ReleaseInfo
@@ -47,6 +47,9 @@ def dialog(request):
 
 
 def test_versions_and_full_markdown_remain_visible_during_download(dialog):
+    assert dialog.findChild(QLabel, "tbUpdateBadge") is None
+    assert dialog.windowTitle() == "TransBridge 软件更新"
+    assert "TRANSBRIDGE · 软件更新" not in [label.text() for label in dialog.findChildren(QLabel)]
     assert dialog.version_label.text() == "v0.2.1.10"
     assert dialog.current_label.text() == "当前版本 v0.2.1.9"
     assert dialog.notes.isReadOnly()

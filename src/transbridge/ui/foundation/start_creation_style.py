@@ -36,10 +36,5 @@ QLabel#startDropIcon {
     border: 1px solid palette(mid);
 }
 QLabel#startCreationTitle { font-weight: bold; }
-QLabel#startCreationDetail, QLabel#startCreationTipText { color: palette(shadow); }
-QFrame#startCreationTip {
-    background: palette(midlight);
-    border: 1px solid palette(mid);
-    border-radius: 12px;
-}
+QLabel#startCreationDetail { color: palette(shadow); }
 """

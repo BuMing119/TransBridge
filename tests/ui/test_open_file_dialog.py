@@ -49,6 +49,9 @@ def test_open_dialog_distinguishes_all_formats_without_old_mode_switch_or_previe
     assert isinstance(view.format_combo, ExportFormatComboBox)
     assert isinstance(view.translation_format_combo, ExportFormatComboBox)
     texts = [item.text() for item in view.findChildren(QLabel) + view.findChildren(QPushButton)]
+    hint = "按文件内容识别格式；多文件逐个打开。"
+    assert view.source_browse.toolTip() == view.format_combo.toolTip() == hint
+    assert hint not in texts
     assert not any("预览" in text or "检查" in text or "解析来源" in text for text in texts)
     assert view.translation_fields.isVisible()
     assert not view.translation_fields.isEnabled()

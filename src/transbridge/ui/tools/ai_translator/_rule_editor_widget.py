@@ -102,7 +102,8 @@ class _RuleEditorWidget(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
 
         # 工具栏
-        title = QLabel("动作分配规则（从上到下按优先级匹配）:")
+        title = QLabel("动作分配规则")
+        title.setToolTip("从上到下按优先级匹配")
         title.setWordWrap(True)
         layout.addWidget(title)
         toolbar = QGridLayout()

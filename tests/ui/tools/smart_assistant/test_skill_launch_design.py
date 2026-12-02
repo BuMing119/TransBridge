@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 
-from PyQt6.QtWidgets import QApplication, QWidget
+from PyQt6.QtWidgets import QApplication, QLabel, QWidget
 import pytest
 
 from tests.ui.tools.smart_assistant.test_request_lifecycle_panel import _requests, _until
@@ -40,8 +40,8 @@ class _Chat(QWidget):
         return self.accept
 
 
-def _actions(monkeypatch):
-    spec = SkillSpec("review", "术语检查", description="检查术语。", prompt_template="Use the approved glossary.")
+def _actions(monkeypatch, description="检查术语。"):
+    spec = SkillSpec("review", "术语检查", description=description, prompt_template="Use the approved glossary.")
     monkeypatch.setattr(SkillRegistry, "_skills", {spec.name: spec})
     chat = _Chat()
     actions = ChatInputActions(
@@ -61,14 +61,31 @@ def test_skill_selection_previews_and_explicit_launch_uses_edited_request(qapp, 
     try:
         assert dialog.isVisible()
         assert not chat.messages and not chat.prompts and not chat.notices
-        assert "检查术语" in dialog.description.text()
-        assert "演示项目" in dialog.scope_label.text() and "2 条" in dialog.scope_label.text()
+        assert dialog.request.toPlainText() == "检查术语。"
+        assert all(label.text() != dialog.request.toPlainText() for label in dialog.findChildren(QLabel))
+        assert dialog.scope_label.text() == "启动时使用当前范围：演示项目 · 选中 2 条"
+        assert "切换会话会关闭此预览" in dialog.scope_label.toolTip()
         dialog.request.setPlainText("只检查城堡相关名称，先说明建议")
         dialog.run_button.click()
         assert chat.messages == ["[Skill: review] 只检查城堡相关名称，先说明建议"]
         assert not chat.prompts
         assert chat.skills == [{"name": "review", "display_name": "术语检查", "prompt": "Use the approved glossary."}]
         assert actions._skill_launcher.dialog is None
+    finally:
+        actions.close_skill_preview()
+        chat.close()
+
+
+def test_skill_without_description_waits_for_an_editable_request(qapp, monkeypatch):
+    chat, actions = _actions(monkeypatch, description="")
+    try:
+        actions.select_skill("review")
+        dialog = actions._skill_launcher.dialog
+        assert not dialog.request.toPlainText() and not dialog.run_button.isEnabled()
+        assert dialog.request.placeholderText() == "输入本次执行要求"
+        assert all("尚未提供说明" not in label.text() for label in dialog.findChildren(QLabel))
+        dialog.request.setPlainText("检查术语")
+        assert dialog.run_button.isEnabled()
     finally:
         actions.close_skill_preview()
         chat.close()
@@ -82,10 +99,12 @@ def test_cancel_or_session_close_never_sends_and_rejected_launch_preserves_edit(
         assert not chat.messages and not chat.prompts
         actions.select_skill("review")
         dialog = actions._skill_launcher.dialog
+        assert not dialog.notice.text() and dialog.notice.isHidden()
         dialog.request.setPlainText("保留我编辑的要求")
         chat.accept = False
         dialog.run_button.click()
         assert dialog.isVisible() and dialog.request.toPlainText() == "保留我编辑的要求"
+        assert dialog.notice.isVisible() and "暂未发送" in dialog.notice.text()
         assert dialog.run_button.isEnabled()
         assert not chat.messages and not chat.prompts and not chat.skills
         chat.accept = True

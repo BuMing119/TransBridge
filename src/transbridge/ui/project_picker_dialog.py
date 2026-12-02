@@ -96,14 +96,14 @@ class ProjectPickerDialog(QDialog):
                 item.setFlags(item.flags() & ~(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable))
             self.projects.addItem(item)
         messages = [item.message for item in snapshot.diagnostics]
-        if snapshot.projects:
-            messages.insert(0, "选择要打开的本地工程")
-        elif not messages:
+        if not snapshot.projects and not messages:
             messages.append("尚无本地工程。可以新建工程，或导入已有的 .transbridge 工程包。")
         self._status.setText("\n".join(messages))
+        self._status.setVisible(bool(messages))
 
     def _load_failed(self, reason: str) -> None:
         self._status.setText(f"无法读取本地工程列表。{reason}\n可导入工程包，或在「更多选项」中选择本地工程数据库。")
+        self._status.show()
 
     def _open_selected(self) -> None:
         if selected := self.projects.selectedItems():

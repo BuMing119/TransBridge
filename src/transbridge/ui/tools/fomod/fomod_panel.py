@@ -168,7 +168,8 @@ class FomodPanel(QDialog):
 
     def _update_action_state(self):
         busy = self._plan_dialog is not None or self._execution_status in {"waiting", "running"}
-        ready = bool(self._new_edit.text().strip() and self._out_edit.text().strip())
+        has_source = bool(self._new_edit.text().strip())
+        ready = has_source and bool(self._out_edit.text().strip())
         self._form_body.setEnabled(not busy)
         self._run_btn.setEnabled(ready and not busy)
         self._run_btn.setText(
@@ -182,19 +183,13 @@ class FomodPanel(QDialog):
             "partial": "已部分完成，请先查看结果中的未完成原因。",
             "cancelled": "操作已取消，请查看结果后再决定是否重试。",
             "not-run": "已取消确认，尚未开始构建；可以调整配置后继续。",
-        }.get(self._execution_status)
-        if hint is None:
-            hint = (
-                "请选择新版安装包。"
-                if not self._new_edit.text().strip()
-                else "请指定输出位置。"
-                if not ready
-                else "已填写必需信息。"
-            )
-            if ready and self._start_label == "检查并继续…":
-                hint += " 下一步检查输入与输出，确认后才会开始构建。"
+        }.get(self._execution_status, "")
+        if not hint and not ready:
+            hint = "请指定输出位置。" if has_source else "请选择新版安装包。"
         self._ready_hint.setText(hint)
-        self._run_btn.setToolTip(hint)
+        self._ready_hint.setVisible(bool(hint))
+        plan_hint = "下一步检查输入与输出，确认后才会开始构建。" if self._start_label == "检查并继续…" else ""
+        self._run_btn.setToolTip(hint or plan_hint)
 
     def prefill_new_archive(self, path: str) -> None:
         """Populate a reviewed safe-drop path without starting the pipeline."""

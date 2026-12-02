@@ -87,7 +87,7 @@ class TerminologyWorkflowState:
         elif has_version:
             title = "项目术语已生效"
             next_action = "edit"
-            detail = "可以继续提取或导入术语。查看和手动修改请打开“查看与编辑术语”。"
+            detail = ""
         else:
             title = "开始建立项目术语"
             next_action = "build"

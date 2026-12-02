@@ -99,6 +99,10 @@ def test_compare_from_export_without_output_directory_then_save_workbook(tmp_pat
     assert dialog is not None
     _wait(lambda: dialog.report is not None)
     assert dialog.table.model().rowCount() == 1
+    report = dialog.report
+    assert dialog.status.text() == (
+        f"比较 {report.total_count} 条，发现 {len(report.items)} 条译文差异；{report.warning_count} 条含转换提示。"
+    )
     assert "甲译名" in dialog.details.toPlainText() and "乙译名" in dialog.details.toPlainText()
     output = tmp_path / "compare.xlsx"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(output), ""))

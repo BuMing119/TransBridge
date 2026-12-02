@@ -24,7 +24,7 @@ class SyncReviewDirection:
 
     @property
     def notice(self) -> str:
-        return f"先比较内容，再决定这条是否{self.verb}。不确定的可以先放着，其余翻译可以继续{self.verb}。"
+        return f"未决定的条目可先跳过，其余译文仍会继续{self.verb}。"
 
     @property
     def consequence(self) -> str:

@@ -252,10 +252,8 @@ def _build_naming_scheme_group(view: object, callbacks: object, parent: QWidget)
     configure_task_button(view.controls.naming_scheme_manage_btn)
     row.addWidget(view.controls.naming_scheme_manage_btn)
     layout.addLayout(row)
-    view.controls.naming_scheme_status_label = QLabel(
-        "保持项目译文中的现有译名；术语来源仍在“术语库”页设置。",
-        group,
-    )
+    view.controls.naming_scheme_status_label = QLabel(group)
+    view.controls.naming_scheme_status_label.hide()
     view.controls.naming_scheme_status_label.setWordWrap(True)
     view.controls.naming_scheme_status_label.setAccessibleName("译名方案说明")
     layout.addWidget(view.controls.naming_scheme_status_label)
@@ -263,10 +261,11 @@ def _build_naming_scheme_group(view: object, callbacks: object, parent: QWidget)
 
 
 def _build_terms_group(view: object, callbacks: object, parent: QWidget) -> QGroupBox:
-    group = QGroupBox("术语来源（拖拽调整优先级）", parent)
+    group = QGroupBox("术语来源", parent)
     configure_task_panel(group)
     layout = QVBoxLayout(group)
     view.controls.priority_list = QListWidget(group)
+    view.controls.priority_list.setToolTip("拖拽调整优先级")
     configure_task_list(view.controls.priority_list)
     view.controls.priority_list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
     view.controls.priority_list.setMaximumHeight(120)

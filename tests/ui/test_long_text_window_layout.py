@@ -72,15 +72,17 @@ def test_draft_long_tokens_keep_full_text_and_window_resizable(layout_app, field
         view.close()
 
 
-def test_plugin_drop_long_path_and_notice_keep_actions_reachable(layout_app):
-    view = PluginDropDialog(LONG_PATH, LONG_NAME, add_unavailable=LONG_ERROR)
+@pytest.mark.parametrize("unavailable", ["", LONG_ERROR], ids=["available", "blocked"])
+def test_plugin_drop_long_path_and_notice_keep_actions_reachable(layout_app, unavailable):
+    view = PluginDropDialog(LONG_PATH, LONG_NAME, add_unavailable=unavailable)
     view.show()
     try:
-        _assert_resizable(layout_app, view, (view.summary, view.notice))
+        _assert_resizable(layout_app, view, (view.summary, view.notice) if unavailable else (view.summary,))
         assert LONG_PATH in view.summary.text()
-        assert view.notice.text() == LONG_ERROR
+        assert view.notice.isVisible() == bool(unavailable)
+        assert view.notice.text() == unavailable
         assert view.rect().contains(view.new_button.rect().translated(view.new_button.mapTo(view, QPoint())))
-        assert not view.add_button.isEnabled()
+        assert view.add_button.isEnabled() == (not unavailable)
     finally:
         view.close()
 

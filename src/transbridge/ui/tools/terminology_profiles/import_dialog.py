@@ -46,14 +46,12 @@ class TerminologySourceImportDialog(QDialog):
         layout = QVBoxLayout(self)
 
         explanation = QLabel(
-            "有效术语将完整写入新方案，来源新增术语仅在选用此方案时生效。"
-            "创建为独立副本，不随外部来源自动更新，也不修改项目基础术语或其他方案。"
-            "搜索和筛选只影响预览；创建时会保存全部方案映射。",
+            "导入结果将写入新方案，搜索和筛选不会改变导入范围。"
+            if target is None
+            else "按所选规则合并到当前方案并保存新版本，搜索和筛选不会改变导入范围。",
             self,
         )
         explanation.setWordWrap(True)
-        if target is not None:
-            explanation.setText("确认后将合并到此方案并保存新版本；不会创建另一个方案。搜索和筛选只影响预览。")
         layout.addWidget(explanation)
 
         form = QFormLayout()

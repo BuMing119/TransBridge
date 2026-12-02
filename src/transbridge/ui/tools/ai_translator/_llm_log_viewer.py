@@ -85,7 +85,8 @@ class _LLMLogViewer(QWidget):
         selector_row.addWidget(count_label)
         layout.addLayout(selector_row)
 
-        self._refresh_status = QLabel("自动刷新 · 上翻阅读时暂停更新正文")
+        self._refresh_status = QLabel("自动刷新")
+        self._refresh_status.setToolTip("上翻阅读时暂停更新正文")
         self._refresh_status.setWordWrap(True)
         self._refresh_status.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self._refresh_status)
@@ -161,7 +162,7 @@ class _LLMLogViewer(QWidget):
             self._refresh_status.setText("有新日志 · 正在保留阅读位置，滚动到底部或点击刷新以更新")
             return
         self._active_path, self._active_stamp = snapshot.path, snapshot.stamp
-        self._refresh_status.setText("自动刷新 · 上翻阅读时暂停更新正文")
+        self._refresh_status.setText("自动刷新")
         self._text_edit.setPlainText(snapshot.content)
         scrollbar.setValue(scrollbar.maximum() if following or not same_path else previous_scroll)
 

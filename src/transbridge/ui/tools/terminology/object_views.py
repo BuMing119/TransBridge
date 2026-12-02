@@ -52,7 +52,7 @@ class TermsView(QWidget):
         self.conflict_dialog = TerminologyTaskDialog(
             "处理术语冲突",
             self,
-            description="选择译名并保存到草稿；返回主界面应用后生效。",
+            description="修改先保存到草稿，应用后生效。",
         )
         self.conflict_dialog.content.addWidget(conflicts, 1)
         self.conflict_dialog.content.addWidget(self.conflict_dialog.close_button, 0, Qt.AlignmentFlag.AlignRight)
@@ -219,7 +219,7 @@ class TermsView(QWidget):
         self.effective_button.setText("返回可用术语" if index != 0 else "当前可用术语")
         self.all_terms_button.setVisible(has_draft or editing)
         self._draft.add_button.setVisible(has_draft and index == 1)
-        self.content_context.setVisible(index == 3 or (editing and not has_draft))
+        self.content_context.setVisible(editing and not has_draft)
         self.content_context.setText(
             (
                 "正在查看：当前生效术语。后续翻译采用此处译名，未发布的草稿修改不会出现在这里。",
@@ -227,7 +227,7 @@ class TermsView(QWidget):
                 if has_draft
                 else "尚未建立草稿。建立后可在此编辑，检查影响并发布后用于后续翻译。",
                 "正在审核：草稿中的异译。决定保存到草稿，发布后才会用于后续翻译。",
-                "正在查看：方案映射。这里是所选方案的译名；当前生效结果请切换到“当前生效”。",
+                "",
             )[self.pages.currentIndex()]
         )
 
@@ -266,11 +266,7 @@ class VersionsView(QWidget):
         title = QLabel("版本", self)
         title.setAccessibleName("版本")
         title.setProperty("tbTerminologyPageTitle", True)
-        description = QLabel("查看已发布内容，或把当前调整发布为新版本。", self)
-        description.setWordWrap(True)
-        description.setProperty("tbSecondary", True)
         layout.addWidget(title)
-        layout.addWidget(description)
 
         current = QFrame(self)
         current.setProperty("tbTerminologySoftCard", True)
@@ -281,9 +277,7 @@ class VersionsView(QWidget):
         current_label.setProperty("tbSecondary", True)
         self.current_version = QLabel("尚无已发布版本", current)
         self.current_version.setProperty("tbTerminologyMetric", True)
-        current_description = QLabel("已发布版本用于后续翻译；保存草稿不会使其生效。", current)
-        current_description.setWordWrap(True)
-        current_description.setProperty("tbSecondary", True)
+        self.current_version.setToolTip("已发布版本用于后续翻译；保存草稿不会使其生效。")
         self.draft_status = QLabel("正在读取草稿状态…", current)
         self.draft_status.setWordWrap(True)
         controls = QHBoxLayout()
@@ -309,7 +303,6 @@ class VersionsView(QWidget):
         self.publish_details = TechnicalDetailsBox(current)
         current_layout.addWidget(current_label)
         current_layout.addWidget(self.current_version)
-        current_layout.addWidget(current_description)
         current_layout.addWidget(self.draft_status)
         current_layout.addLayout(controls)
         current_layout.addWidget(self.publish_status)
@@ -318,16 +311,13 @@ class VersionsView(QWidget):
         self._layout = layout
         self._sync_panel: QWidget | None = None
 
-        history_card = QFrame(self)
+        self._history_card = history_card = QFrame(self)
         history_card.setProperty("tbTerminologyCard", True)
         history_layout = QVBoxLayout(history_card)
         history_layout.setContentsMargins(22, 18, 22, 18)
         history_title = QLabel("历史版本", history_card)
         history_title.setProperty("tbTerminologySectionTitle", True)
-        history_description = QLabel("恢复历史内容会创建新版本，不会删除中间记录。", history_card)
-        history_description.setProperty("tbSecondary", True)
         history_layout.addWidget(history_title)
-        history_layout.addWidget(history_description)
         history_layout.addWidget(history, 1)
         layout.addWidget(history_card, 1)
 
@@ -335,14 +325,14 @@ class VersionsView(QWidget):
         if self._sync_panel is not None:
             self._layout.removeWidget(self._sync_panel)
         self._sync_panel = panel
-        self._layout.insertWidget(3, panel)
+        self._layout.insertWidget(self._layout.indexOf(self._history_card), panel)
 
     def set_context(self, version: str) -> None:
         self.current_version.setText("尚无已发布版本" if not version or version == "尚无" else f"版本 {version}")
 
     def render_workflow(self, state, pending=0) -> None:
         title, detail = state.display_copy(pending)
-        self.draft_status.setText(f"{title}：{detail}")
+        self.draft_status.setText(f"{title}：{detail}" if detail else title)
         self.continue_button.setText(
             {
                 "build": "前往整理来源",

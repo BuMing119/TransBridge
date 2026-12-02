@@ -25,6 +25,8 @@ from .file_desk_widgets import FileDeskActionCard
 if TYPE_CHECKING:
     from .file_desk_view import FileDeskState
 
+_IMPORT_FORMATS = "可导入旧版插件、EET / SST / XML / JSON / Strings"
+
 
 def make_desk_button(
     action: str,
@@ -82,18 +84,14 @@ class FileDeskWorkflowSection(QWidget):
         self._step1_columns = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self._step1_columns.setSpacing(14)
 
-        self.ai_card = FileDeskActionCard("AI 翻译", "自动翻译未译原文", "sparkles", self)
+        self.ai_card = FileDeskActionCard("AI 翻译", "", "sparkles", self)
         self.ai_card.setObjectName("fileDesk_ai")
         self.ai_card.clicked.connect(lambda: on_action("ai"))
         buttons["ai"] = self.ai_card
         self._step1_columns.addWidget(self.ai_card, 1)
 
-        self.import_card = FileDeskActionCard(
-            "沿用已有译文",
-            "从旧版插件、EET / SST / XML / JSON / Strings 导入译文",
-            "book",
-            self,
-        )
+        self.import_card = FileDeskActionCard("沿用已有译文", "", "book", self)
+        self.import_card.setToolTip(_IMPORT_FORMATS)
         self.import_card.setObjectName("fileDesk_import")
         self.import_card.clicked.connect(lambda: on_action("import"))
         buttons["import"] = self.import_card
@@ -123,12 +121,13 @@ class FileDeskWorkflowSection(QWidget):
         export_title = QLabel("导出翻译文件", export_card)
         export_title.setProperty("fileDeskCardTitle", True)
         export_texts.addWidget(export_title)
-        self._export_detail = WrappingLabel("可将译文写回插件或导出为 XT / EET / ParaTranz", export_card)
+        self._export_detail = WrappingLabel(parent=export_card)
         self._export_detail.setProperty("fileDeskCardDetail", True)
         export_texts.addWidget(self._export_detail)
         export_info.addLayout(export_texts, 1)
         self._export_row.addLayout(export_info, 1)
         export_btn = make_desk_button("export", "转换 / 导出", export_card, buttons, on_action)
+        export_btn.setToolTip("可将译文写回插件或导出为 XT / EET / ParaTranz")
         self._export_row.addWidget(export_btn, alignment=Qt.AlignmentFlag.AlignVCenter)
         details.addWidget(export_card)
 
@@ -213,22 +212,18 @@ class FileDeskWorkflowSection(QWidget):
     def update_state(self, state: FileDeskState, has_source: bool, palette: QPalette) -> None:
         total = max(0, state.total_count)
         translated = state.translated_count
-        remaining = max(0, total - (translated or 0))
-        model_note = f"当前模型：{state.ai_model}" if state.ai_model else "可在右上角设置配置 AI 模型"
-        if translated is not None and total > 0 and remaining == 0:
-            ai_detail = f"所有词条已翻译，可继续润色或复查 · {model_note}"
-        elif total > 0 and translated is not None:
-            ai_detail = f"待翻译 {remaining:,} 条 · {model_note}"
-        else:
-            ai_detail = f"自动翻译当前文件的未译原文 · {model_note}"
-        self.ai_card.set_content("AI 翻译", ai_detail)
+        ai_details = []
+        if translated is not None and total > 0:
+            remaining = max(0, total - translated)
+            ai_details.append(f"待翻译 {remaining:,} 条" if remaining else "已全部翻译")
+        if state.ai_model:
+            ai_details.append(f"当前模型：{state.ai_model}")
+        self.ai_card.set_content("AI 翻译", " · ".join(ai_details))
 
         if translated and total > 0:
-            self._export_detail.setText(
-                f"已有 {translated:,} / {total:,} 条译文，可写回插件或导出为 XT / EET / ParaTranz"
-            )
+            self._export_detail.setText(f"已有 {translated:,} / {total:,} 条译文")
         else:
-            self._export_detail.setText("当前尚无译文；点击导出将先引导导入已有译文")
+            self._export_detail.setText("当前尚无译文")
 
         has_translations = bool(translated and translated > 0)
         self.ai_card.set_emphasized(has_source and not has_translations, palette)
@@ -238,12 +233,9 @@ class FileDeskWorkflowSection(QWidget):
             ComponentStyle.apply_state(export_btn, export_state)
         configure_accessible_widget(export_btn, name=export_btn.text())
 
-        if state.reference_name:
-            self.import_card.set_content("沿用已有译文", f"上次使用：{state.reference_name} · 点击导入或更换译文文件")
-            self.import_card.setToolTip(state.reference_name)
-        else:
-            self.import_card.set_content("沿用已有译文", "从旧版插件、EET / SST / XML / JSON / Strings 导入译文")
-            self.import_card.setToolTip("")
+        reference = state.reference_name
+        self.import_card.set_content("沿用已有译文", f"上次使用：{reference}" if reference else "")
+        self.import_card.setToolTip(f"{reference}\n{_IMPORT_FORMATS}" if reference else _IMPORT_FORMATS)
 
         self._buttons["project"].setText("更换…" if state.project_name else "选择…")
         self._buttons["clear_project"].setVisible(has_source and state.connected and bool(state.project_name))

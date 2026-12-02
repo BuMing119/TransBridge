@@ -85,9 +85,10 @@ class ParaTranzTargetDialog(QDialog):
         self.resize(520, 460)
 
         layout = QVBoxLayout(self)
-        explanation_label = QLabel(explanation or "选择“我的项目”中的一个项目。此选择只会在确认后绑定到当前本地工程。")
-        explanation_label.setWordWrap(True)
-        layout.addWidget(explanation_label)
+        if explanation:
+            explanation_label = QLabel(explanation)
+            explanation_label.setWordWrap(True)
+            layout.addWidget(explanation_label)
         self._search = QLineEdit(self)
         self._search.setPlaceholderText("搜索项目名称或 ID…")
         self._search.textChanged.connect(self._render)
@@ -583,12 +584,9 @@ class RemoteTargetView(QWidget):
         options = {}
         if file_desk_parent is not None:
             file_count = len(self._ctx.project_sources)
-            explanation = (
-                f"一起打开的 {file_count} 个源文件会共用此 ParaTranz 项目。"
-                if file_count > 1
-                else "选择当前文件使用的 ParaTranz 项目。"
-            )
-            options.update(explanation=explanation, confirmation_text="使用此项目")
+            options["confirmation_text"] = "使用此项目"
+            if file_count > 1:
+                options["explanation"] = f"一起打开的 {file_count} 个源文件会共用此 ParaTranz 项目。"
         dialog = ParaTranzTargetDialog(
             self._ctx,
             self._catalog,

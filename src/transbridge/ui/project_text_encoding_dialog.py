@@ -20,7 +20,7 @@ class ProjectTextEncodingDialog(QDialog):
         layout.addWidget(scope)
         self.fields = TextEncodingFields(encodings, self)
         layout.addWidget(self.fields)
-        notice = QLabel("保存设置不会改动已有原文。需要应用新的读取规则时，请使用“更新来源”。", self)
+        notice = QLabel("保存不会改动已有原文；需通过‘更新来源’重新读取。", self)
         notice.setWordWrap(True)
         layout.addWidget(notice)
         layout.addStretch()

@@ -148,15 +148,9 @@ class FileDeskView(QWidget):
         self._brand_tile.setAlignment(Qt.AlignmentFlag.AlignCenter)
         brand.addWidget(self._brand_tile)
 
-        titles = QVBoxLayout()
-        titles.setSpacing(1)
         title = QLabel("文件翻译", parent)
         title.setObjectName("fileDeskTitle")
-        titles.addWidget(title)
-        subtitle = ElidedLabel("单文件快速翻译、沿用与导出", parent)
-        subtitle.setProperty("tbSecondary", True)
-        titles.addWidget(subtitle)
-        brand.addLayout(titles, 1)
+        brand.addWidget(title, 1, Qt.AlignmentFlag.AlignVCenter)
         self._header_row.addLayout(brand, 1)
 
         tools = QHBoxLayout()

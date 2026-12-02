@@ -51,11 +51,7 @@ def build_manager_layout(view):
     view.show_archived.toggled.connect(view._filter_changed)
     creation.addWidget(view.show_archived)
     layout.addLayout(creation)
-    explanation = QLabel(
-        "切换方案可临时预览或导出；保存为独立翻译版本后，该版本按关联方案继续编辑和 AI 翻译。"
-        "保存修改保留方案草稿，发布后可预览新修订；已有翻译版本保留原关联。",
-        view,
-    )
+    explanation = QLabel("保存草稿后，需发布才可预览或关联新修订。", view)
     explanation.setWordWrap(True)
     explanation.setAccessibleName("译名方案映射说明")
     layout.addWidget(explanation)

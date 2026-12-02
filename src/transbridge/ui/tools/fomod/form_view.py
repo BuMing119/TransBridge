@@ -100,7 +100,7 @@ def build_archive_form(panel, profiles) -> QScrollArea:
     panel._filter_summary.setAccessibleName("当前打包过滤规则")
     body.addWidget(panel._filter_summary)
 
-    panel._advanced_body = QGroupBox("决定哪些文件包含在输出安装包中")
+    panel._advanced_body = QGroupBox()
     form = _form(panel._advanced_body)
     panel._preset_combo = QComboBox()
     panel._preset_combo.addItems(list(PRESETS))

@@ -70,10 +70,7 @@ class DropReviewDialog(QDialog):
         if resolution.status is DropResolutionStatus.CANDIDATE and candidate is not None:
             path = candidate.payload_mapping().get("path", "未提供")
             self._headline.setText(candidate.summary)
-            self._details.setText(
-                f"对象：{path}\n范围：只打开现有功能的编辑/预检页面。"
-                "\n恢复方式：取消不会执行网络、覆盖、解压或发布操作。"
-            )
+            self._details.setText(f"对象：{path}\n下一步仅打开编辑或预检页面，取消不会改动文件。")
             self._confirm.setEnabled(True)
             self._headline.setProperty("tbStatusId", "candidate")
             ComponentStyle.apply_state(self._headline, SemanticState.INFO)

@@ -90,10 +90,11 @@ def build_postprocess_view(view: TranslatorViewOwner, *, attach: bool = True) ->
     strategy_row.addWidget(view.controls.pp_strategy_combo, 1)
     pp_layout.addLayout(strategy_row)
 
-    view.controls.pp_strategy_note = QLabel("校对会在同一阶段纠错、统一术语并优化表达；可调整下方润色强度。")
+    view.controls.pp_strategy_note = QLabel()
     configure_task_title(view.controls.pp_strategy_note, "hint")
     view.controls.pp_strategy_note.setAccessibleName("质量处理策略说明")
     view.controls.pp_strategy_note.setWordWrap(True)
+    view.controls.pp_strategy_note.hide()
     pp_layout.addWidget(view.controls.pp_strategy_note)
 
     view.controls.pp_stages = _build_strict_stages(view)

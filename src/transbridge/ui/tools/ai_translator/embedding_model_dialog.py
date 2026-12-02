@@ -181,10 +181,7 @@ class EmbeddingModelManagerDialog(QDialog):
         title = QLabel("选择本地向量模型", self)
         title.setStyleSheet("font-size: 18px; font-weight: 600;")
         root.addWidget(title)
-        description = QLabel(
-            "模型仅在需要时下载到本机。下载完成后会自动设为当前模型，你也可以在已安装模型间切换。",
-            self,
-        )
+        description = QLabel("下载完成后会自动设为当前模型。", self)
         description.setWordWrap(True)
         root.addWidget(description)
 

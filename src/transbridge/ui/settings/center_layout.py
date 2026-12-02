@@ -263,11 +263,6 @@ def _appearance_page(dialog: object) -> QWidget:
     layout.addWidget(appearance)
     dialog._preview = ThemePreviewWidget(content)
     layout.addWidget(dialog._preview)
-    note = QLabel(dialog._tr("语言设置将在重启应用后生效；无障碍功能保持系统默认键盘行为。"), content)
-    note.setWordWrap(True)
-    configure_accessible_widget(note, name=dialog._tr("语言与无障碍说明"), description=note.text())
-    ComponentStyle.apply_static(note, ComponentKind.NOTIFICATION)
-    layout.addWidget(note)
     dialog._api_button = QPushButton(dialog._tr("打开 AI 服务设置"), content)
     configure_accessible_widget(
         dialog._api_button,

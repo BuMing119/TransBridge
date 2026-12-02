@@ -36,11 +36,7 @@ class ReportsView(QWidget):
         title = QLabel("报告", self)
         title.setAccessibleName("报告")
         title.setProperty("tbTerminologyPageTitle", True)
-        explanation = QLabel("按用途选择文件，系统自动使用对应的数据版本。", self)
-        explanation.setWordWrap(True)
-        explanation.setProperty("tbSecondary", True)
         layout.addWidget(title)
-        layout.addWidget(explanation)
 
         exports = QFrame(self)
         exports.setProperty("tbTerminologyCard", True)
@@ -55,16 +51,16 @@ class ReportsView(QWidget):
             _export_row(
                 exports,
                 "术语质量报告",
-                "来源覆盖、不同译法、待复核项和质量诊断",
                 quality,
+                tooltip="来源覆盖、不同译法、待复核项和质量诊断",
             )
         )
         exports_layout.addWidget(
             _export_row(
                 exports,
                 "当前版本更新日志",
-                "面向发布说明和维护审查，可导出 Markdown 与 Excel",
                 changelog,
+                description="支持导出 Markdown 与 Excel",
             )
         )
         layout.addWidget(exports)
@@ -134,20 +130,24 @@ class ReportsView(QWidget):
                 self.recent_status.setText(f"无法打开：{path}。请复制路径后手动打开。")
 
 
-def _export_row(parent: QWidget, title: str, description: str, action: QPushButton) -> QFrame:
+def _export_row(
+    parent: QWidget, title: str, action: QPushButton, *, description: str = "", tooltip: str = ""
+) -> QFrame:
     row = QFrame(parent)
     row.setProperty("tbTerminologyListRow", True)
+    row.setToolTip(tooltip)
     row_layout = QHBoxLayout(row)
     row_layout.setContentsMargins(0, 12, 0, 12)
     identity = QVBoxLayout()
     identity.setSpacing(2)
     title_label = QLabel(title, row)
     title_label.setWordWrap(True)
-    description_label = QLabel(description, row)
-    description_label.setWordWrap(True)
-    description_label.setProperty("tbSecondary", True)
     identity.addWidget(title_label)
-    identity.addWidget(description_label)
+    if description:
+        description_label = QLabel(description, row)
+        description_label.setWordWrap(True)
+        description_label.setProperty("tbSecondary", True)
+        identity.addWidget(description_label)
     row_layout.addLayout(identity, 1)
     row_layout.addWidget(action)
     return row

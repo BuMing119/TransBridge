@@ -68,10 +68,10 @@ class FileDeskActionCard(QPushButton):
         self._tile.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._tile.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
-        self._title_label = ElidedLabel(title, self)
+        self._title_label = ElidedLabel(parent=self)
         self._title_label.setProperty("fileDeskCardTitle", True)
         self._title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self._detail_label = WrappingLabel(detail, self)
+        self._detail_label = WrappingLabel(parent=self)
         self._detail_label.setProperty("fileDeskCardDetail", True)
         self._detail_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
@@ -94,7 +94,7 @@ class FileDeskActionCard(QPushButton):
         layout.addWidget(self._tile, alignment=Qt.AlignmentFlag.AlignVCenter)
         layout.addLayout(labels, 1)
         layout.addWidget(self._chevron, alignment=Qt.AlignmentFlag.AlignVCenter)
-        configure_accessible_widget(self, name=title, description=detail)
+        self.set_content(title, detail)
 
     def initStyleOption(self, option: QStyleOptionButton) -> None:  # noqa: N802 - Qt override
         super().initStyleOption(option)
@@ -125,6 +125,7 @@ class FileDeskActionCard(QPushButton):
         self.setText(title)
         self._title_label.set_full_text(title)
         self._detail_label.setText(detail)
+        self._detail_label.setVisible(bool(detail))
         configure_accessible_widget(self, name=title, description=detail)
         self.updateGeometry()
 

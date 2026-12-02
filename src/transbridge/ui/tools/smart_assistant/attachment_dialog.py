@@ -21,10 +21,7 @@ class AttachmentDialog(QDialog):
         self.setWindowTitle("当前会话的参考文件")
         self.resize(620, 500)
         layout = QVBoxLayout(self)
-        notice = QLabel(
-            "预览的是完整提取文本，不包括图片和原始排版。当前文件随每次发送保存为材料快照。\n"
-            "移除只影响后续发送，已发送材料仍保留在历史。未发送附件在退出应用后不恢复。"
-        )
+        notice = QLabel("每次发送会使用当前附件快照；移除仅影响后续发送，未发送附件退出后不恢复。")
         notice.setWordWrap(True)
         layout.addWidget(notice)
         self.files = QListWidget()

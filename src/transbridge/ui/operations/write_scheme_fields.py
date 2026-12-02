@@ -26,7 +26,7 @@ def configure_scheme_fields(dialog):
     group = QGroupBox("术语方案（可多选）", dialog)
     group.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
     layout = QVBoxLayout(group)
-    hint = QLabel("不勾选：使用当前方案。勾选后：每个方案导出到各自文件夹，原译文不变。", group)
+    hint = QLabel("默认使用当前方案；多选时按方案分目录导出，原译文不变。", group)
     hint.setWordWrap(True)
     hint.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
     layout.addWidget(hint)

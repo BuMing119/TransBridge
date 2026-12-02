@@ -3,7 +3,7 @@
 from dataclasses import replace
 
 from PyQt6.QtCore import QPoint
-from PyQt6.QtWidgets import QBoxLayout
+from PyQt6.QtWidgets import QBoxLayout, QLabel
 import pytest
 
 from tests.ui.responsive_layout_support import settle_layout, themed_layout_app as themed_layout_app
@@ -92,6 +92,11 @@ def test_start_center_reflows_from_viewport_and_settles_at_breakpoint(layout_app
             settle_layout(layout_app)
             scroll = landing._scroll_area
             compact = scroll.viewport().width() < 740
+            title = landing.findChild(QLabel, "startCenterTitle")
+            version = landing.findChild(QLabel, "startVersionTag")
+            assert abs(title.geometry().center().y() - version.geometry().center().y()) <= 1
+            assert title.geometry().right() < version.x()
+            assert not any(label.text() == "工作区 · Mod 本地化翻译工具" for label in landing.findChildren(QLabel))
             assert landing._is_compact == compact
             assert landing._body_layout.direction() == (
                 QBoxLayout.Direction.TopToBottom if compact else QBoxLayout.Direction.LeftToRight
@@ -177,6 +182,9 @@ def test_catalog_and_creation_group_have_independent_sizes(layout_app):
         assert create.height() == view._empty_button.height() >= 65
         assert create.geometry().bottom() < view._empty_button.y()
         assert panel.drop_button.y() > view._empty_button.geometry().bottom()
+        create_layout = panel.layout()
+        assert create_layout.indexOf(panel.drop_button) == create_layout.count() - 2
+        assert create_layout.stretch(create_layout.count() - 1) == 1
 
         view.render(replace(state, revision=2, active_project_name=None))
         settle_layout(layout_app)

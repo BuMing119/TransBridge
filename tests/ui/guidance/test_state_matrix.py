@@ -94,6 +94,12 @@ def test_failure_without_retry_evidence_never_invents_retry(kind: GuidanceKind) 
     assert "不会显示虚假的重试动作" in state.detail_lines[0]
 
 
+@pytest.mark.parametrize("kind", [GuidanceKind.UNTRANSLATED, GuidanceKind.REVIEW_PENDING, GuidanceKind.PUBLISH_PENDING])
+def test_normal_guided_steps_only_display_the_reason(kind: GuidanceKind) -> None:
+    state = build_guidance_state(GuidanceProjection(GuidanceContextIdentity(), 0, 0, kind))
+    assert present_guidance(state, GuidanceMode.GUIDED).explanation_lines == (state.reason,)
+
+
 def test_missing_configuration_lists_all_gaps_and_requires_them() -> None:
     state = build_guidance_state(
         GuidanceProjection(

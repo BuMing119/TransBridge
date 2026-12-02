@@ -29,7 +29,7 @@ from transbridge.ui.foundation.tabler_icons import tabler_icon
 
 
 class _OpenModeButton(QPushButton):
-    """Large two-line button used to choose one window-opening mode."""
+    """Present a window-opening choice with its consequence available on hover."""
 
     def __init__(self, title: str, description: str, icon_id: str, parent: QWidget) -> None:
         super().__init__(parent)
@@ -38,9 +38,8 @@ class _OpenModeButton(QPushButton):
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         ComponentStyle.apply_static(self, ComponentKind.BUTTON)
-        # The application skin gives ordinary buttons a compact height. This
-        # choice card owns a two-line layout, so keep its geometry explicit.
         self.setFixedHeight(88)
+        self.setToolTip(description)
         configure_accessible_widget(self, name=title, description=description)
 
         layout = QHBoxLayout(self)
@@ -53,22 +52,13 @@ class _OpenModeButton(QPushButton):
         icon.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         layout.addWidget(icon)
 
-        labels = QVBoxLayout()
-        labels.setContentsMargins(0, 0, 0, 0)
-        labels.setSpacing(4)
         title_label = QLabel(title, self)
         title_label.setProperty("tbProjectOpenModeTitle", True)
         title_font = QFont(title_label.font())
         title_font.setWeight(QFont.Weight.DemiBold)
         title_label.setFont(title_font)
-        description_label = QLabel(description, self)
-        description_label.setProperty("tbProjectOpenModeDescription", True)
-        description_label.setProperty("tbSecondaryText", True)
-        ComponentStyle.apply_static(description_label, ComponentKind.LABEL, ComponentDensity.COMPACT)
-        for label in (title_label, description_label):
-            label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            labels.addWidget(label)
-        layout.addLayout(labels, 1)
+        title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        layout.addWidget(title_label, 1, Qt.AlignmentFlag.AlignVCenter)
 
         arrow = QLabel(self)
         arrow.setPixmap(tabler_icon(arrow, "chevron-right", 20).pixmap(QSize(20, 20)))
@@ -109,11 +99,6 @@ class ProjectOpenChoiceDialog(QDialog):
         configure_accessible_widget(title, name="选择打开方式")
         layout.addWidget(title)
 
-        subtitle = QLabel("请选择如何打开这个本地工程。", self)
-        subtitle.setProperty("tbSecondaryText", True)
-        ComponentStyle.apply_static(subtitle, ComponentKind.LABEL)
-        layout.addWidget(subtitle)
-
         project_card = ThemedCard(self)
         project_layout = QHBoxLayout(project_card)
         project_layout.setContentsMargins(16, 12, 16, 12)
@@ -144,7 +129,7 @@ class ProjectOpenChoiceDialog(QDialog):
         )
         self.new_window_button = _OpenModeButton(
             "在新窗口打开",
-            "保留当前窗口，同时启动一个独立窗口",
+            "保留当前窗口，同时打开独立窗口",
             "plus",
             self,
         )

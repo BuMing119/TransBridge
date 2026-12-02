@@ -151,8 +151,9 @@ def test_window_is_bounded_and_queue_does_not_use_row_buttons(review):
     assert view.splitter.sizes()[0] < view.splitter.sizes()[1]
 
 
-def test_save_at_page_boundary_resumes_without_returning_to_first_page(review):
-    window, _ = review
+@pytest.mark.parametrize("rebuild", [False, True])
+def test_save_at_page_boundary_resumes_without_returning_to_first_page(review, rebuild):
+    window, harness = review
     view = window.conflicts_view
     view.model._page_size = 2
     view.model.set_query(view.model._query.snapshot_ref)
@@ -171,8 +172,20 @@ def test_save_at_page_boundary_resumes_without_returning_to_first_page(review):
     )
     assert view.model.rowCount() == 1
     assert view.reset_button.isEnabled()
-    view.reset_button.click()
-    wait(lambda: not view.model.is_loading and view.model.pagination.total == 4)
+    assert view.status.text() == "从上次位置继续"
+    assert view.reset_button.text() == "完整队列"
+    assert "当前位置之前" in view.reset_button.toolTip()
+    if rebuild:
+        old_build = view.model._query.snapshot_ref.build_ref
+        harness.build()
+        window._bind_existing_assets()
+        wait(lambda: not view.model.is_loading and view.model._query.snapshot_ref.build_ref != old_build)
+    else:
+        view.reset_button.click()
+        wait(lambda: not view.model.is_loading and view.model.pagination.total == 4)
+    assert view.reset_button.text() == "重置"
+    assert not view.reset_button.isEnabled()
+    assert not view.reset_button.toolTip()
 
 
 def test_rejecting_filter_change_preserves_unsaved_choice(review, monkeypatch):

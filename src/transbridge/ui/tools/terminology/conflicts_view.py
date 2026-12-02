@@ -155,6 +155,7 @@ class ConflictsView(QWidget):
         self.apply_filter.clicked.connect(self._emit_query)
         self.reset_button.clicked.connect(self.reset_filters)
         self.table.selectionModel().currentRowChanged.connect(self._selected)
+        model.modelReset.connect(self._sync_reset)
         model.page_loaded.connect(self._loaded)
         model.loading_changed.connect(self._loading)
         model.query_failed.connect(lambda message: self.status.setText(f"读取失败：{message}，可刷新重试。"))
@@ -168,12 +169,18 @@ class ConflictsView(QWidget):
 
     def _emit_query(self, *_args):
         self._selected_id = None
-        self.reset_button.setText("重置")
         self._sync_reset()
         self.query_changed.emit(self.search.text().strip(), str(self.risk.currentData()))
 
     def _sync_reset(self, *_args):
-        self.reset_button.setEnabled(bool(self.search.text()) or self.risk.currentData() != "all")
+        anchored = self._has_queue_anchor()
+        self.reset_button.setText("完整队列" if anchored else "重置")
+        self.reset_button.setToolTip("查看当前位置之前的术语" if anchored else "")
+        self.reset_button.setEnabled(anchored or bool(self.search.text()) or self.risk.currentData() != "all")
+
+    def _has_queue_anchor(self):
+        query = self.model._query
+        return query is not None and bool(query.snapshot_ref.filters.start_at)
 
     def showEvent(self, event):  # noqa: N802
         super().showEvent(event)
@@ -204,9 +211,7 @@ class ConflictsView(QWidget):
                 0,
             )
             self.table.selectRow(row)
-            query = self.model._query
-            anchored = query is not None and getattr(query.snapshot_ref.filters, "start_at", None)
-            self.status.setText("从上次位置继续 · 完整队列可查看前面的术语" if anchored else "")
+            self.status.setText("从上次位置继续" if self._has_queue_anchor() else "")
         else:
             self.status.setText("当前筛选下没有术语。")
             self.review_requested.emit(None)

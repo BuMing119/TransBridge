@@ -23,7 +23,7 @@ from transbridge.ui.workers import ApiWorker
 
 from ._theme_support import AiThemeBinding
 from .task_recovery_prompt import RECOVERABLE_STATES, matches_version, read_recovery_records, recovery_summary
-from .task_widget_style import configure_task_button, configure_task_host, configure_task_title
+from .task_widget_style import configure_task_button, configure_task_host
 
 STATE_LABELS = {
     "preparing": "准备中",
@@ -71,13 +71,6 @@ class TaskHistoryDialog(QDialog):
         self.status.setWordWrap(True)
         self.status.setAccessibleName("任务记录读取状态")
         layout.addWidget(self.status)
-        hint = QLabel(
-            "翻译、校对和混合任务均可按恢复记录继续；保存的候选会重新核验。"
-            "有检查点的旧任务会先确认当前配置，再接续处理并重新校对。"
-        )
-        hint.setWordWrap(True)
-        configure_task_title(hint, "hint")
-        layout.addWidget(hint)
         self.tasks = QTreeWidget()
         self.tasks.setAccessibleName("AI 任务记录")
         self.tasks.setHeaderLabels(["时间", "处理内容", "状态", "结果", "项目", "版本"])

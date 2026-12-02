@@ -129,8 +129,7 @@ class TaskMergeDialog(QDialog):
         self.status.setText(
             "正在补记已处理的合入结果…"
             if self.busy and self.review.confirmation_finish_pending
-            else self.review.error
-            or "选择词条后保留当前译文、采纳 AI 结果或恢复覆盖前译文；处理期间再次修改的词条会保留待处理。"
+            else self.review.error or "处理期间再次修改的词条会保留待处理。"
         )
         for button in self.buttons:
             button.setEnabled(not self.busy and not self.review.shutting_down)

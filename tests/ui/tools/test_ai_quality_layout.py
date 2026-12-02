@@ -56,7 +56,8 @@ def test_proofread_only_shows_effective_options_and_preserves_strict_choices(qua
     assert not controls.pp_polish_scope_label.isVisible()
     assert controls.pp_polish_level_combo.isVisible() and controls.pp_polish_level_combo.isEnabled()
     assert controls.polish_preview_check.isVisible() and controls.polish_preview_check.isChecked()
-    assert "同一阶段" in controls.pp_strategy_note.text()
+    assert controls.pp_strategy_note.isHidden() and not controls.pp_strategy_note.text()
+    assert "一次请求" in controls.pp_strategy_combo.toolTip()
     controls.pp_polish_level_combo.setCurrentIndex(0)
 
     controls.pp_strategy_combo.setCurrentIndex(1)
@@ -70,7 +71,7 @@ def test_proofread_only_shows_effective_options_and_preserves_strict_choices(qua
     assert config.pp_polish_scope == "passed"
     assert config.pp_polish_level == "light"
     assert config.pp_enable_polish and config.polish_preview_enabled
-    assert "耗时" in controls.pp_strategy_note.text()
+    assert controls.pp_strategy_note.isVisible() and "模型调用次数与耗时" in controls.pp_strategy_note.text()
 
 
 def test_disabling_quality_preserves_options_and_keeps_preview_available(quality_view, layout_app):
@@ -82,7 +83,8 @@ def test_disabling_quality_preserves_options_and_keeps_preview_available(quality
     assert not controls.pp_stages.isVisible()
     assert not controls.pp_polish_level_combo.isEnabled()
     assert controls.polish_preview_check.isVisible() and controls.polish_preview_check.isEnabled()
-    assert "已关闭" in controls.pp_strategy_note.text()
+    assert controls.pp_strategy_note.isVisible()
+    assert controls.pp_strategy_note.text() == "已关闭质量检查与优化；重新启用后沿用原选项。"
 
     controls.pp_enable_check.setChecked(True)
     settle_layout(layout_app)
@@ -90,6 +92,9 @@ def test_disabling_quality_preserves_options_and_keeps_preview_available(quality
     assert controls.pp_polish_check.isChecked()
     assert controls.pp_polish_level_combo.isEnabled()
     assert controls.polish_preview_check.isChecked()
+    assert controls.pp_strategy_note.isVisible() and "模型调用次数与耗时" in controls.pp_strategy_note.text()
+    controls.pp_strategy_combo.setCurrentIndex(0)
+    assert controls.pp_strategy_note.isHidden() and not controls.pp_strategy_note.text()
 
 
 @pytest.mark.parametrize("width,font_size", [(720, 9), (1120, 9), (1120, 14), (1440, 12)])

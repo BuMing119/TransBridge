@@ -208,7 +208,7 @@ def test_safe_drop_review_enter_confirms_candidate_and_escape_dismisses_without_
 
     assert dialog.focusWidget() is dialog._confirm
     assert "对象：" in dialog._details.text()
-    assert "恢复方式：" in dialog._details.text()
+    assert dialog._details.text().endswith("\n下一步仅打开编辑或预检页面，取消不会改动文件。")
     QTest.keyClick(dialog, Qt.Key.Key_Return)
     dialog.accept()
 

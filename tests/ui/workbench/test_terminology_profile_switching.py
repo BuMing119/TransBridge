@@ -147,6 +147,9 @@ def test_controller_previews_without_persistence_and_ai_keeps_actual_scheme() ->
     refreshes = []
     binding = AiNamingSchemeBinding(controller, ai_controls, lambda: refreshes.append(True))
     assert ai_controls.naming_scheme_combo.currentText() == "使用项目默认译名"
+    status = ai_controls.naming_scheme_status_label
+    assert status.text() == "当前 AI 任务使用“项目默认译名”"
+    assert "任务开始后会固定该修订" in status.toolTip()
 
     ai_controls.naming_scheme_combo.setCurrentIndex(1)
     assert "正在切换" in ai_controls.naming_scheme_status_label.text()
@@ -156,7 +159,8 @@ def test_controller_previews_without_persistence_and_ai_keeps_actual_scheme() ->
     assert selected is None
     assert preview.profile == service.published_revision(profile_id, 1)
     assert bar.combo.currentData() == profile_id
-    assert "AI 任务仍使用“项目默认译名”" in ai_controls.naming_scheme_status_label.text()
+    assert "工作台正在预览“官中”；当前 AI 任务仍使用“项目默认译名”" in status.text()
+    assert status.toolTip() == status.text()
     assert binding.summary_label == "保持当前译名"
     assert refreshes == []
 
@@ -165,6 +169,8 @@ def test_controller_previews_without_persistence_and_ai_keeps_actual_scheme() ->
     assert service.selected_revision("project-a", "variant-a") is None
     assert preview.profile is None
     assert ai_controls.naming_scheme_combo.currentData() is None
+    assert status.text() == "当前 AI 任务使用“项目默认译名”"
+    assert "任务开始后会固定该修订" in status.toolTip()
     controller.deleteLater()
     binding.deleteLater()
     ai_controls.naming_scheme_combo.close()

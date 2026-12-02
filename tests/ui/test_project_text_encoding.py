@@ -95,17 +95,28 @@ def test_encoding_save_never_locates_or_reloads_sources(qapp, monkeypatch, selec
 
 def test_project_languages_bind_codecs_without_a_reread_action(qapp):
     settings = ProjectTextEncodingDialog(TextEncodings("cp1252", "cp936"))
+    settings.show()
+    fields = settings.fields
+    notice = fields.read_notice
+    assert notice.isHidden() and notice.text() == ""
+    compact_height = fields.layout().sizeHint().height()
     assert not settings._next.isEnabled()
     settings.fields.source_combo.setCurrentIndex(settings.fields.source_combo.findData("russian"))
     assert settings.fields.value() == TextEncodings("utf-8", "cp936", "russian", "chinese")
-    assert "1251" in settings.fields.read_notice.text()
+    assert notice.isVisible() and "1251" in notice.text()
+    assert fields.layout().sizeHint().height() > compact_height
     assert settings._next.isEnabled()
     assert settings._next.text() == "保存"
     settings.fields.target_combo.setCurrentIndex(settings.fields.target_combo.findData("french"))
     assert settings.fields.value() == TextEncodings("utf-8", "utf-8", "russian", "french")
     settings.fields.input_combo.setCurrentIndex(settings.fields.input_combo.findData("cp936"))
-    assert "936" in settings.fields.read_notice.text()
-    assert "1251" not in settings.fields.read_notice.text()
+    assert notice.isHidden() and notice.text() == ""
+    assert not fields.layout().isRowVisible(notice)
+    assert fields.layout().sizeHint().height() == compact_height
+    fields.input_combo.setCurrentIndex(fields.input_combo.findData("utf-8"))
+    assert notice.isVisible() and "1251" in notice.text()
+    fields.source_combo.setCurrentIndex(fields.source_combo.findData("chinese"))
+    assert notice.isHidden() and notice.text() == ""
     assert not any(
         "重读" in button.text() or "重新读取" in button.text() for button in settings.findChildren(QPushButton)
     )

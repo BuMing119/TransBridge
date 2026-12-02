@@ -40,9 +40,7 @@ class TerminologyImportPolicyDialog(QDialog):
         ComponentStyle.apply_static(self.policy_combo, ComponentKind.INPUT)
         form.addRow("同名术语", self.policy_combo)
         layout.addLayout(form)
-        hint = QLabel(
-            "将导入到上方指定的方案。来源内重复词条，保留时取首条，采用时取末条。下一步预览后确认导入。", self
-        )
+        hint = QLabel("来源内重复词条：保留时取首条，采用时取末条。", self)
         hint.setWordWrap(True)
         hint.setProperty("tbSecondary", True)
         layout.addWidget(hint)

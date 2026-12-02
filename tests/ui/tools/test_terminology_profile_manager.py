@@ -6,7 +6,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QApplication, QInputDialog
+from PyQt6.QtWidgets import QApplication, QInputDialog, QLabel
 
 from tests.ui.workbench.terminology_async_support import wait_until
 from transbridge.application.terminology_profiles import (
@@ -102,3 +102,26 @@ def test_manager_create_copy_rename_and_archive(monkeypatch) -> None:
     assert any(item.profile_id == profile_id for item in remaining)
     dialog.close()
     _APP.processEvents()
+
+
+def test_manager_explains_published_draft_and_archived_profile_states() -> None:
+    service, profile_id, _content = _service()
+    dialog = TerminologyProfileManagerDialog(service, "project-a")
+    try:
+        assert "保存草稿后，需发布才可预览或关联新修订。" in [label.text() for label in dialog.findChildren(QLabel)]
+        assert dialog.status_label.text() == "尚未发布。"
+        service.publish(profile_id, expected_draft_revision=dialog.current_profile.draft_revision)
+        dialog._reload_profiles()
+        assert dialog.status_label.text() == "当前修改已发布；保存为翻译版本后才会关联。"
+        service.save_draft(
+            profile_id, TerminologyProfileContent(), expected_revision=dialog.current_profile.draft_revision
+        )
+        dialog._reload_profiles()
+        assert dialog.status_label.text() == "有未发布的修改；现有翻译版本保持各自已关联的修订。"
+        service.archive(profile_id)
+        dialog.show_archived.setChecked(True)
+        assert (
+            dialog.status_label.text() == "此方案已删除，可恢复。现有翻译版本保留原关联修订；恢复后可继续编辑和预览。"
+        )
+    finally:
+        dialog.close()

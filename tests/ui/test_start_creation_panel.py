@@ -1,7 +1,7 @@
 from PyQt6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
 from PyQt6.QtGui import QDragEnterEvent, QDropEvent
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QLabel
 import pytest
 
 from tests.plugin_fixtures import write_plugin
@@ -44,6 +44,16 @@ def test_new_project_cards_and_drop_zone_activate_from_keyboard(layout_app):
     panel.resize(264, 540)
     panel.show()
     try:
+        empty = panel.empty_button
+        assert empty.findChild(QLabel, "startCreationDetail") is None
+        assert panel.new_from_file.findChild(QLabel, "startCreationDetail") is not None
+        title = empty.findChild(QLabel, "startCreationTitle")
+        assert abs(title.geometry().center().y() - empty.rect().center().y()) <= 1
+        assert empty.toolTip() == "创建空工程，稍后添加翻译文件"
+        panel.set_creation_available(False, "建项服务不可用")
+        assert empty.toolTip() == "建项服务不可用"
+        panel.set_creation_available(True)
+        assert empty.toolTip() == "创建空工程，稍后添加翻译文件"
         requests = []
         panel.choose_plugin_requested.connect(lambda: requests.append("plugin"))
         panel.create_empty_requested.connect(lambda: requests.append("empty"))

@@ -84,8 +84,14 @@ def test_browser_explains_and_filters_effective_scheme_owned_terms():
         plugin_id=None,
         state="scheme_owned",
     )
-    view.render_context(SimpleNamespace(mapping_rows=(row,), profile_id="profile", diagnostics=()))
-    assert "方案独有术语仅在选用此方案时生效" in view.description.text()
+    description = "外部导入的方案独有术语仅在选用此方案时生效；其余映射需匹配项目基础术语。"
+    assert view.description.text() == description
+    context = SimpleNamespace(mapping_rows=(row,), profile_id="profile", diagnostics=("来源不可读", "范围有冲突"))
+    view.render_context(context)
+    assert view.description.text() == description + "\n来源不可读；范围有冲突"
+    context.diagnostics = ()
+    view.render_context(context)
+    assert view.description.text() == description
     assert view.filtered.index(0, 3).data() == "方案独有，当前生效"
     view.state_filter.setCurrentIndex(view.state_filter.findData("scheme_owned"))
     wait_search(view._search)

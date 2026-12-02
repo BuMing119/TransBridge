@@ -45,7 +45,7 @@ def test_first_step_exposes_common_inputs_and_explains_disabled_action(panel):
     assert panel._advanced_body.isHidden()
     assert panel._result_group.isHidden()
     assert not panel._run_btn.isEnabled()
-    assert "新版" in panel._ready_hint.text()
+    assert panel._ready_hint.isVisible() and "新版" in panel._ready_hint.text()
     assert "检查" in panel._run_btn.text()
 
 
@@ -53,8 +53,13 @@ def test_typing_source_suggests_output_and_preserves_manual_destination(panel):
     panel._new_edit.setText("D:/fixtures/new.zip")
     assert Path(panel._out_edit.text()).name == "new-translated.zip"
     assert panel._run_btn.isEnabled()
+    assert panel._ready_hint.isHidden() and not panel._ready_hint.text()
+    assert panel._run_btn.toolTip() == "下一步检查输入与输出，确认后才会开始构建。"
+    panel._out_edit.clear()
+    assert panel._ready_hint.isVisible() and panel._ready_hint.text() == "请指定输出位置。"
     panel._new_edit.clear()
     assert not panel._out_edit.text() and not panel._run_btn.isEnabled()
+    assert panel._ready_hint.isVisible() and panel._ready_hint.text() == "请选择新版安装包。"
     panel._new_edit.setText("D:/fixtures/new.zip")
     panel._out_edit.setText("D:/chosen/manual.zip")
     panel._fmt_combo.setCurrentIndex(1)
@@ -83,6 +88,7 @@ def test_keyboard_path_entry_handles_incomplete_drive_and_preserves_manual_outpu
 
 def test_collapsing_advanced_rules_keeps_them_in_the_reviewed_plan(panel):
     panel._advanced_toggle.click()
+    assert panel._advanced_body.isVisible() and not panel._advanced_body.title()
     panel._keep_ext_edit.setText("dds, wav")
     panel._strip_ext_edit.setText("wav")
     before = panel._collect_rules()
@@ -101,6 +107,7 @@ def test_collapsing_advanced_rules_keeps_them_in_the_reviewed_plan(panel):
     assert not panel._form_body.isEnabled()
     assert panel._result_group.isVisible()
     assert "尚未开始" in panel._result_text.toPlainText()
+    assert panel._ready_hint.isVisible() and "确认窗口" in panel._ready_hint.text()
     panel._plan_dialog.reject()
     assert panel._run_btn.isEnabled()
     assert panel._form_body.isEnabled()
@@ -132,7 +139,9 @@ def test_editing_after_failure_marks_existing_result_as_previous_attempt(panel):
     panel._on_failed("归档损坏")
     assert panel._result_group.isVisible()
     assert "归档损坏" in panel._result_text.toPlainText()
+    assert panel._ready_hint.isVisible() and "构建未完成" in panel._ready_hint.text()
     panel._new_edit.setText("D:/fixtures/replacement.zip")
     assert panel._result_group.title() == "上次执行结果"
     assert "归档损坏" in panel._result_text.toPlainText()
     assert panel._run_btn.isEnabled()
+    assert panel._ready_hint.isHidden() and not panel._ready_hint.text()

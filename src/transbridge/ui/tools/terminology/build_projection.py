@@ -47,8 +47,8 @@ def project_build(result: BuildResult) -> TerminologySummaryViewState:
         impact = "部分来源未完成；已有正式版本和历史保持不变。"
         next_action = "检查未完成来源，或先导出质量报告。"
     else:
-        impact = "应用后，后续翻译将采用本次术语结果。"
-        next_action = "无差异术语已默认采用；处理冲突后即可应用，也可以丢弃本次结果。"
+        impact = ""
+        next_action = "处理冲突后即可应用。" if summary.conflict_count else "可直接应用本次结果。"
     return TerminologySummaryViewState(
         title="本次提取结果",
         result=(
@@ -125,4 +125,4 @@ def build_completion_message(summary) -> str:
         return "LLM 抽取未完整完成。已完成结果保留在草稿，请查看提取详情并重试失败部分。"
     if summary.is_partial:
         return "来源整理未完整完成，请查看来源详情并重新整理。"
-    return "提取完成。无差异项已默认采用，处理剩余冲突后即可应用结果。"
+    return "提取完成。"

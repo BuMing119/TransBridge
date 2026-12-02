@@ -3,6 +3,7 @@
 from dataclasses import replace
 from types import SimpleNamespace
 
+from PyQt6.QtWidgets import QLabel, QWidget
 import pytest
 
 from tests.ui.tools.terminology import test_workflow_routes as workflow_tests
@@ -51,6 +52,7 @@ def test_build_completion_uses_fresh_counts_and_opens_conflicts_only_once(workbe
     if conflicts:
         terms.attention_button.click()
         assert terms.conflict_dialog.isVisible()
+        assert terms.conflict_dialog.content.itemAt(0).widget().text() == "修改先保存到草稿，应用后生效。"
 
 
 @pytest.mark.parametrize("confirmed", [False, True])
@@ -90,6 +92,27 @@ def test_history_and_reports_open_separately_without_replacing_main_task(workben
         assert page.window() is window.workspace._dialogs[index]
         assert page.window().isVisible()
         page.window().close()
+
+
+def test_versions_place_sync_between_current_version_and_history(workbench):
+    window, _harness = workbench
+    versions = window.versions_view
+    panel = QWidget()
+    versions.set_sync_panel(panel)
+    layout = panel.parentWidget().layout()
+    current_card = versions.current_version.parentWidget()
+    assert versions.current_version.toolTip() == "已发布版本用于后续翻译；保存草稿不会使其生效。"
+    assert versions.current_version.toolTip() not in [label.text() for label in current_card.findChildren(QLabel)]
+    history_card = window.history_view.parentWidget()
+    assert history_card.layout().itemAt(0).widget().text() == "历史版本"
+    assert history_card.layout().itemAt(1).widget() is window.history_view
+    assert layout.indexOf(panel) == layout.indexOf(current_card) + 1
+    assert layout.indexOf(history_card) == layout.indexOf(panel) + 1
+    assert layout.indexOf(current_card) == 1
+    assert layout.itemAt(0).widget().text() == "版本"
+    assert "按用途选择文件，系统自动使用对应的数据版本。" not in [
+        label.text() for label in window.reports_view.findChildren(QLabel)
+    ]
 
 
 def test_summary_compares_semantic_terms_without_counting_evidence_refresh_as_change():

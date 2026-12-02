@@ -7,7 +7,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import QSize, Qt
 from PyQt6.QtGui import QFocusEvent, QFont, QFontMetrics, QPalette, QPixmap
-from PyQt6.QtWidgets import QApplication, QHBoxLayout, QMessageBox, QStyleOptionViewItem, QWidget
+from PyQt6.QtWidgets import QApplication, QHBoxLayout, QLabel, QMessageBox, QStyleOptionViewItem, QWidget
 
 from transbridge.application.projects import (
     ParaTranzTargetSource,
@@ -156,6 +156,9 @@ def test_labels_column_auto_hides_when_unlabeled_and_shows_when_labeled(monkeypa
     try:
         entries = [_entry(1, STAGE_UNTRANSLATED, ""), _entry(2, STAGE_TRANSLATED, "译文")]
         widget.refresh(TranslationEntryCollection(entries))
+        hint = "双击编辑 · F2 行内编辑 · Ctrl+S 保存"
+        assert widget._table.toolTip() == hint
+        assert all(label.text() != hint for label in widget.findChildren(QLabel))
         assert widget._table.isColumnHidden(COL_MARK)
 
         widget._label_library = {"l1": {"name": "待校对", "color": "#ff8800"}}

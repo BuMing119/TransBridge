@@ -209,6 +209,7 @@ class Step2PreviewWidget(WorkflowPresentationMixin, QWidget):
             parent=self,
             theme_view=self._theme_view,
         )
+        self._table.setToolTip("双击编辑 · F2 行内编辑 · Ctrl+S 保存")
         self._table_presenter = TablePresenter(self._table)
         self._table.doubleClicked.connect(self._on_double_clicked)
         self._table.entry_edit_requested.connect(lambda key: self._paging.open_entry(key))
@@ -253,11 +254,6 @@ class Step2PreviewWidget(WorkflowPresentationMixin, QWidget):
         self._count_lbl.setAccessibleName("Workbench 词条计数")
         footer_row.addWidget(self._count_lbl)
         footer_row.addStretch(1)
-        self._shortcut_hint = QLabel("双击编辑 · F2 行内编辑 · Ctrl+S 保存")
-        self._shortcut_hint.setProperty("tbSecondary", True)
-        self._shortcut_hint.setFont(count_font)
-        self._shortcut_hint.setAccessibleName("工作台编辑快捷键提示")
-        footer_row.addWidget(self._shortcut_hint)
         outer.addLayout(footer_row)
 
         # 操作进度区域（解析/上传/下载/写回共用）

@@ -20,6 +20,7 @@ from transbridge.application.terminology_profiles import (
     TerminologySourceEntry,
     TerminologySourceSnapshot,
 )
+from transbridge.application.terminology_profiles.existing_import import preview_existing_import
 from transbridge.ui.tools.terminology_profiles import TerminologyImportPolicyDialog, TerminologySourceImportDialog
 
 _APP = QApplication.instance() or QApplication([])
@@ -85,7 +86,9 @@ def test_import_dialog_explains_full_import_and_freezes_policy(policy) -> None:
 
     assert dialog.profile_name == "社区方案"
     assert not dialog.select_after_create
-    assert any("独立副本" in label.text() for label in dialog.findChildren(QLabel))
+    assert "导入结果将写入新方案，搜索和筛选不会改变导入范围。" in [
+        label.text() for label in dialog.findChildren(QLabel)
+    ]
     assert "新增 1 条术语" in dialog.summary_label.text()
     overwrite_count = 1 if policy is TerminologyProfileImportPolicy.USE_IMPORTED else 0
     assert f"覆盖已有译名 {overwrite_count} 条" in dialog.summary_label.text()
@@ -109,6 +112,16 @@ def test_import_dialog_explains_full_import_and_freezes_policy(policy) -> None:
     assert not adoption.select_after_create
     assert adoption.create_button.text() == "创建译名方案"
     adoption.close()
+    target = profile_service.create("project-1", "已有方案")
+    merged = preview_existing_import(
+        profile_service, "project-1", "variant-1", base, source, target.profile_id, policy=policy
+    )
+    merge_dialog = TerminologySourceImportDialog(merged, target.name)
+    assert merge_dialog.windowTitle() == "导入到方案：已有方案"
+    assert "按所选规则合并到当前方案并保存新版本，搜索和筛选不会改变导入范围。" in [
+        label.text() for label in merge_dialog.findChildren(QLabel)
+    ]
+    merge_dialog.close()
     _APP.processEvents()
 
 
@@ -119,6 +132,7 @@ def test_policy_dialog_selects_only_two_batch_policies_for_the_chosen_file():
     assert dialog.source_edit.text() == "terms.csv"
     assert dialog.source_edit.toolTip() == "D:/chosen/terms.csv"
     assert dialog.source_edit.isReadOnly()
+    assert "来源内重复词条：保留时取首条，采用时取末条。" in [label.text() for label in dialog.findChildren(QLabel)]
     assert dialog.policy_combo.count() == 2
     assert dialog.policy_combo.currentText() == "保留已有译名"
     assert dialog.policy is TerminologyProfileImportPolicy.KEEP_EXISTING

@@ -125,7 +125,7 @@ def test_history_comparison_displays_actual_values_and_can_search():
     view.set_comparison(_diff([change]))
     assert not view.comparison.isHidden()
     assert view.comparison.filtered.index(0, 3).data() == "龙 0"
-    assert "1 项变化" in view.status.text()
+    assert view.status.text() == "比较完成：共 1 项变化。"
     view.comparison.search.setText("Dragon")
     assert view.comparison.filtered.rowCount() == 1
     model.close()

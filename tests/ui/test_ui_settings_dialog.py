@@ -72,6 +72,7 @@ def test_locale_service_translates_critical_settings_chrome(qapp, tmp_path: Path
     assert dialog._mode_combo.itemText(0) == "译:跟随系统"
     assert dialog._theme_combo.accessibleName() == "译:主题提供者"
     assert dialog._effective_scheme.text().startswith("译:")
+    assert not any("无障碍功能保持系统默认键盘行为" in label.text() for label in dialog._scroll.findChildren(QLabel))
     assert dialog._apply_button.text() == "译:应用"
     assert dialog._default_button.text() == "译:恢复默认外观"
     assert dialog._cancel_button.text() == "译:取消"
@@ -502,6 +503,7 @@ def test_context_capacity_page_explains_manual_limit_and_allows_auto(qapp):
     page = AiServicePage(config)
     assert "32,768" in page.context_capacity_note.text()
     assert "1,000,000" in page.context_capacity_note.text()
+    assert "使用自动容量" not in page.context_capacity_note.text()
     page.context_auto_button.click()
     assert page.context_window_spin.value() == 0
     assert "官方模型规格" in page.context_capacity_note.text()

@@ -49,21 +49,18 @@ _TEMPLATES = {
         "当前翻译内容中仍有尚未翻译的词条。",
         GuidanceIntent(GuidanceIntentId.TRANSLATION_AI_RUN, "开始 AI 翻译"),
         (GuidanceIntent(GuidanceIntentId.TRANSLATION_IMPORT_SOURCE, "导入已有译文"),),
-        ("运行前可以确认作用域、估算和覆盖策略。",),
     ),
     GuidanceKind.REVIEW_PENDING: _StateTemplate(
         "检查翻译问题",
         "翻译内容中有需要检查或确认的词条。",
         GuidanceIntent(GuidanceIntentId.TRANSLATION_REVIEW, "检查问题"),
         (GuidanceIntent(GuidanceIntentId.TASK_OPEN_ACTIVITY, "查看相关任务与结果"),),
-        ("检查入口会保留当前筛选、选择和词条位置。",),
     ),
     GuidanceKind.PUBLISH_PENDING: _StateTemplate(
         "写回或发布翻译结果",
         "翻译内容已准备好，但尚未写回或发布。",
         GuidanceIntent(GuidanceIntentId.PUBLISH_WRITE, "检查并写回"),
         (GuidanceIntent(GuidanceIntentId.SYNC_PARATRANZ_UPLOAD, "上传至 ParaTranz"),),
-        ("正式副作用前会先显示输出计划和预检结果。",),
     ),
     GuidanceKind.MISSING_CONFIGURATION: _StateTemplate(
         "补齐所需服务配置",

@@ -23,7 +23,7 @@ class EmbeddingSettingsPage(SettingsPage):
         self._config = config
         embedding = config.embedding
         form = QFormLayout(self)
-        note = QLabel("关闭后仍保留精确和字面术语匹配；本地模型路径由模型管理器维护。", self)
+        note = QLabel("关闭后仍保留精确与字面术语匹配。", self)
         note.setWordWrap(True)
         form.addRow(note)
         self.mode_combo = QComboBox(self)

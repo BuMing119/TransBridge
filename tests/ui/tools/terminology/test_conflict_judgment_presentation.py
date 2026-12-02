@@ -2,13 +2,15 @@ from dataclasses import replace
 
 from PyQt6.QtCore import QThreadPool
 from PyQt6.QtWidgets import QApplication
+import pytest
 
 from tests.ui.tools.terminology.test_conflict_evidence_panel import make_build, review_details, review_window
 from tests.ui.tools.terminology.test_conflict_filters import _settle
 from tests.ui.tools.terminology.test_draft_interactions import _details
 from tests.ui.tools.terminology.test_workflow_routes import _wait
 from transbridge.persistence.terminology import SqliteTerminologyRepository
-from transbridge.ui.tools.terminology.build_projection import project_build
+from transbridge.ui.tools.terminology.build_projection import build_completion_message, project_build
+from transbridge.ui.tools.terminology.build_view import BuildView
 from transbridge.ui.tools.terminology.conflict_review_pane import ConflictReviewPane
 
 _APP = QApplication.instance() or QApplication([])
@@ -83,3 +85,21 @@ def test_build_summary_distinguishes_filtered_and_uncertain_groups():
     assert "LLM 已判断 3 组" in view.decisions
     assert "1 组为同一术语" in view.decisions
     assert "1 组无法确定" in view.decisions
+
+
+@pytest.mark.parametrize("has_conflicts", [False, True])
+def test_complete_build_shows_only_the_applicable_next_action(has_conflicts):
+    build = make_build()
+    conflicts = build.conflicts if has_conflicts else ()
+    result = replace(build, conflicts=conflicts, summary=replace(build.summary, conflict_count=len(conflicts)))
+    state = project_build(result)
+    view = BuildView()
+    try:
+        view.set_summary(state)
+        assert view.impact.isHidden()
+        assert view.impact.text() == ""
+        assert not view.next_action.isHidden()
+        assert view.next_action.text() == ("处理冲突后即可应用。" if has_conflicts else "可直接应用本次结果。")
+        assert build_completion_message(state) == "提取完成。"
+    finally:
+        view.close()

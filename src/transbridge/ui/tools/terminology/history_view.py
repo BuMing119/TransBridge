@@ -58,7 +58,7 @@ class HistoryView(QWidget):
     def set_comparison(self, comparison) -> None:
         self.comparison.set_comparison(comparison)
         self.comparison.show()
-        self.set_status(f"比较完成：共 {len(comparison.changes)} 项变化，可搜索并选择查看完整前后内容。")
+        self.set_status(f"比较完成：共 {len(comparison.changes)} 项变化。")
 
     def _sync_status(self, *_args) -> None:
         self.set_status("" if self.model.rowCount() else "尚无已发布版本。")

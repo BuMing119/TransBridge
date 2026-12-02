@@ -179,10 +179,14 @@ def test_terminology_report_descriptions_and_retry_remain_reachable(layout_app, 
     view._preflight_started = True
     reports = view.reports_view
     try:
+        view.show()
         view.workspace.set_current_index(2)
+        report_window = reports.window()
         for mode in (ThemeMode.LIGHT, ThemeMode.DARK):
-            _large_narrow(view, theme, layout_app, mode)
-            description = next(label for label in reports.findChildren(QLabel) if "面向发布说明" in label.text())
+            _large_narrow(report_window, theme, layout_app, mode)
+            description = next(
+                label for label in reports.findChildren(QLabel) if label.text() == "支持导出 Markdown 与 Excel"
+            )
             assert description.font().pointSizeF() == 14
             assert description.height() >= description.fontMetrics().height()
             assert description.height() >= description.heightForWidth(description.width())
@@ -199,6 +203,9 @@ def test_terminology_report_descriptions_and_retry_remain_reachable(layout_app, 
         reports.retry_requested.connect(lambda: retries.append(True))
         settle_layout(layout_app)
         export = next(button for button in reports.findChildren(QPushButton) if button.text() == "导出 Excel")
+        quality_row = export.parentWidget()
+        assert quality_row.toolTip() == "来源覆盖、不同译法、待复核项和质量诊断"
+        assert [label.text() for label in quality_row.findChildren(QLabel)] == ["术语质量报告"]
         export.setFocus()
         for _ in range(10):
             QTest.keyClick(layout_app.focusWidget(), Qt.Key.Key_Tab)
@@ -206,7 +213,7 @@ def test_terminology_report_descriptions_and_retry_remain_reachable(layout_app, 
             if reports.retry.hasFocus():
                 break
         assert reports.retry.hasFocus()
-        _inside(view, reports.retry)
+        _inside(report_window, reports.retry)
         QTest.keyClick(reports.retry, Qt.Key.Key_Space)
         assert retries == [True]
     finally:

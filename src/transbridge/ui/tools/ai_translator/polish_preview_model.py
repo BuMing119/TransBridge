@@ -12,6 +12,7 @@ from transbridge.application.translation.entry_alias import ai_entry_id
 
 ACCEPTED, REJECTED, PENDING, FAILED = "accepted", "rejected", "pending", "failed"
 CHOICE_LABELS = {ACCEPTED: "采用候选", REJECTED: "保留原译文", PENDING: "待选择", FAILED: "生成失败"}
+CHOICE_TOOLTIP = "勾选采用候选，取消勾选保留原译文；可随时更改。"
 CHECK_STATES = {
     ACCEPTED: Qt.CheckState.Checked,
     REJECTED: Qt.CheckState.Unchecked,
@@ -92,8 +93,11 @@ class PolishPreviewModel(QAbstractTableModel):
         return 0 if parent.isValid() else len(self.headers)
 
     def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
-        if orientation == Qt.Orientation.Horizontal and role == Qt.ItemDataRole.DisplayRole:
-            return self.headers[section]
+        if orientation == Qt.Orientation.Horizontal:
+            if role == Qt.ItemDataRole.DisplayRole:
+                return self.headers[section]
+            if role == Qt.ItemDataRole.ToolTipRole and section == 6:
+                return CHOICE_TOOLTIP
         return None
 
     def status(self, row):
@@ -110,11 +114,7 @@ class PolishPreviewModel(QAbstractTableModel):
             if column != 6:
                 text = self.rows[row].values[column]
                 return text if len(text) <= 2048 else text[:2048] + "\n[显示已截断，完整候选仍保留在任务结果中]"
-            return (
-                "未生成有效候选，将保留原译文。"
-                if status == FAILED
-                else "勾选采用候选，取消勾选保留原译文；可随时更改。"
-            )
+            return "未生成有效候选，将保留原译文。" if status == FAILED else CHOICE_TOOLTIP
         if role == Qt.ItemDataRole.CheckStateRole and column == 6:
             return CHECK_STATES.get(status)
         if role == Qt.ItemDataRole.UserRole and column == 4:

@@ -9,7 +9,6 @@ from PyQt6.QtWidgets import (
     QDialog,
     QHBoxLayout,
     QHeaderView,
-    QLabel,
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
@@ -18,7 +17,7 @@ from PyQt6.QtWidgets import (
 
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 
-from .task_widget_style import configure_task_button, configure_task_host, configure_task_title
+from .task_widget_style import configure_task_button, configure_task_host
 
 
 class _TermEditorDialog(QDialog):
@@ -33,10 +32,6 @@ class _TermEditorDialog(QDialog):
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
-        notice = QLabel("此处只读查看已记录的动态术语，不会修改或保存术语。")
-        notice.setWordWrap(True)
-        configure_task_title(notice, "hint")
-        layout.addWidget(notice)
         self._table = QTableWidget(0, 4)
         ComponentStyle.apply_static(self._table, ComponentKind.TABLE)
         self._table.setAccessibleName("动态术语只读列表")

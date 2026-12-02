@@ -6,7 +6,7 @@ from types import SimpleNamespace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QApplication, QPushButton, QWidget
+from PyQt6.QtWidgets import QApplication, QLabel, QPushButton, QWidget
 import pytest
 
 from transbridge.paratranz.config_manager import LLMConfig
@@ -131,11 +131,13 @@ def test_single_ai_view_exposes_four_visible_task_pages_without_legacy_entries(q
     assert controls.naming_scheme_combo.currentText() == "保持当前译名"
     assert not controls.naming_scheme_combo.isEnabled()
     assert controls.naming_scheme_manage_btn.text() == "管理方案…"
-    assert "术语来源" in controls.naming_scheme_status_label.text()
+    assert controls.naming_scheme_status_label.isHidden() and not controls.naming_scheme_status_label.text()
     assert controls.save_term_source_as_scheme_btn.text() == "查看项目术语库…"
     assert controls.project_terminology_panel.title() == "当前项目术语库"
     assert controls.save_term_source_as_scheme_btn.parent() is controls.project_terminology_panel
     assert controls.priority_list.item(0).data(Qt.ItemDataRole.UserRole) == "dynamic"
+    assert controls.priority_list.parentWidget().title() == "术语来源"
+    assert controls.priority_list.toolTip() == "拖拽调整优先级"
     assert view.sources_panel.isVisible()
     assert view.sources_panel.selected_slots() == []
     assert view._save_preset_btn.isVisible()
@@ -185,6 +187,9 @@ def test_unified_task_uses_project_context_and_routes_source_and_preset_actions(
 
     assert view._context_label.full_text == "当前工程 · Test project"
     assert view.sources_panel.selected_slots() == [slot]
+    assert "条件筛选作用于已选插件；当前选择与当前视图仅针对当前内容。" in {
+        label.text() for label in view._scope_filter_box.findChildren(QLabel)
+    }
     view.sources_panel.clear_button.click()
     assert callbacks.source_requests == 1
     view._save_preset_btn.click()

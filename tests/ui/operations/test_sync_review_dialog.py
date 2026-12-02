@@ -94,7 +94,7 @@ def test_identical_translations_with_different_statuses_are_distinguishable(qapp
     subject.close()
 
 
-def test_equivalent_candidate_group_is_one_choice_with_explicit_upload_consequence(qapp):
+def test_equivalent_candidates_explain_the_shared_translation_for_this_download(qapp):
     group = SyncReviewCandidate(
         "group", "相同译文（54 条云端记录）", "Same original", "相同译文", stage=1, source_count=54
     )
@@ -103,10 +103,7 @@ def test_equivalent_candidate_group_is_one_choice_with_explicit_upload_consequen
     assert detail.candidates.count() == 2  # Placeholder and one content choice.
     assert "相同译文 ×54" in detail.candidates.itemText(1)
     detail.candidates.setCurrentIndex(1)
-    assert "本次只采用共同译文" in detail.consequence.text()
-    assert "54 条云端记录内容相同" in detail.consequence.text()
-    assert "以后上传时" in detail.consequence.text()
-    assert "需要另行确认" in detail.consequence.text()
+    assert detail.consequence.text().splitlines()[-1] == "这 54 条云端记录内容相同，本次只采用共同译文。"
     detail.use_remote.click()
     assert subject.decisions() == {"local-a": "group"}
     subject.close()

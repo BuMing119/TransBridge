@@ -193,6 +193,7 @@ def test_preview_and_shutdown_preserve_zero_confidence_accepted_results_for_reop
     reopened = TaskMergeDialog(case.ctx, case.directory, run.recovery.record["task_id"])
     support._wait(qapp, lambda: not reopened.busy)
     assert len(reopened.review.rows) == 2 and not reopened.review.error
+    assert reopened.status.text() == "处理期间再次修改的词条会保留待处理。"
     assert all(row["decision"] == "pending" for row in reopened.review.rows.values())
     reopened.close()
 

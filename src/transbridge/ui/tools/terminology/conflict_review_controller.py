@@ -112,10 +112,8 @@ class ConflictReviewController:
         # replaying pages or accepting a cursor from a different snapshot.
         self.window._conflict_filter = replace(self.window._conflict_filter, start_at=anchor)
         self.view._selected_id = anchor
-        self.view.reset_button.setEnabled(True)
-        self.view.reset_button.setText("完整队列")
         self.pane.set_loading()
-        self.view.status.setText("已保存，继续当前位置；点击重置可查看完整队列。")
+        self.view.status.setText("已保存，继续当前位置。")
         query = self.view.model._query
         if query is not None:
             self.window.bind_page("conflicts", query.snapshot_ref.build_ref)

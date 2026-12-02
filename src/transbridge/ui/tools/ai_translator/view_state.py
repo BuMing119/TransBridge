@@ -130,13 +130,13 @@ class TranslatorViewPort:
         strict = enabled and self._view.controls.pp_strategy_combo.currentIndex() == 1
         self._view.controls.pp_strategy_combo.setEnabled(enabled)
         self._view.controls.pp_stages.setVisible(strict)
-        self._view.controls.pp_strategy_note.setText(
-            "已关闭质量检查与优化；已设置的选项会保留，重新启用后生效。"
-            if not enabled
-            else "严格策略按所选阶段分别检测、修复、润色和裁决，可能增加模型调用次数与耗时。"
-            if strict
-            else "校对会在同一阶段纠错、统一术语并优化表达；可调整下方润色强度。"
-        )
+        note = ""
+        if not enabled:
+            note = "已关闭质量检查与优化；重新启用后沿用原选项。"
+        elif strict:
+            note = "严格策略按所选阶段分别检测、修复、润色和裁决，可能增加模型调用次数与耗时。"
+        self._view.controls.pp_strategy_note.setText(note)
+        self._view.controls.pp_strategy_note.setVisible(bool(note))
         for widget in (
             self._view.controls.pp_consistency_check,
             self._view.controls.pp_format_check,

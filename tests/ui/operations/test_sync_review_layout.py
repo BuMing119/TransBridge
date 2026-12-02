@@ -4,7 +4,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 from PyQt6.QtCore import QPoint
-from PyQt6.QtWidgets import QDialogButtonBox, QScrollArea
+from PyQt6.QtWidgets import QDialogButtonBox, QLabel, QScrollArea
 import pytest
 
 from tests.ui.responsive_layout_support import apply_layout_font, settle_layout, themed_layout_app  # noqa: F401
@@ -41,6 +41,14 @@ def test_small_window_keeps_footer_reachable_and_long_text_scrollable(layout_app
         assert subject.rect().contains(origin)
         assert subject.rect().contains(origin + QPoint(finish.width() - 1, finish.height() - 1))
         assert subject._detail.remote.translation.verticalScrollBar().maximum() > 0
+        local, remote = subject._detail.local, subject._detail.remote
+        local_labels = {label.text() for label in local.findChildren(QLabel)}
+        assert "工程中的译文" in local_labels
+        assert "当前工程中的翻译" not in local_labels
+        for field in ("original", "translation", "context"):
+            local_top = getattr(local, field).mapTo(subject, QPoint()).y()
+            remote_top = getattr(remote, field).mapTo(subject, QPoint()).y()
+            assert local_top == remote_top
         for card in (subject._detail.local, subject._detail.remote):
             assert card.original.geometry().bottom() < card.translation.geometry().top()
             assert card.translation.geometry().bottom() < card.context.geometry().top()

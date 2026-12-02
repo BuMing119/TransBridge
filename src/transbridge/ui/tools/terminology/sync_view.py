@@ -72,8 +72,9 @@ class TerminologySyncPanel(QFrame):
         layout.setContentsMargins(22, 18, 22, 18)
         title = QLabel("ParaTranz 备份与双向同步", self)
         title.setProperty("tbTerminologySectionTitle", True)
-        self.summary = QLabel("请选择备份或双向同步，生成计划后检查全部影响。", self)
+        self.summary = QLabel(self)
         self.summary.setWordWrap(True)
+        self.summary.hide()
         self.target = QLabel(self)
         self.target.setWordWrap(True)
         self.target.setAccessibleName("本次计划的同步目标")
@@ -158,7 +159,7 @@ class TerminologySyncPanel(QFrame):
         if self._signals.closed:
             return
         self._set_busy(state.busy)
-        self.summary.setText(_summary_text(state))
+        self._set_summary(_summary_text(state))
         target = getattr(state.summary, "target", None) or getattr(state.preflight, "target", None)
         self.target.setText(target_text(target, getattr(state.summary, "target_identity", "")))
         self.target.setVisible(target is not None or state.summary is not None)
@@ -209,7 +210,7 @@ class TerminologySyncPanel(QFrame):
         ref = JobRef(activity.job_id, activity.owner.owner_id, activity.run_id)
         if not self.presenter.observe_activity(ref, activity.state, terminal=activity.is_terminal):
             return
-        self.summary.setText(f"{activity.display_context.title}：{label(activity.state, STATUS_LABELS)}")
+        self._set_summary(f"{activity.display_context.title}：{label(activity.state, STATUS_LABELS)}")
         self._set_busy(not activity.is_terminal)
         self._render_cancel(self.presenter.state)
         if activity.is_terminal:
@@ -264,8 +265,12 @@ class TerminologySyncPanel(QFrame):
             "cancel": "正在请求停止同步…",
         }
         if pending in messages:
-            self.summary.setText(messages[pending])
+            self._set_summary(messages[pending])
         self._pool.start(SyncCall(call, self._signals))
+
+    def _set_summary(self, text: str) -> None:
+        self.summary.setText(text)
+        self.summary.setVisible(bool(text))
 
     def _completed(self, value: object) -> None:
         if self._signals.closed:
@@ -342,7 +347,7 @@ def _summary_text(state: TerminologySyncViewState) -> str:
         return f"同步计划：{detail}{suffix}" + (f"；{diagnostics}" if diagnostics else "")
     if state.preflight is not None:
         return "预检通过，可以生成计划。" if state.preflight.available else "；".join(state.preflight.diagnostics)
-    return "请选择备份或双向同步，生成计划后检查全部影响。"
+    return ""
 
 
 __all__ = ["SYNC_ACTIONS", "TerminologySyncActionDescriptor", "TerminologySyncPanel", "TerminologySyncView"]

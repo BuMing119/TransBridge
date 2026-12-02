@@ -29,7 +29,7 @@ def _assets(*, draft=False, version=False, complete="full", freshness="current",
     "assets,action,explanation",
     [
         (_assets(), "build", "提取或导入术语"),
-        (_assets(version=True), "edit", "查看与编辑术语"),
+        (_assets(version=True), "edit", ""),
         (_assets(draft=True, complete="partial", review=2), "build", "重新提取"),
         (_assets(draft=True, freshness="stale", conflicts=1), "build", "重新提取"),
         (_assets(draft=True, conflicts=2, review=3), "conflicts", "请选择冲突项"),
@@ -56,8 +56,13 @@ def test_only_the_next_required_action_is_primary(workbench, assets, action, exp
         if not button.isHidden() and button.property("tbTerminologyPrimary") and button.isVisibleTo(terms)
     ] == expected
     assert not terms.workflow.isHidden()
-    assert explanation in terms.workflow.detail.text()
-    assert explanation in window.versions_view.draft_status.text()
+    assert terms.workflow.detail.isHidden() is (not explanation)
+    if explanation:
+        assert explanation in terms.workflow.detail.text()
+        assert explanation in window.versions_view.draft_status.text()
+    else:
+        assert terms.workflow.detail.text() == ""
+        assert terms.workflow.title.text() == window.versions_view.draft_status.text() == "项目术语已生效"
     assert terms.workflow.publish_button.isHidden() is (action != "publish")
     assert terms.workflow.publish_button.isEnabled() is (action == "publish")
     assert window.versions_view.continue_button.isHidden() is (action == "publish")
@@ -90,8 +95,9 @@ def test_switching_content_explains_what_is_edited_and_when_it_takes_effect(work
     QTest.mouseClick(terms.effective_button, Qt.MouseButton.LeftButton)
     assert terms.content_context.isHidden()
     window.schemes_view.source_action.trigger()
-    assert "方案映射" in terms.content_context.text()
-    assert "当前生效" in terms.content_context.text()
+    assert terms.pages.currentWidget() is terms.source_browser
+    assert terms.content_context.isHidden()
+    assert terms.source_browser.description.isVisible()
 
 
 @pytest.mark.parametrize(

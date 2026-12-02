@@ -4,7 +4,7 @@ from types import SimpleNamespace
 
 from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QMessageBox
+from PyQt6.QtWidgets import QApplication, QLabel, QMessageBox
 import pytest
 
 from tests.ui.responsive_layout_support import settle_layout, themed_layout_app as themed_layout_app
@@ -218,6 +218,9 @@ def test_details_use_the_loaded_query_when_pending_filter_controls_change(view, 
 
     monkeypatch.setattr(strings_tab, "StringDetailDialog", Detail)
     settle_layout(layout_app)
+    assert "双击" in widget._table.toolTip()
+    assert "双击" in widget._table.accessibleDescription()
+    assert not any("双击" in label.text() for label in widget.findChildren(QLabel))
     point = widget._table.visualItemRect(widget._table.item(0, 0)).center()
     QTest.mouseClick(widget._table.viewport(), Qt.MouseButton.LeftButton, pos=point)
     QTest.mouseDClick(widget._table.viewport(), Qt.MouseButton.LeftButton, pos=point)

@@ -169,7 +169,7 @@ class HistorySearchWindow(QDialog):
         detail = QWidget(splitter)
         detail_layout = QVBoxLayout(detail)
         detail_layout.setContentsMargins(0, 6, 0, 0)
-        detail_layout.addWidget(QLabel("来源详情（合并结果仍保留每个真实来源）", detail))
+        detail_layout.addWidget(QLabel("来源详情", detail))
         self.sources = QListWidget(detail)
         self.sources.setProperty("tbTaskList", True)
         detail_layout.addWidget(self.sources)

@@ -51,10 +51,10 @@ class OpenFileDialog(QDialog):
         self.source_browse.setAccessibleName("选择要编辑的文件")
         self.source_browse.clicked.connect(self._browse_sources)
         layout.addLayout(self._file_row(self.source_input, self.source_browse))
-        self.source_hint = QLabel("按文件内容识别格式；多文件逐个打开。")
-        self.source_hint.setTextFormat(Qt.TextFormat.PlainText)
-        layout.addWidget(self.source_hint)
         self.format_combo = self._format_choice("文件格式")
+        format_hint = "按文件内容识别格式；多文件逐个打开。"
+        self.format_combo.setToolTip(format_hint)
+        self.source_browse.setToolTip(format_hint)
         source_form = QFormLayout()
         source_form.addRow("文件格式", self.format_combo)
         layout.addLayout(source_form)

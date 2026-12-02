@@ -164,6 +164,7 @@ def test_restore_without_draft_needs_only_history_confirmation(flow, monkeypatch
     monkeypatch.setattr(interactions, "_confirm", lambda *args: observed.append(args) or True)
     controller.restore("old-version")
     _finish_read(reads)
+    assert "将以历史版本 old-version 的内容创建新版；当前版本和中间历史会保留。" in observed[0][2]
     assert observed[0][3] == "创建新版"
     assert reads == []
     jobs[0][0]()

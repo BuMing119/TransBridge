@@ -21,7 +21,7 @@ def preflight_ready(snapshot: BuildInputSnapshot, context: RequestContext) -> Te
     return TerminologyPreflightViewState(
         True,
         f"可以{action_label}",
-        "将读取当前工程已登记且启用的来源，并包含当前翻译版本尚未写回的调整。",
+        "包含当前翻译版本尚未写回的调整。",
         project_label=f"当前工程 · {project_name}",
         variant_label=f"翻译版本 · {variant_name}",
         scope_label=f"来源范围 · {len(sources)} 个已启用来源",

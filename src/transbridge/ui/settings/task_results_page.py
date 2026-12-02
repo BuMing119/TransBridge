@@ -15,11 +15,7 @@ class TaskResultsSettingsPage(QWidget):
         self._repository = repository
         self._loaded = None
         layout = QFormLayout(self)
-        note = QLabel(
-            "仅在同一个词条有不同修改时使用。未冲突的结果正常合入；原文变化或词条删除时保留结果待处理。"
-            "设置影响之后开始的任务。",
-            self,
-        )
+        note = QLabel("仅用于之后新任务中的同词条冲突；原文变化或删除的词条会保留待处理。", self)
         note.setWordWrap(True)
         layout.addRow(note)
         self.ai_policy = self._combo("AI 翻译冲突默认处理")

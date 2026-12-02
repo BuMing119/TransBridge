@@ -173,11 +173,11 @@ class TerminologyProfileManagerDialog(QDialog):
             return "此方案已删除，可恢复。现有翻译版本保留原关联修订；恢复后可继续编辑和预览。"
         published = profile.latest_published_revision
         if published is None:
-            return "尚未发布。可先保存草稿，或点击“发布并预览”查看译名转换效果。"
+            return "尚未发布。"
         applied = self._service.published_revision(profile.profile_id, published)
         if applied is None or applied.content_digest != profile.draft.content_digest or applied.name != profile.name:
             return "有未发布的修改；现有翻译版本保持各自已关联的修订。"
-        return "当前修改已发布。下方可预览此方案；保存为翻译版本后才会关联。"
+        return "当前修改已发布；保存为翻译版本后才会关联。"
 
     def _create_profile(self) -> None:
         if not self._guard_unsaved():

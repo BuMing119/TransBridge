@@ -25,16 +25,13 @@ class ExtractionOptionsView(QWidget):
         self.force.setToolTip("重新请求模型；不复用之前成功的抽取批次。")
         choices.addWidget(self.force)
         layout.addLayout(choices)
-        self.model = QLabel("使用模型：检查后显示", self)
+        self.model = QLabel(self)
         self.model.setWordWrap(True)
         layout.addWidget(self.model)
-        self.description = QLabel(
-            "名称字段按规则收集；正文由 LLM 抽取。抽取后由 LLM 判断真假冲突，复用抽取缓存也会执行。"
-            "无差异项默认采用，正常表达差异自动归并；剩余冲突由你处理，应用后生效。",
-            self,
-        )
+        self.description = QLabel(self)
         self.description.setWordWrap(True)
         layout.addWidget(self.description)
+        self._render_mode()
         self.mode.currentIndexChanged.connect(self._mode_changed)
         self.force.toggled.connect(self._user_change)
 
@@ -80,8 +77,7 @@ class ExtractionOptionsView(QWidget):
         self.force.setEnabled(enabled)
         self.model.setText("使用模型：检查后显示" if enabled else "仅规则整理，不调用 LLM")
         self.description.setText(
-            "名称字段按规则收集；正文由 LLM 抽取。抽取后由 LLM 判断真假冲突，复用抽取缓存也会执行。"
-            "无差异项默认采用，正常表达差异自动归并；剩余冲突由你处理，应用后生效。"
+            "复用抽取缓存仍会调用模型判断冲突；确认应用后生效。"
             if enabled
             else "仅收集名称字段中的原文和已有译文，不从对话或正文中识别术语。"
         )

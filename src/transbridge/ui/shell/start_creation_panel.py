@@ -6,7 +6,6 @@ from __future__ import annotations
 from PyQt6.QtCore import QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QIcon, QPalette
 from PyQt6.QtWidgets import (
-    QFrame,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -22,7 +21,7 @@ from transbridge.ui.foundation.tabler_icons import tabler_icon
 
 
 class _CreationButton(QPushButton):
-    """Keep normal button activation and focus while laying out the icon and two text lines."""
+    """Keep normal button activation and focus with an optional detail line."""
 
     def __init__(self, title: str, detail: str, glyph: str, parent: QWidget, *, drop: bool = False) -> None:
         super().__init__(title, parent)
@@ -43,6 +42,8 @@ class _CreationButton(QPushButton):
         labels = QVBoxLayout()
         labels.setSpacing(3)
         for value, name in ((title, "startCreationTitle"), (detail, "startCreationDetail")):
+            if not value:
+                continue
             label = ElidedLabel(value, self)
             label.setObjectName(name)
             label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -100,7 +101,8 @@ class StartCreationPanel(QWidget):
         heading.setObjectName("startCreationHeading")
         layout.addWidget(heading)
         self.new_from_file = _CreationButton("从文件新建工程", "导入 .esp / .esm / .esl 文件", "file-plus", self)
-        self.empty_button = _CreationButton("创建空工程", "稍后添加翻译文件", "plus", self)
+        self.empty_button = _CreationButton("创建空工程", "", "plus", self)
+        self.empty_button.setAccessibleDescription("创建空工程，稍后添加翻译文件")
         self.drop_button = _CreationButton(
             "拖放插件文件到此处", "支持 .esp / .esm / .esl", "cloud-upload", self, drop=True
         )
@@ -111,28 +113,16 @@ class StartCreationPanel(QWidget):
         layout.addWidget(self.empty_button)
         layout.addSpacing(10)
         layout.addWidget(self.drop_button)
-        layout.addSpacing(10)
-
-        tip = QFrame(self)
-        tip.setObjectName("startCreationTip")
-        tip_row = QHBoxLayout(tip)
-        tip_row.setContentsMargins(12, 12, 12, 12)
-        self._tip_icon = QLabel(tip)
-        self._tip_icon.setFixedSize(16, 16)
-        tip_row.addWidget(self._tip_icon, alignment=Qt.AlignmentFlag.AlignTop)
-        tip_label = QLabel("打开本地工程时，可选择\n当前窗口或新窗口。", tip)
-        tip_label.setObjectName("startCreationTipText")
-        tip_row.addWidget(tip_label, 1)
-        layout.addWidget(tip)
         layout.addStretch(1)
+        self.set_creation_available(True)
         self.refresh_icons(self.palette())
 
     def set_creation_available(self, available: bool, reason: str = "") -> None:
         for button in (self.new_from_file, self.empty_button, self.drop_button):
             button.setEnabled(available)
-            button.setToolTip("" if available else reason)
+            hint = button.accessibleDescription() if button is self.empty_button else ""
+            button.setToolTip(hint if available else reason)
 
     def refresh_icons(self, palette: QPalette) -> None:
         for button in (self.new_from_file, self.empty_button, self.drop_button):
             button.refresh_icons(palette)
-        self._tip_icon.setPixmap(tabler_icon(self, "sparkles", 16, semantic="accent", palette=palette).pixmap(16, 16))

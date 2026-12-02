@@ -33,7 +33,10 @@ def bounds(widget, relative_to):
 def test_empty_desk_opens_a_source_with_keyboard(desk):
     requests = []
     desk.requested.connect(requests.append)
-    assert desk.findChild(QLabel, "fileDeskTitle").text() == desk.accessibleName() == "文件翻译"
+    title = desk.findChild(QLabel, "fileDeskTitle")
+    assert title.text() == desk.accessibleName() == "文件翻译"
+    assert abs(bounds(title, desk).center().y() - bounds(desk._brand_tile, desk).center().y()) <= 1
+    assert "单文件快速翻译、沿用与导出" not in [label.text() for label in desk.findChildren(QLabel)]
     visible_buttons = {b.objectName(): b.text() for b in desk.findChildren(QPushButton) if b.isVisible()}
     assert visible_buttons == {"fileDesk_settings": "设置", "fileDesk_source": "选择源文件…"}
     assert not button(desk, "ai").isEnabled()
@@ -111,13 +114,15 @@ def test_controls_follow_source_and_remote_capabilities(desk):
     assert not button(desk, "upload").isEnabled()
     assert not button(desk, "clear_project").isVisible()
     assert desk._cloud_hint.isVisible() and "账号" in desk._cloud_hint.text()
-    assert "EET" in desk._import_card._detail_label.text()
-    assert desk._import_card.toolTip() == ""
+    assert desk._import_card._detail_label.isHidden()
+    formats = desk._import_card.toolTip()
+    assert all(kind in formats for kind in ("旧版插件", "EET", "SST", "XML", "JSON", "Strings"))
 
     state = replace(state, connected=True, reference_name="donor.xml")
     desk.set_state(state)
-    assert "上次使用：donor.xml" in desk._import_card._detail_label.text()
-    assert desk._import_card.toolTip() == "donor.xml"
+    assert desk._import_card._detail_label.isVisible()
+    assert desk._import_card._detail_label.text() == "上次使用：donor.xml"
+    assert "donor.xml" in desk._import_card.toolTip()
     assert not button(desk, "download").isEnabled()
     assert "账号" not in desk._cloud_hint.text() and "项目" in desk._cloud_hint.text()
 
@@ -135,8 +140,8 @@ def test_controls_follow_source_and_remote_capabilities(desk):
     assert not button(desk, "download").isEnabled()
     assert not button(desk, "clear_project").isVisible()
     assert desk._project.full_text == "未选择"
-    assert "上次使用" not in desk._import_card._detail_label.text()
-    assert desk._import_card.toolTip() == ""
+    assert desk._import_card._detail_label.isHidden()
+    assert desk._import_card.toolTip() == formats
 
 
 def test_progress_and_primary_emphasis_shift_with_translations(desk):
@@ -151,9 +156,11 @@ def test_progress_and_primary_emphasis_shift_with_translations(desk):
     )
     assert desk._progress_box.isVisible()
     assert desk._progress_numbers.full_text == "0 / 100 条已翻译 · 0%"
+    assert desk._details._export_detail.text() == "当前尚无译文"
+    assert "XT / EET / ParaTranz" in button(desk, "export").toolTip()
     assert button(desk, "ai").property("fileDeskEmphasized") is True
     assert button(desk, "export").property("tbSemanticState") == SemanticState.DEFAULT.value
-    assert "deepseek-chat" in desk._ai_card._detail_label.text()
+    assert desk._ai_card._detail_label.text() == "待翻译 100 条 · 当前模型：deepseek-chat"
 
     desk.set_state(
         FileDeskState(
@@ -166,9 +173,23 @@ def test_progress_and_primary_emphasis_shift_with_translations(desk):
         )
     )
     assert desk._progress_numbers.full_text == "45 / 100 条已翻译 · 45%"
+    assert desk._details._export_detail.text() == "已有 45 / 100 条译文"
     assert desk._dirty_badge.isVisible()
     assert button(desk, "ai").property("fileDeskEmphasized") is False
     assert button(desk, "export").property("tbSemanticState") == SemanticState.PRIMARY.value
+
+
+def test_ai_card_hides_empty_details_and_shows_only_known_progress_or_model(desk):
+    state = FileDeskState(source_name="Remiel.esp", total_count=10)
+    detail = desk._ai_card._detail_label
+    desk.set_state(state)
+    assert detail.isHidden() and detail.text() == ""
+    desk.set_state(replace(state, translated_count=10))
+    assert detail.isVisible() and detail.text() == "已全部翻译"
+    desk.set_state(replace(state, ai_model="test-model"))
+    assert detail.text() == "当前模型：test-model"
+    desk.set_state(state)
+    assert detail.isHidden() and detail.text() == ""
 
 
 def test_busy_desk_blocks_file_actions_and_displays_status(desk):
@@ -199,7 +220,7 @@ def test_narrow_desk_exposes_long_values_and_all_operations(desk, layout_app):
     settle_layout(layout_app)
     scroll = desk.findChild(QScrollArea)
     assert desk.width() == 320 and scroll.horizontalScrollBar().maximum() == 0
-    assert desk._import_card.toolTip() == long_name and desk._source.accessibleDescription() == long_name
+    assert long_name in desk._import_card.toolTip() and desk._source.accessibleDescription() == long_name
     title = bounds(desk.findChild(QLabel, "fileDeskTitle"), desk)
     assert desk.rect().contains(title) and title.bottom() < bounds(button(desk, "source"), desk).top()
     ai = bounds(button(desk, "ai"), desk)
@@ -237,6 +258,7 @@ def test_wide_desk_groups_actions_and_constrains_the_reading_width(desk, layout_
     project = bounds(button(desk, "project"), desk)
     cloud = [bounds(button(desk, key), desk) for key in ("upload", "download")]
     assert ai.right() < import_btn.left()
+    assert ai.top() == import_btn.top() and ai.height() == import_btn.height()
     assert max(ai.bottom(), import_btn.bottom()) < export.top()
     assert export.bottom() < project.top()
     assert project.right() < min(rect.left() for rect in cloud)

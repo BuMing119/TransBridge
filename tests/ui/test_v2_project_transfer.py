@@ -21,9 +21,9 @@ from tests.ui.fixtures.project_runtime import (
     write_legacy_project_package,
     write_project_package,
 )
-from transbridge.application.contracts import RequestContext
+from transbridge.application.contracts import Diagnostic, RequestContext
 from transbridge.application.projections import ProjectionSnapshot, ProjectionStore
-from transbridge.application.projects import ProjectProvisioningRequest
+from transbridge.application.projects import ProjectCatalogEntry, ProjectCatalogSnapshot, ProjectProvisioningRequest
 from transbridge.bootstrap.persistence import build_persistence_v2_services
 from transbridge.bootstrap.runtime import UseCaseRegistry
 from transbridge.persistence.project_store.format import UnsupportedProjectFormat
@@ -162,6 +162,31 @@ def test_project_bar_snapshot_actions_dispatch_real_shell_intents(qapp, monkeypa
     widget.close()
     context.close_projection()
     store.close()
+
+
+@pytest.mark.parametrize("state", ["available", "diagnostic", "empty"])
+def test_project_picker_hides_normal_status_and_displays_catalog_feedback(qapp, state):
+    picker = ProjectPickerDialog(None, None, "")
+    project = ProjectCatalogEntry("id", "本地工程", "project.sqlite3", active=False, available=True)
+    picker.show()
+    try:
+        if state == "empty":
+            picker._populate(ProjectCatalogSnapshot())
+            assert "尚无本地工程。" in picker._status.text()
+        else:
+            diagnostics = (Diagnostic("CATALOG_PARTIAL", "部分工程暂不可用"),) if state == "diagnostic" else ()
+            picker._populate(ProjectCatalogSnapshot((project,), diagnostics))
+            assert picker.projects.count() == 1
+            if diagnostics:
+                assert picker._status.text() == diagnostics[0].message
+            else:
+                assert picker._status.isHidden()
+                assert picker._status.text() == ""
+                picker._load_failed("目录不可读")
+                assert "无法读取本地工程列表。目录不可读" in picker._status.text()
+        assert picker._status.isVisible()
+    finally:
+        picker.close()
 
 
 @pytest.mark.parametrize("from_picker", [False, True])

@@ -173,4 +173,4 @@ def test_guided_and_compact_dispatch_identical_command_and_result() -> None:
     assert guided.state == compact.state
     assert guided_commands == compact_commands == [GuidanceIntentId.TRANSLATION_AI_RUN]
     assert guided_result.result == compact_result.result
-    assert len(compact.explanation_lines) < len(guided.explanation_lines)
+    assert compact.explanation_lines == guided.explanation_lines == (guided.state.reason,)

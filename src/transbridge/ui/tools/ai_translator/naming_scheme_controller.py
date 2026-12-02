@@ -39,6 +39,7 @@ class AiNamingSchemeBinding(QObject):
         applied_name = "项目默认译名" if applied is None else applied.name
         target = state.selected_revision
         target_name = "项目默认译名" if target is None else target.name
+        tooltip = ""
         if state.loading:
             status = state.detail
         elif not state.enabled:
@@ -49,9 +50,10 @@ class AiNamingSchemeBinding(QObject):
                 "另存为翻译版本并切换到该版本后，可按预览方案继续翻译。"
             )
         else:
-            status = f"当前 AI 任务使用翻译版本已关联的“{applied_name}”；任务开始后会固定该修订。"
+            status = f"当前 AI 任务使用“{applied_name}”"
+            tooltip = f"{status}；任务开始后会固定该修订。"
         self._summary_label = "保持当前译名" if applied is None else applied.name
-        self._set_status(status)
+        self._set_status(status, tooltip)
 
     @property
     def summary_label(self) -> str:
@@ -93,11 +95,12 @@ class AiNamingSchemeBinding(QObject):
         self._summary_label = "保持当前译名"
         self._set_status("当前工程未启用译名方案；任务将使用现有译文和“术语库”页中的术语来源。")
 
-    def _set_status(self, text: str) -> None:
+    def _set_status(self, text: str, tooltip: str = "") -> None:
         label = self._controls.naming_scheme_status_label
         label.setText(text)
-        label.setToolTip(text)
-        label.setAccessibleDescription(text)
+        label.setVisible(bool(text))
+        label.setToolTip(tooltip or text)
+        label.setAccessibleDescription(tooltip or text)
 
 
 __all__ = ["AiNamingSchemeBinding"]

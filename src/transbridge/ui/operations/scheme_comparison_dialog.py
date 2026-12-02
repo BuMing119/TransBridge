@@ -96,8 +96,7 @@ class SchemeComparisonDialog(QDialog):
     def set_report(self, report):
         self.report = report
         self.status.setText(
-            f"比较 {report.total_count} 条，发现 {len(report.items)} 条译文差异；"
-            f"{report.warning_count} 条含转换提示。只显示方案之间不同的译文。"
+            f"比较 {report.total_count} 条，发现 {len(report.items)} 条译文差异；{report.warning_count} 条含转换提示。"
         )
         self.table.setModel(ComparisonModel(report, self.table))
         self.table.selectionModel().currentRowChanged.connect(self._selected)

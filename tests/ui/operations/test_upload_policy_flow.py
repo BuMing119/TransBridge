@@ -37,7 +37,7 @@ def test_owner_default_and_custom_editor_publish_only_cloud_file(tmp_path, monke
                 prompts.append(dialog.text())
                 next(button for button in dialog.buttons() if "默认权限" in button.text()).click()
             elif dialog.windowTitle() == "上传规则已保存":
-                saved_notices.append((dialog.text(), cloud.window().policy))
+                saved_notices.append((dialog.text(), dialog.informativeText(), cloud.window().policy))
                 next(button for button in dialog.buttons() if button.text() == "继续").click()
             else:
                 dialog.reject()
@@ -50,7 +50,7 @@ def test_owner_default_and_custom_editor_publish_only_cloud_file(tmp_path, monke
     finally:
         timer.stop()
     assert len(prompts) == 1 and first == next_open and cloud.writes == ["create"]
-    assert saved_notices == [("默认上传规则已保存到当前 ParaTranz 项目。", first.policy)]
+    assert saved_notices == [("默认上传规则已保存到当前 ParaTranz 项目。", "", first.policy)]
     assert all(thread is not main_thread() for thread in threads)
     editor = UploadPolicyEditor(first)
     editor.layout_choice.setCurrentIndex(editor.layout_choice.findData(UploadLayout.CATEGORIZED.value))

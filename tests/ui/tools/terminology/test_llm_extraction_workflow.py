@@ -54,6 +54,7 @@ def test_build_and_preflight_merge_extraction_choices_without_losing_source_scop
     presenter.start_build(config={"llm_enabled": False, "force_llm": False})
 
     assert state.extraction_label == "使用模型：Test Provider / selected-model"
+    assert state.message == "包含当前翻译版本尚未写回的调整。"
     assert submissions == [snapshot]
     assert captures == [
         {"source_ids": ["selected-source"], "matching": "exact", "llm_enabled": True, "force_llm": False},
@@ -64,7 +65,8 @@ def test_build_and_preflight_merge_extraction_choices_without_losing_source_scop
 def test_rules_only_mode_disables_force_and_explains_that_text_is_not_extracted():
     view = ExtractionOptionsView()
     assert view.configuration() == {"llm_enabled": True, "force_llm": False}
-    assert "无差异项默认采用" in view.description.text()
+    llm_description = "复用抽取缓存仍会调用模型判断冲突；确认应用后生效。"
+    assert view.description.text() == llm_description
     view.force.setChecked(True)
     assert view.configuration()["force_llm"]
     view.mode.setCurrentIndex(1)
@@ -72,6 +74,8 @@ def test_rules_only_mode_disables_force_and_explains_that_text_is_not_extracted(
     assert not view.force.isEnabled()
     assert "不调用 LLM" in view.model.text()
     assert "不从对话或正文中识别术语" in view.description.text()
+    view.mode.setCurrentIndex(0)
+    assert view.description.text() == llm_description
     view.close()
 
 

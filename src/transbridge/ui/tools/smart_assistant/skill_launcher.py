@@ -19,22 +19,21 @@ class SkillLaunchDialog(QDialog):
         self.setWindowTitle(f"启动技能 · {spec.display_name}")
         self.resize(520, 390)
         layout = QVBoxLayout(self)
-        self.description = QLabel(spec.description or "该技能尚未提供说明，请确认适用范围后填写要求。")
-        self.description.setTextFormat(Qt.TextFormat.PlainText)
-        self.description.setWordWrap(True)
-        layout.addWidget(self.description)
         self.scope_label = QLabel()
         self.scope_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.scope_label.setToolTip("切换会话会关闭此预览。")
         self.scope_label.setWordWrap(True)
         layout.addWidget(self.scope_label)
         label = QLabel("本次要求（可以修改）")
         layout.addWidget(label)
         self.request = QTextEdit()
         self.request.setAccessibleName("技能的本次要求")
+        self.request.setPlaceholderText("输入本次执行要求")
         self.request.setPlainText(spec.description)
         layout.addWidget(self.request, 1)
-        self.notice = QLabel("点击启动后发送；仍遵守当前执行模式和权限确认。")
+        self.notice = QLabel()
         self.notice.setWordWrap(True)
+        self.notice.hide()
         layout.addWidget(self.notice)
         actions = QHBoxLayout()
         self.cancel_button = QPushButton("取消")
@@ -50,7 +49,6 @@ class SkillLaunchDialog(QDialog):
         theme = theme or SmartAssistantTheme()
         theme.apply_surface(self)
         theme.apply_surface(self.request)
-        theme.apply_semantic(self.description, "default")
         theme.apply_semantic(self.scope_label, "muted")
         theme.apply_semantic(self.notice, "muted")
         theme.apply_accent(self.run_button)
@@ -70,11 +68,12 @@ class SkillLaunchDialog(QDialog):
             self.accept()
         else:
             self.notice.setText("暂未发送。请处理会话中的提示后重试，本次要求已保留。")
+            self.notice.show()
             self._launching = False
             self._update_run()
 
     def _refresh_scope(self):
-        self.scope_label.setText(f"启动时使用当前范围：{self._scope()}。切换会话会关闭此预览。")
+        self.scope_label.setText(f"启动时使用当前范围：{self._scope()}")
 
     def event(self, event):
         if event.type() == QEvent.Type.WindowActivate and hasattr(self, "scope_label"):

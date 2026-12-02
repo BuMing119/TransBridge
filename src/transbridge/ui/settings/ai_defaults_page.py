@@ -40,7 +40,7 @@ class AiDefaultsPage(SettingsPage):
         self._active = "translate"
         self._rendering = False
         root = QVBoxLayout(self)
-        note = QLabel("这里编辑新任务使用的默认质量方案；任务弹窗仍可为单次运行覆盖这些值。", self)
+        note = QLabel("新任务的默认值；单次任务可覆盖。", self)
         note.setWordWrap(True)
         root.addWidget(note)
         form_host = QWidget(self)

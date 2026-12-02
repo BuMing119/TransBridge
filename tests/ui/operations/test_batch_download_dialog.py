@@ -187,8 +187,13 @@ def test_one_click_compares_and_saves_in_one_worker_without_another_confirmation
 
 @pytest.mark.parametrize("change", ["source", "policy"])
 def test_selection_and_policy_changes_do_not_run_until_the_next_download_click(dialog, workers, change):
+    assert dialog._status.isHidden()
+    assert dialog._status.text() == ""
     dialog._primary_button.click()
+    assert dialog._status.isVisible()
+    assert "正在下载" in dialog._status.text()
     workers[-1].complete()
+    assert dialog._status.isVisible()
     assert dialog._primary_button.text() == "已保存"
     assert not dialog._primary_button.isEnabled()
     calls = []
@@ -200,6 +205,8 @@ def test_selection_and_policy_changes_do_not_run_until_the_next_download_click(d
     assert dialog._preview is None
     assert dialog._primary_button.isEnabled()
     assert dialog._primary_button.text() == "下载并保存"
+    assert dialog._status.text() == ""
+    assert dialog._status.isHidden()
     assert calls == []
     before = len(workers)
     dialog._primary_button.click()
@@ -238,9 +245,12 @@ def test_failure_keeps_choices_and_decisions_for_one_click_retry(dialog, workers
     assert dialog.selection() == ("one",)
     assert dialog._decisions == ()
     assert "本次选择已保留" in dialog._status.text()
+    assert dialog._status.isVisible()
     assert dialog._primary_button.isEnabled()
     assert dialog._primary_button.text() == "重试未完成项"
     dialog._primary_button.click()
+    assert dialog._status.isVisible()
+    assert "正在下载" in dialog._status.text()
     workers[-1].complete()
     assert attempts == [phase, phase]
     assert len(workers) == before + 2
@@ -583,14 +593,21 @@ def test_failed_source_load_can_retry_here_without_starting_a_download(qapp, wor
         return sources()
 
     subject = make_dialog(load_sources=load)
+    subject.show()
     qapp.processEvents()
     workers[-1].complete()
     assert subject._reload_button.isEnabled()
     assert "已保留" in subject._status.text()
+    subject._policy.setCurrentIndex(1)
+    assert subject._status.isVisible()
+    assert "来源目录读取失败" in subject._status.text()
     subject._reload_button.click()
+    assert subject._status.isVisible()
+    assert "正在读取" in subject._status.text()
     workers[-1].complete()
     assert subject.selection() == ("one", "two")
     assert subject._reload_button.isHidden()
+    assert subject._status.isHidden()
     assert calls == ["load", "load"]
     subject.close()
 

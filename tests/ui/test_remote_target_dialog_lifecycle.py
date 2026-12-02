@@ -144,6 +144,24 @@ def binding_view(qapp):
     view.close()
 
 
+@pytest.mark.parametrize("file_count", [None, 1, 3])
+def test_picker_only_explains_shared_binding_for_multiple_files(binding_view, monkeypatch, file_count):
+    context, view, _ = binding_view
+    context.current_user = context.config.user_id = None
+    context.project_sources = tuple(range(file_count or 0))
+
+    def inspect_dialog(dialog):
+        first = dialog.layout().itemAt(0).widget()
+        if file_count == 3:
+            assert first.text() == "一起打开的 3 个源文件会共用此 ParaTranz 项目。"
+        else:
+            assert first is dialog._search
+        return 0
+
+    monkeypatch.setattr(remote_target_view.ParaTranzTargetDialog, "exec", inspect_dialog)
+    view.choose_target(file_desk_parent=view if file_count else None)
+
+
 def test_open_picker_resumes_after_first_verified_account_and_binds(binding_view, monkeypatch):
     context, view, operations = binding_view
     context.current_user = context.config.user_id = None

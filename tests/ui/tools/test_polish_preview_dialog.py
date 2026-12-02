@@ -85,6 +85,7 @@ def test_candidate_clicks_and_keyboard_choices_are_reversible(dialog_factory) ->
     candidate = table.model().index(0, 4)
     choice = table.model().index(0, 6)
     assert choice.data() == "待选择"
+    assert "取消勾选保留原译文" in table.model().headerData(6, Qt.Orientation.Horizontal, Qt.ItemDataRole.ToolTipRole)
     assert choice.data(Qt.ItemDataRole.CheckStateRole) == Qt.CheckState.PartiallyChecked
 
     for expected in ("最终 one", None, "最终 one"):

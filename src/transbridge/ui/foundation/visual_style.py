@@ -280,9 +280,6 @@ QPushButton[tbProjectOpenMode="true"] QLabel[tbProjectOpenModeTitle="true"] {{
     font-size: 12pt;
     font-weight: 600;
 }}
-QPushButton[tbProjectOpenMode="true"] QLabel[tbProjectOpenModeDescription="true"] {{
-    font-size: 9.5pt;
-}}
 
 /* Menu-style popups ignore maxVisibleItems; use bounded, scrollable lists. */
 QComboBox {{

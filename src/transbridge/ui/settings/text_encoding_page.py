@@ -15,11 +15,7 @@ class TextEncodingSettingsPage(QWidget):
         self._repository = repository
         self._loaded = None
         layout = QVBoxLayout(self)
-        scope = QLabel(
-            "设置 Skyrim SE 插件及 Strings 的默认语言和编码。新项目创建时复制这组值，独立文件操作也使用这组值。"
-            "已有项目可在“项目 → 文本编码”中修改。",
-            self,
-        )
+        scope = QLabel("作为新项目与独立文件的默认读取编码。", self)
         scope.setWordWrap(True)
         layout.addWidget(scope)
         try:

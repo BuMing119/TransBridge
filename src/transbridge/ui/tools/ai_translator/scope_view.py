@@ -245,7 +245,7 @@ def build_scope_view(view: TranslatorViewOwner, callbacks: ScopeCallbacks) -> No
 
     view.controls.overwrite_check = QCheckBox("覆盖已有译文（重新翻译）")
     scope_layout.addWidget(view.controls.overwrite_check)
-    hint = QLabel("筛选条件应用于已选插件；当前选择和主表视图仅针对打开任务时的当前内容。")
+    hint = QLabel("条件筛选作用于已选插件；当前选择与当前视图仅针对当前内容。")
     hint.setWordWrap(True)
     hint.setProperty("tbTaskHint", True)
     scope_layout.addWidget(hint)

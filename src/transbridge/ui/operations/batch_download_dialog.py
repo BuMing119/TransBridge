@@ -89,9 +89,7 @@ class BatchDownloadDialog(QDialog):
         root.setContentsMargins(20, 18, 20, 18)
         scope = WrappingLabel(f"当前工程：{project}  ·  翻译版本：{variant}\nParaTranz 项目：{target}", self)
         root.addWidget(scope)
-        notice = QLabel(
-            "选择插件后下载并保存译文。分歧可在本轮确认，关闭后清理下载数据，再次下载会重新读取云端。", self
-        )
+        notice = QLabel("分歧可在本轮确认；关闭窗口后清理本轮下载数据。", self)
         notice.setWordWrap(True)
         root.addWidget(notice)
         sources_header = QHBoxLayout()
@@ -196,7 +194,8 @@ class BatchDownloadDialog(QDialog):
         self._summary.setText(f"已选 {len(chosen)} 个插件，共 {count:,} 条本地词条。")
         if self._worker is None:
             self._discard_round()
-            self._set_status("选好插件和更新方式后，点击“下载并保存”。", SemanticState.INFO)
+            if self._sources is not None:
+                self._set_status("", SemanticState.INFO)
             self._details.hide()
         self._sync_controls()
 
@@ -462,6 +461,7 @@ class BatchDownloadDialog(QDialog):
 
     def _set_status(self, message: str, state: SemanticState) -> None:
         self._status.setText(message)
+        self._status.setVisible(bool(message))
         if state != self._status_state:
             self._status_state = state
             ComponentStyle.apply_state(self._status, state)

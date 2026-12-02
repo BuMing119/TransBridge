@@ -53,6 +53,15 @@ def test_missing_list_counts_and_known_inputs_are_collapsed(dialog):
     assert "无需原来的来源路径" in _cell(dialog.known_model, 0, 3)
 
 
+def test_empty_operation_name_leaves_no_context_row():
+    subject = SourceInputBatchDialog((), operation_label="")
+    try:
+        assert subject.context.text() == ""
+        assert subject.context.isHidden()
+    finally:
+        subject.close()
+
+
 def test_partial_scope_requires_explicit_skip_and_review_before_continuing(dialog):
     scopes = []
     dialog.continued.connect(scopes.append)
@@ -65,7 +74,8 @@ def test_partial_scope_requires_explicit_skip_and_review_before_continuing(dialo
     assert scopes == []
     assert dialog.pages.currentIndex() == 1
     assert dialog.title.text() == "确认本次操作范围"
-    assert "写回插件" in dialog.context.text()
+    assert dialog.context.text() == "写回插件"
+    assert dialog.context.isVisible()
     assert _cell(dialog.scope_model, 0, 2) == "将写回"
     assert "将写回 1 个输入、7 条译文" in dialog.scope_summary.text()
     assert "跳过 2 个输入、470 条译文" in dialog.scope_summary.text()

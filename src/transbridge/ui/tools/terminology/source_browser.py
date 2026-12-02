@@ -23,6 +23,8 @@ from .async_row_filter import AsyncRowFilter
 from .filtered_rows_model import FilteredRowsModel
 from .row_search import SearchDocument
 
+_MAPPING_DESCRIPTION = "外部导入的方案独有术语仅在选用此方案时生效；其余映射需匹配项目基础术语。"
+
 
 class SourceTermsModel(QAbstractTableModel):
     """Expose published mappings, never the mutable profile draft."""
@@ -79,9 +81,7 @@ class SourceBrowser(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
-        self.description = QLabel(
-            "外部来源导入的方案独有术语可直接在此方案中生效；其他映射需匹配已确认的项目基础术语。", self
-        )
+        self.description = QLabel(_MAPPING_DESCRIPTION, self)
         self.description.setWordWrap(True)
         self.description.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(self.description)
@@ -171,10 +171,7 @@ class SourceBrowser(QWidget):
 
     def render_context(self, context) -> None:
         self._empty_text = "此方案没有映射" if context.profile_id else "使用项目默认译名，没有方案映射。"
-        description = (
-            "外部来源导入的方案独有术语仅在选用此方案时生效。"
-            "其他映射需匹配已确认的项目基础术语；缺少基础术语时，可前往草稿补充并发布。"
-        )
+        description = _MAPPING_DESCRIPTION
         if context.diagnostics:
             description += "\n" + "；".join(context.diagnostics)
         self.description.setText(description)

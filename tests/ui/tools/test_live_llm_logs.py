@@ -59,6 +59,8 @@ def test_log_directory_is_announced_before_source_work_completes(monkeypatch, tm
 
 def test_timer_discovers_new_files_and_updates_current_selection(viewer, tmp_path):
     assert viewer._log_selector.count() == 0
+    assert viewer._refresh_status.text() == "自动刷新"
+    assert viewer._refresh_status.toolTip() == "上翻阅读时暂停更新正文"
     current = tmp_path / "workflow.log"
     current.write_text("first", encoding="utf-8")
     wait_for(lambda: viewer._log_selector.count() == 1 and viewer._text_edit.toPlainText() == "first")
@@ -106,6 +108,7 @@ def test_scrolled_reader_keeps_content_until_returning_to_tail(viewer, tmp_path,
     wait_for(lambda: viewer._text_edit.toPlainText().endswith("new response"))
     assert viewer._text_edit.toPlainText().endswith("new response")
     assert scrollbar.value() == scrollbar.maximum()
+    assert viewer._refresh_status.text() == "自动刷新"
 
 
 def test_unchanged_files_are_not_reread_and_close_stops_timer(viewer, tmp_path, monkeypatch):
@@ -166,6 +169,5 @@ def test_read_error_is_visible_and_recovers(viewer, tmp_path, monkeypatch):
     wait_for(lambda: "无法读取日志" in viewer._refresh_status.text())
     assert "无法读取日志" in viewer._refresh_status.text()
     monkeypatch.setattr(viewer, "_read_visible_text", original)
-    QTest.qWait(40)
-    assert viewer._text_edit.toPlainText() == "response"
-    assert "无法读取日志" not in viewer._refresh_status.text()
+    wait_for(lambda: viewer._text_edit.toPlainText() == "response")
+    assert viewer._refresh_status.text() == "自动刷新"

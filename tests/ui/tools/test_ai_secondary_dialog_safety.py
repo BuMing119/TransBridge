@@ -132,6 +132,7 @@ def test_dynamic_terms_are_read_only_instead_of_accepting_lost_edits(qapp, layou
     dialog.show()
     settle_layout(layout_app)
     try:
+        assert dialog.layout().itemAt(0).widget() is dialog._table
         cell = dialog._table.item(0, 1)
         dialog._table.setCurrentItem(cell)
         dialog._table.setFocus()
