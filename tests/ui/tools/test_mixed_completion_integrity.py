@@ -57,7 +57,7 @@ def test_unified_mixed_completion_distinguishes_rejecting_candidates_from_cancel
         time.sleep(0.001)
     assert not session.is_busy and ready and not errors
     detached = session.tasks[0]
-    detached.collection.add(replace(detached.translate_entries[0], translation="Translated", stage=1), overwrite=True)
+    detached.collection.add(replace(detached.translate_entries[0], translation="Translated", stage=2), overwrite=True)
     monkeypatch.setattr(
         "transbridge.ui.tools.ai_translator._polish_preview_dialog._PolishPreviewDialog",
         lambda *_args, **_kwargs: SimpleNamespace(
@@ -82,7 +82,7 @@ def test_unified_mixed_completion_distinguishes_rejecting_candidates_from_cancel
         detached,
         translation=SimpleNamespace(
             success_count=1,
-            entry_outcomes={entry.identity: TranslationEntryOutcome(entry.identity, "succeeded", "Translated", 1)},
+            entry_outcomes={entry.identity: TranslationEntryOutcome(entry.identity, "succeeded", "Translated", 2)},
         ),
         polish={
             "two": SimpleNamespace(
@@ -112,5 +112,8 @@ def test_unified_mixed_completion_distinguishes_rejecting_candidates_from_cancel
     if preview_action == "reject_candidates":
         assert window.run.entries.entries[polish_entry.identity].decision == "rejected"
         assert polish_entry.identity not in window.run.entries.failed_keys
+        notice = window.run.completion.current_notice()
+        assert notice["title"] == "AI 任务已完成"
+        assert notice["text"].splitlines() == ["已应用 1 条，项目尚未保存。", "有疑问 1 条。", "未采纳 1 条。"]
     window.run.worker = None
     window.close()

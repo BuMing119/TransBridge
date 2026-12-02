@@ -249,7 +249,9 @@ class WorkbenchWidget(QWidget):
         self._pending_ai_recovery = (record, restart)
         self.intent_requested.emit(IntentId.TRANSLATION_AI.value)
 
-    def open_tool(self, tool_id: str, *, task_runtime=None, settings_requested=None):
+    def open_tool(
+        self, tool_id: str, *, task_runtime=None, settings_requested=None, source_keys=None, scope_preset=None
+    ):
         if tool_id == "ai_batch_translation":
             tool_id = "ai_translator"
 
@@ -257,13 +259,19 @@ class WorkbenchWidget(QWidget):
             recovery = getattr(self, "_pending_ai_recovery", None)
             if recovery is None and self.ai_tasks.foreground():
                 return
-            if recovery is None and self.ai_tasks.recovery.reoffer_deferred(
-                lambda: self.open_tool(tool_id, task_runtime=task_runtime, settings_requested=settings_requested)
-            ):
+
+            def reopen():
+                return self.open_tool(
+                    tool_id,
+                    task_runtime=task_runtime,
+                    settings_requested=settings_requested,
+                    source_keys=source_keys,
+                    scope_preset=scope_preset,
+                )
+
+            if recovery is None and self.ai_tasks.recovery.reoffer_deferred(reopen):
                 return
-            if not self._step2._paging.when_ready(
-                lambda: self.open_tool(tool_id, task_runtime=task_runtime, settings_requested=settings_requested)
-            ):
+            if not self._step2._paging.when_ready(reopen):
                 return
 
             from transbridge.ui.tools.ai_translator.ai_translator_window import AITranslatorWindow
@@ -277,6 +285,8 @@ class WorkbenchWidget(QWidget):
                     theme_view=self._theme_view,
                     settings_requested=settings_requested,
                     show_window=recovery is None,
+                    source_keys=source_keys,
+                    scope_preset=scope_preset,
                     terminology_profile_controller=self._terminology_profile_controller,
                     terminology_workbench_requested=lambda: self.intent_requested.emit(
                         IntentId.TERMINOLOGY_WORKBENCH.value

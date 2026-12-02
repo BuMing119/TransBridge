@@ -142,6 +142,10 @@ class TaskCompletion(QObject):
             lines.append(f"失败 {summary.failed:,} 条。")
         if summary.unapplied:
             lines.append(f"待合入 {summary.unapplied:,} 条。")
+        if summary.review:
+            lines.append(f"有疑问 {summary.review:,} 条。")
+        if summary.rejected:
+            lines.append(f"未采纳 {summary.rejected:,} 条。")
         if run.records.error:
             lines.append("任务记录保存失败。")
         return {

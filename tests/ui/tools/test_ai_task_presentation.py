@@ -85,20 +85,23 @@ def test_global_stage_logs_remain_visible_without_exposing_internal_details():
 def test_task_progress_moves_from_translation_to_postprocess_and_finalization(make_task):
     window, _, _ = make_task()
     worker = window.run.worker
-    worker.progress.emit("first", "翻译", 1371, 1371, "第三轮 | 长文本")
-    worker.progress.emit("first", "proofread", 0, 1371, "开始校对")
-    assert window.run.rows["first"][0] == "校对"
-    assert window.run.progress[:2] == (0, len(window.session.tasks))
-    assert window.run.progress_view.source_rows["first"].total == 1371
-    for phase, label in (("quality_gate", "质量检查"), ("refinement", "精修"), ("arbitration", "仲裁")):
-        worker.progress.emit("first", phase, 1, 3, "正在处理")
+    phases = (
+        ("翻译", "翻译", 1371, 1371, "第三轮 | 长文本"),
+        ("proofread", "校对", 0, 1371, "开始校对"),
+        ("quality_gate", "质量检查", 1, 3, "正在处理"),
+        ("refinement", "精修", 1, 3, "正在处理"),
+        ("arbitration", "仲裁", 1, 3, "正在处理"),
+        ("finalize", "整理结果", 0, 1, "正在生成结果报告"),
+    )
+    for phase, label, current, total, detail in phases:
+        worker.progress.emit("first", phase, current, total, detail)
         assert window.run.rows["first"][0] == label
-        assert window.run.progress[:2] == (0, len(window.session.tasks))
-        assert window.run.progress_view.source_rows["first"].current == 1
-        assert window.run.progress_view.source_rows["first"].total == 3
-    worker.progress.emit("first", "finalize", 0, 1, "正在生成结果报告")
-    assert window.run.rows["first"][0] == "整理结果"
-    assert window.run.progress[:2] == (0, len(window.session.tasks))
+        source = window.run.progress_view.source_rows["first"]
+        assert (source.current, source.total) == (current, total)
+        assert window.run.progress[:2] == (current, total)
+        assert (window.bar.value(), window.bar.maximum()) == (current, total)
+        assert not window.bar.isHidden()
+        assert window.status.text() == f"First · {label}"
 
 
 def test_live_events_are_plain_text_and_pause_changes_are_visible(make_task):

@@ -63,7 +63,7 @@ class FileDeskActions(QObject):
         elif action == "export":
             self._export(identity, self._owner_scope())
         elif action == "ai":
-            self._host.tool_windows.open_ai_translator(source_keys=(context.active_key,))
+            self._host.tool_windows.open_ai_translator(source_keys=(context.active_key,), scope_preset="untranslated")
         elif action in {"upload", "download"}:
             target = context.resolve_paratranz_target()
             if not context.config.token or not target.is_executable or not context.config.user_id:

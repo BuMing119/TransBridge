@@ -63,6 +63,8 @@ class AITranslatorWindow(QWidget):
         settings_requested: Callable[[], None] | None = None,
         terminology_profile_controller=None,
         terminology_workbench_requested: Callable[[], None] | None = None,
+        source_keys=None,
+        scope_preset: str | None = None,
     ):
         super().__init__(parent, Qt.WindowType.Window)
         self._ctx = ctx
@@ -143,7 +145,11 @@ class AITranslatorWindow(QWidget):
             self, self._view, self._view_port, self._config_presenter, self.on_mode_changed
         )
         self._config_binding.start()
-        if self._scope_port.selected_entry_ids():
+        if source_keys is not None:
+            self.select_sources(source_keys)
+        if scope_preset is not None:
+            self.on_preset(scope_preset)
+        elif self._scope_port.selected_entry_ids():
             self.on_preset("selection")
         else:
             self._reset_scope_to_default(False)
@@ -162,6 +168,8 @@ class AITranslatorWindow(QWidget):
         terminology_profile_controller=None,
         terminology_workbench_requested: Callable[[], None] | None = None,
         show_window: bool = True,
+        source_keys=None,
+        scope_preset: str | None = None,
     ) -> QWidget | None:
         """打开统一任务，默认勾选当前内容，可扩展到多个插件。"""
         if not ctx.slots:
@@ -176,6 +184,8 @@ class AITranslatorWindow(QWidget):
             settings_requested=settings_requested,
             terminology_profile_controller=terminology_profile_controller,
             terminology_workbench_requested=terminology_workbench_requested,
+            source_keys=source_keys,
+            scope_preset=scope_preset,
         )
         if show_window:
             show_and_activate(window)

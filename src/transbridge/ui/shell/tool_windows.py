@@ -184,21 +184,15 @@ class ToolWindows:
 
         MailsDialog(self._host.context, self._host).exec()
 
-    def open_ai_translator(self, *, source_keys=None) -> None:
+    def open_ai_translator(self, *, source_keys=None, scope_preset=None) -> None:
         runtime = getattr(self._host, "app_runtime", None)
-        if runtime is None:
-            window = self._host.workbench.open_tool(
-                "ai_translator",
-                settings_requested=lambda: self.show_ui_settings("ai_service"),
-            )
-        else:
-            window = self._host.workbench.open_tool(
-                "ai_translator",
-                task_runtime=runtime.tasks,
-                settings_requested=lambda: self.show_ui_settings("ai_service"),
-            )
-        if window is not None and source_keys is not None:
-            window.select_sources(source_keys)
+        self._host.workbench.open_tool(
+            "ai_translator",
+            task_runtime=runtime.tasks if runtime is not None else None,
+            settings_requested=lambda: self.show_ui_settings("ai_service"),
+            source_keys=source_keys,
+            scope_preset=scope_preset,
+        )
 
     def open_batch_ai_translation(self) -> None:
         """Route legacy callers to the unified AI task entry."""

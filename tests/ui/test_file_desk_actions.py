@@ -73,7 +73,7 @@ def test_reference_selection_and_operation_scope_follow_source_and_variant(monke
     ai, upload, download = [], [], []
     host = SimpleNamespace(
         context=context,
-        tool_windows=SimpleNamespace(open_ai_translator=lambda *, source_keys: ai.append(source_keys)),
+        tool_windows=SimpleNamespace(open_ai_translator=lambda **options: ai.append(options)),
         operation_plan_facade=SimpleNamespace(
             begin_download=lambda _, *, fixed_source_id: download.append(fixed_source_id),
             begin_upload=lambda _, **settings: upload.append(settings),
@@ -86,7 +86,7 @@ def test_reference_selection_and_operation_scope_follow_source_and_variant(monke
     actions.run("ai")
     actions.run("upload")
     actions.run("download")
-    assert ai == [("slot-b",)]
+    assert ai == [{"source_keys": ("slot-b",), "scope_preset": "untranslated"}]
     assert download == ["source-b"]
     assert upload == [{"batch": False, "choose_layout": True}]
     context.active_slot, context.active_key = a, "slot-a"
