@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 import platform
 from types import SimpleNamespace
 
@@ -10,6 +11,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QPalette
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMainWindow, QPushButton, QTabWidget
+import pytest
 
 from transbridge.ui.foundation.builtins import DEFAULT_THEME_ID, create_builtin_registry
 from transbridge.ui.foundation.model import ThemeScheme
@@ -126,6 +128,50 @@ def test_about_info_diagnostic_summary_and_legal_documents() -> None:
     assert "PyQt6: 6.8.0" in summary
     assert "BuMing119" in about_info.read_legal_document("notice")
     assert "GNU GENERAL PUBLIC LICENSE" in about_info.read_legal_document("license")
+
+
+def test_about_legal_documents_ignore_an_unfrozen_python_installation(tmp_path, monkeypatch) -> None:
+    python_license = tmp_path / "LICENSE.txt"
+    python_license.write_text("Python Software Foundation License", encoding="utf-8")
+    monkeypatch.setattr(about_info, "sys", SimpleNamespace(executable=str(tmp_path / "python.exe"), _MEIPASS=tmp_path))
+
+    source_root = Path(about_info.__file__).resolve().parents[4]
+    assert about_info.resolve_legal_document_path("license") == source_root / "LICENSE"
+    assert about_info.resolve_legal_document_path("notice") == source_root / "NOTICE"
+
+
+@pytest.mark.parametrize("subdirectory", ["licenses", ""], ids=["pep639", "legacy"])
+def test_about_legal_documents_read_installed_wheel_metadata(tmp_path, monkeypatch, subdirectory) -> None:
+    site_packages = tmp_path / "site-packages"
+    metadata = site_packages / "transbridge-1.0.dist-info"
+    legal_directory = metadata / subdirectory
+    legal_directory.mkdir(parents=True)
+    (metadata / "METADATA").write_text("Name: transbridge\nVersion: 1.0\n", encoding="utf-8")
+    license_path, notice_path = legal_directory / "LICENSE", legal_directory / "NOTICE"
+    license_path.write_text("TransBridge wheel license", encoding="utf-8")
+    notice_path.write_text("TransBridge wheel notice", encoding="utf-8")
+    (metadata / "RECORD").write_text(
+        "".join(f"{path.relative_to(site_packages).as_posix()},,\n" for path in (license_path, notice_path)),
+        encoding="utf-8",
+    )
+    (tmp_path / "LICENSE").write_text("Unrelated install directory license", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(site_packages))
+    monkeypatch.setattr(about_info, "__file__", str(site_packages / "transbridge/ui/shell/about_info.py"))
+
+    assert about_info.read_legal_document("license") == "TransBridge wheel license"
+    assert about_info.read_legal_document("notice") == "TransBridge wheel notice"
+
+
+def test_about_legal_documents_read_frozen_bundle_and_executable_neighbors(tmp_path, monkeypatch) -> None:
+    bundle = tmp_path / "_internal"
+    bundle.mkdir()
+    (bundle / "NOTICE").write_text("TransBridge bundle notice", encoding="utf-8")
+    (tmp_path / "LICENSE.txt").write_text("TransBridge installer license", encoding="utf-8")
+    executable = tmp_path / "TransBridge.exe"
+    monkeypatch.setattr(about_info, "sys", SimpleNamespace(frozen=True, _MEIPASS=bundle, executable=str(executable)))
+
+    assert about_info.read_legal_document("notice") == "TransBridge bundle notice"
+    assert about_info.read_legal_document("license") == "TransBridge installer license"
 
 
 def test_about_dialog_actions_legal_viewer_and_palette_switch() -> None:

@@ -206,6 +206,10 @@ msgstr ""
 msgid "检查更新"
 msgstr ""
 
+#: ui/shell/action_catalog.py
+msgid "检查 GitHub 发布的 TransBridge 新版本"
+msgstr ""
+
 #: ui/shell/menu_builder.py
 msgid "翻译 FOMOD 安装包…"
 msgstr ""
@@ -246,8 +250,16 @@ msgstr ""
 msgid "功能与术语帮助"
 msgstr ""
 
+#: ui/shell/action_catalog.py
+msgid "打开功能与术语帮助，浏览或搜索使用说明"
+msgstr ""
+
 #: ui/shell/menu_builder.py
 msgid "关于 TransBridge"
+msgstr ""
+
+#: ui/shell/action_catalog.py
+msgid "查看 TransBridge 版本、致谢、开源许可与环境信息"
 msgstr ""
 
 #: ui/shell/menu_builder.py

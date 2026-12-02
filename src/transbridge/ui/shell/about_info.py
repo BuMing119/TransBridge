@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from importlib import metadata
 from pathlib import Path
 import platform
 import sys
@@ -67,19 +68,44 @@ def resolve_legal_document_path(kind: Literal["notice", "license"]) -> Path | No
     """Locate NOTICE or LICENSE across source tree, PyInstaller, and installed layouts."""
 
     names = ("NOTICE", "NOTICE.txt") if kind == "notice" else ("LICENSE", "LICENSE.txt")
-    roots: list[Path] = []
-    bundle_root = getattr(sys, "_MEIPASS", None)
-    if bundle_root is not None:
-        roots.append(Path(bundle_root))
-    executable_dir = Path(sys.executable).resolve().parent
-    roots.append(executable_dir)
-    roots.append(Path(__file__).resolve().parents[4])
+    if getattr(sys, "frozen", False):
+        bundle_root = getattr(sys, "_MEIPASS", None)
+        if bundle_root and (candidate := _find_legal_document(Path(bundle_root), names)) is not None:
+            return candidate
+        return _find_legal_document(Path(sys.executable).resolve().parent, names)
 
-    for root in roots:
+    source_dir = Path(__file__).resolve().parents[3]
+    if source_dir.name == "src":
+        return _find_legal_document(source_dir.parent, names)
+    return _find_wheel_legal_document(names)
+
+
+def _find_legal_document(root: Path, names: tuple[str, ...]) -> Path | None:
+    for filename in names:
+        candidate = root / filename
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _find_wheel_legal_document(names: tuple[str, ...]) -> Path | None:
+    try:
+        files = metadata.files(APP_NAME) or ()
+    except metadata.PackageNotFoundError:
+        return None
+
+    entries = {
+        entry.parts[1:]: entry
+        for entry in files
+        if entry.parts and entry.parts[0].startswith("transbridge-") and entry.parts[0].endswith(".dist-info")
+    }
+    for directory in (("licenses",), ()):
         for filename in names:
-            candidate = root / filename
-            if candidate.is_file():
-                return candidate
+            entry = entries.get((*directory, filename))
+            if entry is not None:
+                candidate = entry.locate()
+                if isinstance(candidate, Path) and candidate.is_file():
+                    return candidate
     return None
 
 
