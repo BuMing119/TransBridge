@@ -9,6 +9,7 @@ from tests.ui.test_workbench_dialogue_reading_order import (
     wait_for,
 )
 from transbridge.application.translation.entry_alias import ai_entry_key
+from transbridge.converter.translation_entry import STAGE_TRANSLATED, STAGE_UNTRANSLATED
 from transbridge.smart_assistant.tools.tool_editor import EditorController
 from transbridge.ui.project_labels import entry_label_key
 from transbridge.ui.shell.assistant_navigation import locate_assistant_entries
@@ -29,6 +30,7 @@ def test_query_edit_and_navigation_keep_identity_after_reading_sort(make_view):
     assert [row["key"] for row in query.data["entries"]] == [ai_entry_key(entry) for entry in source_entries]
     source_row = next(index for index, key in enumerate(source_keys) if displayed_keys.index(key) != index)
     wanted = source_entries[source_row]
+    assert wanted.stage == STAGE_UNTRANSLATED
     target_key = query.data["entries"][source_row]["key"]
     displayed_row = displayed_keys.index(wanted.identity)
     page = controller.get_visible_entries({"offset": source_row, "limit": 1}, context, context.collection)
@@ -41,15 +43,15 @@ def test_query_edit_and_navigation_keep_identity_after_reading_sort(make_view):
     assert tuple(entry.identity for entry in context.collection) == source_keys
     for original in source_entries:
         current = context.collection.get(original.identity)
-        assert (current.original, current.context, current.metadata, current.stage) == (
+        assert (current.original, current.context, current.metadata) == (
             original.original,
             original.context,
             original.metadata,
-            original.stage,
         )
-        assert current.translation == (
-            "Updated translation" if original.identity == wanted.identity else original.translation
-        )
+        if original.identity == wanted.identity:
+            assert (current.translation, current.stage) == ("Updated translation", STAGE_TRANSLATED)
+        else:
+            assert (current.translation, current.stage) == (original.translation, original.stage)
     assert texts(view) == _READING_TEXTS
     assert view._table.entry_at_row(displayed_row).translation == "Updated translation"
     navigated = []
