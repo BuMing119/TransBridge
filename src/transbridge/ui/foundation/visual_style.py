@@ -415,17 +415,6 @@ QFrame#tbSelectionActionsBar {{
     border-radius: {radius}px;
 }}
 
-QProgressBar[tbCardProgress="true"] {{
-    min-height: 3px;
-    max-height: 3px;
-    border: 0;
-    border-radius: 0;
-    background: {progress_track.canonical};
-}}
-QProgressBar[tbCardProgress="true"]::chunk {{
-    background: {success.canonical};
-    border-radius: 0;
-}}
 QProgressBar[tbTableProgress="true"] {{
     min-height: 3px;
     max-height: 3px;

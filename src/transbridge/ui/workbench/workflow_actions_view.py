@@ -32,10 +32,6 @@ class StatisticsSummaryView(QWidget):
         layout = FilterFlowLayout(self)
         layout.setSpacing(8)
         self._buttons: dict[str, QPushButton] = {}
-        self._progress_label = QLabel(self)
-        self._progress_label.setProperty("tbSemanticState", "success")
-        self._progress_label.setAccessibleName("当前翻译完成率")
-        self._progress_label.hide()
         summary = StatisticsSummary(0, 0, 0, 0)
         for metric in summary.metrics():
             key = metric.key
@@ -46,7 +42,6 @@ class StatisticsSummaryView(QWidget):
             button.clicked.connect(lambda checked=False, value=key: self.filter_requested.emit(value))
             layout.addWidget(button)
             self._buttons[key] = button
-        layout.addWidget(self._progress_label)
         self.set_summary(summary)
         self.set_stage_filter(frozenset())
 
@@ -58,14 +53,6 @@ class StatisticsSummaryView(QWidget):
             button.setToolTip(description)
             button.setAccessibleDescription(description)
             button.setEnabled(summary.total > 0)
-        if summary.total > 0:
-            pct = summary.completed / summary.total * 100
-            self._progress_label.setText(f"{pct:.1f}% 已完成")
-            self._progress_label.setToolTip(f"已完成 {summary.completed} / {summary.total} 条（{pct:.1f}%）")
-            self._progress_label.show()
-        else:
-            self._progress_label.setText("")
-            self._progress_label.hide()
         self._sync_button_widths()
         self.summary_changed.emit(summary)
 

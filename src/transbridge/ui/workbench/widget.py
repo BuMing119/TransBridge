@@ -16,7 +16,6 @@ from PyQt6.QtWidgets import (
     QLabel,
     QMenu,
     QMessageBox,
-    QProgressBar,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -27,6 +26,7 @@ from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 from transbridge.ui.foundation.components.elided_combo_box import ElidedComboBox
 from transbridge.ui.guidance.qt import GuidanceBanner
 from transbridge.ui.shell.action_catalog import DEFAULT_ACTION_CATALOG, IntentId
+from transbridge.ui.shell.start_translation_progress import TranslationProgressBar
 from transbridge.ui.windowing import show_and_activate
 
 from ._project_bar import ProjectBar
@@ -83,8 +83,8 @@ class WorkbenchWidget(QWidget):
         context_card.setAccessibleName("当前翻译上下文")
         ComponentStyle.apply_static(context_card, ComponentKind.CARD)
         context_layout = QVBoxLayout(context_card)
-        context_layout.setContentsMargins(10, 6, 10, 0)
-        context_layout.setSpacing(6)
+        context_layout.setContentsMargins(10, 6, 10, 6)
+        context_layout.setSpacing(5)
         project_row = QHBoxLayout()
         project_row.setSpacing(8)
         content_row = QHBoxLayout()
@@ -112,15 +112,26 @@ class WorkbenchWidget(QWidget):
         content_row.addWidget(self._collection_bar, 1)
         content_row.addWidget(self._workflow_actions)
 
-        self._translation_progress = QProgressBar(context_card)
-        self._translation_progress.setProperty("tbCardProgress", True)
+        self._translation_progress_row = QWidget(context_card)
+        progress_row_layout = QHBoxLayout(self._translation_progress_row)
+        progress_row_layout.setContentsMargins(0, 0, 0, 0)
+        progress_row_layout.setSpacing(8)
+        self._translation_progress = TranslationProgressBar(self._translation_progress_row)
+        self._translation_progress.setObjectName("workbenchTranslationProgress")
         self._translation_progress.setAccessibleName("当前文件整体翻译进度")
-        self._translation_progress.setRange(0, 1000)
-        self._translation_progress.setValue(0)
-        self._translation_progress.setFixedHeight(3)
+        self._translation_progress.setFixedHeight(4)
         self._translation_progress.setTextVisible(False)
-        self._translation_progress.hide()
-        context_layout.addWidget(self._translation_progress)
+        self._translation_progress_label = QLabel(self._translation_progress_row)
+        self._translation_progress_label.setProperty("tbSecondary", "true")
+        self._translation_progress_label.setAccessibleName("当前翻译完成率")
+        self._translation_progress_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        pct_font = self._translation_progress_label.font()
+        pct_font.setPointSize(9)
+        self._translation_progress_label.setFont(pct_font)
+        progress_row_layout.addWidget(self._translation_progress, 1)
+        progress_row_layout.addWidget(self._translation_progress_label, 0)
+        self._translation_progress_row.hide()
+        context_layout.addWidget(self._translation_progress_row)
         layout.addWidget(context_card)
 
         self._terminology_profile_bar = None
@@ -419,14 +430,20 @@ class WorkbenchWidget(QWidget):
     def _update_translation_progress(self, summary) -> None:
         total = getattr(summary, "total", 0)
         completed = getattr(summary, "completed", 0)
+        proofread = getattr(summary, "proofread", 0)
+        questionable = getattr(summary, "needs_review", 0)
         if total <= 0:
-            self._translation_progress.setValue(0)
-            self._translation_progress.hide()
+            self._translation_progress.set_counts(0, 0, 0, 0)
+            self._translation_progress_label.setText("")
+            self._translation_progress_row.hide()
             return
         pct = completed / total * 100
-        self._translation_progress.setValue(round(completed / total * 1000))
-        self._translation_progress.setToolTip(f"翻译进度：{pct:.1f}%（{completed}/{total}）")
-        self._translation_progress.show()
+        self._translation_progress.set_counts(total, completed, proofread, questionable)
+        tooltip = f"翻译进度：{pct:.1f}%（{completed:,} / {total:,}）· {self._translation_progress.toolTip()}"
+        self._translation_progress.setToolTip(tooltip)
+        self._translation_progress_label.setText(f"{pct:.1f}%")
+        self._translation_progress_label.setToolTip(tooltip)
+        self._translation_progress_row.show()
 
     def _on_collection_switch(self, index: int):
         self._collection_combo.setToolTip(self._collection_combo.currentText())

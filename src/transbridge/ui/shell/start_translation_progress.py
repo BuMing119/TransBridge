@@ -39,8 +39,8 @@ def paint_stage_track(painter, rect, palette, total, translated, proofread, ques
 
 
 class TranslationProgressBar(QProgressBar):
-    def __init__(self):
-        super().__init__()
+    def __init__(self, parent=None):
+        super().__init__(parent)
         self._counts = (0, 0, 0, 0)
 
     def set_counts(self, total, translated, proofread, questionable):

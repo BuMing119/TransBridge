@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from copy import copy
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QPalette
 from PyQt6.QtWidgets import (
     QDialog,
@@ -290,6 +290,26 @@ class ParaTranzTargetDialog(QDialog):
             self._list.addItem(item)
 
 
+class _CompactTargetPillButton(QPushButton):
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self._preferred_text = ""
+
+    def set_preferred_text(self, text: str) -> None:
+        self._preferred_text = text
+        self.updateGeometry()
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        hint = super().sizeHint()
+        text_width = self.fontMetrics().horizontalAdvance(self._preferred_text) if self._preferred_text else 0
+        width = min(max(88, text_width + 66), 320)
+        return QSize(width, max(hint.height(), 26))
+
+    def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
+        hint = super().minimumSizeHint()
+        return QSize(80, max(hint.height(), 26))
+
+
 class RemoteTargetView(QWidget):
     binding_changed = pyqtSignal()
     state_changed = pyqtSignal(object)
@@ -298,7 +318,7 @@ class RemoteTargetView(QWidget):
         super().__init__(parent)
         self.setMinimumWidth(0)
         self.setSizePolicy(
-            QSizePolicy.Policy.Maximum if compact else QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Preferred if compact else QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Preferred,
         )
         self._ctx = ctx
@@ -337,7 +357,7 @@ class RemoteTargetView(QWidget):
         self._more.setMenu(menu)
         row.addWidget(self._more)
 
-        self._pill_btn: QPushButton | None = None
+        self._pill_btn: _CompactTargetPillButton | None = None
         self._pill_dot: QLabel | None = None
         self._pill_label: ElidedLabel | None = None
         self._pill_chevron: QLabel | None = None
@@ -348,12 +368,12 @@ class RemoteTargetView(QWidget):
             self._label.hide()
             self._choose.hide()
             self._more.hide()
-            self._pill_btn = QPushButton(self)
+            self._pill_btn = _CompactTargetPillButton(self)
             self._pill_btn.setProperty("tbRemoteTargetPill", True)
             self._pill_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             self._pill_btn.setMinimumWidth(80)
-            self._pill_btn.setMaximumWidth(250)
-            self._pill_btn.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+            self._pill_btn.setMaximumWidth(320)
+            self._pill_btn.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
             pill_layout = QHBoxLayout(self._pill_btn)
             pill_layout.setContentsMargins(8, 2, 6, 2)
             pill_layout.setSpacing(4)
@@ -406,7 +426,12 @@ class RemoteTargetView(QWidget):
         self._more.setVisible(not self._compact and state.can_clear)
         if self._pill_btn is not None and self._pill_label is not None:
             summary_text = state.summary or state.title
+            parts = summary_text.split(" · ", 2)
+            if target.project_id is not None and len(parts) == 3:
+                summary_text = f"{parts[0]} · {parts[2]} · {parts[1]}"
             self._pill_label.set_full_text(summary_text)
+            self._pill_btn.set_preferred_text(summary_text)
+            self.updateGeometry()
             self._pill_btn.setToolTip(detail)
             self._pill_btn.setAccessibleName(summary_text)
             self._pill_btn.setAccessibleDescription(detail)

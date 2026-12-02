@@ -16,6 +16,7 @@ from transbridge.application.projects import (
 )
 from transbridge.config.ui_preferences import DEFAULT_THEME_ID, ThemeMode
 from transbridge.converter.translation_entry import (
+    STAGE_CHECKED,
     STAGE_QUESTIONABLE,
     STAGE_TRANSLATED,
     STAGE_UNTRANSLATED,
@@ -27,6 +28,7 @@ from transbridge.ui.foundation.adapters import ThemeView
 from transbridge.ui.foundation.builtins import create_builtin_registry
 from transbridge.ui.foundation.components.elided_combo_box import ElidedComboBox
 from transbridge.ui.foundation.theme_service import ThemeService
+from transbridge.ui.shell.start_translation_progress import TranslationProgressBar
 from transbridge.ui.workbench.selection_actions_bar import SelectionActionsBar
 from transbridge.ui.workbench.step2 import Step2PreviewWidget
 from transbridge.ui.workbench.table_presenter import RenderSession
@@ -94,7 +96,7 @@ def test_index_column_widens_for_five_digits_and_preserves_user_resize() -> None
         table.close()
 
 
-def test_summary_pills_reserve_bold_width_and_show_completion_percentage() -> None:
+def test_summary_pills_reserve_bold_width() -> None:
     view = StatisticsSummaryView()
     try:
         summary = StatisticsSummary(total=13317, untranslated=917, needs_review=0, completed=12400)
@@ -105,11 +107,6 @@ def test_summary_pills_reserve_bold_width_and_show_completion_percentage() -> No
         bold_font.setBold(True)
         needed = QFontMetrics(bold_font).horizontalAdvance("全部 13317")
         assert all_btn.minimumWidth() > needed
-        assert view._progress_label.text() == "93.1% 已完成"
-        assert not view._progress_label.isHidden()
-
-        view.set_summary(StatisticsSummary(0, 0, 0, 0))
-        assert view._progress_label.isHidden()
     finally:
         view.close()
 
@@ -232,25 +229,50 @@ def test_workbench_embeds_compact_paratranz_pill_progress_bar_and_collection_bad
         assert widget._remote_target._pill_btn is not None
         assert not widget._remote_target._pill_btn.isHidden()
         assert widget._remote_target._label.isHidden()
+        assert widget._remote_target._pill_label.text() == "ParaTranz · Vigilant"
+        assert widget._remote_target._pill_btn.width() >= 140
         assert widget._project_configuration.isHidden()
-        assert widget._translation_progress.isHidden()
+        assert isinstance(widget._translation_progress, TranslationProgressBar)
+        assert widget._translation_progress.height() == 4
+        assert widget._translation_progress_row.isHidden()
         assert widget._collection_count_badge.isHidden()
 
-        c1 = TranslationEntryCollection([_entry(1, STAGE_TRANSLATED, "一"), _entry(2, STAGE_UNTRANSLATED, "")])
-        c2 = TranslationEntryCollection([_entry(3, STAGE_TRANSLATED, "三")])
+        target = ResolvedParaTranzTarget(
+            10,
+            "Vigilant",
+            "https://paratranz.cn",
+            1,
+            ParaTranzTargetSource.PROJECT_BINDING,
+            ParaTranzTargetStatus.UNVERIFIED,
+            1,
+            "",
+        )
+        widget._remote_target.refresh()
+        assert widget._remote_target._pill_label.full_text == "ParaTranz · Vigilant · 待验证"
+
+        c1 = TranslationEntryCollection([
+            _entry(1, STAGE_TRANSLATED, "一"),
+            _entry(2, STAGE_CHECKED, "二"),
+            _entry(3, STAGE_QUESTIONABLE, "三"),
+            _entry(4, STAGE_UNTRANSLATED, ""),
+        ])
+        c2 = TranslationEntryCollection([_entry(5, STAGE_TRANSLATED, "五")])
         ctx.add_slot("a.esm", context_module.CollectionSlot(label="a.esm", collection=c1, esp_path="a.esm"))
         ctx.add_slot("b.esm", context_module.CollectionSlot(label="b.esm", collection=c2, esp_path="b.esm"))
         _APP.processEvents()
 
         assert not widget._collection_count_badge.isHidden()
         assert widget._collection_count_badge.text() == "2/2"
-        assert not widget._translation_progress.isHidden()
-        assert widget._translation_progress.value() == 1000
+        assert not widget._translation_progress_row.isHidden()
+        assert widget._translation_progress._counts == (1, 1, 0, 0)
+        assert widget._translation_progress_label.text() == "100.0%"
 
         ctx.activate_slot("a.esm")
         _APP.processEvents()
         assert widget._collection_count_badge.text() == "1/2"
-        assert widget._translation_progress.value() == 500
+        assert widget._translation_progress._counts == (4, 2, 1, 1)
+        assert widget._translation_progress_label.text() == "50.0%"
+        assert "已校对 1 条" in widget._translation_progress.toolTip()
     finally:
         widget.close()
 
