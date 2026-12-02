@@ -52,6 +52,7 @@ class DialogueEditorController(QObject):
         self._generation = 0
         self._closed = False
         self._index = DialogueIndex((), {})
+        self._index_complete = False
         self._loader = DialogueIndexLoader()
         self._delivery = None
         self._node_identity = None
@@ -97,6 +98,7 @@ class DialogueEditorController(QObject):
         self._scope = None
         self._index_structure = IndexStructure()
         self._index = DialogueIndex((), {})
+        self._index_complete = False
         self.preview.set_editable_entry_keys(())
         self._clear_selection("版本已切换，等待加载翻译内容。")
 
@@ -126,6 +128,7 @@ class DialogueEditorController(QObject):
             self._cancel_index()
             self._generation += 1
             self._index = DialogueIndex((), {})
+            self._index_complete = False
             self._entry_keys = ()
             self._context_reason = reason or "正在建立任务与话题索引…"
         self.preview.set_editable_entry_keys(() if collection is None else collection)
@@ -145,18 +148,24 @@ class DialogueEditorController(QObject):
         reason = unavailable_reason(self.context)
         selected = None if collection is None or self._selected_key is None else collection.get(self._selected_key)
         task_entry = selected is not None and record_type(selected) in CONTEXT_RECORD_TYPES and not reason
-        if selected is not None and not reason and not task_entry and record_identity(selected) is not None:
-            # Record fields can be read independently of the quest/scene directory.
-            self._session_keys = self._records.refresh_opening_keys(collection, self._session_keys, self.preview)
-            self._display_entry(selected.identity)
-            return
-        rebuild = collection is not None and self._index_structure.changed(collection)
+        ordinary_record = (
+            selected is not None and not reason and not task_entry and record_identity(selected) is not None
+        )
+        # A regular record only depends on the directory after index loading starts.
+        track_structure = not ordinary_record or self._delivery is not None or self._index_complete
+        rebuild = collection is not None and track_structure and self._index_structure.changed(collection)
         if rebuild:
             self._cancel_index()
             self._generation += 1
             self._index = DialogueIndex((), {})
+            self._index_complete = False
             self._context_reason = reason or "正在建立任务与话题索引…"
             self._entry_keys = self._index_structure.keys
+        if ordinary_record:
+            self._session_keys = self._records.refresh_opening_keys(collection, self._session_keys, self.preview)
+            self._display_entry(selected.identity)
+            return
+        if rebuild:
             if paged:
                 removed = self._index_structure.removed_keys
                 if removed is None:
@@ -225,10 +234,11 @@ class DialogueEditorController(QObject):
     def _loaded(self, generation, scope, index, *, complete=True) -> None:
         if self._closed or generation != self._generation or scope != content_scope(self.context):
             return
-        if not complete and self._node_identity is not None:
-            # A metadata preview cannot replace a selected scene from the full catalog.
+        if not complete and (self._index_complete or self._node_identity is not None):
+            # A metadata preview cannot replace the final index or a selected scene.
             return
         self._index = index
+        self._index_complete = complete
         self._context_reason = "" if complete else "正在补全话题与场景记录…"
         if self._selected_key is not None:
             self._display_entry(self._selected_key)
@@ -290,6 +300,7 @@ class DialogueEditorController(QObject):
         plugin = unavailable_reason(self.context) is None
         record = record_identity(entry) if plugin else None
         self.view.set_record_available(record is not None)
+        waiting_for_dialogue = False
         if record is not None and self._records.preferred == "dialogue" and location is None:
             if self._index.quests:
                 quest = self._quest if 0 <= self._quest < len(self._index.quests) else 0
@@ -297,23 +308,23 @@ class DialogueEditorController(QObject):
                 topic = self._topic if 0 <= self._topic < len(topics) else 0
                 self._show_context((quest, topic, 0))
                 return
-            if self._delivery is None and not self._index_structure.keys:
-                self._start_index_delivery(collection, force=True)
-            reason = (
-                "当前插件没有可关联的任务与话题记录。"
-                if self._delivery is None and self._index_structure.keys
-                else (self._context_reason or "正在建立任务与话题索引…")
-            )
-            self.view.set_context_available(False, reason, show_reason=True, tab_visible=True)
-            self.view.set_browse_mode("dialogue")
-            return
-        if record is not None and (self._records.preferred == "record" or location is None):
+            if self._index_complete:
+                self._records.preferred = "record"
+            else:
+                waiting_for_dialogue = True
+                if self._delivery is None:
+                    self._start_index_delivery(collection, force=True)
+        if (
+            record is not None
+            and not waiting_for_dialogue
+            and (self._records.preferred == "record" or location is None)
+        ):
             task_record = record.signature in CONTEXT_RECORD_TYPES
             self.view.set_context_available(
                 location is not None,
                 self._context_reason if task_record else "",
                 show_reason=task_record and location is None,
-                tab_visible=True if plugin else None,
+                tab_visible=not self._index_complete or bool(self._index.quests),
             )
             keys = self._records.present(collection, entry, record, self._scope)
             self._navigation_keys = keys if len(keys) > 1 or key not in self._session_keys else self._session_keys
@@ -329,7 +340,11 @@ class DialogueEditorController(QObject):
             self._navigation_keys = self._session_keys or self._entry_keys
             if key not in self._navigation_keys:
                 self._navigation_keys = (key,)
-            self.view.set_context_available(False, self._context_reason)
+            self.view.set_context_available(
+                False, self._context_reason, show_reason=waiting_for_dialogue, tab_visible=waiting_for_dialogue
+            )
+            if waiting_for_dialogue:
+                self.view.set_browse_mode("dialogue")
             self.view.show_entries((entry,), 0)
             self.select_entry(0)
 
@@ -462,15 +477,13 @@ class DialogueEditorController(QObject):
         draft = self._current
         if draft is None or not self.preview.isEnabled():
             return
-        if target_stage == STAGE_TRANSLATED and not draft.text.strip():
+        effective_stage = target_stage
+        if effective_stage is None and auto_stage:
+            effective_stage = default_confirm_stage(draft.before.stage)
+        if effective_stage == STAGE_TRANSLATED and not draft.text.strip():
             self.view.show_message("译文为空，无法标记为已翻译。请输入译文后再确认。")
             self.view.translation.setFocus()
             return
-        effective_stage = target_stage
-        if effective_stage is None and auto_stage:
-            candidate = default_confirm_stage(draft.before.stage, draft.text)
-            if candidate != draft.before.stage:
-                effective_stage = candidate
         position = self._navigation_keys.index(self._selected_key)
         next_key = (
             self._navigation_keys[position + 1] if advance and position + 1 < len(self._navigation_keys) else None

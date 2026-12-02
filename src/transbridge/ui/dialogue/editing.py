@@ -17,10 +17,10 @@ from transbridge.converter.translation_entry import (
 from transbridge.persistence.v2.ids import ProjectId, VariantId, VariantRef
 
 
-def default_confirm_stage(stage: int, text: str) -> int:
+def default_confirm_stage(stage: int) -> int:
     """Resolve the next workflow stage for a one-click confirmation."""
     if stage in (STAGE_UNTRANSLATED, STAGE_QUESTIONABLE):
-        return STAGE_TRANSLATED if text.strip() else stage
+        return STAGE_TRANSLATED
     if stage in (STAGE_TRANSLATED, STAGE_CHECKED):
         return STAGE_REVIEWED
     return stage
@@ -78,7 +78,9 @@ def commit_drafts(context, drafts, *, projection=None, target_stage: int | None 
                 target_stage
                 if target_stage is not None
                 else (
-                    STAGE_TRANSLATED if draft.text and draft.before.stage == STAGE_UNTRANSLATED else draft.before.stage
+                    STAGE_TRANSLATED
+                    if draft.text.strip() and draft.before.stage == STAGE_UNTRANSLATED
+                    else draft.before.stage
                 )
             ),
         )

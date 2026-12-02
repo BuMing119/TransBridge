@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from io import BytesIO
+from threading import Event
 from types import SimpleNamespace
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QWidget
+from PyQt6.QtWidgets import QApplication, QWidget
 import pytest
 
-from tests.dialogue_catalog_support import dialogue_plugin
+from tests.dialogue_catalog_support import dialogue_plugin, field, plugin_bytes, record
 from tests.dialogue_support import dialogue_entries, dialogue_entry
 from tests.ui import test_dialogue_editor as editor_tests
 from tests.ui.fixtures.current_editing import CurrentEditingProject
 from tests.ui.responsive_layout_support import apply_layout_font, settle_layout, themed_layout_app as themed_layout_app
+from transbridge.application.dialogue import loading
 from transbridge.config.ui_preferences import DEFAULT_THEME_ID, ThemeMode
 from transbridge.converter.translation_entry import (
     STAGE_QUESTIONABLE,
@@ -22,11 +25,13 @@ from transbridge.converter.translation_entry import (
     STAGE_TRANSLATED,
     STAGE_UNTRANSLATED,
 )
+from transbridge.parser.plugin.plugin_with_context import SSEPluginWithContext
 from transbridge.ui import context as context_module
 from transbridge.ui.dialogue.controller import DialogueEditorController
 from transbridge.ui.foundation.builtins import create_builtin_registry
 from transbridge.ui.foundation.theme_service import ThemePreference, ThemeService
 from transbridge.ui.workbench.step2 import Step2PreviewWidget
+from transbridge.ui.workbench.translation_table_columns import COL_ORIGINAL
 
 editor = editor_tests.editor
 
@@ -165,6 +170,169 @@ def test_shortcuts_stage_actions_navigation_copy_and_empty_guard(editor):
     assert editor._current.before.entry_key == third.identity
     assert editor.context.collection.get(third.identity).translation == "草稿暂存"
     assert editor.context.collection.get(third.identity).stage == STAGE_UNTRANSLATED
+
+
+@pytest.mark.parametrize("via_shortcut", [False, True], ids=["main-button", "f1"])
+@pytest.mark.parametrize(
+    ("saved_text", "draft_text"), [("", ""), ("待确认译文", " \t\n ")], ids=["empty", "whitespace"]
+)
+def test_translated_confirmation_rejects_blank_draft_without_a_write(editor, via_shortcut, saved_text, draft_text):
+    first, second = _mixed_entries()[-2:]
+    first = replace(first, translation=saved_text, stage=STAGE_UNTRANSLATED)
+    project = editor._editing_project
+    project.install((first, second), esp_path="fixture.esp")
+    editor.open_entry(first.identity)
+    editor_tests.drain(editor)
+    view = editor.view
+    before = project.aggregate.snapshot()
+    navigation = view.navigation_label.text()
+    view.translation.setPlainText(draft_text)
+
+    if via_shortcut:
+        QTest.keyClick(view.translation, Qt.Key.Key_F1)
+    else:
+        QTest.mouseClick(view.apply_next_button, Qt.MouseButton.LeftButton)
+
+    assert "译文为空" in view.message.text()
+    assert view.translation.hasFocus()
+    assert editor.dialog.isVisible()
+    assert view.navigation_label.text() == navigation
+    assert editor._current.before.entry_key == first.identity
+    assert view.translation.toPlainText() == draft_text
+    assert editor._current.changed == (draft_text != saved_text)
+    assert project.aggregate.snapshot() == before
+    stored = editor.context.collection.get(first.identity)
+    assert (stored.translation, stored.stage) == (saved_text, STAGE_UNTRANSLATED)
+
+    valid_text = "  合格译文\n "
+    view.translation.setPlainText(valid_text)
+    if via_shortcut:
+        QTest.keyClick(view.translation, Qt.Key.Key_F1)
+    else:
+        QTest.mouseClick(view.apply_next_button, Qt.MouseButton.LeftButton)
+
+    state = next(state for state in project.aggregate.snapshot().entries if state.entry_key == first.identity)
+    assert (state.translation, state.stage.value) == (valid_text, STAGE_TRANSLATED)
+    assert editor._current.before.entry_key == second.identity
+
+
+def test_plain_apply_preserves_whitespace_without_auto_promoting(editor):
+    target = _mixed_entries()[-1]
+    project = editor._editing_project
+    project.install((target,), esp_path="fixture.esp")
+    editor.open_entry(target.identity)
+    editor.view.translation.setPlainText(" \t\n ")
+    QTest.mouseClick(editor.view.apply_button, Qt.MouseButton.LeftButton)
+
+    (state,) = project.aggregate.snapshot().entries
+    assert (state.translation, state.stage.value) == (" \t\n ", STAGE_UNTRANSLATED)
+    assert not editor.dialog.isVisible()
+
+
+def test_ordinary_only_review_recovers_record_navigation_after_empty_dialogue_index(editor, monkeypatch):
+    first = replace(
+        dialogue_entry("RACE", "00000030", quest=None, parent=None, order=0),
+        translation="初译",
+        stage=STAGE_TRANSLATED,
+    )
+    second = dialogue_entry("RACE", "00000031", quest=None, parent=None, order=1, index=2)
+    source = plugin_bytes({
+        "RACE": record("RACE", 0x30, field("FULL", b"First race\0"))
+        + record("RACE", 0x31, field("FULL", b"Second race\0")),
+    })
+    plugin = SSEPluginWithContext.from_stream(BytesIO(source), "fixture.esp")
+    editor._editing_project.install((first, second), esp_path="fixture.esp", plugin=plugin)
+    editor_tests.drain(editor)
+
+    started, release = Event(), Event()
+    read_catalog = loading.read_dialogue_catalog
+
+    def wait_for_catalog(plugin):
+        started.set()
+        assert release.wait(5)
+        return read_catalog(plugin)
+
+    monkeypatch.setattr(loading, "read_dialogue_catalog", wait_for_catalog)
+    table = editor.preview._table
+    assert table.activate_entry_editor(table.model().index(0, COL_ORIGINAL))
+    view = editor.view
+    assert view.browsing_mode == "record"
+    assert not started.is_set()
+    try:
+        view.browse_tabs.setCurrentIndex(1)
+        assert started.wait(3)
+        QApplication.processEvents()
+        assert view.browsing_mode == "dialogue"
+        assert "补全" in view.context_reason.text()
+        assert view.navigation_label.text() == "打开时列表 · 1 / 2"
+        view.translation.setPlainText("第一条审核稿")
+        view.next_button.click()
+        assert view.original.toPlainText() == second.original
+        assert view.translation.toPlainText() == second.translation
+        view.previous_button.click()
+        assert view.translation.toPlainText() == "第一条审核稿"
+    finally:
+        release.set()
+        editor_tests.drain(editor)
+
+    assert view.browsing_mode == "record"
+    assert not view.browse_tabs.isTabVisible(1)
+    assert view.record_model.entries[0].identity == first.identity
+    assert view.translation.toPlainText() == "第一条审核稿"
+    assert view.apply_next_button.text() == "审核并下一条"
+    view.apply_next_button.click()
+    editor_tests.drain(editor)
+    assert view.record_model.entries[0].identity == second.identity
+    assert view.original.toPlainText() == second.original
+    assert view.translation.toPlainText() == second.translation
+    assert view.navigation_label.text() == "打开时列表 · 2 / 2"
+    reviewed = editor.context.collection.get(first.identity)
+    assert (reviewed.translation, reviewed.stage) == ("第一条审核稿", STAGE_REVIEWED)
+
+    view.translation.setPlainText("第二条未提交草稿")
+    view.previous_button.click()
+    assert view.record_model.entries[0].identity == first.identity
+    assert view.translation.toPlainText() == "第一条审核稿"
+    assert view.navigation_label.text() == "打开时列表 · 1 / 2"
+    view.translation.setPlainText("第一条再次编辑")
+    view.confirm_menu_button.menu().actions()[-1].trigger()
+    assert editor.context.collection.get(first.identity).translation == "第一条再次编辑"
+    view.next_button.click()
+    assert view.translation.toPlainText() == "第二条未提交草稿"
+    assert editor.context.collection.get(second.identity).translation == second.translation
+
+
+def test_ordinary_record_ignores_dialogue_index_for_removed_entry(editor, monkeypatch):
+    ordinary = dialogue_entry("RACE", "00000030", quest=None, parent=None, order=0)
+    task = dialogue_entries()[2]
+    editor._editing_project.install((ordinary, task), esp_path="fixture.esp")
+    started, release = Event(), Event()
+    build = editor._loader.build
+
+    def wait_on_first_build(*args, **kwargs):
+        if not started.is_set():
+            started.set()
+            assert release.wait(5)
+        return build(*args, **kwargs)
+
+    monkeypatch.setattr(editor._loader, "build", wait_on_first_build)
+    editor.open_entry(ordinary.identity)
+    view = editor.view
+    try:
+        view.browse_tabs.setCurrentIndex(1)
+        assert started.wait(3)
+        view.translation.setPlainText("仍在编辑普通记录")
+        collection = editor.context.collection
+        collection.remove(task.identity)
+        editor.context.collection_changed.emit(collection)
+    finally:
+        release.set()
+        editor_tests.drain(editor)
+
+    assert view.browsing_mode == "record"
+    assert view.record_model.entries[0].identity == ordinary.identity
+    assert view.translation.toPlainText() == "仍在编辑普通记录"
+    assert view.navigation_label.text() == "打开时列表 · 1 / 1"
 
 
 def test_ordinary_plugin_record_keeps_dialogue_tab_visible_and_lazy_loads_on_click(monkeypatch):
