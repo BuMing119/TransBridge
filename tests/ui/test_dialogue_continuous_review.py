@@ -28,6 +28,7 @@ from transbridge.converter.translation_entry import (
 from transbridge.parser.plugin.plugin_with_context import SSEPluginWithContext
 from transbridge.ui import context as context_module
 from transbridge.ui.dialogue.controller import DialogueEditorController
+from transbridge.ui.dialogue.models import STAGE_ROLE
 from transbridge.ui.foundation.builtins import create_builtin_registry
 from transbridge.ui.foundation.theme_service import ThemePreference, ThemeService
 from transbridge.ui.workbench.step2 import Step2PreviewWidget
@@ -362,10 +363,15 @@ def test_ordinary_plugin_record_keeps_dialogue_tab_visible_and_lazy_loads_on_cli
         assert controller.view.context_splitter.isHidden()
         assert not controller.view.context_panel.isEnabled()
 
-        # Record table includes 4th 状态 column showing stage label.
-        assert controller.view.record_model.columnCount() == 4
-        assert controller.view.record_model.headerData(3, Qt.Orientation.Horizontal) == "状态"
-        assert controller.view.record_model.index(0, 3).data() == "已翻译"
+        # Record table keeps 3 columns matching the Workbench and preserves stage metadata in role/tooltip.
+        assert controller.view.record_model.columnCount() == 3
+        assert [controller.view.record_model.headerData(col, Qt.Orientation.Horizontal) for col in range(3)] == [
+            "字段",
+            "原文",
+            "译文",
+        ]
+        assert controller.view.record_model.index(0, 0).data(STAGE_ROLE) == STAGE_TRANSLATED
+        assert "已翻译" in controller.view.record_model.index(0, 0).data(Qt.ItemDataRole.ToolTipRole)
 
         # Single-field ESP record keeps compact upper height so translation panel gets most space.
         sizes = controller.view.vertical_splitter.sizes()

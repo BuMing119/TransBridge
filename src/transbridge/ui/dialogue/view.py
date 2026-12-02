@@ -27,6 +27,7 @@ from PyQt6.QtWidgets import (
 from transbridge.converter.translation_entry import (
     STAGE_CHECKED,
     STAGE_LABELS,
+    STAGE_LOCKED,
     STAGE_QUESTIONABLE,
     STAGE_REVIEWED,
     STAGE_TRANSLATED,
@@ -37,6 +38,7 @@ from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, 
 from .models import DialogueTableModel, TopicTreeModel
 from .quest_picker import QuestPicker
 from .record_view import RecordFieldsView
+from .table_delegate import ContextTableStageDelegate
 
 
 def _label(text: str, parent: QWidget) -> QLabel:
@@ -150,17 +152,18 @@ class DialogueEditorView(QWidget):
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setAlternatingRowColors(True)
+        self.table.setAlternatingRowColors(False)
         self.table.setShowGrid(False)
         self.table.setWordWrap(False)
         self.table.verticalHeader().hide()
         self.table.verticalHeader().setDefaultSectionSize(34)
         self.table_model = DialogueTableModel(self.table)
         self.table.setModel(self.table_model)
+        self._table_delegate = ContextTableStageDelegate(self.table)
+        self.table.setItemDelegate(self._table_delegate)
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         horizontal.addWidget(self.table)
         horizontal.setStretchFactor(1, 1)
         horizontal.setSizes([270, 850])
@@ -515,6 +518,7 @@ class DialogueEditorView(QWidget):
             STAGE_TRANSLATED: SemanticState.INFO,
             STAGE_CHECKED: SemanticState.INFO,
             STAGE_QUESTIONABLE: SemanticState.WARNING,
+            STAGE_LOCKED: SemanticState.ERROR,
         }.get(entry.stage, SemanticState.DEFAULT)
         ComponentStyle.apply_state(self.stage_badge, state)
         self.stage_badge.show()

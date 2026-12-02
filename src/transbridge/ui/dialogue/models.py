@@ -6,36 +6,13 @@ from __future__ import annotations
 from collections import Counter
 
 from PyQt6.QtCore import QAbstractItemModel, QAbstractTableModel, QModelIndex, Qt
-from PyQt6.QtGui import QFont, QPalette
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtGui import QFont
 
 from transbridge.application.dialogue.index import DialogueQuest, record_type
 from transbridge.application.dialogue.record_fields import record_field_id
-from transbridge.converter.translation_entry import (
-    STAGE_CHECKED,
-    STAGE_LABELS,
-    STAGE_QUESTIONABLE,
-    STAGE_REVIEWED,
-    STAGE_TRANSLATED,
-    STAGE_UNTRANSLATED,
-    TranslationEntry,
-)
+from transbridge.converter.translation_entry import STAGE_LABELS, TranslationEntry
 
-
-def _stage_foreground(stage: int):
-    app = QApplication.instance()
-    if app is None:
-        return None
-    palette = app.palette()
-    roles = {
-        STAGE_REVIEWED: QPalette.ColorRole.LinkVisited,
-        STAGE_TRANSLATED: QPalette.ColorRole.Link,
-        STAGE_CHECKED: QPalette.ColorRole.Link,
-        STAGE_QUESTIONABLE: QPalette.ColorRole.Dark,
-        STAGE_UNTRANSLATED: QPalette.ColorRole.Shadow,
-    }
-    role = roles.get(stage)
-    return palette.brush(role) if role is not None else None
+STAGE_ROLE = Qt.ItemDataRole.UserRole + 1
 
 
 class TopicTreeModel(QAbstractItemModel):
@@ -76,7 +53,7 @@ class TopicTreeModel(QAbstractItemModel):
 
 
 class DialogueTableModel(QAbstractTableModel):
-    HEADERS = ("记录 / 字段", "原文", "译文", "状态")
+    HEADERS = ("字段", "原文", "译文")
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -95,36 +72,45 @@ class DialogueTableModel(QAbstractTableModel):
 
     def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):  # noqa: N802
         if role == Qt.ItemDataRole.DisplayRole and orientation == Qt.Orientation.Horizontal:
-            return self.HEADERS[section]
+            return self.HEADERS[section] if 0 <= section < len(self.HEADERS) else None
         return None
 
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
-        if not index.isValid():
+        if not index.isValid() or not 0 <= index.row() < len(self.entries):
             return None
         entry = self.entries[index.row()]
         if role == Qt.ItemDataRole.UserRole:
             return entry.identity
+        if role == STAGE_ROLE:
+            return entry.stage
         if role == Qt.ItemDataRole.FontRole and record_type(entry) == "DIAL":
             font = QFont()
             font.setBold(True)
             return font
-        if role == Qt.ItemDataRole.ForegroundRole and index.column() == 3:
-            return _stage_foreground(entry.stage)
-        if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole):
+        if role == Qt.ItemDataRole.TextAlignmentRole and index.column() == 0:
+            return Qt.AlignmentFlag.AlignCenter
+        stage_label = STAGE_LABELS.get(entry.stage, str(entry.stage))
+        if role == Qt.ItemDataRole.AccessibleDescriptionRole and index.column() == 0:
+            return f"状态：{stage_label}"
+        if role == Qt.ItemDataRole.ToolTipRole:
             if index.column() == 0:
-                return entry.key if role == Qt.ItemDataRole.ToolTipRole else (entry.context or "").split("|", 1)[0]
+                return f"{entry.key}\n状态：{stage_label}"
             if index.column() == 1:
                 return entry.original
-            if index.column() == 2:
-                return entry.translation
-            return STAGE_LABELS.get(entry.stage, str(entry.stage))
+            return entry.translation
+        if role == Qt.ItemDataRole.DisplayRole:
+            if index.column() == 0:
+                return (entry.context or "").split("|", 1)[0]
+            if index.column() == 1:
+                return entry.original
+            return entry.translation
         return None
 
 
 class RecordFieldsModel(QAbstractTableModel):
     """Keep every physical text occurrence as a separately selectable row."""
 
-    HEADERS = ("字段 ID", "原文", "译文", "状态")
+    HEADERS = ("字段", "原文", "译文")
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -163,11 +149,17 @@ class RecordFieldsModel(QAbstractTableModel):
         entry = self.entries[index.row()]
         if role == Qt.ItemDataRole.UserRole:
             return entry.identity
-        if role == Qt.ItemDataRole.ForegroundRole and index.column() == 3:
-            return _stage_foreground(entry.stage)
+        if role == STAGE_ROLE:
+            return entry.stage
+        if role == Qt.ItemDataRole.TextAlignmentRole and index.column() == 0:
+            return Qt.AlignmentFlag.AlignCenter
         stage_label = STAGE_LABELS.get(entry.stage, str(entry.stage))
+        if role == Qt.ItemDataRole.AccessibleDescriptionRole and index.column() == 0:
+            return f"状态：{stage_label}"
         if role == Qt.ItemDataRole.ToolTipRole:
-            return (entry.key, entry.original, entry.translation, stage_label)[index.column()]
+            if index.column() == 0:
+                return f"{entry.key}\n状态：{stage_label}"
+            return (self._field_ids[index.row()], entry.original, entry.translation)[index.column()]
         if role == Qt.ItemDataRole.DisplayRole:
-            return (self._field_ids[index.row()], entry.original, entry.translation, stage_label)[index.column()]
+            return (self._field_ids[index.row()], entry.original, entry.translation)[index.column()]
         return None
