@@ -2,14 +2,25 @@
 """Animated update action; network work remains owned by UpdateController."""
 
 from PyQt6.QtCore import QEasingCurve, QEvent, QRectF, QSize, Qt, QVariantAnimation
-from PyQt6.QtGui import QColor, QPainter, QPalette, QPen
+from PyQt6.QtGui import QFont, QPainter, QPalette, QPen
 from PyQt6.QtWidgets import QSizePolicy, QToolButton
 
 from transbridge.ui.foundation.tabler_icons import tabler_icon, tabler_pixmap
-
-
-def _blend(first: QColor, second: QColor, progress: float) -> QColor:
-    return QColor.fromRgbF(*(a + (b - a) * progress for a, b in zip(first.getRgbF(), second.getRgbF(), strict=True)))
+from transbridge.ui.shell.navigation_button import (
+    NAV_ICON_LEFT,
+    NAV_ICON_SIZE,
+    NAV_RIGHT_PADDING,
+    NAV_TEXT_LEFT,
+    NAV_UPDATE_DOT_SIZE,
+    NAV_UTILITY_HEIGHT,
+    NAV_UTILITY_RADIUS,
+    blend_colors,
+    neutral_hover_color,
+    neutral_press_color,
+    selected_fill_color,
+    selected_hover_color,
+    selected_press_color,
+)
 
 
 class UpdateButton(QToolButton):
@@ -28,7 +39,7 @@ class UpdateButton(QToolButton):
         self.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         self.setMouseTracking(True)
         self.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.setIconSize(QSize(18, 18))
+        self.setIconSize(QSize(NAV_ICON_SIZE, NAV_ICON_SIZE))
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._hover = self._animation(180)
         self._press = self._animation(100)
@@ -93,18 +104,20 @@ class UpdateButton(QToolButton):
         icon_id = "download" if self._available and not self._checking else "refresh"
         palette = QPalette(self.palette())
         palette.setCurrentColorGroup(QPalette.ColorGroup.Active)
-        icon = tabler_icon(self, icon_id, 18, palette=palette)
+        icon = tabler_icon(self, icon_id, NAV_ICON_SIZE, palette=palette)
         self.setIcon(icon)
         # Keep supersampled pixmaps for smooth subpixel rotation on all screens.
         dpr = max(2.0, self.devicePixelRatioF())
-        self._normal_icon = tabler_pixmap(icon_id, 18, palette.color(QPalette.ColorRole.Text), dpr=dpr)
-        self._accent_icon = tabler_pixmap(icon_id, 18, palette.color(QPalette.ColorRole.Link), dpr=dpr)
+        self._muted_icon = tabler_pixmap(icon_id, NAV_ICON_SIZE, palette.color(QPalette.ColorRole.Shadow), dpr=dpr)
+        self._normal_icon = tabler_pixmap(icon_id, NAV_ICON_SIZE, palette.color(QPalette.ColorRole.Text), dpr=dpr)
+        self._accent_icon = tabler_pixmap(icon_id, NAV_ICON_SIZE, palette.color(QPalette.ColorRole.Link), dpr=dpr)
         self.update()
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
         labels = ("检查更新", "正在检查…", "发现新版本")
         width = max(self.fontMetrics().horizontalAdvance(label) for label in labels)
-        return QSize(width + 48, max(40, self.fontMetrics().height() + 16))
+        total_width = NAV_TEXT_LEFT + width + int(NAV_UPDATE_DOT_SIZE) + 8 + NAV_RIGHT_PADDING
+        return QSize(total_width, max(NAV_UTILITY_HEIGHT, self.fontMetrics().height() + 10))
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
         return self.sizeHint()
@@ -144,37 +157,82 @@ class UpdateButton(QToolButton):
             self._rotation.start()
 
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt override
-        hover, press = self._hover.currentValue(), self._press.currentValue()
+        del event
+        hover = float(self._hover.currentValue())
+        press = float(self._press.currentValue())
         palette = self.palette()
         group = QPalette.ColorGroup.Active if self.isEnabled() or self._checking else QPalette.ColorGroup.Disabled
+        muted = palette.color(group, QPalette.ColorRole.Shadow)
         normal = palette.color(group, QPalette.ColorRole.Text)
         accent = palette.color(group, QPalette.ColorRole.Link)
-        emphasis = 1.0 if self._checking or self._available else hover
-        foreground = _blend(normal, accent, emphasis)
+        show_available = self._available and not self._checking
+        emphasis = max(hover, press)
+
         painter = QPainter(self)
         painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
-        bounds = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        background = _blend(palette.color(QPalette.ColorRole.Light), palette.color(QPalette.ColorRole.Highlight), press)
-        background.setAlphaF(max(hover, press))
-        painter.setBrush(background)
-        painter.setPen(QPen(accent, 1) if self.hasFocus() and self.isEnabled() else Qt.PenStyle.NoPen)
-        painter.drawRoundedRect(bounds, 6, 6)
-        painter.translate(0, press)
-        icon_bounds = QRectF(11, (self.height() - 18) / 2, 18, 18)
+        bounds = QRectF(self.rect())
+
+        if show_available:
+            background = blend_colors(selected_fill_color(palette), selected_hover_color(palette), hover)
+            if press > 0.0:
+                background = blend_colors(background, selected_press_color(palette), press)
+        else:
+            background = blend_colors(neutral_hover_color(palette), neutral_press_color(palette), press)
+            background.setAlphaF(emphasis)
+
+        if background.alphaF() > 0.0:
+            painter.setBrush(background)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawRoundedRect(bounds, NAV_UTILITY_RADIUS, NAV_UTILITY_RADIUS)
+
+        if self.hasFocus() and self.isEnabled():
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.setPen(QPen(accent, 1.5))
+            painter.drawRoundedRect(bounds.adjusted(1.0, 1.0, -1.0, -1.0), NAV_UTILITY_RADIUS, NAV_UTILITY_RADIUS)
+
+        icon_bounds = QRectF(
+            NAV_ICON_LEFT,
+            (self.height() - NAV_ICON_SIZE) / 2.0,
+            NAV_ICON_SIZE,
+            NAV_ICON_SIZE,
+        )
         painter.save()
         painter.translate(icon_bounds.center())
         if self._checking:
             painter.rotate(self._rotation.currentValue())
-        target = QRectF(-9, -9, 18, 18)
+        half_icon = NAV_ICON_SIZE / 2.0
+        target = QRectF(-half_icon, -half_icon, NAV_ICON_SIZE, NAV_ICON_SIZE)
         if not self.isEnabled() and not self._checking:
             painter.setOpacity(0.4)
-            painter.drawPixmap(target, self._normal_icon, QRectF(self._normal_icon.rect()))
+            painter.drawPixmap(target, self._muted_icon, QRectF(self._muted_icon.rect()))
+        elif self._checking or show_available:
+            painter.drawPixmap(target, self._accent_icon, QRectF(self._accent_icon.rect()))
         else:
-            for pixmap, opacity in ((self._normal_icon, 1 - emphasis), (self._accent_icon, emphasis)):
-                painter.setOpacity(opacity)
-                painter.drawPixmap(target, pixmap, QRectF(pixmap.rect()))
+            for pixmap, opacity in ((self._muted_icon, 1.0 - emphasis), (self._normal_icon, emphasis)):
+                if opacity > 0.0:
+                    painter.setOpacity(opacity)
+                    painter.drawPixmap(target, pixmap, QRectF(pixmap.rect()))
         painter.restore()
+
+        font = QFont(self.font())
+        font.setWeight(QFont.Weight.Medium if show_available else QFont.Weight.Normal)
+        painter.setFont(font)
+        foreground = accent if (self._checking or show_available) else blend_colors(muted, normal, emphasis)
         painter.setPen(foreground)
-        text_bounds = QRectF(37, 0, self.width() - 48, self.height())
+        dot_reserve = (NAV_UPDATE_DOT_SIZE + 8.0) if show_available else 0.0
+        text_bounds = QRectF(
+            NAV_TEXT_LEFT,
+            0.0,
+            max(0.0, self.width() - NAV_TEXT_LEFT - NAV_RIGHT_PADDING - dot_reserve),
+            self.height(),
+        )
         painter.drawText(text_bounds, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, self.text())
+
+        if show_available:
+            dot_x = self.width() - NAV_RIGHT_PADDING - NAV_UPDATE_DOT_SIZE
+            dot_y = (self.height() - NAV_UPDATE_DOT_SIZE) / 2.0
+            painter.setBrush(accent)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawEllipse(QRectF(dot_x, dot_y, NAV_UPDATE_DOT_SIZE, NAV_UPDATE_DOT_SIZE))
+
         painter.end()

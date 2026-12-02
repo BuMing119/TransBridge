@@ -73,34 +73,35 @@ QFrame#tbNavigationRail {{
     border: 0;
     border-right: 1px solid {subtle_border.canonical};
 }}
-QToolButton[tbNavItem="true"] {{
-    color: {text.canonical};
+QFrame#tbNavigationDivider {{
     background: transparent;
     border: 0;
-    border-left: 3px solid transparent;
-    border-radius: {radius}px;
-    min-height: 48px;
-    padding: 4px 12px;
+}}
+QToolButton[tbNavItem="true"] {{
+    color: {text.canonical};
+    border: 0;
+    border-radius: 8px;
+    min-height: 40px;
+    padding: 0 12px;
     text-align: left;
 }}
 QToolButton[tbNavItem="true"]:hover {{
-    color: {focus.canonical};
-    background: {control_hover.canonical};
+    color: {text.canonical};
 }}
 QToolButton[tbNavItem="true"]:checked {{
     color: {focus.canonical};
-    background: {nav_selected.canonical};
-    border-left: 3px solid {focus.canonical};
     font-weight: 600;
 }}
+QToolButton[tbNavIntent="true"] {{
+    color: {muted.canonical};
+    border-radius: 7px;
+    min-height: 34px;
+}}
 QToolButton[tbNavIntent="true"]:hover {{
-    color: {focus.canonical};
-    background: {header_surface.canonical};
-    border-left: 3px solid {subtle_border.canonical};
+    color: {text.canonical};
 }}
 QToolButton[tbNavIntent="true"]:pressed {{
-    background: {nav_selected.canonical};
-    border-left-color: {focus.canonical};
+    color: {text.canonical};
 }}
 
 QFrame#terminologyWorkbenchSurface {{

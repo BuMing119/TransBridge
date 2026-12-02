@@ -10,8 +10,9 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QHeaderView, QLabel, QPushButton, QToolButton, QWidget
 
 from transbridge.converter.translation_entry import STAGE_TRANSLATED, TranslationEntry
+from transbridge.ui.foundation.tabler_icons import tabler_icon
 from transbridge.ui.shell.action_catalog import IntentId
-from transbridge.ui.shell.navigation_rail import NavigationRail, WorkspaceShell, _ui_asset_path
+from transbridge.ui.shell.navigation_rail import NavigationRail, WorkspaceShell
 from transbridge.ui.workbench.filters_presenter import FiltersPresenter, FilterState
 from transbridge.ui.workbench.table_presenter import RenderSession
 from transbridge.ui.workbench.translation_table import (
@@ -92,19 +93,16 @@ def test_navigation_current_page_uses_page_ids_instead_of_visual_order() -> None
 def test_navigation_renders_visible_bordered_paratranz_brand_icon() -> None:
     navigation = NavigationRail()
     paratranz = navigation._page_buttons[2]
-    image = paratranz.icon().pixmap(18, 18).toImage()
+    expected_icon = tabler_icon(paratranz, "paratranz", 18)
+    off_image = paratranz.icon().pixmap(18, 18).toImage()
+    on_image = paratranz.icon().pixmap(18, 18, paratranz.icon().Mode.Normal, paratranz.icon().State.On).toImage()
 
-    assert _ui_asset_path("paratranz.png") is not None
     assert paratranz is navigation._paratranz_button
-    assert not image.isNull()
-    assert any(
-        image.pixelColor(x, y).blue() > 180 and image.pixelColor(x, y).red() < 80
-        for y in range(image.height())
-        for x in range(image.width())
-    )
-    border_pixel = image.pixelColor(image.width() // 2, 0)
-    assert border_pixel.alpha() > 0
-    assert border_pixel.red() < 245
+    assert not off_image.isNull()
+    assert off_image == expected_icon.pixmap(18, 18).toImage()
+    assert on_image == expected_icon.pixmap(18, 18, expected_icon.Mode.Normal, expected_icon.State.On).toImage()
+    assert off_image.pixelColor(0, 0).alpha() == 0
+    assert on_image != off_image
     navigation.close()
 
 

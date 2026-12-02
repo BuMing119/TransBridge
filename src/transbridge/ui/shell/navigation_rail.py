@@ -21,12 +21,22 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from transbridge.ui.foundation.tabler_icons import tabler_icon, tabler_pixmap
+from transbridge.ui.foundation.tabler_icons import tabler_pixmap
 from transbridge.ui.shell.action_catalog import IntentId
+from transbridge.ui.shell.navigation_button import (
+    NAV_ICON_SIZE,
+    NAV_PRIMARY_SPACING,
+    NAV_RAIL_MARGIN_X,
+    NAV_RAIL_MARGIN_Y,
+    NAV_RAIL_WIDTH,
+    NAV_UTILITY_SPACING,
+    NavigationButton,
+    NavigationDivider,
+)
 from transbridge.ui.shell.update_button import UpdateButton
 
 _AVATAR_SIZE = 32
-_NAV_ICON_SIZE = 18
+_NAV_ICON_SIZE = NAV_ICON_SIZE
 _RASTER_RENDER_SCALE = 4
 
 
@@ -77,10 +87,6 @@ def _outlined_asset_icon(widget: QWidget, asset_path: Path, size: int = _NAV_ICO
     return QIcon(outlined)
 
 
-class NavigationButton(QToolButton):
-    """Compatibility type for application-styled navigation actions."""
-
-
 class _AccountEntryButton(QPushButton):
     """Remember whether the account menu was opened with the pointer."""
 
@@ -111,28 +117,41 @@ class NavigationRail(QFrame):
         super().__init__(parent)
         self.setObjectName("tbNavigationRail")
         self.setAccessibleName("主导航")
-        self.setFixedWidth(150)
+        self.setFixedWidth(NAV_RAIL_WIDTH)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(8, 12, 8, 12)
-        layout.setSpacing(8)
+        layout.setContentsMargins(NAV_RAIL_MARGIN_X, NAV_RAIL_MARGIN_Y, NAV_RAIL_MARGIN_X, NAV_RAIL_MARGIN_Y)
+        layout.setSpacing(0)
+
+        primary_layout = QVBoxLayout()
+        primary_layout.setContentsMargins(0, 0, 0, 0)
+        primary_layout.setSpacing(NAV_PRIMARY_SPACING)
 
         self._page_group = QButtonGroup(self)
         self._page_group.setExclusive(True)
         self._page_buttons: list[QToolButton] = []
-        self._icon_buttons: list[tuple[QToolButton, str]] = []
-        self._add_page(layout, "开始", "home", 2)
-        self._add_page(layout, "工作台", "layout-dashboard", 0)
-        self._paratranz_button = self._add_page(layout, "ParaTranz", "language", 1)
+        self._icon_buttons: list[NavigationButton] = []
+        self._add_page(primary_layout, "开始", "home", 2)
+        self._add_page(primary_layout, "工作台", "layout-dashboard", 0)
+        self._paratranz_button = self._add_page(primary_layout, "ParaTranz", "paratranz", 1)
+        layout.addLayout(primary_layout)
         layout.addStretch(1)
+
+        self._divider = NavigationDivider(self)
+        layout.addWidget(self._divider)
+
+        utility_layout = QVBoxLayout()
+        utility_layout.setContentsMargins(0, 0, 0, 0)
+        utility_layout.setSpacing(NAV_UTILITY_SPACING)
 
         self._update_button = UpdateButton(self)
         self._update_button.clicked.connect(lambda: self.intent_requested.emit(IntentId.HELP_CHECK_UPDATE.value))
-        layout.addWidget(self._update_button)
+        utility_layout.addWidget(self._update_button)
         self.set_update_available(False)
-        self._add_intent(layout, "设置", "settings", IntentId.SETTINGS_APPEARANCE)
-        self._add_intent(layout, "帮助", "help-circle", IntentId.HELP_CONTEXT)
-        self._add_intent(layout, "关于", "info-circle", IntentId.HELP_ABOUT)
+        self._add_intent(utility_layout, "设置", "settings", IntentId.SETTINGS_APPEARANCE)
+        self._add_intent(utility_layout, "帮助", "help-circle", IntentId.HELP_CONTEXT)
+        self._add_intent(utility_layout, "关于", "info-circle", IntentId.HELP_ABOUT)
+        layout.addLayout(utility_layout)
 
         self._user_panel = _AccountEntryButton(self)
         self._in_header = False
@@ -208,7 +227,7 @@ class NavigationRail(QFrame):
         self.set_current_page(0)
 
     def _add_page(self, layout: QVBoxLayout, text: str, icon_id: str, index: int) -> QToolButton:
-        button = self._button(text, icon_id)
+        button = self._button(text, icon_id, utility=False)
         button.setCheckable(True)
         button.clicked.connect(lambda _checked=False, value=index: self.page_requested.emit(value))
         self._page_group.addButton(button, index)
@@ -217,23 +236,17 @@ class NavigationRail(QFrame):
         return button
 
     def _add_intent(self, layout: QVBoxLayout, text: str, icon_id: str, intent: IntentId) -> QToolButton:
-        button = self._button(text, icon_id)
-        button.setProperty("tbNavIntent", True)
+        button = self._button(text, icon_id, utility=True)
         button.clicked.connect(lambda _checked=False, value=intent: self.intent_requested.emit(value.value))
         layout.addWidget(button)
         return button
 
-    def _button(self, text: str, icon_id: str) -> QToolButton:
-        button = NavigationButton(self)
+    def _button(self, text: str, icon_id: str, *, utility: bool = False) -> NavigationButton:
+        button = NavigationButton(self, utility=utility)
         button.setText(text)
-        button.setProperty("tbNavItem", True)
-        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        button.setIconSize(QSize(_NAV_ICON_SIZE, _NAV_ICON_SIZE))
-        button.setCursor(Qt.CursorShape.PointingHandCursor)
-        button.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
-        button.setMouseTracking(True)
         button.setAccessibleName(text.strip())
-        self._icon_buttons.append((button, icon_id))
+        button.set_icon_id(icon_id)
+        self._icon_buttons.append(button)
         return button
 
     def _refresh_icons(self) -> None:
@@ -245,13 +258,8 @@ class NavigationRail(QFrame):
                 dpr=_RASTER_RENDER_SCALE,
             )
         )
-        for button, icon_id in self._icon_buttons:
-            if button is self._paratranz_button:
-                asset_path = _ui_asset_path("paratranz.png")
-                if asset_path is not None:
-                    button.setIcon(_outlined_asset_icon(button, asset_path))
-                    continue
-            button.setIcon(tabler_icon(button, icon_id, _NAV_ICON_SIZE))
+        for button in self._icon_buttons:
+            button.refresh_icons()
         self._update_button.refresh_icons()
 
     def set_current_page(self, index: int) -> None:
@@ -460,4 +468,4 @@ class WorkspaceShell(QWidget):
         return self.pages.widget(index)
 
 
-__all__ = ["NavigationRail", "WorkspaceShell"]
+__all__ = ["NavigationButton", "NavigationRail", "WorkspaceShell"]
