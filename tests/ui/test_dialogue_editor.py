@@ -137,6 +137,8 @@ def test_entry_editor_looks_up_selected_text_without_applying_draft(editor, monk
 @pytest.mark.parametrize("refresh_between_clicks", [False, True])
 def test_double_click_any_entry_cell_opens_once_even_after_table_refresh(editor, column, refresh_between_clicks):
     table = editor.preview._table
+    if column == COL_MARK:
+        table.set_labels_column_visible(True)
     target = dialogue_entries()[2]
     point = table.visualRect(table.model().index(2, column)).center()
     requested = []

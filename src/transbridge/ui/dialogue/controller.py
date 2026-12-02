@@ -17,12 +17,13 @@ from transbridge.application.dialogue.index import (
 )
 from transbridge.application.dialogue.loading import DialogueIndexLoader
 from transbridge.application.dialogue.record_fields import record_identity
+from transbridge.converter.translation_entry import STAGE_TRANSLATED
 from transbridge.ui.project_rows import ProjectRowsCollection
 from transbridge.ui.windowing import show_and_activate
 
 from .consistency import synchronize_translation
 from .dialog import EntryEditorDialog
-from .editing import EntryDraft, content_scope
+from .editing import EntryDraft, content_scope, default_confirm_stage
 from .index_delivery import IndexDelivery
 from .index_state import IndexStructure
 from .record_browser import RecordBrowser
@@ -72,6 +73,9 @@ class DialogueEditorController(QObject):
         self.view.entry_selected.connect(self.select_entry)
         self.view.draft_changed.connect(self.edit_text)
         self.view.apply_requested.connect(self.apply)
+        self.view.confirm_requested.connect(self._confirm_current)
+        self.view.stage_apply_requested.connect(self._apply_stage_action)
+        self.view.save_only_requested.connect(self._save_only)
         self.view.discard_requested.connect(self.discard)
         self.view.move_requested.connect(self.move)
         self.dialog.dismissed.connect(self._dismissed)
@@ -185,6 +189,17 @@ class DialogueEditorController(QObject):
             self._clear_selection("请双击要编辑的词条。" if collection else "当前内容没有可编辑的词条。")
         if not rebuild or not collection or reason:
             return
+        self._start_index_delivery(collection)
+
+    def _start_index_delivery(self, collection, *, force: bool = False) -> None:
+        if collection is None or unavailable_reason(self.context) or self._delivery is not None:
+            return
+        paged = isinstance(collection, ProjectRowsCollection)
+        if force:
+            self._index_structure.changed(collection)
+            self._generation += 1
+            self._context_reason = "正在建立任务与话题索引…"
+            self._entry_keys = self._index_structure.keys
         generation, scope = self._generation, self._scope
         slot = self.context.active_slot
         # Paged iteration captures the current revision before handing the read to the worker.
@@ -255,6 +270,8 @@ class DialogueEditorController(QObject):
         self._session_keys = () if task_entry else self.preview.editor_navigation_keys()
         self._prepare_context()
         show_and_activate(self.dialog)
+        if self.view.browsing_mode == "record":
+            self.view.fit_record_height()
         self.view.translation.setFocus()
 
     def _redisplay(self) -> None:
@@ -273,12 +290,30 @@ class DialogueEditorController(QObject):
         plugin = unavailable_reason(self.context) is None
         record = record_identity(entry) if plugin else None
         self.view.set_record_available(record is not None)
+        if record is not None and self._records.preferred == "dialogue" and location is None:
+            if self._index.quests:
+                quest = self._quest if 0 <= self._quest < len(self._index.quests) else 0
+                topics = self._index.quests[quest].topics
+                topic = self._topic if 0 <= self._topic < len(topics) else 0
+                self._show_context((quest, topic, 0))
+                return
+            if self._delivery is None and not self._index_structure.keys:
+                self._start_index_delivery(collection, force=True)
+            reason = (
+                "当前插件没有可关联的任务与话题记录。"
+                if self._delivery is None and self._index_structure.keys
+                else (self._context_reason or "正在建立任务与话题索引…")
+            )
+            self.view.set_context_available(False, reason, show_reason=True, tab_visible=True)
+            self.view.set_browse_mode("dialogue")
+            return
         if record is not None and (self._records.preferred == "record" or location is None):
             task_record = record.signature in CONTEXT_RECORD_TYPES
             self.view.set_context_available(
                 location is not None,
                 self._context_reason if task_record else "",
                 show_reason=task_record and location is None,
+                tab_visible=True if plugin else None,
             )
             keys = self._records.present(collection, entry, record, self._scope)
             self._navigation_keys = keys if len(keys) > 1 or key not in self._session_keys else self._session_keys
@@ -287,6 +322,7 @@ class DialogueEditorController(QObject):
                 self.view.previous_button.setEnabled(False)
                 self.view.next_button.setEnabled(False)
                 self.view.apply_next_button.setEnabled(False)
+                self.view.confirm_menu_button.setEnabled(False)
         elif location is not None and plugin:
             self._show_context(location)
         else:
@@ -367,6 +403,7 @@ class DialogueEditorController(QObject):
         self.view.previous_button.setEnabled(position > 0)
         self.view.next_button.setEnabled(position < len(self._navigation_keys) - 1)
         self.view.apply_next_button.setEnabled(True)
+        self.view.confirm_menu_button.setEnabled(True)
         self.view.show_navigation(
             position,
             len(self._navigation_keys),
@@ -396,17 +433,51 @@ class DialogueEditorController(QObject):
             self._display_entry(self._navigation_keys[position])
             self.view.translation.setFocus()
 
-    def apply(self, advance: bool = False) -> None:
+    def _confirm_current(self) -> None:
+        advance = self.view.auto_advance_enabled
+        self.apply(advance=advance, auto_stage=True, close_if_last=advance)
+
+    def _apply_stage_action(self, target_stage: int, advance_override) -> None:
+        advance = self.view.auto_advance_enabled if advance_override is None else bool(advance_override)
+        self.apply(advance=advance, target_stage=target_stage, close_if_last=advance)
+
+    def _save_only(self) -> None:
+        if self._current is None:
+            return
+        self.apply(
+            advance=False,
+            target_stage=self._current.before.stage,
+            auto_stage=False,
+            close_if_last=False,
+        )
+
+    def apply(
+        self,
+        advance: bool = False,
+        *,
+        target_stage: int | None = None,
+        auto_stage: bool = False,
+        close_if_last: bool = True,
+    ) -> None:
         draft = self._current
         if draft is None or not self.preview.isEnabled():
             return
+        if target_stage == STAGE_TRANSLATED and not draft.text.strip():
+            self.view.show_message("译文为空，无法标记为已翻译。请输入译文后再确认。")
+            self.view.translation.setFocus()
+            return
+        effective_stage = target_stage
+        if effective_stage is None and auto_stage:
+            candidate = default_confirm_stage(draft.before.stage, draft.text)
+            if candidate != draft.before.stage:
+                effective_stage = candidate
         position = self._navigation_keys.index(self._selected_key)
         next_key = (
             self._navigation_keys[position + 1] if advance and position + 1 < len(self._navigation_keys) else None
         )
         changed = draft.changed
         try:
-            error = draft.commit(self.context, projection=self._projection)
+            error = draft.commit(self.context, projection=self._projection, target_stage=effective_stage)
         except Exception as exc:  # GUI boundary: retain the draft and report the original failure.
             logging.getLogger(__name__).exception("Entry draft commit failed")
             error = f"应用译文失败：{exc}。草稿已保留。"
@@ -439,7 +510,7 @@ class DialogueEditorController(QObject):
         if next_key is not None:
             self._display_entry(next_key)
             self.view.translation.setFocus()
-        elif self.dialog.close():
+        elif close_if_last and self.dialog.close():
             self.preview.return_from_editor(draft.before.entry_key)
         else:
             self.view.translation.setFocus()

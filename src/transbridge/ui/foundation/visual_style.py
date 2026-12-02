@@ -304,6 +304,43 @@ QLineEdit[tbComponentKind="input"]:focus, QComboBox[tbComponentKind="input"]:foc
 QSpinBox[tbComponentKind="input"]:focus, QDoubleSpinBox[tbComponentKind="input"]:focus {{
     border: 1px solid {focus.canonical};
 }}
+QPlainTextEdit[tbComponentKind="input"] {{
+    color: {text.canonical};
+    background: {surface.canonical};
+    border: 1px solid {subtle_border.canonical};
+    border-radius: {radius}px;
+    padding: 4px 6px;
+    selection-background-color: {selection.canonical};
+    selection-color: {selection_text.canonical};
+}}
+QPlainTextEdit[tbComponentKind="input"]:focus {{
+    border: 1px solid {focus.canonical};
+}}
+QPlainTextEdit[tbComponentKind="input"][tbReadOnlyField="true"] {{
+    color: {text.canonical};
+    background: {header_surface.canonical};
+}}
+QLabel[tbStageBadge="true"] {{
+    color: {muted.canonical};
+    background: {header_surface.canonical};
+    border: 1px solid {subtle_border.canonical};
+    border-radius: 10px;
+    padding: 1px 8px;
+    font-size: {small_size:g}pt;
+    font-weight: 600;
+}}
+QLabel[tbStageBadge="true"][tbSemanticState="success"] {{
+    color: {success.canonical};
+    border-color: {success.canonical};
+}}
+QLabel[tbStageBadge="true"][tbSemanticState="info"] {{
+    color: {info.canonical};
+    border-color: {info.canonical};
+}}
+QLabel[tbStageBadge="true"][tbSemanticState="warning"] {{
+    color: {warning.canonical};
+    border-color: {warning.canonical};
+}}
 QComboBox[tbComponentKind="input"]::drop-down {{
     border: 0;
     width: 24px;

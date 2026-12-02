@@ -22,7 +22,14 @@ def test_record_fields_keep_repeated_field_occurrences_and_exact_identities():
     model.set_entries(entries)
 
     assert model.rowCount() == 2
-    assert [model.headerData(column, Qt.Orientation.Horizontal) for column in range(3)] == ["字段 ID", "原文", "译文"]
+    assert model.columnCount() == 4
+    assert [model.headerData(column, Qt.Orientation.Horizontal) for column in range(4)] == [
+        "字段 ID",
+        "原文",
+        "译文",
+        "状态",
+    ]
+    assert model.index(0, 3).data() == "未翻译"
     assert model.index(0, 0).data() == "FULL [1]"
     assert model.index(1, 0).data() == "FULL [2]"
     assert [model.index(row, 0).data(Qt.ItemDataRole.UserRole) for row in range(2)] == [

@@ -115,6 +115,39 @@ QPushButton[tbComponentKind="button"][tbSemanticState="warning"]:enabled:hover {
     background: palette(light);
     border-color: palette(dark);
 }}
+QPushButton[tbComponentKind="button"][tbSemanticState="success"][tbStageAction="true"]:enabled,
+QToolButton[tbComponentKind="button"][tbSemanticState="success"][tbStageAction="true"]:enabled {{
+    color: palette(base);
+    background: palette(link-visited);
+    border-color: palette(link-visited);
+    font-weight: 600;
+}}
+QPushButton[tbComponentKind="button"][tbSemanticState="success"][tbStageAction="true"]:enabled:hover,
+QToolButton[tbComponentKind="button"][tbSemanticState="success"][tbStageAction="true"]:enabled:hover {{
+    color: palette(base);
+    background: palette(link-visited);
+    border-color: palette(text);
+}}
+QPushButton[tbComponentKind="button"][tbSemanticState="success"][tbStageAction="true"]:enabled:pressed,
+QToolButton[tbComponentKind="button"][tbSemanticState="success"][tbStageAction="true"]:enabled:pressed {{
+    color: palette(base);
+    background: palette(text);
+    border-color: palette(text);
+}}
+QToolButton[tbSplitTrigger="true"] {{
+    min-width: 24px;
+    max-width: 28px;
+    padding: 0 4px;
+}}
+QToolButton[tbSplitTrigger="true"]::menu-indicator {{
+    image: none;
+    width: 0;
+}}
+QPushButton[tbInlineAction="true"] {{
+    min-height: 22px;
+    padding: 1px 8px;
+    font-size: 9pt;
+}}
 QPushButton[tbHeaderSelector="true"] {{
     color: palette(text);
     background: transparent;
