@@ -1,5 +1,11 @@
 # 变更日志索引
 
+- 2026-12-02 [第三批 UI 冗余说明精简与收口清理](maintenance/ui-persistent-copy-cleanup/2026-12-02-003-final-batch.md)。
+
+- 2026-12-02 [第二批 UI 冗余复述与常驻教学文案清理](maintenance/ui-persistent-copy-cleanup/2026-12-02-002-second-batch.md)。
+
+- 2026-12-02 [第一批 UI 常驻提示与冗余说明清理](maintenance/ui-persistent-copy-cleanup/2026-12-02-001-first-batch.md)。
+
 - 2026-12-02 [工作台右上角 ParaTranz 同步目标改为轻量幽灵选择器](unplanned/workbench-ui-polish/2026-12-02-004-paratranz-target-ghost-selector.md)。
 
 - 2026-12-02 [AI 结束摘要的有疑问计数回归测试](maintenance/ui-workflow-chain-closure/2026-12-02-005-ai-review-count-test.md)。
