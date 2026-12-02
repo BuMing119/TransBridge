@@ -33,8 +33,12 @@ def registered_file_sources(project):
     return tuple((source, value) for value in raw if (source := SourceRegistration.from_dict(value)).enabled)
 
 
-def build_file_sources_catalog(project, variant):
-    counts = Counter(entry.entry_key.namespace for entry in variant.entries if not entry.tombstone)
+def build_file_sources_catalog(project, variant, *, namespace_counts=None):
+    counts = (
+        Counter(entry.entry_key.namespace for entry in variant.entries if not entry.tombstone)
+        if namespace_counts is None
+        else namespace_counts
+    )
     by_digest = defaultdict(list)
     for fingerprint in variant.source_fingerprints:
         by_digest[fingerprint.sha256].append(fingerprint.namespace)

@@ -47,8 +47,11 @@ class UploadTransferView(QWidget):
         self.progress.hide()
 
     def set_status(self, text: str, state: SemanticState) -> None:
-        self.status.setText(text)
-        self.status.setVisible(bool(text))
+        if self.status.text() != text:
+            self.status.setText(text)
+        visible = bool(text)
+        if self.status.isHidden() == visible:
+            self.status.setVisible(visible)
         if state != self._status_state:
             self._status_state = state
             ComponentStyle.apply_state(self.status, state)
@@ -74,6 +77,12 @@ class UploadTransferView(QWidget):
     def finish_progress(self):
         self.progress.hide()
         self.count.hide()
+
+    def show_failure(self, title: str, message: str) -> None:
+        self.heading.setText(title)
+        self.heading.show()
+        self.set_status("", SemanticState.ERROR)
+        self.show_details((message,))
 
     def show_receipt(self, receipt: UploadReceipt, cancelled: bool, action: str) -> bool:
         if receipt.cancelled_count or (cancelled and not receipt.success_count and not receipt.failed_count):

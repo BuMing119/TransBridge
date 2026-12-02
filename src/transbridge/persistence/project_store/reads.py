@@ -10,6 +10,7 @@ import sqlite3
 
 from transbridge.application.io.contracts import FormatId
 from transbridge.application.io.identity import EntryKey, SourceNamespace
+from transbridge.application.projects.source_hydration_cache import SourceReadEntry
 from transbridge.application.projects.storage_contracts import ProjectSummary, SourceInfo, StoredEntry, VariantInfo
 from transbridge.persistence.v2.ids import ProjectId, VariantId
 
@@ -17,6 +18,7 @@ from .entry_codec import (
     DEFAULT_STATE_JOIN,
     EFFECTIVE_STATE_FIELDS,
     VISIBLE_STATE,
+    _read_metadata,
     decode_entry,
     decode_key,
     decode_state,
@@ -107,6 +109,48 @@ def iter_source_entries(
         (variant.value, namespace.value),
     )
     yield from (decode_entry(row) for row in rows)
+
+
+def iter_source_read_entries(connection: sqlite3.Connection, namespace: SourceNamespace):
+    """Stream immutable source-entry projections without joining per-variant translation state."""
+    rows = connection.execute(
+        """
+        SELECT ps.namespace, e.local_key, e.identity_original, e.has_identity_original,
+            e.legacy_id, e.original, e.context, e.string_id, e.metadata
+        FROM project_source AS ps
+        JOIN source_entry AS e ON e.source_id = ps.source_id
+        WHERE ps.namespace = ?
+        ORDER BY e.ordinal
+        """,
+        (namespace.value,),
+    )
+    for row in rows:
+        yield SourceReadEntry(
+            decode_key(row),
+            unpack_text(row["legacy_id"]),
+            unpack_text(row["original"]),
+            None if row["context"] is None else unpack_text(row["context"]),
+            _read_metadata(row["metadata"]),
+            row["string_id"],
+        )
+
+
+def read_namespace_counts(connection: sqlite3.Connection, variant: VariantId) -> dict[SourceNamespace, int]:
+    """Count visible entries per source namespace directly in SQLite."""
+    require_variant(connection, variant)
+    rows = connection.execute(
+        f"""
+        SELECT ps.namespace, COUNT(*) AS count
+        FROM project_source AS ps
+        JOIN source_entry AS e ON e.source_id = ps.source_id
+        LEFT JOIN entry_state AS vs ON vs.variant_id = ? AND vs.entry_id = e.id
+        {DEFAULT_STATE_JOIN}
+        WHERE {VISIBLE_STATE}
+        GROUP BY ps.namespace
+        """,
+        (variant.value,),
+    )
+    return {SourceNamespace(row["namespace"]): int(row["count"]) for row in rows if row["count"]}
 
 
 def read_cursor_page(

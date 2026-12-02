@@ -4,12 +4,15 @@ from itertools import count
 import pytest
 
 from tests.plugin_fixtures import write_plugin
-from transbridge.application.contracts import RequestContext
+from transbridge.application.contracts import ErrorCategory, RequestContext
 from transbridge.application.io import FormatId
 from transbridge.application.io.identity import ExternalEntryRef
 from transbridge.application.projects import ProjectProvisioningRequest, ProjectSourceRequest
 from transbridge.application.projects.variant_commands import EntryStatePatch
 from transbridge.bootstrap.persistence import build_persistence_v2_services
+from transbridge.paratranz.file_transport import UploadCancellation
+from transbridge.persistence.project_store import source_reads
+from transbridge.persistence.v2.deferred_variant_rows import DeferredVariantRows
 
 
 @pytest.fixture
@@ -238,3 +241,117 @@ def test_source_snapshot_rejects_invalid_remote_target(project, project_id):
     _services, service, context, *_ = project
     result = service.snapshot(context, endpoint="https://paratranz.cn", remote_project_id=project_id)
     assert not result.is_success
+
+
+def _open_paged(services, project_path, context):
+    prepared = services.current_project_opener.prepare_path(project_path, context, paged=True)
+    assert prepared.is_success, prepared.diagnostics
+    activated = services.current_project_opener.activate(prepared.value, context)
+    assert activated.is_success, activated.diagnostics
+
+
+def test_scoped_snapshot_reads_only_selected_sources_via_deferred_for_sources(project, monkeypatch):
+    services, service, context, first, _second = project
+    project_path = services.projects.path_for(services.project_lifecycle.active.project_ref)
+    _open_paged(services, project_path, context)
+    catalog = service.catalog(context).value
+    first_item = next(item for item in catalog if item.label == first.name)
+
+    observed_for_sources = []
+    orig_for_sources = DeferredVariantRows.for_sources
+
+    def spy_for_sources(self, namespaces):
+        observed_for_sources.append(set(namespaces))
+        return orig_for_sources(self, namespaces)
+
+    monkeypatch.setattr(DeferredVariantRows, "for_sources", spy_for_sources)
+    monkeypatch.setattr(
+        DeferredVariantRows, "__iter__", lambda _self: pytest.fail("Scoped snapshot should not iterate all rows")
+    )
+
+    result = service.snapshot(
+        context, endpoint="https://paratranz.cn/api", remote_project_id=42, source_ids=(first_item.source_id,)
+    )
+    assert result.is_success, result.diagnostics
+    assert observed_for_sources == [{first_item.namespace}]
+    assert tuple(source.source_id for source in result.value.sources) == (first_item.source_id,)
+    assert len(result.value.source_names) == 2
+
+
+def test_stored_source_reads_caches_unchanged_db_and_respects_cancellation(project, monkeypatch):
+    from threading import Event
+
+    services, service, context, first, _second = project
+    variant = services.project_lifecycle.active.variant.snapshot()
+    first_ns = next(item.namespace for item in service.catalog(context).value if item.label == first.name)
+
+    rich = service._stored_sources.source(variant, first_ns, include_dialogue_order=True)
+    assert rich.dialogue_order is not None
+
+    monkeypatch.setattr(
+        source_reads,
+        "iter_source_read_entries",
+        lambda *_args, **_kwargs: pytest.fail("Should reuse cached source hydration"),
+    )
+    assert service._stored_sources.source(variant, first_ns, include_dialogue_order=True) is rich
+    plain = service._stored_sources.source(variant, first_ns, include_dialogue_order=False)
+    assert plain.entries is rich.entries
+    assert plain.dialogue_order is None
+
+    cancelled = Event()
+    cancelled.set()
+    with pytest.raises(Exception) as exc_info:
+        service._stored_sources.source(
+            variant, first_ns, include_dialogue_order=True, cancellation=UploadCancellation(cancelled)
+        )
+    assert exc_info.value.category is ErrorCategory.CANCELLED
+
+    monkeypatch.undo()
+    key = rich.entries[0].entry_key
+    assert services.gui_project_commands.update_entry(key, context, translation="新译文", stage=3).is_success
+    saved = services.gui_project_commands.save(context)
+    assert saved.is_success, saved.diagnostics
+
+    read_calls = []
+    orig_iter = source_reads.iter_source_read_entries
+
+    def spy_iter(connection, namespace):
+        read_calls.append(namespace)
+        return orig_iter(connection, namespace)
+
+    monkeypatch.setattr(source_reads, "iter_source_read_entries", spy_iter)
+    refreshed = service._stored_sources.source(
+        services.project_lifecycle.active.variant.snapshot(), first_ns, include_dialogue_order=True
+    )
+    assert read_calls == [first_ns]
+    assert refreshed == rich
+
+
+def test_catalog_counts_use_sql_aggregation_with_unsaved_edit_and_tombstone_overlay(project, monkeypatch):
+    services, service, context, first, second = project
+    project_path = services.projects.path_for(services.project_lifecycle.active.project_ref)
+    _open_paged(services, project_path, context)
+    monkeypatch.setattr(
+        DeferredVariantRows, "__iter__", lambda _self: pytest.fail("Catalog should not scan deferred entries")
+    )
+
+    catalog = {item.label: item for item in service.catalog(context).value}
+    assert (catalog[first.name].count, catalog[second.name].count) == (1, 1)
+
+    first_ns = catalog[first.name].namespace
+    first_entries = tuple(services.project_lifecycle.active.variant.snapshot().entries.for_sources((first_ns,)))
+    assert services.gui_project_commands.update_entry(
+        first_entries[0].entry_key, context, translation="未保存", stage=2
+    ).is_success
+    updated_catalog = {item.label: item for item in service.catalog(context).value}
+    assert (updated_catalog[first.name].count, updated_catalog[second.name].count) == (1, 1)
+
+    patched_snapshot = replace(
+        services.project_lifecycle.active.variant.snapshot(),
+        entries=services.project_lifecycle.active.variant.snapshot().entries.patched((
+            replace(first_entries[0], tombstone=True),
+        )),
+    )
+    counts = service._stored_sources.namespace_counts(patched_snapshot)
+    assert first_ns not in counts
+    assert counts[catalog[second.name].namespace] == 1

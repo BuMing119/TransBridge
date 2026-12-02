@@ -12,6 +12,7 @@ from transbridge.application.categorized_upload import UploadSource
 from transbridge.application.contracts import DomainError, ErrorCategory, OperationResult, RequestContext
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.persistence.v2.baselines import BaselineRegistry
+from transbridge.persistence.v2.deferred_variant_rows import DeferredVariantRows
 
 from .entry_source_text import available_source_baselines, known_original_entries, registered_source_namespace
 from .file_source_catalog import build_file_sources_catalog, registered_file_sources
@@ -56,13 +57,20 @@ class ProjectCategorizedUploadService:
         self._hydrations = SourceHydrationCache()
         self._stored_sources = stored_sources
 
+    def _namespace_counts(self, variant):
+        if self._stored_sources is not None and isinstance(variant.entries, DeferredVariantRows):
+            return self._stored_sources.namespace_counts(variant)
+        return None
+
     def catalog(self, context: RequestContext):
         """Read the current source directory without parsing any source files."""
         try:
             generation = self._lifecycle.generation
             active = self._active(context)
             variant = active.variant.snapshot()
-            result = build_file_sources_catalog(active.project, variant)
+            result = build_file_sources_catalog(
+                active.project, variant, namespace_counts=self._namespace_counts(variant)
+            )
             if generation != self._lifecycle.generation:
                 _conflict("CATEGORIZED_UPLOAD_STALE", "工程内容刚刚发生变化，请重新读取插件列表。")
             return OperationResult.completed(result, run_id=context.run_id)
@@ -89,9 +97,35 @@ class ProjectCategorizedUploadService:
             variant = active.variant.snapshot()
             baselines = available_source_baselines(self._baselines, active.project, variant, context)
             sources = registered_file_sources(active.project)
-            catalog = build_file_sources_catalog(active.project, variant)
+            catalog = build_file_sources_catalog(
+                active.project, variant, namespace_counts=self._namespace_counts(variant)
+            )
             states = defaultdict(dict)
-            for entry in variant.entries:
+            if source_ids is not None:
+                selected_ids = set(source_ids)
+                registered_ids = {source.source_id for source, _raw in sources}
+                target_namespaces = set()
+                for source, raw_source in sources:
+                    if source.source_id in selected_ids:
+                        namespace = registered_source_namespace(source, raw_source, variant)
+                        if namespace is not None:
+                            target_namespaces.add(namespace)
+                for item in catalog:
+                    if (
+                        item.source_id not in registered_ids
+                        and item.source_id in selected_ids
+                        and item.namespace is not None
+                    ):
+                        target_namespaces.add(item.namespace)
+                if not target_namespaces:
+                    entry_iter = ()
+                elif isinstance(variant.entries, DeferredVariantRows):
+                    entry_iter = variant.entries.for_sources(target_namespaces)
+                else:
+                    entry_iter = (entry for entry in variant.entries if entry.entry_key.namespace in target_namespaces)
+            else:
+                entry_iter = variant.entries
+            for entry in entry_iter:
                 if not entry.tombstone:
                     states[entry.entry_key.namespace][entry.entry_key] = entry
             upload_sources = []

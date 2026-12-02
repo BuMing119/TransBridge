@@ -212,9 +212,9 @@ def test_upload_window_keeps_chosen_layout_and_allows_multiple_plugins(qapp, wor
         assert subject.selection().source_ids == ("a", "b")
         assert not subject._upload_button.isEnabled()
         subject._load_sources()
-        assert not clear_plugins.isEnabled()
+        assert clear_plugins.isEnabled()
         worker_queue[-1].complete()
-        assert calls == [("preview", ("b",)), ("preview", ("a", "b"))]
+        assert calls == [("preview", ("b",)), ("preview", ("a",))]
         assert f"2 个插件、2 个{file_label}" in subject._summary.text()
         assert not select_plugins.isEnabled()
         clear_plugins.click()
@@ -223,9 +223,11 @@ def test_upload_window_keeps_chosen_layout_and_allows_multiple_plugins(qapp, wor
         assert not subject._upload_button.isEnabled()
         assert not subject._preview_timer.isActive()
         assert subject.selection().file_keys == ()
+        workers_before = len(worker_queue)
         select_plugins.click()
         subject._load_sources()
-        worker_queue[-1].complete()
+        assert len(worker_queue) == workers_before
+        assert calls == [("preview", ("b",)), ("preview", ("a",))]
         subject._files.topLevelItem(0).setCheckState(0, Qt.CheckState.Unchecked)
         subject._upload_button.click()
         assert not subject._mode.isEnabled()
@@ -233,6 +235,152 @@ def test_upload_window_keeps_chosen_layout_and_allows_multiple_plugins(qapp, wor
         assert calls[-1] == ("upload", module.Selection(("b",), (expected.file_key,)))
 
         assert subject._transfer.heading.text() == "上传完成"
+    finally:
+        subject.close()
+
+
+def test_toggling_cached_plugins_updates_files_immediately_without_reloading(qapp, worker_queue):
+    calls = []
+
+    def preview(_progress, _cancel, *, source_ids):
+        calls.append(source_ids)
+        return tuple(source for source in _sources() if source.source_id in source_ids)
+
+    subject = _dialog(
+        load_catalog=lambda *_args: (SourceOption("a", "主体.esp", (), True), SourceOption("b", "扩展.esp", (), True)),
+        load_preview=preview,
+        batch=None,
+    )
+    subject.show()
+    try:
+        qapp.processEvents()
+        worker_queue[-1].complete()
+        subject._load_sources()
+        worker_queue[-1].complete()
+        assert calls == [("a", "b")]
+        workers_before = len(worker_queue)
+
+        subject._source_list.item(0).setCheckState(Qt.CheckState.Unchecked)
+        assert len(worker_queue) == workers_before
+        assert not subject._preview_timer.isActive()
+        assert subject._upload_button.isEnabled()
+        assert subject.selection().file_keys == ("b:items",)
+        assert "1 个插件、1 个分类文件，共 5 条词条" in subject._summary.text()
+
+        subject._source_list.item(0).setCheckState(Qt.CheckState.Checked)
+        assert len(worker_queue) == workers_before
+        assert not subject._preview_timer.isActive()
+        assert subject.selection().file_keys == ("a:people", "b:items")
+        assert "2 个插件、2 个分类文件，共 8 条词条" in subject._summary.text()
+        assert calls == [("a", "b")]
+    finally:
+        subject.close()
+
+
+def test_checking_another_plugin_during_preview_load_keeps_ui_interactive_and_queues_missing(qapp, worker_queue):
+    calls = []
+
+    def preview(_progress, _cancel, *, source_ids):
+        calls.append(source_ids)
+        return tuple(source for source in _sources() if source.source_id in source_ids)
+
+    subject = _dialog(
+        load_catalog=lambda *_args: (SourceOption("a", "主体.esp", (), True), SourceOption("b", "扩展.esp", (), False)),
+        load_preview=preview,
+        batch=None,
+    )
+    subject.show()
+    try:
+        qapp.processEvents()
+        worker_queue[-1].complete()
+        subject._load_sources()
+        assert subject._source_list.isEnabled()
+        assert subject._files.isEnabled()
+        assert subject._mode.isEnabled()
+        assert not subject._upload_button.isEnabled()
+
+        subject._source_list.item(1).setCheckState(Qt.CheckState.Checked)
+        assert not subject._cancel_event.is_set()
+        assert "2 个插件（2 个加载中）" in subject._summary.text()
+
+        worker_queue[-1].complete()
+        assert subject.selection().file_keys == ("a:people",)
+        assert calls == [("a",)]
+        assert len(worker_queue) == 3
+        assert not subject._upload_button.isEnabled()
+
+        worker_queue[-1].complete()
+        assert calls == [("a",), ("b",)]
+        assert subject.selection().file_keys == ("a:people", "b:items")
+        assert "2 个插件、2 个分类文件，共 8 条词条" in subject._summary.text()
+        assert subject._upload_button.isEnabled()
+    finally:
+        subject.close()
+
+
+def test_unchecking_only_loading_plugin_cancels_obsolete_load_cleanly(qapp, worker_queue):
+    calls = []
+
+    def preview(_progress, _cancel, *, source_ids):
+        calls.append(source_ids)
+        return tuple(source for source in _sources() if source.source_id in source_ids)
+
+    subject = _dialog(
+        load_catalog=lambda *_args: (SourceOption("a", "主体.esp", (), True), SourceOption("b", "扩展.esp", (), False)),
+        load_preview=preview,
+        batch=None,
+    )
+    subject.show()
+    try:
+        qapp.processEvents()
+        worker_queue[-1].complete()
+        subject._load_sources()
+        worker_queue[-1].complete()
+        assert subject._upload_button.isEnabled()
+
+        subject._source_list.item(1).setCheckState(Qt.CheckState.Checked)
+        subject._load_sources()
+        assert subject._worker is not None
+        subject._source_list.item(1).setCheckState(Qt.CheckState.Unchecked)
+        assert subject._cancel_event.is_set()
+        assert subject._load_obsolete
+
+        worker_queue[-1].complete()
+        assert subject._worker is None
+        assert subject._transfer.status.text() == ""
+        assert subject.selection().source_ids == ("a",)
+        assert subject.selection().file_keys == ("a:people",)
+        assert subject._upload_button.isEnabled()
+    finally:
+        subject.close()
+
+
+def test_checking_files_updates_summary_without_rebuilding_tree_or_reloading(qapp, worker_queue):
+    calls = []
+
+    def preview(_progress, _cancel, *, source_ids):
+        calls.append(source_ids)
+        return tuple(source for source in _sources() if source.source_id in source_ids)
+
+    subject = _dialog(
+        load_catalog=lambda *_args: (SourceOption("a", "主体.esp", (), True), SourceOption("b", "扩展.esp", (), True)),
+        load_preview=preview,
+        batch=None,
+    )
+    subject.show()
+    try:
+        qapp.processEvents()
+        worker_queue[-1].complete()
+        subject._load_sources()
+        worker_queue[-1].complete()
+        first_item = subject._files.topLevelItem(0)
+        workers_before = len(worker_queue)
+
+        first_item.setCheckState(0, Qt.CheckState.Unchecked)
+        assert subject._files.topLevelItem(0) is first_item
+        assert len(worker_queue) == workers_before
+        assert calls == [("a", "b")]
+        assert "1 个分类文件，共 5 条词条" in subject._summary.text()
     finally:
         subject.close()
 
