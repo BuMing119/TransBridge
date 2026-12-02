@@ -213,8 +213,9 @@ def test_new_registration_identity_depends_on_content_namespace_instead_of_refer
     assert first_result.value.source_id == second_result.value.source_id
 
 
-def test_same_reference_with_new_content_preserves_existing_registration_identity() -> None:
-    service, lifecycle, _registry, _project, _variant, context = _setup()
+@pytest.mark.parametrize("location", ["D:/fixtures/plugin.esp", "D:/other/PLUGIN.ESP"])
+def test_same_basename_with_new_content_preserves_existing_registration(location) -> None:
+    service, lifecycle, registry, _project, variant, context = _setup()
     request = ProjectSourceRequest("D:/fixtures/plugin.esp", FormatId.PLUGIN_SSE)
     assert service.add_source(request, context).is_success
     lifecycle.active.project.envelope.data["sources"][0]["source_id"] = "existing-saved-id"
@@ -223,20 +224,22 @@ def test_same_reference_with_new_content_preserves_existing_registration_identit
     descriptor = original.to_dict()
     descriptor["source_id"] = namespace.value
     descriptor["fingerprint"] = "b" * 64
+    descriptor["location"] = location
     baseline = SourceBaseline(
         SourceFingerprint(namespace, "b" * 64), (VariantEntryState(EntryKey(namespace, "other"), "另一译文", 1),)
     )
     service._preparer.prepared = _hydrate_fixture(descriptor, baseline)
 
-    added = service.add_source(request, context)
+    before_project = lifecycle.active.project
+    before_variant = lifecycle.active.variant.snapshot()
+    added = service.add_source(ProjectSourceRequest(location, FormatId.PLUGIN_SSE), context)
 
-    assert added.is_success, added.diagnostics
-    sources = lifecycle.active.project.envelope.data["sources"]
-    assert len(sources) == 2
-    assert sources[0]["source_id"] == "existing-saved-id"
-    assert sources[1]["source_id"] == added.value.source_id
-    assert sources[0]["location"] == sources[1]["location"] == ""
-    assert request.location not in repr(sources)
+    assert not added.is_success
+    assert added.diagnostics[0].code == "PROJECT_SOURCE_NAME_DUPLICATE"
+    assert "更新源文件" in added.diagnostics[0].message
+    assert lifecycle.active.project == before_project
+    assert lifecycle.active.variant.snapshot() == before_variant
+    assert len(registry.provide(lifecycle.active.project, variant, context)) == 1
 
 
 def test_add_source_applies_initial_import_states_in_the_same_authoritative_commit() -> None:

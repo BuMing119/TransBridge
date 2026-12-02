@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
@@ -25,6 +26,7 @@ from .source_input_publication import (
     parse_source_update_input,
     publish_source_input,
 )
+from .source_names import primary_source_file_names
 from .source_registry import SourceRegistrySnapshot, migrate_legacy_source_registry
 from .source_update_migration import SourceMigration, compare_source, migrate_variant
 from .source_update_models import (
@@ -105,6 +107,8 @@ class ProjectSourceUpdateService:
             expected = self._store.read(ref)
             registry = _registry(expected.project)
             selections = _selected_sources(registry, replacements)
+            current_names = primary_source_file_names(registry, expected.variants[0], expected.source_infos)
+            _validate_replacement_names(current_names, selections)
             previous = self._store.previous_sources(ref, tuple(source for source, _ in selections))
             encodings = TextEncodings.from_project_data(expected.project.envelope.data)
             keys_by_namespace = {item.baseline.fingerprint.namespace: set() for item in previous}
@@ -222,6 +226,20 @@ def _selected_sources(registry, replacements):
     if len({path for _, path in selected}) != len(selected):
         raise ValueError("同一个新版文件只能配对一个工程来源。")
     return selected
+
+
+def _validate_replacement_names(current_names, selections):
+    proposed = {source.source_id: path.name for source, path in selections}
+    final_names = current_names | proposed
+    counts = Counter(name.casefold() for name in final_names.values())
+    for source_id, name in proposed.items():
+        # Older projects may already have duplicates; replacing one in place remains valid.
+        if counts[name.casefold()] > 1 and name.casefold() != current_names.get(source_id, "").casefold():
+            raise DomainError(
+                ErrorCategory.CONFLICT,
+                "PROJECT_SOURCE_NAME_DUPLICATE",
+                f"更新后将有多个主来源名为“{name}”。请为新版文件使用原名或工程内未占用的文件名。",
+            )
 
 
 def _source_request(source, path, old, encodings):

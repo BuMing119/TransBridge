@@ -150,6 +150,7 @@ def build_persistence_v2_services(
         project_lifecycle,
         baselines,
         resolved_source_preparer,
+        read_source_infos=lambda project_id: projects.store_for(project_id).sources(native_fields=False),
     )
     project_source_updates = ProjectSourceUpdateService(
         project_lifecycle,

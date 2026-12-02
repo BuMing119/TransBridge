@@ -109,3 +109,26 @@ def test_batch_rejects_invalid_second_file_without_changing_project(batch):
     assert not failed.is_success
     assert str(invalid) in failed.diagnostics[0].message
     assert service._store.read(ref) == expected
+
+
+def test_batch_checks_final_filenames_across_updated_sources(batch, tmp_path):
+    _services, service, context, path, ref, pairs = batch
+    first, second = (Path(filename) for _, filename in pairs)
+    first_dir, second_dir = tmp_path / "v1", tmp_path / "v2"
+    first_dir.mkdir()
+    second_dir.mkdir()
+    first_name = first.rename(first_dir / "Second.xml")
+    second_name = second.rename(second_dir / "SECOND.XML")
+    expected = service._store.read(ref)
+    collision = service.prepare_batch(path, ((pairs[0][0], first_name), (pairs[1][0], second_name)), context)
+    assert not collision.is_success
+    assert collision.diagnostics[0].code == "PROJECT_SOURCE_NAME_DUPLICATE"
+    assert service._store.read(ref) == expected
+
+    # One source can take a name freed by another in the same atomic batch.
+    second_name = second_name.rename(second_dir / "old.xml")
+    renamed = service.prepare_batch(path, ((pairs[0][0], first_name), (pairs[1][0], second_name)), context)
+    assert renamed.is_success, renamed.diagnostics
+    committed = service.commit(renamed.value.token, context)
+    assert committed.is_success, committed.diagnostics
+    assert {item.name for item in service._store.read(ref).source_infos} == {"Second.xml", "old.xml"}

@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 import logging
 from pathlib import Path
@@ -26,6 +26,7 @@ from .provisioning_models import (
     ProjectSourcePreparationPort,
 )
 from .source_encoding import with_source_read_options
+from .source_fields import source_name
 from .source_registry import (
     SourceRegistrySnapshot,
     SourceRelation,
@@ -79,6 +80,9 @@ def prepare_project_sources(
     *,
     initial_dictionary: Callable[[TextEncodings], DictionaryLibrary | None] | None = None,
 ) -> PreparedProjectSources:
+    primary_count = len(request.sources)
+    if primary_count > 1:
+        _validate_source_names((source.location for source in request.sources), primary_count)
     candidates = (
         *((source, "primary") for source in request.sources),
         *((source, "migration") for source in request.migration_sources),
@@ -103,14 +107,11 @@ def prepare_project_sources(
                 details={**exc.details, "source_location": source.location},
                 cause=exc,
             ) from exc
-    locations = [normalize_source_location(str(item.to_dict()["location"])).casefold() for item in registrations]
-    if len(set(locations)) != len(locations):
-        raise DomainError(ErrorCategory.CONFLICT, "PROJECT_SOURCE_PATH_DUPLICATE", "工程来源路径重复。")
+    _validate_source_names((str(item.to_dict()["location"]) for item in registrations), primary_count)
 
     groups: dict[SourceNamespace, list[int]] = defaultdict(list)
     for index, registration in enumerate(registrations):
         groups[registration.baseline.fingerprint.namespace].append(index)
-    primary_count = len(request.sources)
     translation_pairs = []
     folded_migrations = set()
     changed_primaries = set()
@@ -162,6 +163,27 @@ def prepare_project_sources(
         hydrations if len(hydrations) == len(baseline_sources) else (),
         tuple(translation_pairs),
     )
+
+
+def _validate_source_names(locations: Iterable[str], primary_count: int) -> None:
+    paths: set[str] = set()
+    names: set[str] = set()
+    for index, location in enumerate(locations):
+        normalized = normalize_source_location(location)
+        path_key = normalized.casefold()
+        if path_key in paths:
+            raise DomainError(ErrorCategory.CONFLICT, "PROJECT_SOURCE_PATH_DUPLICATE", "工程来源路径重复。")
+        paths.add(path_key)
+        if index < primary_count:
+            name = source_name(normalized)
+            name_key = name.casefold()
+            if name_key in names:
+                raise DomainError(
+                    ErrorCategory.CONFLICT,
+                    "PROJECT_SOURCE_NAME_DUPLICATE",
+                    f"建项时只能选择一个名为“{name}”的主来源文件。请移除重复文件后重试。",
+                )
+            names.add(name_key)
 
 
 def _apply_initial_dictionary(prepared: PreparedProjectSource, library: DictionaryLibrary) -> PreparedProjectSource:

@@ -103,13 +103,11 @@ def test_add_plugin_keeps_unsaved_entries_and_survives_save_and_reopen(shared_pl
     assert (case.plugin.read_bytes(), other.read_bytes()) == original_bytes
 
 
-@pytest.mark.parametrize("same_content", [False, True])
-def test_duplicate_content_is_checked_by_application_without_a_reference_path_gate(
-    shared_plugin_window, monkeypatch, same_content
-):
+@pytest.mark.parametrize("copy_with_different_name", [False, True])
+def test_duplicate_plugin_is_rejected_by_application(shared_plugin_window, monkeypatch, copy_with_different_name):
     case = shared_plugin_window
     path = case.plugin
-    if same_content:
+    if copy_with_different_name:
         path = case.root / "Copy.esp"
         path.write_bytes(case.plugin.read_bytes())
     old_slot = case.window.context.active_slot
@@ -121,33 +119,39 @@ def test_duplicate_content_is_checked_by_application_without_a_reference_path_ga
     _until(lambda: case.window.foreground_worker is None)
 
     assert enabled
-    assert any(
-        code in text for text in messages for code in ("PROJECT_SOURCE_IDENTITY_DUPLICATE", "PROJECT_SOURCE_DUPLICATE")
-    )
+    expected_codes = ("PROJECT_SOURCE_IDENTITY_DUPLICATE", "PROJECT_SOURCE_DUPLICATE")
+    if not copy_with_different_name:
+        expected_codes = ("PROJECT_SOURCE_NAME_DUPLICATE",)
+    assert any(code in text for text in messages for code in expected_codes)
     assert case.services.project_lifecycle.active.variant.snapshot() == before
     assert case.window.context.active_slot is old_slot
     assert not case.window.context.project_view_failed
     assert not case.window.context.project_opening
 
 
-def test_changed_content_at_existing_reference_can_be_added_as_an_independent_source(shared_plugin_window):
+def test_dropped_plugin_with_same_basename_suggests_updating_source(shared_plugin_window, monkeypatch):
     case = shared_plugin_window
     context = case.window.context
     original_key = context.active_key
     original_slot = context.active_slot
     original_fingerprint = original_slot.source_snapshot.sha256
     original = next(iter(original_slot.collection)).original
-    write_plugin(case.plugin, [(0x900, "OtherNPC", "Replacement original")])
+    directory = case.root / "replacement"
+    directory.mkdir()
+    replacement = write_plugin(directory / "a.ESP", [(0x900, "OtherNPC", "Replacement original")])
+    messages = []
+    monkeypatch.setattr(case.window, "show_message", lambda text, **_: messages.append(text))
 
-    _, enabled, _ = _drop_choice(case, case.plugin, "add")
+    _, enabled, _ = _drop_choice(case, replacement, "add")
     assert enabled
     _until(lambda: case.window.foreground_worker is None)
 
-    assert len(context.slots) == 2
-    assert context.active_key != original_key
+    assert len(context.slots) == 1
+    assert context.active_key == original_key
     assert context.slots[original_key].source_snapshot.sha256 == original_fingerprint
     assert next(iter(context.slots[original_key].collection)).original == original
-    assert next(iter(context.active_slot.collection)).original == "Replacement original"
+    assert not context.project_view_failed and not context.project_opening
+    assert any("PROJECT_SOURCE_NAME_DUPLICATE" in text and "更新源文件" in text for text in messages)
 
 
 @pytest.mark.parametrize("decision", [QMessageBox.StandardButton.Save, QMessageBox.StandardButton.Cancel])

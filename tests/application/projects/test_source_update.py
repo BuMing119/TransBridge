@@ -148,7 +148,7 @@ def test_update_uses_saved_originals_and_only_reads_explicit_input(project, monk
     assert [entry.stage.value for entry in services.project_lifecycle.active.variant.snapshot().entries] == [2, 5, 5]
 
 
-def test_update_allows_reused_input_path_but_rejects_duplicate_source_content(project):
+def test_update_rejects_another_primary_filename_and_duplicate_content(project):
     services, service, context, source, path, source_id = project
     other = source.with_name("other.xml")
     _xml(other, [(9, "Independent content")])
@@ -158,23 +158,39 @@ def test_update_allows_reused_input_path_but_rejects_duplicate_source_content(pr
     other_original = other.read_bytes()
     _xml(other, [(1, "One changed"), (2, "Two"), (3, "Three")])
 
-    preview = service.prepare(path, source_id, str(other), context)
-    assert preview.is_success, preview.diagnostics
-    assert preview.value.changed == 1
-    committed = service.commit(preview.value.token, context)
-    assert committed.is_success, committed.diagnostics
-    registrations = services.project_lifecycle.active.project.envelope.data["sources"]
-    assert len(registrations) == 2
-    assert {item["location"] for item in registrations} == {""}
-    assert {item["source_id"] for item in registrations} == {source_id, added.value.source_id}
-    assert len({item["fingerprint"] for item in registrations}) == 2
     before = Path(path).read_bytes()
+    collision = service.prepare(path, source_id, str(other), context)
+    assert not collision.is_success
+    assert collision.diagnostics[0].code == "PROJECT_SOURCE_NAME_DUPLICATE"
+    assert other.name in collision.diagnostics[0].message
+    assert Path(path).read_bytes() == before
     duplicate = source.with_name("duplicate.xml")
     duplicate.write_bytes(other_original)
     conflict = service.prepare(path, source_id, str(duplicate), context)
     assert not conflict.is_success
     assert conflict.diagnostics[0].code == "INVALID_INPUT"
     assert Path(path).read_bytes() == before
+
+
+def test_legacy_duplicate_filenames_allow_updating_one_in_place(project):
+    services, service, context, source, path, source_id = project
+    other = source.with_name("second.xml")
+    _xml(other, [(9, "Independent content")])
+    added = services.gui_project_commands.add_source(ProjectSourceRequest(str(other), FormatId.XML_EET), context)
+    assert added.is_success, added.diagnostics
+    assert services.gui_project_commands.save(context).is_success
+    # Model the saved filename of a second primary from before the uniqueness check.
+    with project_connection(Path(path), write=True) as connection:
+        connection.execute("UPDATE source SET name = ? WHERE name = ?", (source.name, other.name))
+    _xml(source, [(1, "Changed in place"), (2, "Two")])
+
+    preview = service.prepare(path, source_id, str(source), context)
+    assert preview.is_success, preview.diagnostics
+    committed = service.commit(preview.value.token, context)
+    assert committed.is_success, committed.diagnostics
+    saved = ProjectStore(path).sources(native_fields=False)
+    assert [info.name for info in saved] == [source.name, source.name]
+    assert len({info.namespace for info in saved}) == 2
 
 
 def test_pure_reordering_preserves_reviewed_state_and_produces_new_order(project):

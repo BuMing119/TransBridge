@@ -290,7 +290,7 @@ def test_same_identity_plugin_translation_is_folded_into_primary_baseline() -> N
     request = ProjectProvisioningRequest(
         "迁移工程",
         source=ProjectSourceRequest("C:/mods/source.esp"),
-        migration_sources=(ProjectSourceRequest("C:/mods/translated.esp"),),
+        migration_sources=(ProjectSourceRequest("C:/translated/source.esp"),),
     )
 
     prepared = service.prepare(request, _context())
@@ -453,6 +453,23 @@ def test_duplicate_original_source_paths_fail_before_publication(duplicate: str)
     assert prepared.diagnostics[0].code == "PROJECT_SOURCE_PATH_DUPLICATE"
     assert lifecycle.active is None
     assert store.calls == []
+
+
+def test_original_sources_with_same_basename_are_rejected_before_parsing() -> None:
+    service, lifecycle, store, sources = _harness()
+    request = ProjectProvisioningRequest(
+        "同名主来源",
+        source=ProjectSourceRequest("C:/mods/first.esp"),
+        additional_sources=(ProjectSourceRequest("C:/staging/FIRST.ESP"),),
+    )
+
+    prepared = service.prepare(request, _context())
+
+    assert not prepared.is_success
+    assert prepared.diagnostics[0].code == "PROJECT_SOURCE_NAME_DUPLICATE"
+    assert "FIRST.ESP" in prepared.diagnostics[0].message
+    assert lifecycle.active is None
+    assert not store.calls and not sources.calls
 
 
 def test_duplicate_original_plugin_identity_is_not_treated_as_translation() -> None:

@@ -12,6 +12,7 @@ from transbridge.application.projects.models import LifecycleSave, LifecycleSnap
 from transbridge.application.projects.provisioning_models import PreparedProjectSource
 from transbridge.application.projects.source_content import source_content_identity
 from transbridge.application.projects.source_extraction import extract_source
+from transbridge.application.projects.storage_contracts import SourceInfo
 from transbridge.persistence.v2.ids import ProjectId, ProjectRef, VariantId, VariantRef
 from transbridge.persistence.v2.models import ProjectDto
 from transbridge.persistence.v2.variant import VariantSnapshot
@@ -31,6 +32,7 @@ from .variant_rows import save_sources, write_variant
 class SourceUpdateRead:
     project: ProjectDto
     variants: tuple[VariantSnapshot, ...]
+    source_infos: tuple[SourceInfo, ...]
 
 
 class ProjectSourceRevisionStore:
@@ -56,7 +58,7 @@ class ProjectSourceRevisionStore:
                 read_variant(connection, VariantRef(VariantId(value), ref.identity))[0]
                 for value in project.envelope.data["variant_ids"]
             )
-            return SourceUpdateRead(project, variants)
+            return SourceUpdateRead(project, variants, read_sources(connection, native_fields=False))
 
     def read_source_references(self, ref: ProjectRef) -> tuple[ProjectDto, dict[str, str]]:
         with project_connection(self.projects.store_for(ref.identity).path) as connection:

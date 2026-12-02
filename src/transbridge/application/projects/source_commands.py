@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from hashlib import sha256
@@ -19,7 +19,7 @@ from transbridge.application.contracts import (
 from transbridge.application.io.identity import EntryKey
 from transbridge.config.text_encoding import TextEncodings
 from transbridge.persistence.v2.baselines import BaselineRegistry
-from transbridge.persistence.v2.ids import VariantId, VariantRef
+from transbridge.persistence.v2.ids import ProjectId, VariantId, VariantRef
 from transbridge.persistence.v2.models import ProjectDto, SchemaEnvelope
 from transbridge.persistence.v2.variant import VariantSnapshot
 
@@ -34,12 +34,15 @@ from .provisioning import (
 from .source_content import folded_plugin_pairs, source_content_identity
 from .source_encoding import validate_prepared_input_encoding, with_source_read_options
 from .source_extraction import extract_source, hydrate_extracted
+from .source_fields import source_name
+from .source_names import primary_source_file_names, validate_primary_source_basename
 from .source_registry import (
     SourceKind,
     SourceRegistrySnapshot,
     migrate_legacy_source_registry,
     normalize_source_location,
 )
+from .storage_contracts import SourceInfo
 
 _INITIAL_ENTRY_STATES_OPTION = "__transbridge_initial_entry_states_v1"
 
@@ -61,10 +64,13 @@ class ProjectSourceMutationService:
         lifecycle: ProjectLifecycleService,
         baselines: BaselineRegistry,
         preparer: ProjectSourcePreparationPort,
+        *,
+        read_source_infos: Callable[[ProjectId], tuple[SourceInfo, ...]] | None = None,
     ) -> None:
         self._lifecycle = lifecycle
         self._baselines = baselines
         self._preparer = preparer
+        self._read_source_infos = read_source_infos
 
     def add_source(
         self,
@@ -149,7 +155,6 @@ class ProjectSourceMutationService:
         )
         try:
             validate_prepared_input_encoding(prepared, active.project.envelope.data)
-            extracted = extract_source(prepared)
             registry = _source_registry(active.project)
             registration = migrate_legacy_source_registry(
                 active.project_ref.identity.value,
@@ -159,10 +164,16 @@ class ProjectSourceMutationService:
                 registration,
                 source_id=f"src-{sha256(prepared.baseline.fingerprint.namespace.value.encode()).hexdigest()[:24]}",
             )
+            snapshot = active.variant.snapshot()
+            if registry.sources:
+                saved_infos = self._read_source_infos(active.project_ref.identity) if self._read_source_infos else ()
+                names = primary_source_file_names(
+                    registry, snapshot, (*saved_infos, *(item.info for item in active.source_additions))
+                )
+                validate_primary_source_basename(source_name(registration.location), names.values())
             if any(item.source_id == registration.source_id for item in registry.sources):
                 raise DomainError(ErrorCategory.CONFLICT, "PROJECT_SOURCE_DUPLICATE", "该工程来源已经存在。")
 
-            snapshot = active.variant.snapshot()
             if any(item.namespace == prepared.baseline.fingerprint.namespace for item in snapshot.source_fingerprints):
                 raise DomainError(
                     ErrorCategory.CONFLICT,
@@ -177,6 +188,7 @@ class ProjectSourceMutationService:
                     "该来源包含与工程中已有来源重复的条目身份。",
                 )
 
+            extracted = extract_source(prepared)
             next_registry = translation_registry(
                 SourceRegistrySnapshot((*registry.sources, registration), registry.relations, registry.diagnostics)
             )
@@ -388,7 +400,6 @@ def _project_with_registry(project: ProjectDto, registry: SourceRegistrySnapshot
 
 def _variant_refs(project: ProjectDto) -> tuple[VariantRef, ...]:
     project_id = project.envelope.identity
-    from transbridge.persistence.v2.ids import ProjectId
 
     owner = ProjectId(project_id)
     return tuple(VariantRef(VariantId(str(value)), owner) for value in project.envelope.data["variant_ids"])

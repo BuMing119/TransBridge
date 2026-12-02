@@ -1,5 +1,6 @@
 """Real worker, project publication and snapshot restoration for the new entry."""
 
+from dataclasses import replace
 import struct
 import threading
 import time
@@ -9,6 +10,7 @@ from PyQt6.QtWidgets import QApplication, QWidget
 import pytest
 
 from tests.contracts.io.test_open_translation_file import FORMATS, source_file
+from tests.plugin_fixtures import write_plugin
 from tests.smart_assistant.tools import test_source_import_authority as source_fixtures
 from transbridge.application.io.open_file_options import OpenFileOptions
 from transbridge.application.projects import ProjectSourceRequest
@@ -105,6 +107,51 @@ def test_batch_retains_successes_and_reports_corrupt_and_duplicate_files(project
     assert not project.ctx.authoritative_projection_diverged()
     assert "部分文件已打开" in host.messages[-1]
     assert "broken.json" in host.messages[-1]
+
+
+@pytest.mark.parametrize("saved", [False, True])
+def test_open_file_uses_source_filename_with_custom_display_name(project, host, saved):
+    original = write_plugin(project.root / "Primary.esp", [(0x800, "Original", "Original text")])
+    start(project, host, [original])
+    wait(project, lambda: not host.opener._running)
+    original_slot = project.ctx.active_slot
+    assert original_slot is not None, host.messages
+    lifecycle = project.services.project_lifecycle
+    active = lifecycle.active
+    envelope = active.project.envelope
+    (source,) = envelope.data["sources"]
+    assert source["location"] == ""
+    renamed = replace(
+        envelope,
+        revision=envelope.revision + 1,
+        data={**envelope.data, "sources": [dict(source, display_name="Alias.esp")]},
+    )
+    changed = lifecycle.commit_active_content(
+        replace(active.project, envelope=renamed),
+        active.variant.snapshot(),
+        project.request,
+        expected_project_revision=envelope.revision,
+        expected_variant_revision=active.variant.revision,
+    )
+    assert changed.is_success, changed.diagnostics
+    if saved:
+        assert project.ctx.project_commands.save(project.request).is_success
+    assert lifecycle.active.dirty is not saved
+    project.app.processEvents()
+
+    incoming = project.root / "incoming"
+    incoming.mkdir()
+    duplicate = write_plugin(incoming / "PRIMARY.ESP", [(0x900, "Replacement", "Replacement text")])
+    new = write_plugin(incoming / "Alias.esp", [(0x901, "Different", "New source")])
+    start(project, host, [duplicate, new])
+    wait(project, lambda: not host.opener._running)
+
+    assert len(project.ctx.slots) == 2
+    assert project.ctx.slots[original_slot.source_id].source_snapshot.sha256 == original_slot.source_snapshot.sha256
+    assert next(iter(project.ctx.active_slot.collection)).original == "New source"
+    assert "PROJECT_SOURCE_NAME_DUPLICATE" in host.messages[-1]
+    assert "更新源文件" in host.messages[-1]
+    assert not project.ctx.project_opening and not project.ctx.project_view_failed
 
 
 @pytest.mark.parametrize("failure", ["installation", "construction"])
