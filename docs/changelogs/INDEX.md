@@ -1,5 +1,9 @@
 # 变更日志索引
 
+- 2026-12-02 [统一工作台与开始页分段进度条并修复右上角 ParaTranz 项目胶囊截断](unplanned/workbench-ui-polish/2026-12-02-003-workbench-progress-and-paratranz-pill.md)。
+
+- 2026-12-02 [词条编辑器连续翻译与审核流（V2）及记录面板自适应高度优化](unplanned/workbench-ui-polish/2026-12-02-002-entry-editor-continuous-flow.md)。
+
 - 2026-12-02 [工作台布局瘦身、下拉控件语义、表格可读性与条件批量操作栏优化](unplanned/workbench-ui-polish/2026-12-02-001-workbench-layout-and-visual-polish.md)。
 
 - 2026-12-02 [重构「功能与术语帮助」与「关于 TransBridge」并补齐帮助菜单入口](unplanned/help-and-about/2026-12-02-001-help-center-and-about-dialog.md)。
