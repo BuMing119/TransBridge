@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QMenu,
     QMessageBox,
+    QProgressBar,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -82,10 +83,10 @@ class WorkbenchWidget(QWidget):
         context_card.setAccessibleName("当前翻译上下文")
         ComponentStyle.apply_static(context_card, ComponentKind.CARD)
         context_layout = QVBoxLayout(context_card)
-        context_layout.setContentsMargins(10, 6, 10, 6)
+        context_layout.setContentsMargins(10, 6, 10, 0)
         context_layout.setSpacing(6)
         project_row = QHBoxLayout()
-        project_row.setSpacing(12)
+        project_row.setSpacing(8)
         content_row = QHBoxLayout()
         content_row.setSpacing(12)
         context_layout.addLayout(project_row)
@@ -102,19 +103,35 @@ class WorkbenchWidget(QWidget):
         self._project_bar.ai_history_requested.connect(self.ai_tasks.open_history)
         project_row.addWidget(self._project_bar, 1)
 
-        self._remote_target = RemoteTargetView(self._ctx, self)
+        self._remote_target = RemoteTargetView(self._ctx, self, compact=True)
+        project_row.addWidget(self._remote_target, 0)
 
         self._workflow_actions = WorkflowActionsView(context_card, separate_status=True)
         self._workflow_actions.set_management_menu(self._build_collection_menu())
         self._collection_bar = self._build_collection_bar()
         content_row.addWidget(self._collection_bar, 1)
         content_row.addWidget(self._workflow_actions)
+
+        self._translation_progress = QProgressBar(context_card)
+        self._translation_progress.setProperty("tbCardProgress", True)
+        self._translation_progress.setAccessibleName("当前文件整体翻译进度")
+        self._translation_progress.setRange(0, 1000)
+        self._translation_progress.setValue(0)
+        self._translation_progress.setFixedHeight(3)
+        self._translation_progress.setTextVisible(False)
+        self._translation_progress.hide()
+        context_layout.addWidget(self._translation_progress)
         layout.addWidget(context_card)
 
         self._terminology_profile_bar = None
         if self._terminology_profile_factory is not None:
             self._terminology_profile_bar = TerminologyProfileBar(self)
-        self._project_configuration = ProjectConfigurationView(self._remote_target, self._terminology_profile_bar, self)
+        self._project_configuration = ProjectConfigurationView(
+            self._remote_target,
+            self._terminology_profile_bar,
+            self,
+            embed_remote_target=False,
+        )
         self._project_bar.configuration_action = self._project_configuration.action
         layout.addWidget(self._project_configuration)
 
@@ -124,6 +141,7 @@ class WorkbenchWidget(QWidget):
         self._step2 = Step2PreviewWidget(
             self._ctx, theme_view=self._theme_view, workflow_actions=self._workflow_actions
         )
+        self._step2.summary_changed.connect(self._update_translation_progress)
         self._step2.intent_requested.connect(self.intent_requested.emit)
         layout.addWidget(self._step2)
 
@@ -295,8 +313,6 @@ class WorkbenchWidget(QWidget):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(6)
 
-        row.addWidget(QLabel("当前内容"))
-
         self._collection_combo = ElidedComboBox()
         self._collection_combo.setAccessibleName("当前翻译内容")
         self._collection_combo.setMinimumWidth(180)
@@ -306,6 +322,12 @@ class WorkbenchWidget(QWidget):
         self._collection_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self._collection_combo.currentIndexChanged.connect(self._on_collection_switch)
         row.addWidget(self._collection_combo, stretch=1)
+
+        self._collection_count_badge = QLabel(bar)
+        self._collection_count_badge.setProperty("tbCountBadge", True)
+        self._collection_count_badge.setAccessibleName("当前翻译内容序号")
+        self._collection_count_badge.hide()
+        row.addWidget(self._collection_count_badge, 0)
         return bar
 
     def _build_collection_menu(self) -> QMenu:
@@ -360,6 +382,7 @@ class WorkbenchWidget(QWidget):
                     self._collection_combo.addItem("（无翻译内容）")
                 self._collection_combo.setEnabled(False)
                 self._btn_remove.setEnabled(False)
+                self._sync_collection_count_badge()
                 return
 
             self._collection_combo.setEnabled(True)
@@ -375,11 +398,35 @@ class WorkbenchWidget(QWidget):
         finally:
             self._collection_combo.blockSignals(False)
             self._collection_combo.setToolTip(self._collection_combo.currentText())
+            self._sync_collection_count_badge()
 
     def _sync_active_collection(self):
         active = self._ctx.active_key
         if active is not None and self._collection_combo.currentData() != active:
             self._collection_combo.setCurrentIndex(self._collection_combo.findData(active))
+        self._sync_collection_count_badge()
+
+    def _sync_collection_count_badge(self) -> None:
+        total = len(self._ctx.slots)
+        if total > 1 and self._collection_combo.count() == total:
+            current = max(1, self._collection_combo.currentIndex() + 1)
+            self._collection_count_badge.setText(f"{current}/{total}")
+            self._collection_count_badge.setToolTip(f"当前工程共有 {total} 个翻译内容（第 {current} 个）")
+            self._collection_count_badge.show()
+        else:
+            self._collection_count_badge.hide()
+
+    def _update_translation_progress(self, summary) -> None:
+        total = getattr(summary, "total", 0)
+        completed = getattr(summary, "completed", 0)
+        if total <= 0:
+            self._translation_progress.setValue(0)
+            self._translation_progress.hide()
+            return
+        pct = completed / total * 100
+        self._translation_progress.setValue(round(completed / total * 1000))
+        self._translation_progress.setToolTip(f"翻译进度：{pct:.1f}%（{completed}/{total}）")
+        self._translation_progress.show()
 
     def _on_collection_switch(self, index: int):
         self._collection_combo.setToolTip(self._collection_combo.currentText())

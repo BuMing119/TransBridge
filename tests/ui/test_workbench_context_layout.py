@@ -114,13 +114,14 @@ def test_project_name_menu_exposes_history_and_configuration(monkeypatch):
 
     monkeypatch.setattr(QMenu, "exec", execute)
     try:
-        assert not configuration.isHidden()
+        assert configuration.isHidden()
         assert not widget._remote_target.isHidden()
         widget.project_bar._rename_btn.click()
         assert operations == ["new", "open", "history"]
+        assert not configuration.isHidden()
         assert not configuration.panel.isHidden()
         configuration._collapse.click()
-        assert not configuration.isHidden()
+        assert configuration.isHidden()
         assert configuration.panel.isHidden()
         assert not widget._remote_target.isHidden()
     finally:

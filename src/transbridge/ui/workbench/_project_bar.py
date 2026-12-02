@@ -19,6 +19,7 @@ from transbridge.ui.foundation.components import (
     reserve_text_width,
 )
 from transbridge.ui.foundation.components.elided_combo_box import ElidedComboBox
+from transbridge.ui.foundation.tabler_icons import tabler_pixmap
 from transbridge.ui.projection_types import projected_variant_name
 from transbridge.ui.text_encoding import context_text_encodings, text_encoding_summary
 from transbridge.ui.workbench.save_presenter import SavePhase, SaveStatePresenter, SaveTarget, SaveViewState
@@ -64,12 +65,14 @@ class ProjectBar(QWidget):
 
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 2, 0, 2)
-        layout.setSpacing(8)
+        layout.setSpacing(4)
 
         self._rename_btn = QPushButton()
         ComponentStyle.apply_static(self._rename_btn, ComponentKind.BUTTON)
+        self._rename_btn.setProperty("tbHeaderSelector", True)
+        self._rename_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._rename_btn.clicked.connect(self._on_project_menu)
-        self._rename_btn.setMinimumWidth(144)
+        self._rename_btn.setMinimumWidth(148)
         self._rename_btn.setMaximumWidth(270)
         self._rename_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         layout.addWidget(self._rename_btn, 1)
@@ -81,16 +84,22 @@ class ProjectBar(QWidget):
         project_font = self._project_label.font()
         project_font.setBold(True)
         self._project_label.setFont(project_font)
+        self._project_chevron = QLabel(parent=self._rename_btn)
+        self._project_chevron.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._project_chevron.setFixedSize(12, 12)
+        self._project_chevron.setAlignment(Qt.AlignmentFlag.AlignCenter)
         name_layout = QHBoxLayout(self._rename_btn)
-        name_layout.setContentsMargins(12, 0, 12, 0)
+        name_layout.setContentsMargins(8, 0, 6, 0)
+        name_layout.setSpacing(3)
         name_layout.addWidget(self._project_label, 1)
+        name_layout.addWidget(self._project_chevron)
 
         # ── 版本下拉 ──
         self._variant_label = QLabel("版本")
         layout.addWidget(self._variant_label)
         self._variant_combo = ElidedComboBox()
         self._variant_combo.setAccessibleName("当前翻译版本")
-        self._variant_combo.setMinimumWidth(100)
+        self._variant_combo.setMinimumWidth(72)
         self._variant_combo.setMinimumContentsLength(5)
         self._variant_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self._variant_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -117,6 +126,7 @@ class ProjectBar(QWidget):
         status_font.setPointSize(9)
         self._save_status.setFont(status_font)
         layout.addWidget(self._save_status, 1)
+        self._refresh_project_chevron()
 
         # 监听状态变化
         ctx.workspace_changed.connect(self.refresh)
@@ -371,6 +381,16 @@ class ProjectBar(QWidget):
         if target is not None:
             self._apply_save_state(self._save_presenter.incomplete(target, diagnostic))
 
+    def _refresh_project_chevron(self) -> None:
+        color = (
+            self._domain.report("info").foreground.color()
+            if self._domain is not None
+            else self._project_chevron.palette().color(QPalette.ColorRole.Shadow)
+        )
+        self._project_chevron.setPixmap(
+            tabler_pixmap("chevron-down", 12, color, dpr=self._project_chevron.devicePixelRatioF())
+        )
+
     def _apply_theme(self, snapshot) -> None:
         try:
             domain = self._domain_factory(snapshot)
@@ -380,4 +400,5 @@ class ProjectBar(QWidget):
         project_palette = self._project_label.palette()
         project_palette.setColor(QPalette.ColorRole.WindowText, domain.report("info").foreground.color())
         self._project_label.setPalette(project_palette)
+        self._refresh_project_chevron()
         self._apply_save_state(self._save_presenter.state)

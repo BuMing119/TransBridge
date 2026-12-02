@@ -29,6 +29,7 @@ class FiltersView(QWidget):
         *,
         on_changed: Callable[[], None],
         on_manage_labels: Callable[[], None],
+        leading_widget: QWidget | None = None,
         parent=None,
         theme_view: ThemeView | None = None,
     ) -> None:
@@ -39,6 +40,7 @@ class FiltersView(QWidget):
         self.focus_labeled = False
         self._on_changed = on_changed
         self._on_manage_labels = on_manage_labels
+        self._leading_widget = leading_widget
         self._theme_view = theme_view
         self._label_buttons: list[QPushButton] = []
         self._build()
@@ -54,10 +56,15 @@ class FiltersView(QWidget):
         header = QHBoxLayout(self.search_widget)
         header.setContentsMargins(0, 0, 0, 0)
         header.setSpacing(8)
+        if self._leading_widget is not None:
+            header.addWidget(self._leading_widget, 1)
         self.search_all = QLineEdit(self)
         self.search_all.setPlaceholderText("搜索 Key / 原文 / 译文…")
         self.search_all.setAccessibleName("搜索全部词条字段")
         self.search_all.setClearButtonEnabled(True)
+        if self._leading_widget is not None:
+            self.search_all.setMinimumWidth(200)
+            self.search_all.setMaximumWidth(360)
         ComponentStyle.apply_static(self.search_all, ComponentKind.INPUT, ComponentDensity.COMPACT)
         header.addWidget(self.search_all, 1)
         self.filter_button = QPushButton("筛选")

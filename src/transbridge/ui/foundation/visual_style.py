@@ -308,6 +308,11 @@ QComboBox[tbComponentKind="input"]::drop-down {{
     border: 0;
     width: 24px;
 }}
+QComboBox[tbComponentKind="input"]::down-arrow {{
+    image: none;
+    width: 0;
+    height: 0;
+}}
 QComboBox QAbstractItemView {{
     color: {text.canonical};
     background: {surface.canonical};
@@ -321,18 +326,80 @@ QPushButton[tbSummaryItem="true"] {{
     color: {muted.canonical};
     background: transparent;
     border: 1px solid transparent;
-    border-radius: {radius}px;
-    min-height: 22px;
-    padding: 1px 9px;
+    border-radius: 12px;
+    min-height: 24px;
+    padding: 2px 12px;
 }}
 QPushButton[tbSummaryItem="true"]:hover {{ background: {control_hover.canonical}; }}
 QPushButton[tbSummaryItem="true"]:checked {{
     color: {focus.canonical};
     background: {nav_selected.canonical};
+    border-color: {subtle_border.canonical};
     font-weight: 600;
 }}
 QPushButton[tbSummaryItem="true"]:focus {{ border-color: {focus.canonical}; }}
 QPushButton[tbSummaryItem="true"]:disabled {{ color: {disabled_text.canonical}; }}
+
+QPushButton[tbRemoteTargetPill="true"] {{
+    color: {text.canonical};
+    background: {header_surface.canonical};
+    border: 1px solid {subtle_border.canonical};
+    border-radius: 13px;
+    min-height: 26px;
+    padding: 2px 10px;
+}}
+QPushButton[tbRemoteTargetPill="true"]:enabled:hover {{
+    background: {control_hover.canonical};
+    border-color: {focus.canonical};
+}}
+QPushButton[tbRemoteTargetPill="true"]:enabled:focus {{
+    border-color: {focus.canonical};
+}}
+QPushButton[tbRemoteTargetPill="true"][tbSemanticState="success"] {{ color: {success.canonical}; }}
+QPushButton[tbRemoteTargetPill="true"][tbSemanticState="warning"] {{ color: {warning.canonical}; }}
+QPushButton[tbRemoteTargetPill="true"][tbSemanticState="error"] {{
+    color: {error.canonical};
+    border-color: {error.canonical};
+}}
+QPushButton[tbRemoteTargetPill="true"][tbSemanticState="info"] {{ color: {info.canonical}; }}
+
+QLabel[tbCountBadge="true"] {{
+    color: {muted.canonical};
+    background: {header_surface.canonical};
+    border: 1px solid {subtle_border.canonical};
+    border-radius: 9px;
+    padding: 1px 6px;
+    font-size: {small_size:g}pt;
+}}
+
+QFrame#tbSelectionActionsBar {{
+    background: {nav_selected.canonical};
+    border: 1px solid {subtle_border.canonical};
+    border-radius: {radius}px;
+}}
+
+QProgressBar[tbCardProgress="true"] {{
+    min-height: 3px;
+    max-height: 3px;
+    border: 0;
+    border-radius: 0;
+    background: {progress_track.canonical};
+}}
+QProgressBar[tbCardProgress="true"]::chunk {{
+    background: {success.canonical};
+    border-radius: 0;
+}}
+QProgressBar[tbTableProgress="true"] {{
+    min-height: 3px;
+    max-height: 3px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+}}
+QProgressBar[tbTableProgress="true"]::chunk {{
+    background: {focus.canonical};
+    border-radius: 0;
+}}
 
 QPushButton[tbComponentKind="badge"] {{
     color: {muted.canonical};

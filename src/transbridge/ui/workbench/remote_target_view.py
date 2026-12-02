@@ -6,6 +6,7 @@ from __future__ import annotations
 from copy import copy
 
 from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtGui import QPalette
 from PyQt6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -41,6 +42,7 @@ from transbridge.ui.foundation.components import (
     WrappingLabel,
     reserve_text_width,
 )
+from transbridge.ui.foundation.tabler_icons import tabler_pixmap
 from transbridge.ui.workers import ApiWorker, ParaTranzOperation
 
 from .remote_target_presenter import RemoteTargetPresenter
@@ -292,11 +294,15 @@ class RemoteTargetView(QWidget):
     binding_changed = pyqtSignal()
     state_changed = pyqtSignal(object)
 
-    def __init__(self, ctx, parent=None) -> None:
+    def __init__(self, ctx, parent=None, *, compact: bool = False) -> None:
         super().__init__(parent)
         self.setMinimumWidth(0)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Maximum if compact else QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Preferred,
+        )
         self._ctx = ctx
+        self._compact = compact
         self._presenter = RemoteTargetPresenter()
         self._catalog = ParaTranzProjectCatalog()
         self._config_revision = 0
@@ -323,13 +329,57 @@ class RemoteTargetView(QWidget):
         self._more.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         ComponentStyle.apply_static(self._more, ComponentKind.BUTTON, ComponentDensity.COMPACT)
         more_policy = self._more.sizePolicy()
-        more_policy.setRetainSizeWhenHidden(True)
+        more_policy.setRetainSizeWhenHidden(not compact)
         self._more.setSizePolicy(more_policy)
         menu = QMenu(self._more)
         self._clear = menu.addAction("解除绑定")
         self._clear.triggered.connect(self.clear_target)
         self._more.setMenu(menu)
         row.addWidget(self._more)
+
+        self._pill_btn: QPushButton | None = None
+        self._pill_dot: QLabel | None = None
+        self._pill_label: ElidedLabel | None = None
+        self._pill_chevron: QLabel | None = None
+        self._pill_menu: QMenu | None = None
+        self._pill_choose_action = None
+        self._pill_clear_action = None
+        if compact:
+            self._label.hide()
+            self._choose.hide()
+            self._more.hide()
+            self._pill_btn = QPushButton(self)
+            self._pill_btn.setProperty("tbRemoteTargetPill", True)
+            self._pill_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            self._pill_btn.setMinimumWidth(80)
+            self._pill_btn.setMaximumWidth(250)
+            self._pill_btn.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+            pill_layout = QHBoxLayout(self._pill_btn)
+            pill_layout.setContentsMargins(8, 2, 6, 2)
+            pill_layout.setSpacing(4)
+            self._pill_dot = QLabel("●", self._pill_btn)
+            self._pill_dot.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self._pill_label = ElidedLabel(parent=self._pill_btn)
+            self._pill_label.setTextFormat(Qt.TextFormat.PlainText)
+            self._pill_label.setMinimumWidth(40)
+            self._pill_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self._pill_chevron = QLabel(self._pill_btn)
+            self._pill_chevron.setFixedSize(10, 10)
+            self._pill_chevron.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self._pill_chevron.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            pill_layout.addWidget(self._pill_dot)
+            pill_layout.addWidget(self._pill_label, 1)
+            pill_layout.addWidget(self._pill_chevron)
+            pill_menu = QMenu(self._pill_btn)
+            pill_menu.setToolTipsVisible(True)
+            self._pill_choose_action = pill_menu.addAction("绑定项目…")
+            self._pill_choose_action.triggered.connect(lambda: self.choose_target())
+            self._pill_clear_action = pill_menu.addAction("解除绑定")
+            self._pill_clear_action.triggered.connect(self.clear_target)
+            self._pill_menu = pill_menu
+            self._pill_btn.clicked.connect(self._open_pill_menu)
+            row.addWidget(self._pill_btn)
+
         ctx.paratranz_binding_changed.connect(lambda _binding: self.refresh())
         ctx.config_changed.connect(self._on_config_changed)
         ctx.user_changed.connect(lambda _user: self.refresh())
@@ -337,6 +387,11 @@ class RemoteTargetView(QWidget):
         if (signal := getattr(ctx, "project_editability_changed", None)) is not None:
             signal.connect(self._update_actions)
         self.refresh()
+
+    def _open_pill_menu(self) -> None:
+        if self._pill_btn is None or self._pill_menu is None:
+            return
+        self._pill_menu.popup(self._pill_btn.mapToGlobal(self._pill_btn.rect().bottomLeft()))
 
     def refresh(self) -> None:
         target = self._ctx.resolve_paratranz_target()
@@ -348,9 +403,51 @@ class RemoteTargetView(QWidget):
         self._label.setAccessibleDescription(detail)
         ComponentStyle.apply_state(self._label, SemanticState(state.semantic_state))
         self._choose.setText(state.action_text)
-        self._more.setVisible(state.can_clear)
+        self._more.setVisible(not self._compact and state.can_clear)
+        if self._pill_btn is not None and self._pill_label is not None:
+            summary_text = state.summary or state.title
+            self._pill_label.set_full_text(summary_text)
+            self._pill_btn.setToolTip(detail)
+            self._pill_btn.setAccessibleName(summary_text)
+            self._pill_btn.setAccessibleDescription(detail)
+            semantic = SemanticState(state.semantic_state)
+            ComponentStyle.apply_state(self._pill_btn, semantic)
+            self._sync_pill_colors(semantic)
+            if self._pill_choose_action is not None:
+                self._pill_choose_action.setText(state.action_text)
+            if self._pill_clear_action is not None:
+                self._pill_clear_action.setVisible(state.can_clear)
         self._update_actions()
         self.state_changed.emit(state)
+
+    def _sync_pill_colors(self, semantic: SemanticState) -> None:
+        if self._pill_btn is None or self._pill_dot is None or self._pill_label is None or self._pill_chevron is None:
+            return
+        base_palette = self._pill_btn.palette()
+        role_map = {
+            SemanticState.SUCCESS: QPalette.ColorRole.LinkVisited,
+            SemanticState.WARNING: QPalette.ColorRole.Dark,
+            SemanticState.ERROR: QPalette.ColorRole.BrightText,
+            SemanticState.INFO: QPalette.ColorRole.Link,
+        }
+        accent_color = base_palette.color(role_map.get(semantic, QPalette.ColorRole.Shadow))
+        dot_palette = QPalette(self._pill_dot.palette())
+        dot_palette.setColor(QPalette.ColorRole.WindowText, accent_color)
+        self._pill_dot.setPalette(dot_palette)
+        label_palette = QPalette(self._pill_label.palette())
+        label_palette.setColor(
+            QPalette.ColorRole.WindowText,
+            accent_color if semantic is SemanticState.ERROR else base_palette.color(QPalette.ColorRole.Text),
+        )
+        self._pill_label.setPalette(label_palette)
+        self._pill_chevron.setPixmap(
+            tabler_pixmap(
+                "chevron-down",
+                12,
+                base_palette.color(QPalette.ColorRole.Shadow),
+                dpr=self._pill_chevron.devicePixelRatioF(),
+            )
+        )
 
     def _update_actions(self) -> None:
         reason = binding_unavailable_reason(self._ctx)
@@ -359,6 +456,11 @@ class RemoteTargetView(QWidget):
         self._choose.setToolTip(reason)
         self._more.setEnabled(editable)
         self._clear.setEnabled(editable and self.state.can_clear)
+        if self._pill_choose_action is not None:
+            self._pill_choose_action.setEnabled(editable)
+            self._pill_choose_action.setToolTip(reason)
+        if self._pill_clear_action is not None:
+            self._pill_clear_action.setEnabled(editable and self.state.can_clear)
 
     def choose_target(self, *, file_desk_parent: QWidget | None = None) -> None:
         if binding_unavailable_reason(self._ctx):
@@ -437,6 +539,8 @@ class RemoteTargetView(QWidget):
     def _on_project_changed(self) -> None:
         self._project_generation += 1
         self._more.menu().close()
+        if self._pill_menu is not None:
+            self._pill_menu.close()
         self.refresh()
 
     def _on_config_changed(self, _config) -> None:

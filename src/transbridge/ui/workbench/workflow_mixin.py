@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from transbridge.application.projects.source_registry import select_workbench_source
+from transbridge.ui.shell.action_catalog import IntentId
 from transbridge.ui.workbench.workflow_presenter import WorkbenchContentKind
 
 
@@ -29,6 +30,16 @@ class WorkflowPresentationMixin:
         selected_count = len(self.selected_row_entry_ids())
         self._workflow_actions.set_scope_count(selected_count, filtered_count=self._filtered_total)
         self._workflow_actions.set_actions(states)
+        if hasattr(self, "_selection_bar"):
+            ai_state = next((item for item in states if item.intent_id is IntentId.TRANSLATION_AI), None)
+            self._selection_bar.update_selection(
+                selected_count,
+                ai_enabled=bool(ai_state and ai_state.enabled),
+                edit_enabled=not self._table.terminology_profile_active,
+            )
+            if self._workflow_actions.status_view.parent() is not self._workflow_actions:
+                has_reason = bool(self._workflow_actions._action_reason.full_text)
+                self._workflow_actions.status_view.setVisible(selected_count == 0 and has_reason)
 
     def _on_table_selection_changed(self, *_args) -> None:
         self._update_workflow_actions()

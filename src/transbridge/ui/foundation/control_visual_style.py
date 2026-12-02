@@ -104,6 +104,36 @@ QMenuBar#tbProgressiveMenuBar[tbComponentKind="menu"]::item {{
     color: palette(bright-text);
     border-color: palette(bright-text);
 }}
+QPushButton[tbComponentKind="button"][tbSemanticState="warning"]:enabled {{
+    color: palette(dark);
+    background: palette(midlight);
+    border-color: palette(dark);
+    font-weight: 600;
+}}
+QPushButton[tbComponentKind="button"][tbSemanticState="warning"]:enabled:hover {{
+    color: palette(dark);
+    background: palette(light);
+    border-color: palette(dark);
+}}
+QPushButton[tbHeaderSelector="true"] {{
+    color: palette(text);
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: {radius}px;
+    min-height: {height}px;
+    padding: 0 8px;
+}}
+QPushButton[tbHeaderSelector="true"]:enabled:hover {{
+    background: palette(light);
+    border-color: palette(mid);
+}}
+QPushButton[tbHeaderSelector="true"]:enabled:pressed {{
+    background: palette(highlight);
+    border-color: palette(link);
+}}
+QPushButton[tbHeaderSelector="true"]:enabled:focus {{
+    border-color: palette(link);
+}}
 {_selectors(_BUTTONS + _PRIMARY + _DESTRUCTIVE, ":enabled:focus")} {{
     border-color: palette(text);
 }}

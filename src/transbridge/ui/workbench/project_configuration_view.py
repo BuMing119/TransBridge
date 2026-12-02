@@ -18,9 +18,17 @@ from transbridge.ui.workbench.terminology_profile_bar import TerminologyProfileB
 
 
 class ProjectConfigurationView(QWidget):
-    def __init__(self, remote_target: RemoteTargetView, profile_bar: TerminologyProfileBar | None, parent=None) -> None:
+    def __init__(
+        self,
+        remote_target: RemoteTargetView,
+        profile_bar: TerminologyProfileBar | None,
+        parent=None,
+        *,
+        embed_remote_target: bool = True,
+    ) -> None:
         super().__init__(parent)
         self._profile_bar = profile_bar
+        self._embed_remote_target = embed_remote_target
         self._remote_state = remote_target.state
         self.action = QAction("项目配置…", self)
         self.action.triggered.connect(self.expand)
@@ -31,7 +39,8 @@ class ProjectConfigurationView(QWidget):
         self._profile_notice.setTextFormat(Qt.TextFormat.PlainText)
         self._profile_notice.setAccessibleName("译名方案与定位状态")
         layout.addWidget(self._profile_notice)
-        layout.addWidget(remote_target)
+        if embed_remote_target:
+            layout.addWidget(remote_target)
         self.panel = QFrame()
         ComponentStyle.apply_static(self.panel, ComponentKind.CARD)
         panel_layout = QVBoxLayout(self.panel)
@@ -73,7 +82,10 @@ class ProjectConfigurationView(QWidget):
         self._profile_notice.setAccessibleDescription(profile_detail)
         ComponentStyle.apply_state(self._profile_notice, semantic)
         self._profile_notice.setVisible(collapsed and bool(profile_notice))
-        self.show()
+        if self._embed_remote_target:
+            self.show()
+        else:
+            self.setVisible(not collapsed or bool(profile_notice))
 
     def _profile_presentation(self) -> tuple[str, str, str, SemanticState]:
         bar = self._profile_bar

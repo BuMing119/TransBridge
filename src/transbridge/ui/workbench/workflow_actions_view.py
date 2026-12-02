@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtGui import QFont, QFontMetrics
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QMenu, QPushButton, QToolButton, QWidget
 
 from transbridge.ui.foundation.components import (
@@ -23,6 +24,7 @@ from transbridge.ui.workbench.workflow_presenter import (
 
 class StatisticsSummaryView(QWidget):
     filter_requested = pyqtSignal(str)
+    summary_changed = pyqtSignal(object)
 
     def __init__(self, parent=None, *, theme_view=None) -> None:
         super().__init__(parent)
@@ -30,6 +32,10 @@ class StatisticsSummaryView(QWidget):
         layout = FilterFlowLayout(self)
         layout.setSpacing(8)
         self._buttons: dict[str, QPushButton] = {}
+        self._progress_label = QLabel(self)
+        self._progress_label.setProperty("tbSemanticState", "success")
+        self._progress_label.setAccessibleName("当前翻译完成率")
+        self._progress_label.hide()
         summary = StatisticsSummary(0, 0, 0, 0)
         for metric in summary.metrics():
             key = metric.key
@@ -40,6 +46,7 @@ class StatisticsSummaryView(QWidget):
             button.clicked.connect(lambda checked=False, value=key: self.filter_requested.emit(value))
             layout.addWidget(button)
             self._buttons[key] = button
+        layout.addWidget(self._progress_label)
         self.set_summary(summary)
         self.set_stage_filter(frozenset())
 
@@ -51,11 +58,34 @@ class StatisticsSummaryView(QWidget):
             button.setToolTip(description)
             button.setAccessibleDescription(description)
             button.setEnabled(summary.total > 0)
+        if summary.total > 0:
+            pct = summary.completed / summary.total * 100
+            self._progress_label.setText(f"{pct:.1f}% 已完成")
+            self._progress_label.setToolTip(f"已完成 {summary.completed} / {summary.total} 条（{pct:.1f}%）")
+            self._progress_label.show()
+        else:
+            self._progress_label.setText("")
+            self._progress_label.hide()
+        self._sync_button_widths()
+        self.summary_changed.emit(summary)
 
     def set_stage_filter(self, stages: frozenset[int]) -> None:
         active = StatisticsSummary.active_filter(stages)
         for key, button in self._buttons.items():
             button.setChecked(key == active)
+        self._sync_button_widths()
+
+    def _sync_button_widths(self) -> None:
+        for button in self._buttons.values():
+            bold_font = QFont(button.font())
+            bold_font.setBold(True)
+            text_width = QFontMetrics(bold_font).horizontalAdvance(button.text())
+            # Account for horizontal pill padding (12px * 2) + 1px border each side + safety slack
+            button.setMinimumWidth(text_width + 28)
+            button.updateGeometry()
+        if (layout := self.layout()) is not None:
+            layout.invalidate()
+        self.updateGeometry()
 
 
 class WorkflowActionsView(QWidget):

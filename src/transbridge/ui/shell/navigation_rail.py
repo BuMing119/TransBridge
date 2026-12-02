@@ -239,7 +239,10 @@ class NavigationRail(QFrame):
     def _refresh_icons(self) -> None:
         self._account_hint.setPixmap(
             tabler_pixmap(
-                "dots", 14, self._account_hint.palette().color(QPalette.ColorRole.Text), dpr=_RASTER_RENDER_SCALE
+                "chevron-down",
+                14,
+                self._account_hint.palette().color(QPalette.ColorRole.Text),
+                dpr=_RASTER_RENDER_SCALE,
             )
         )
         for button, icon_id in self._icon_buttons:

@@ -179,8 +179,11 @@ class TranslationTableModel(QAbstractTableModel):
         if not self._owns_index(index) or not 0 <= index.column() < NUM_COLUMNS:
             return None
         column = index.column()
-        if self.logical_count is not None and column == COL_INDEX and role == Qt.ItemDataRole.DisplayRole:
-            return str(index.row() + 1)
+        if self.logical_count is not None and column == COL_INDEX:
+            if role == Qt.ItemDataRole.DisplayRole:
+                return str(index.row() + 1)
+            if role == Qt.ItemDataRole.TextAlignmentRole:
+                return Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         entry = self.entry_at_row(index.row())
         if entry is None:
             if self.logical_count is not None and column == COL_ORIGINAL and role == Qt.ItemDataRole.DisplayRole:
@@ -190,8 +193,11 @@ class TranslationTableModel(QAbstractTableModel):
             return entry
         if role == Qt.ItemDataRole.CheckStateRole and column == COL_CHECK:
             return Qt.CheckState.Checked if self._is_row_selected(index.row()) else Qt.CheckState.Unchecked
-        if role == Qt.ItemDataRole.TextAlignmentRole and column in (COL_CHECK, COL_INDEX, COL_MARK):
-            return Qt.AlignmentFlag.AlignCenter
+        if role == Qt.ItemDataRole.TextAlignmentRole:
+            if column == COL_INDEX:
+                return Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+            if column in (COL_CHECK, COL_MARK):
+                return Qt.AlignmentFlag.AlignCenter
         if role == Qt.ItemDataRole.EditRole and column == COL_TRANSLATION:
             return entry.translation or ""
         if role == Qt.ItemDataRole.ToolTipRole:

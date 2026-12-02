@@ -9,6 +9,7 @@ from PyQt6.QtCore import QModelIndex, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QDialog,
     QFrame,
+    QHBoxLayout,
     QLabel,
     QMenu,
     QMessageBox,
@@ -25,6 +26,7 @@ from transbridge.converter.translation_entry_collection import TranslationEntryC
 from transbridge.ui.foundation.adapters import ThemeView
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 from transbridge.ui.project_labels import entry_label_key
+from transbridge.ui.shell.action_catalog import IntentId
 from transbridge.ui.workbench.dialogue_reading_order import DialogueReadingOrderCoordinator
 from transbridge.ui.workbench.entry_action_scope import resolve_entry_action_scope
 from transbridge.ui.workbench.entry_menu import build_entry_menu
@@ -43,6 +45,7 @@ from transbridge.ui.workbench.labels_view import (
 from transbridge.ui.workbench.progress_view import ProgressView
 from transbridge.ui.workbench.project_paging import WorkbenchProjectPaging
 from transbridge.ui.workbench.row_selection import WorkbenchRowSelection
+from transbridge.ui.workbench.selection_actions_bar import SelectionActionsBar
 from transbridge.ui.workbench.table_presenter import TablePresenter
 from transbridge.ui.workbench.terminology_preview import TerminologyPreviewCoordinator, preview_identity
 from transbridge.ui.workbench.translation_reset import TranslationResetAction
@@ -80,6 +83,7 @@ _LabelManagerDialog = LabelManagerDialog
 class Step2PreviewWidget(WorkflowPresentationMixin, QWidget):
     intent_requested = pyqtSignal(str)
     entry_edit_requested = pyqtSignal(object)
+    summary_changed = pyqtSignal(object)
 
     def __init__(
         self,
@@ -148,18 +152,19 @@ class Step2PreviewWidget(WorkflowPresentationMixin, QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(8)
 
-        # 进度条
+        # 进度条（贴合表格顶边，不额外占据上方工具栏高度）
         self._progress = QProgressBar()
         self._progress.setRange(0, 100)
         self._progress.setValue(0)
-        self._progress.setFixedHeight(8)
+        self._progress.setFixedHeight(3)
         self._progress.setTextVisible(False)
+        self._progress.setProperty("tbTableProgress", True)
         progress_policy = self._progress.sizePolicy()
         progress_policy.setRetainSizeWhenHidden(True)
         self._progress.setSizePolicy(progress_policy)
         ComponentStyle.apply_static(self._progress, ComponentKind.PROGRESS)
         self._progress.hide()
-        outer.addWidget(self._progress)
+
         self._project_read_error = QLabel(self)
         self._project_read_error.setTextFormat(Qt.TextFormat.PlainText)
         self._project_read_error.setWordWrap(True)
@@ -173,15 +178,16 @@ class Step2PreviewWidget(WorkflowPresentationMixin, QWidget):
         # 可点击的紧凑摘要；它只改变 FilterState，不直接操作数据。
         self._summary_view = StatisticsSummaryView(self)
         self._summary_view.filter_requested.connect(self._on_summary_filter_requested)
+        self._summary_view.summary_changed.connect(self.summary_changed)
 
         self._filters_view = FiltersView(
             on_changed=self._on_filters_changed,
             on_manage_labels=self._on_manage_labels,
+            leading_widget=self._summary_view,
             parent=self,
             theme_view=self._theme_view,
         )
         outer.addWidget(self._filters_view)
-        outer.addWidget(self._summary_view)
         # Compatibility aliases while external consumers migrate to the public
         # filter/selection ports.
         self._category_filters = self._filters_view.category_filters
@@ -212,6 +218,12 @@ class Step2PreviewWidget(WorkflowPresentationMixin, QWidget):
         self._table.customContextMenuRequested.connect(self._on_context_menu)
 
         self._workflow_actions.intent_requested.connect(self.intent_requested.emit)
+        self._selection_bar = SelectionActionsBar(self)
+        self._selection_bar.ai_requested.connect(lambda: self.intent_requested.emit(IntentId.TRANSLATION_AI.value))
+        self._selection_bar.stage_requested.connect(self._on_bulk_stage_change)
+        self._selection_bar.label_menu_requested.connect(self._on_bulk_label_menu)
+        self._selection_bar.clear_selection_requested.connect(self._table.clearSelection)
+
         self._table_surface = QFrame(self)
         self._table_surface.setObjectName("tbTableSurface")
         table_layout = QVBoxLayout(self._table_surface)
@@ -221,6 +233,8 @@ class Step2PreviewWidget(WorkflowPresentationMixin, QWidget):
             outer.addWidget(self._workflow_actions)
         else:
             outer.addWidget(self._workflow_actions.status_view)
+        outer.addWidget(self._selection_bar)
+        table_layout.addWidget(self._progress)
         table_layout.addWidget(self._table, stretch=1)
         outer.addWidget(self._table_surface, stretch=1)
         self._inline_edits = InlineEditController(
@@ -228,13 +242,23 @@ class Step2PreviewWidget(WorkflowPresentationMixin, QWidget):
         )
         outer.addWidget(self._inline_edits.view)
 
-        # 底部计数。模型包含全部条目，视图只绘制可见行。
+        # 底部计数与编辑快捷键提示。模型包含全部条目，视图只绘制可见行。
+        footer_row = QHBoxLayout()
+        footer_row.setContentsMargins(2, 0, 2, 0)
+        footer_row.setSpacing(12)
         self._count_lbl = QLabel("已选 0 条 / 共 0 条")
         count_font = self._count_lbl.font()
         count_font.setPointSize(9)
         self._count_lbl.setFont(count_font)
         self._count_lbl.setAccessibleName("Workbench 词条计数")
-        outer.addWidget(self._count_lbl)
+        footer_row.addWidget(self._count_lbl)
+        footer_row.addStretch(1)
+        self._shortcut_hint = QLabel("双击编辑 · F2 行内编辑 · Ctrl+S 保存")
+        self._shortcut_hint.setProperty("tbSecondary", True)
+        self._shortcut_hint.setFont(count_font)
+        self._shortcut_hint.setAccessibleName("工作台编辑快捷键提示")
+        footer_row.addWidget(self._shortcut_hint)
+        outer.addLayout(footer_row)
 
         # 操作进度区域（解析/上传/下载/写回共用）
         self._progress_view = ProgressView(self)
@@ -357,6 +381,7 @@ class Step2PreviewWidget(WorkflowPresentationMixin, QWidget):
             self._terminology_preview.set_entries(())
             self._terminology_status.hide()
             self._table.set_terminology_projection({}, profile_label=self._terminology_preview.profile_label)
+            self._table.set_labels_column_visible(False)
             session = self._table_presenter.render((), {}, {})
             self._render_generation = session.generation
             self._update_count_label()
@@ -446,6 +471,7 @@ class Step2PreviewWidget(WorkflowPresentationMixin, QWidget):
             labeled_count=stats.labeled,
         )
         self._focus_labeled = self._filters_view.focus_labeled
+        self._table.set_labels_column_visible(self._labeled_count > 0)
 
     def _on_label_tag_clicked(self, lid: str | None):
         self._filters_view.toggle_label(lid)
@@ -642,6 +668,56 @@ class Step2PreviewWidget(WorkflowPresentationMixin, QWidget):
             on_cancel_translation=cancel_translation,
             cancel_translation_enabled=reset.enabled and not self._table.terminology_profile_active,
         )
+
+    def _on_bulk_stage_change(self, stage_val: int) -> None:
+        def apply() -> None:
+            selected_entries = tuple(e for e in self._row_selection.entries() if e.id)
+            if not selected_entries:
+                return
+            selected_ids = tuple(entry.identity for entry in selected_entries)
+            self._on_stage_change(selected_entries[0], stage_val, selected_ids=selected_ids)
+
+        if self._paging.when_ready(apply):
+            apply()
+
+    def _on_bulk_label_menu(self, anchor: QWidget) -> None:
+        def show() -> None:
+            selected_entries = tuple(e for e in self._row_selection.entries() if e.id)
+            if not selected_entries:
+                return
+            targets = {entry_label_key(selected): selected.identity for selected in selected_entries}
+            origin = self._current_filter_scope(self._ctx.collection)
+            labels = self._paging.selection_labels()
+            target_ids = tuple(targets)
+            common_labels = set(labels.get(target_ids[0], ()))
+            for entry_id in target_ids[1:]:
+                common_labels.intersection_update(labels.get(entry_id, ()))
+            label_error = self._paging.label_target_error(targets)
+            menu = QMenu(self)
+            if label_error:
+                menu.addAction(label_error).setEnabled(False)
+            elif not self._label_library:
+                menu.addAction("暂无标签，请先创建").setEnabled(False)
+            else:
+                for label_id, info in self._label_library.items():
+                    action = menu.addAction(f"● {info['name']}")
+                    action.setCheckable(True)
+                    action.setChecked(label_id in common_labels)
+                    action.toggled.connect(
+                        lambda checked, value=label_id: self._on_label_toggle(targets, value, checked, origin)
+                    )
+            menu.addSeparator()
+            menu.addAction("管理标签…", self._on_manage_labels)
+            menu.addAction("+ 新建标签…", lambda: self._on_quick_create_label(targets, origin)).setEnabled(
+                not label_error
+            )
+            try:
+                menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
+            finally:
+                menu.deleteLater()
+
+        if self._paging.when_ready(show):
+            show()
 
     def _on_label_toggle(self, targets, lid: str, checked: bool, origin):
         if self._current_filter_scope(self._ctx.collection) != origin:
