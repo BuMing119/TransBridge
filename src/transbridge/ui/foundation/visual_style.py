@@ -378,27 +378,58 @@ QPushButton[tbSummaryItem="true"]:focus {{ border-color: {focus.canonical}; }}
 QPushButton[tbSummaryItem="true"]:disabled {{ color: {disabled_text.canonical}; }}
 
 QPushButton[tbRemoteTargetPill="true"] {{
-    color: {text.canonical};
-    background: {header_surface.canonical};
-    border: 1px solid {subtle_border.canonical};
-    border-radius: 13px;
-    min-height: 26px;
-    padding: 2px 10px;
+    color: {muted.canonical};
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: {radius}px;
+    min-height: {control_height - 2}px;
+    padding: 0;
 }}
 QPushButton[tbRemoteTargetPill="true"]:enabled:hover {{
     background: {control_hover.canonical};
+    border-color: {subtle_border.canonical};
+}}
+QPushButton[tbRemoteTargetPill="true"]:enabled:pressed {{
+    background: {selection.canonical};
+    border-color: {subtle_border.canonical};
+}}
+QPushButton[tbRemoteTargetPill="true"][tbKeyboardFocus="true"]:enabled:focus {{
     border-color: {focus.canonical};
 }}
-QPushButton[tbRemoteTargetPill="true"]:enabled:focus {{
-    border-color: {focus.canonical};
-}}
-QPushButton[tbRemoteTargetPill="true"][tbSemanticState="success"] {{ color: {success.canonical}; }}
-QPushButton[tbRemoteTargetPill="true"][tbSemanticState="warning"] {{ color: {warning.canonical}; }}
 QPushButton[tbRemoteTargetPill="true"][tbSemanticState="error"] {{
-    color: {error.canonical};
     border-color: {error.canonical};
 }}
-QPushButton[tbRemoteTargetPill="true"][tbSemanticState="info"] {{ color: {info.canonical}; }}
+QPushButton[tbRemoteTargetPill="true"][tbSemanticState="error"]:enabled:hover {{
+    border-color: {error.canonical};
+}}
+QFrame[tbRemoteTargetDot="true"] {{
+    background: {muted.canonical};
+    border: 0;
+    border-radius: 3px;
+}}
+QFrame[tbRemoteTargetDot="true"][tbSemanticState="success"] {{ background: {success.canonical}; }}
+QFrame[tbRemoteTargetDot="true"][tbSemanticState="warning"] {{ background: {warning.canonical}; }}
+QFrame[tbRemoteTargetDot="true"][tbSemanticState="error"] {{ background: {error.canonical}; }}
+QFrame[tbRemoteTargetDot="true"][tbSemanticState="info"] {{ background: {info.canonical}; }}
+QLabel[tbRemoteTargetLabel="true"] {{
+    color: {muted.canonical};
+    background: transparent;
+    font-size: {small_size:g}pt;
+}}
+QLabel[tbRemoteTargetLabel="true"][tbTargetBound="true"] {{
+    color: {text.canonical};
+}}
+QLabel[tbRemoteTargetLabel="true"][tbSemanticState="error"] {{
+    color: {error.canonical};
+}}
+QLabel[tbRemoteTargetStatus="true"] {{
+    color: {muted.canonical};
+    background: transparent;
+    font-size: {small_size:g}pt;
+}}
+QLabel[tbRemoteTargetStatus="true"][tbSemanticState="warning"] {{ color: {warning.canonical}; }}
+QLabel[tbRemoteTargetStatus="true"][tbSemanticState="error"] {{ color: {error.canonical}; }}
+QLabel[tbRemoteTargetStatus="true"][tbSemanticState="info"] {{ color: {info.canonical}; }}
 
 QLabel[tbCountBadge="true"] {{
     color: {muted.canonical};

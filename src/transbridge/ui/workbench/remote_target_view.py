@@ -5,11 +5,12 @@ from __future__ import annotations
 
 from copy import copy
 
-from PyQt6.QtCore import QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QPalette
 from PyQt6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -294,20 +295,55 @@ class _CompactTargetPillButton(QPushButton):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
         self._preferred_text = ""
+        self._status_text = ""
+        self._label_widget: QWidget | None = None
+        self._status_widget: QWidget | None = None
 
     def set_preferred_text(self, text: str) -> None:
+        self.set_preferred_content(text)
+
+    def set_preferred_content(self, text: str, status: str = "") -> None:
         self._preferred_text = text
+        self._status_text = status
         self.updateGeometry()
+
+    def _set_keyboard_focus(self, active: bool) -> None:
+        if bool(self.property("tbKeyboardFocus")) == active:
+            return
+        self.setProperty("tbKeyboardFocus", active)
+        style = self.style()
+        if style is not None:
+            style.unpolish(self)
+            style.polish(self)
+        self.update()
+
+    def focusInEvent(self, event) -> None:  # noqa: N802 - Qt override
+        self._set_keyboard_focus(
+            event.reason()
+            in {
+                Qt.FocusReason.TabFocusReason,
+                Qt.FocusReason.BacktabFocusReason,
+                Qt.FocusReason.ShortcutFocusReason,
+            }
+        )
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event) -> None:  # noqa: N802 - Qt override
+        self._set_keyboard_focus(False)
+        super().focusOutEvent(event)
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
         hint = super().sizeHint()
-        text_width = self.fontMetrics().horizontalAdvance(self._preferred_text) if self._preferred_text else 0
-        width = min(max(88, text_width + 66), 320)
-        return QSize(width, max(hint.height(), 26))
+        label_metrics = self._label_widget.fontMetrics() if self._label_widget is not None else self.fontMetrics()
+        status_metrics = self._status_widget.fontMetrics() if self._status_widget is not None else self.fontMetrics()
+        text_width = label_metrics.horizontalAdvance(self._preferred_text) if self._preferred_text else 0
+        status_width = (status_metrics.horizontalAdvance(self._status_text) + 5) if self._status_text else 0
+        width = min(max(88, text_width + status_width + 70), 320)
+        return QSize(width, max(hint.height(), 30))
 
     def minimumSizeHint(self) -> QSize:  # noqa: N802 - Qt override
         hint = super().minimumSizeHint()
-        return QSize(80, max(hint.height(), 26))
+        return QSize(80, max(hint.height(), 30))
 
 
 class RemoteTargetView(QWidget):
@@ -358,12 +394,16 @@ class RemoteTargetView(QWidget):
         row.addWidget(self._more)
 
         self._pill_btn: _CompactTargetPillButton | None = None
-        self._pill_dot: QLabel | None = None
+        self._pill_dot: QFrame | None = None
+        self._pill_icon: QLabel | None = None
         self._pill_label: ElidedLabel | None = None
+        self._pill_status: QLabel | None = None
         self._pill_chevron: QLabel | None = None
         self._pill_menu: QMenu | None = None
+        self._pill_info_action = None
         self._pill_choose_action = None
         self._pill_clear_action = None
+        self._pill_semantic: SemanticState = SemanticState.DEFAULT
         if compact:
             self._label.hide()
             self._choose.hide()
@@ -375,23 +415,43 @@ class RemoteTargetView(QWidget):
             self._pill_btn.setMaximumWidth(320)
             self._pill_btn.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
             pill_layout = QHBoxLayout(self._pill_btn)
-            pill_layout.setContentsMargins(8, 2, 6, 2)
-            pill_layout.setSpacing(4)
-            self._pill_dot = QLabel("●", self._pill_btn)
+            pill_layout.setContentsMargins(8, 0, 6, 0)
+            pill_layout.setSpacing(5)
+            self._pill_dot = QFrame(self._pill_btn)
+            self._pill_dot.setFrameShape(QFrame.Shape.NoFrame)
+            self._pill_dot.setProperty("tbRemoteTargetDot", True)
+            self._pill_dot.setFixedSize(6, 6)
             self._pill_dot.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self._pill_icon = QLabel(self._pill_btn)
+            self._pill_icon.setFixedSize(14, 14)
+            self._pill_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self._pill_icon.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
             self._pill_label = ElidedLabel(parent=self._pill_btn)
+            self._pill_label.setProperty("tbRemoteTargetLabel", True)
             self._pill_label.setTextFormat(Qt.TextFormat.PlainText)
             self._pill_label.setMinimumWidth(40)
             self._pill_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self._pill_status = QLabel(self._pill_btn)
+            self._pill_status.setProperty("tbRemoteTargetStatus", True)
+            self._pill_status.setTextFormat(Qt.TextFormat.PlainText)
+            self._pill_status.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            self._pill_status.hide()
             self._pill_chevron = QLabel(self._pill_btn)
-            self._pill_chevron.setFixedSize(10, 10)
+            self._pill_chevron.setFixedSize(12, 12)
             self._pill_chevron.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self._pill_chevron.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            pill_layout.addWidget(self._pill_dot)
-            pill_layout.addWidget(self._pill_label, 1)
-            pill_layout.addWidget(self._pill_chevron)
+            self._pill_btn._label_widget = self._pill_label
+            self._pill_btn._status_widget = self._pill_status
+            pill_layout.addWidget(self._pill_dot, 0, Qt.AlignmentFlag.AlignVCenter)
+            pill_layout.addWidget(self._pill_icon, 0, Qt.AlignmentFlag.AlignVCenter)
+            pill_layout.addWidget(self._pill_label, 1, Qt.AlignmentFlag.AlignVCenter)
+            pill_layout.addWidget(self._pill_status, 0, Qt.AlignmentFlag.AlignVCenter)
+            pill_layout.addWidget(self._pill_chevron, 0, Qt.AlignmentFlag.AlignVCenter)
             pill_menu = QMenu(self._pill_btn)
             pill_menu.setToolTipsVisible(True)
+            self._pill_info_action = pill_menu.addAction("")
+            self._pill_info_action.setEnabled(False)
+            pill_menu.addSeparator()
             self._pill_choose_action = pill_menu.addAction("绑定项目…")
             self._pill_choose_action.triggered.connect(lambda: self.choose_target())
             self._pill_clear_action = pill_menu.addAction("解除绑定")
@@ -425,19 +485,36 @@ class RemoteTargetView(QWidget):
         self._choose.setText(state.action_text)
         self._more.setVisible(not self._compact and state.can_clear)
         if self._pill_btn is not None and self._pill_label is not None:
-            summary_text = state.summary or state.title
-            parts = summary_text.split(" · ", 2)
-            if target.project_id is not None and len(parts) == 3:
-                summary_text = f"{parts[0]} · {parts[2]} · {parts[1]}"
-            self._pill_label.set_full_text(summary_text)
-            self._pill_btn.set_preferred_text(summary_text)
+            display_label = state.project_label or state.title
+            status_text = state.status_label
+            self._pill_label.set_full_text(display_label)
+            self._pill_label.setProperty("tbTargetBound", target.project_id is not None)
+            if self._pill_status is not None:
+                self._pill_status.setText(status_text)
+                self._pill_status.setVisible(bool(status_text))
+            self._pill_btn.set_preferred_content(display_label, status_text)
             self.updateGeometry()
             self._pill_btn.setToolTip(detail)
-            self._pill_btn.setAccessibleName(summary_text)
+            self._pill_btn.setAccessibleName(state.summary or state.title)
             self._pill_btn.setAccessibleDescription(detail)
             semantic = SemanticState(state.semantic_state)
+            self._pill_semantic = semantic
             ComponentStyle.apply_state(self._pill_btn, semantic)
-            self._sync_pill_colors(semantic)
+            if self._pill_dot is not None:
+                ComponentStyle.apply_state(self._pill_dot, semantic)
+            ComponentStyle.apply_state(self._pill_label, semantic)
+            if self._pill_status is not None:
+                ComponentStyle.apply_state(self._pill_status, semantic)
+            self._sync_pill_icons(semantic)
+            if self._pill_info_action is not None:
+                if target.project_id is None:
+                    self._pill_info_action.setText("ParaTranz · 尚未绑定云端项目")
+                elif status_text:
+                    self._pill_info_action.setText(
+                        f"ParaTranz · {display_label} (#{target.project_id}) · {status_text}"
+                    )
+                else:
+                    self._pill_info_action.setText(f"ParaTranz · {display_label} (#{target.project_id})")
             if self._pill_choose_action is not None:
                 self._pill_choose_action.setText(state.action_text)
             if self._pill_clear_action is not None:
@@ -445,26 +522,23 @@ class RemoteTargetView(QWidget):
         self._update_actions()
         self.state_changed.emit(state)
 
-    def _sync_pill_colors(self, semantic: SemanticState) -> None:
-        if self._pill_btn is None or self._pill_dot is None or self._pill_label is None or self._pill_chevron is None:
+    def _sync_pill_icons(self, semantic: SemanticState) -> None:
+        if self._pill_btn is None or self._pill_icon is None or self._pill_chevron is None:
             return
         base_palette = self._pill_btn.palette()
-        role_map = {
-            SemanticState.SUCCESS: QPalette.ColorRole.LinkVisited,
-            SemanticState.WARNING: QPalette.ColorRole.Dark,
-            SemanticState.ERROR: QPalette.ColorRole.BrightText,
-            SemanticState.INFO: QPalette.ColorRole.Link,
-        }
-        accent_color = base_palette.color(role_map.get(semantic, QPalette.ColorRole.Shadow))
-        dot_palette = QPalette(self._pill_dot.palette())
-        dot_palette.setColor(QPalette.ColorRole.WindowText, accent_color)
-        self._pill_dot.setPalette(dot_palette)
-        label_palette = QPalette(self._pill_label.palette())
-        label_palette.setColor(
-            QPalette.ColorRole.WindowText,
-            accent_color if semantic is SemanticState.ERROR else base_palette.color(QPalette.ColorRole.Text),
+        icon_color = (
+            base_palette.color(QPalette.ColorRole.BrightText)
+            if semantic is SemanticState.ERROR
+            else base_palette.color(QPalette.ColorRole.Shadow)
         )
-        self._pill_label.setPalette(label_palette)
+        self._pill_icon.setPixmap(
+            tabler_pixmap(
+                "cloud",
+                14,
+                icon_color,
+                dpr=self._pill_icon.devicePixelRatioF(),
+            )
+        )
         self._pill_chevron.setPixmap(
             tabler_pixmap(
                 "chevron-down",
@@ -473,6 +547,16 @@ class RemoteTargetView(QWidget):
                 dpr=self._pill_chevron.devicePixelRatioF(),
             )
         )
+
+    def changeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().changeEvent(event)
+        if self._compact and event.type() in {
+            QEvent.Type.PaletteChange,
+            QEvent.Type.ApplicationPaletteChange,
+            QEvent.Type.StyleChange,
+            QEvent.Type.DevicePixelRatioChange,
+        }:
+            self._sync_pill_icons(self._pill_semantic)
 
     def _update_actions(self) -> None:
         reason = binding_unavailable_reason(self._ctx)

@@ -16,6 +16,8 @@ class RemoteTargetViewState:
     can_clear: bool
     semantic_state: str
     summary: str = ""
+    project_label: str = ""
+    status_label: str = ""
 
 
 class RemoteTargetPresenter:
@@ -28,6 +30,8 @@ class RemoteTargetPresenter:
                 False,
                 "warning",
                 "ParaTranz · 未绑定",
+                project_label="未绑定 ParaTranz",
+                status_label="",
             )
         names = {
             ParaTranzTargetStatus.UNVERIFIED: "待验证",
@@ -64,6 +68,8 @@ class RemoteTargetPresenter:
             target.source.value == "project_binding",
             semantic,
             summary,
+            project_label=label,
+            status_label="" if target.status is ParaTranzTargetStatus.AVAILABLE else status,
         )
 
 

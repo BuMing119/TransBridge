@@ -5,9 +5,9 @@ from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QFont, QFontMetrics, QPalette, QPixmap
-from PyQt6.QtWidgets import QApplication, QMessageBox, QStyleOptionViewItem
+from PyQt6.QtCore import QSize, Qt
+from PyQt6.QtGui import QFocusEvent, QFont, QFontMetrics, QPalette, QPixmap
+from PyQt6.QtWidgets import QApplication, QHBoxLayout, QMessageBox, QStyleOptionViewItem, QWidget
 
 from transbridge.application.projects import (
     ParaTranzTargetSource,
@@ -27,8 +27,9 @@ from transbridge.ui import context as context_module
 from transbridge.ui.foundation.adapters import ThemeView
 from transbridge.ui.foundation.builtins import create_builtin_registry
 from transbridge.ui.foundation.components.elided_combo_box import ElidedComboBox
-from transbridge.ui.foundation.theme_service import ThemeService
+from transbridge.ui.foundation.theme_service import ThemePreference, ThemeService
 from transbridge.ui.shell.start_translation_progress import TranslationProgressBar
+from transbridge.ui.workbench.remote_target_view import RemoteTargetView
 from transbridge.ui.workbench.selection_actions_bar import SelectionActionsBar
 from transbridge.ui.workbench.step2 import Step2PreviewWidget
 from transbridge.ui.workbench.table_presenter import RenderSession
@@ -229,8 +230,18 @@ def test_workbench_embeds_compact_paratranz_pill_progress_bar_and_collection_bad
         assert widget._remote_target._pill_btn is not None
         assert not widget._remote_target._pill_btn.isHidden()
         assert widget._remote_target._label.isHidden()
-        assert widget._remote_target._pill_label.text() == "ParaTranz · Vigilant"
-        assert widget._remote_target._pill_btn.width() >= 140
+        assert widget._remote_target._pill_label.text() == "Vigilant"
+        assert widget._remote_target._pill_status is not None
+        assert widget._remote_target._pill_status.isHidden()
+        assert widget._remote_target._pill_dot is not None
+        assert widget._remote_target._pill_dot.size() == QSize(6, 6)
+        assert widget._remote_target._pill_chevron is not None
+        assert widget._remote_target._pill_chevron.size() == QSize(12, 12)
+        assert widget._remote_target._pill_btn.height() >= 30
+        assert widget._remote_target._pill_btn.accessibleName() == "ParaTranz · Vigilant"
+        assert widget._remote_target._pill_info_action is not None
+        assert widget._remote_target._pill_info_action.text() == "ParaTranz · Vigilant (#10)"
+        assert not widget._remote_target._pill_info_action.isEnabled()
         assert widget._project_configuration.isHidden()
         assert isinstance(widget._translation_progress, TranslationProgressBar)
         assert widget._translation_progress.height() == 4
@@ -248,7 +259,10 @@ def test_workbench_embeds_compact_paratranz_pill_progress_bar_and_collection_bad
             "",
         )
         widget._remote_target.refresh()
-        assert widget._remote_target._pill_label.full_text == "ParaTranz · Vigilant · 待验证"
+        assert widget._remote_target._pill_label.full_text == "Vigilant"
+        assert not widget._remote_target._pill_status.isHidden()
+        assert widget._remote_target._pill_status.text() == "待验证"
+        assert widget._remote_target._pill_info_action.text() == "ParaTranz · Vigilant (#10) · 待验证"
 
         c1 = TranslationEntryCollection([
             _entry(1, STAGE_TRANSLATED, "一"),
@@ -304,3 +318,116 @@ def test_selection_actions_bar_emits_expected_signals() -> None:
     assert stages == [STAGE_TRANSLATED, STAGE_QUESTIONABLE]
     assert cleared == [True]
     bar.close()
+
+
+def test_compact_remote_target_selector_renders_semantic_dot_elides_long_name_and_tracks_keyboard_focus(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(context_module.ParatranzConfig, "create_or_load", lambda: _Config())
+    original_style, original_palette = _APP.styleSheet(), QPalette(_APP.palette())
+    preferences = SimpleNamespace(
+        load=lambda: SimpleNamespace(theme_mode=ThemeMode.LIGHT, theme_id=DEFAULT_THEME_ID, diagnostics=())
+    )
+    service = ThemeService(_APP, create_builtin_registry(), preferences)
+    service.start()
+    ctx = context_module.AppContext()
+    target = ResolvedParaTranzTarget(
+        10,
+        "Vigilant",
+        "https://paratranz.cn",
+        1,
+        ParaTranzTargetSource.PROJECT_BINDING,
+        ParaTranzTargetStatus.AVAILABLE,
+        1,
+        "",
+    )
+    monkeypatch.setattr(ctx, "resolve_paratranz_target", lambda: target)
+    host = QWidget()
+    host.resize(640, 48)
+    row = QHBoxLayout(host)
+    row.addStretch(1)
+    view = RemoteTargetView(ctx, host, compact=True)
+    row.addWidget(view, 0)
+    try:
+        host.show()
+        _APP.processEvents()
+        dot = view._pill_dot
+        btn = view._pill_btn
+        assert dot is not None and btn is not None and view._pill_label is not None and view._pill_status is not None
+
+        def grab_dot_center():
+            _APP.processEvents()
+            image = dot.grab().toImage()
+            return image.pixelColor(image.width() // 2, image.height() // 2)
+
+        def expected(role: QPalette.ColorRole):
+            return service.snapshot().palette.color(role)
+
+        assert grab_dot_center() == expected(QPalette.ColorRole.LinkVisited)
+        assert grab_dot_center() != expected(QPalette.ColorRole.Text)
+
+        target = ResolvedParaTranzTarget(
+            10,
+            "Vigilant",
+            "https://paratranz.cn",
+            1,
+            ParaTranzTargetSource.PROJECT_BINDING,
+            ParaTranzTargetStatus.UNVERIFIED,
+            1,
+            "",
+        )
+        view.refresh()
+        assert grab_dot_center() == expected(QPalette.ColorRole.Link)
+
+        target = ResolvedParaTranzTarget(
+            None,
+            None,
+            "https://paratranz.cn",
+            1,
+            ParaTranzTargetSource.UNBOUND,
+            ParaTranzTargetStatus.UNBOUND,
+            1,
+            "",
+        )
+        view.refresh()
+        _APP.processEvents()
+        assert view._pill_label.text() == "未绑定 ParaTranz"
+        assert grab_dot_center() == expected(QPalette.ColorRole.Dark)
+
+        long_name = "上古卷轴5模组：Vicn四部曲 当前汉化项目名称非常非常长需要自动省略"
+        target = ResolvedParaTranzTarget(
+            10,
+            long_name,
+            "https://paratranz.cn",
+            1,
+            ParaTranzTargetSource.PROJECT_BINDING,
+            ParaTranzTargetStatus.ACCOUNT_MISMATCH,
+            1,
+            "登录账号已变化",
+        )
+        view.refresh()
+        _APP.processEvents()
+        assert grab_dot_center() == expected(QPalette.ColorRole.BrightText)
+        assert view._pill_label.full_text == long_name
+        assert "…" in view._pill_label.text()
+        assert not view._pill_status.isHidden()
+        assert view._pill_status.text() == "账号不一致"
+        assert btn.rect().contains(view._pill_status.geometry())
+
+        # Light -> Dark theme switch updates the rendered dot color and preserves valid stylesheet
+        dark_result = service.set_preference(ThemePreference(ThemeMode.DARK, DEFAULT_THEME_ID), persist=False)
+        assert dark_result.snapshot is not None
+        assert grab_dot_center() == dark_result.snapshot.palette.color(QPalette.ColorRole.BrightText)
+
+        # Keyboard focus only activates on Tab/Backtab/Shortcut focus, not mouse click
+        btn.focusInEvent(QFocusEvent(QFocusEvent.Type.FocusIn, Qt.FocusReason.MouseFocusReason))
+        assert not bool(btn.property("tbKeyboardFocus"))
+        btn.focusInEvent(QFocusEvent(QFocusEvent.Type.FocusIn, Qt.FocusReason.TabFocusReason))
+        assert bool(btn.property("tbKeyboardFocus"))
+        btn.focusOutEvent(QFocusEvent(QFocusEvent.Type.FocusOut, Qt.FocusReason.ActiveWindowFocusReason))
+        assert not bool(btn.property("tbKeyboardFocus"))
+    finally:
+        host.close()
+        service.close()
+        _APP.setStyleSheet(original_style)
+        _APP.setPalette(original_palette)
