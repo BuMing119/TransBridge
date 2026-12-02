@@ -7,6 +7,7 @@ from collections.abc import Iterable
 import re
 from typing import Any
 
+from transbridge.application.io.plugin_localized_sources import LOCALIZED_RESOURCE_FINGERPRINTS
 from transbridge.converter.dsd_metadata import DSD_RECORD_METADATA
 
 _ENTRY_FIELDS = frozenset({
@@ -77,6 +78,7 @@ _FORMAT_FIELDS = frozenset({
     "plugin_dialogue_catalog",
     "localized_language",
     "localized_lookup_detected",
+    LOCALIZED_RESOURCE_FINGERPRINTS,
     "stage_policy_version",
     "plugin_sst_masters",
     "plugin_sst_unavailable",

@@ -1,6 +1,7 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Discover and capture localized plugin templates without retaining whole archives."""
 
+from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass
 import logging
@@ -31,10 +32,13 @@ def candidate_input_paths(
     language: str = "english",
     *,
     base_game_plugins: frozenset[str] = BASE_GAME_PLUGINS,
+    authorize: Callable[[Path], None] | None = None,
 ) -> tuple[Path, ...]:
     """Include missing loose companions and the archive that could supply them."""
     plugin_path = Path(plugin_path)
-    loose = _loose_paths(plugin_path.parent / "Strings", plugin_path.stem, language)
+    if authorize is not None:
+        authorize(plugin_path.parent)
+    loose = _loose_paths(plugin_path.parent / "Strings", plugin_path.stem, language, authorize=authorize)
     archive_name = (
         "Skyrim - Interface.bsa" if plugin_path.stem.casefold() in base_game_plugins else f"{plugin_path.stem}.bsa"
     )
@@ -46,14 +50,17 @@ def capture_plugin_resources(
     language: str = "english",
     *,
     base_game_plugins: frozenset[str] = BASE_GAME_PLUGINS,
+    authorize: Callable[[Path], None] | None = None,
 ) -> tuple[LocalizedResource, ...]:
     """Loose files own their type, including empty tables; only absent types use BSA."""
     plugin_path = Path(plugin_path)
-    candidates = candidate_input_paths(plugin_path, language, base_game_plugins=base_game_plugins)
-    resources = {resource.suffix: resource for resource in _capture_loose(candidates[:-1])}
+    candidates = candidate_input_paths(plugin_path, language, base_game_plugins=base_game_plugins, authorize=authorize)
+    resources = {resource.suffix: resource for resource in _capture_loose(candidates[:-1], authorize=authorize)}
     missing = frozenset(STRINGS_SUFFIXES).difference(resources)
     archive = candidates[-1]
     if missing and archive.exists():
+        if authorize is not None:
+            authorize(archive)
         resources.update(
             (resource.suffix, resource) for resource in _capture_archive(archive, plugin_path.stem, language, missing)
         )
@@ -78,17 +85,25 @@ def _case_child(parent: Path, name: str, *, children=None) -> Path:
     return matches[0] if matches else parent / name
 
 
-def _loose_paths(strings_dir: Path, plugin_stem: str, language: str) -> tuple[Path, ...]:
+def _loose_paths(
+    strings_dir: Path, plugin_stem: str, language: str, *, authorize: Callable[[Path], None] | None = None
+) -> tuple[Path, ...]:
     directory = _case_child(strings_dir.parent, strings_dir.name)
+    if authorize is not None and directory.exists():
+        authorize(directory)
     children = tuple(directory.iterdir()) if directory.exists() else ()
     prefix = f"{plugin_stem}_{language.capitalize()}"
     return tuple(_case_child(directory, f"{prefix}{suffix}", children=children) for suffix in STRINGS_SUFFIXES)
 
 
-def _capture_loose(paths: tuple[Path, ...]) -> tuple[LocalizedResource, ...]:
+def _capture_loose(
+    paths: tuple[Path, ...], *, authorize: Callable[[Path], None] | None = None
+) -> tuple[LocalizedResource, ...]:
     resources = []
     for path in paths:
         if path.exists():
+            if authorize is not None:
+                authorize(path)
             try:
                 resources.append(LocalizedResource(path.name, path.read_bytes(), path))
             except Exception as exc:

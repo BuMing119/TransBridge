@@ -4,26 +4,50 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import logging
 from pathlib import Path
 
 from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
 
+from transbridge.application.contracts import DomainError, ErrorCategory, RequestContext
+from transbridge.application.io.contracts import FormatId
+from transbridge.application.io.plugin_localized_sources import (
+    LOCALIZED_RESOURCE_FINGERPRINTS,
+    live_localized_resource_fingerprints,
+    localized_plugin_header,
+)
 from transbridge.application.io.publish.filesystem import OsPublishFilesystem
 from transbridge.application.projects.recent_catalog import ProjectCatalogEntry
+from transbridge.application.projects.source_extraction import reconstructed_source_snapshot
+from transbridge.application.projects.source_hydration_cache import source_path_authorizer
+from transbridge.application.projects.write_inputs import bind_plugin_write_input
+from transbridge.config.text_encoding import DEFAULT_SOURCE_LANGUAGE
+from transbridge.persistence.project_provisioning import TranslationIoProjectSourcePreparer
 from transbridge.ui.coordinators.guided_project_coordinator import GuidedDraftPhase, GuidedProjectCoordinator
 from transbridge.ui.coordinators.project_creation_operation import ProjectCreationOperation
 from transbridge.ui.workbench.file_source_formats import FILE_FILTER_HINTS, FILE_SOURCE_FILTER
 
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class _FileMatch:
+    project: ProjectCatalogEntry
+    source_namespace: str
+
 
 @dataclass(frozen=True)
 class _FileDestination:
-    matches: tuple[ProjectCatalogEntry, ...]
+    matches: tuple[_FileMatch, ...]
     new_name: str
     fingerprint: str | None
 
 
-def _find_destination(catalog, path: Path) -> _FileDestination:
+def _find_destination(catalog, path: Path, context: RequestContext) -> _FileDestination:
+    authorize = source_path_authorizer(context)
+    if authorize is not None:
+        authorize(path)
     listing = catalog.list_projects()
     names = {entry.name.casefold() for entry in listing.projects}
     stem = path.stem.strip()[:80] or "翻译文件"
@@ -36,6 +60,8 @@ def _find_destination(catalog, path: Path) -> _FileDestination:
 
     matches = []
     fingerprint = None
+    localized = None
+    live_resources = {}
     for entry in listing.projects:
         if not entry.available:
             continue
@@ -46,10 +72,55 @@ def _find_destination(catalog, path: Path) -> _FileDestination:
             # Stored sources retain a fingerprint rather than the original plugin bytes.
             if fingerprint is None:
                 fingerprint = OsPublishFilesystem().fingerprint(str(path)).sha256
-            if fingerprint == source.fingerprint:
-                matches.append(entry)
-                break
+            if fingerprint != source.fingerprint:
+                continue
+            if source.format_id is FormatId.PLUGIN_SSE and dict(source.options).get("discover_sibling_strings", True):
+                if localized is None:
+                    with path.open("rb") as stream:
+                        localized = localized_plugin_header(stream.read(12))
+                if localized and not _matches_localized_source(
+                    catalog, entry.project_id, source, path, context, live_resources, authorize=authorize
+                ):
+                    continue
+            matches.append(_FileMatch(entry, source.namespace.value))
+            break
     return _FileDestination(tuple(matches), name, fingerprint)
+
+
+def _matches_localized_source(catalog, project_id, source, path, context, live_resources, *, authorize):
+    binding = catalog.localized_source_binding(project_id, source)
+    if binding is None:
+        return False
+    info, entries = binding
+    fields = dict(info.format_fields)
+    expected_resources = fields.get(LOCALIZED_RESOURCE_FINGERPRINTS)
+    if expected_resources is not None or authorize is not None:
+        language = fields.get("localized_language", dict(info.options).get("language", DEFAULT_SOURCE_LANGUAGE))
+        if language not in live_resources:
+            try:
+                live_resources[language] = live_localized_resource_fingerprints(path, language, authorize=authorize)
+            except (OSError, ValueError):
+                logger.debug("Could not verify localized resources for %s", path, exc_info=True)
+                live_resources[language] = None
+        if live_resources[language] is None:
+            return False
+        if expected_resources is not None:
+            return expected_resources == live_resources[language]
+    try:
+        bind_plugin_write_input(
+            reconstructed_source_snapshot(info, ()),
+            entries,
+            str(path),
+            context,
+            TranslationIoProjectSourcePreparer(),
+            require_same_entries=True,
+        )
+    except DomainError as exc:
+        if exc.category not in {ErrorCategory.PREREQUISITE, ErrorCategory.CONFLICT, ErrorCategory.PERMISSION}:
+            raise
+        logger.debug("Saved localized source %s could not be verified (%s)", info.namespace.value, exc.code)
+        return False
+    return True
 
 
 class FileDeskSource(QObject):
@@ -95,7 +166,7 @@ class FileDeskSource(QObject):
             self._open_destination(destination, selected, format_hint)
 
         if not host.start_foreground_task(
-            lambda: _find_destination(host.context.project_catalog, selected),
+            lambda: _find_destination(host.context.project_catalog, selected, host.runtime_context),
             message="正在打开源文件…",
             on_result=located,
             on_error=self._fail,
@@ -112,14 +183,16 @@ class FileDeskSource(QObject):
                 return False
             return True
 
-        active = next((item for item in destination.matches if item.project_id == host.context.active_project_id), None)
+        active = next(
+            (item for item in destination.matches if item.project.project_id == host.context.active_project_id), None
+        )
         if active is not None:
-            self._select_source(path, destination.fingerprint)
+            self._select_source(active.source_namespace, path, destination.fingerprint)
             return
         if destination.matches:
             match = destination.matches[0]
             if len(destination.matches) > 1:
-                candidates = {entry.name: entry for entry in destination.matches}
+                candidates = {item.project.name: item for item in destination.matches}
                 name, accepted = QInputDialog.getItem(
                     host, "继续已有翻译", "选择要继续的翻译", list(candidates), 0, False
                 )
@@ -130,9 +203,11 @@ class FileDeskSource(QObject):
                     return
                 match = candidates[name]
             host.project_coordinator.open_project_path(
-                match.path,
+                match.project.path,
                 on_finished=lambda success: (
-                    self._select_source(path, destination.fingerprint) if success else self._finish()
+                    self._select_source(match.source_namespace, path, destination.fingerprint)
+                    if success
+                    else self._finish()
                 ),
             )
             return
@@ -164,11 +239,12 @@ class FileDeskSource(QObject):
             return
         create()
 
-    def _select_source(self, path: Path, fingerprint: str | None) -> None:
+    def _select_source(self, namespace: str, path: Path, fingerprint: str | None) -> None:
         context = self._host.context
         for key, slot in context.slots.items():
             if (
-                slot.reference_path
+                slot.source_namespace == namespace
+                and slot.reference_path
                 and Path(slot.reference_path) == path
                 and slot.source_snapshot is not None
                 and slot.source_snapshot.sha256 == fingerprint

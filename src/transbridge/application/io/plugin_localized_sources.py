@@ -1,6 +1,7 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Capture complete localized plugin inputs, including raw BSA member bytes."""
 
+from collections.abc import Callable
 from dataclasses import replace
 import hashlib
 import logging
@@ -19,6 +20,7 @@ from .strings_adapter import LocalizedStringsAdapter
 
 _logger = logging.getLogger(__name__)
 _FORMATS = {".strings": FormatId.STRINGS, ".dlstrings": FormatId.DLSTRINGS, ".ilstrings": FormatId.ILSTRINGS}
+LOCALIZED_RESOURCE_FINGERPRINTS = "localized_resource_fingerprints"
 
 
 class LocalizedSnapshotCancelled(ValueError):
@@ -69,9 +71,34 @@ def _localized_source_snapshots(
 
 
 def _capture_plugin_templates(plugin_path: Path, language: str, plugin_content: bytes | None):
-    if plugin_content is not None and not (int.from_bytes(plugin_content[8:12], "little") & RecordFlags.Localized):
+    if plugin_content is not None and not localized_plugin_header(plugin_content):
         return capture_strings_directory(plugin_path.parent / "Strings", plugin_path.stem, language)
     return capture_plugin_resources(plugin_path, language)
+
+
+def localized_plugin_header(content: bytes) -> bool:
+    return bool(int.from_bytes(content[8:12], "little") & RecordFlags.Localized)
+
+
+def captured_localized_resource_fingerprints(snapshot: SourceSnapshot) -> tuple[tuple[str, str, str], ...]:
+    """Keep resource identities and checksums without persisting game data or local paths."""
+    return tuple(
+        (item.format_id.value, dict(item.metadata)["strings.storage"], item.sha256)
+        for item, _entries in _snapshot_localized_sources(snapshot)
+    )
+
+
+def live_localized_resource_fingerprints(
+    plugin_path: Path, language: str, *, authorize: Callable[[Path], None] | None = None
+) -> tuple[tuple[str, str, str], ...]:
+    return tuple(
+        (
+            _FORMATS[resource.suffix].value,
+            "loose" if resource.member_path is None else "bsa",
+            hashlib.sha256(resource.content).hexdigest(),
+        )
+        for resource in capture_plugin_resources(plugin_path, language, authorize=authorize)
+    )
 
 
 def localized_id_variants(sources) -> dict[int, tuple[FormatId, ...]]:

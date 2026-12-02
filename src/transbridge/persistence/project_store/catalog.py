@@ -15,6 +15,7 @@ from shutil import rmtree
 from uuid import uuid4
 
 from transbridge.application.contracts import Diagnostic, DiagnosticSeverity, DomainError, ErrorCategory
+from transbridge.application.io.plugin_localized_sources import LOCALIZED_RESOURCE_FINGERPRINTS
 from transbridge.application.projects.management import ProjectDeletion
 from transbridge.application.projects.recent_catalog import ProjectCatalogEntry, ProjectCatalogSnapshot
 from transbridge.application.workbench_statistics import StatisticsSummary
@@ -35,7 +36,7 @@ from .format import (
     ProjectStoreError,
     UnsupportedProjectFormat,
 )
-from .reads import read_summary
+from .reads import iter_source_read_entries, read_sources, read_summary
 from .records import WorkspaceProjects
 
 _ACTIVE = f"{PROJECT_ROOT}/active.json"
@@ -72,6 +73,27 @@ class ProjectCatalog:
     def file_sources(self, project_id: str):
         """Read source references and stored fingerprints without loading translations."""
         return self.projects.store_for(ProjectId(project_id)).sources(native_fields=False)
+
+    def localized_source_binding(self, project_id: str, source):
+        """Read a specific binding and fall back to original rows for older projects."""
+        with project_connection(self.projects.store_for(ProjectId(project_id)).path) as connection:
+            matches = read_sources(connection, source.namespace)
+            if not matches:
+                return None
+            (info,) = matches
+            if (info.reference_path, info.fingerprint, info.format_id, info.options) != (
+                source.reference_path,
+                source.fingerprint,
+                source.format_id,
+                source.options,
+            ):
+                return None
+            entries = (
+                ()
+                if LOCALIZED_RESOURCE_FINGERPRINTS in dict(info.format_fields)
+                else tuple(iter_source_read_entries(connection, info.namespace))
+            )
+            return info, entries
 
     @contextmanager
     def publish_name(self, name: str, *, excluding: ProjectId | None = None) -> Iterator[None]:

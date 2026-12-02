@@ -2,7 +2,9 @@
 """Reuse immutable source parses only while all input content remains identical."""
 
 from collections import OrderedDict
+from collections.abc import Callable
 from dataclasses import dataclass, fields, is_dataclass
+from functools import partial
 import hashlib
 import json
 from pathlib import Path
@@ -231,6 +233,11 @@ def source_input_signature(request, context=None):
 def _file_hash(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def source_path_authorizer(context) -> Callable[[Path], None] | None:
+    policy = _path_policy(context)
+    return partial(_authorize, policy=policy) if policy is not None else None
 
 
 def _path_policy(context):

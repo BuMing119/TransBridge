@@ -9,6 +9,11 @@ from pathlib import PureWindowsPath
 from transbridge.application.io.contracts import FormatId, SourceDescriptor, SourceSnapshot
 from transbridge.application.io.plugin_dialogue_catalog import METADATA_KEY as CATALOG_METADATA_KEY
 from transbridge.application.io.plugin_dialogue_order import METADATA_KEY
+from transbridge.application.io.plugin_localized_sources import (
+    LOCALIZED_RESOURCE_FINGERPRINTS,
+    captured_localized_resource_fingerprints,
+    localized_plugin_header,
+)
 from transbridge.application.io.sst_export import PLUGIN_SST_MASTERS, PLUGIN_SST_UNAVAILABLE
 from transbridge.converter.eet_entries import EET_CODEC_VERSION
 from transbridge.converter.sst_entries import SST_CODEC_VERSION
@@ -51,6 +56,13 @@ def extract_source(prepared: PreparedProjectSource) -> ExtractedSource:
         ):
             if name in metadata:
                 fields[name] = metadata[name]
+        if (
+            source.content is not None
+            and localized_plugin_header(source.content)
+            and "localized_sources" in metadata
+            and dict(descriptor.get("format_options") or {}).get("discover_sibling_strings", True)
+        ):
+            fields[LOCALIZED_RESOURCE_FINGERPRINTS] = captured_localized_resource_fingerprints(source)
     native_key = None
     native_records = ()
     format_records = ()

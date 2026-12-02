@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from typing import TYPE_CHECKING
 
 from transbridge.application.contracts import DomainError, ErrorCategory, RequestContext
 from transbridge.application.io.contracts import FormatId, SourceSnapshot
@@ -12,6 +13,9 @@ from transbridge.application.io.mutation import EntrySnapshot
 from transbridge.application.io.text_source_options import snapshot_read_options
 
 from .provisioning_models import ProjectSourcePreparationPort, ProjectSourceRequest
+
+if TYPE_CHECKING:
+    from .source_hydration_cache import SourceReadEntry
 
 
 def native_write_template(slot):
@@ -68,12 +72,13 @@ class ProjectPluginReferences:
 
 def bind_plugin_write_input(
     expected: SourceSnapshot,
-    entries: Iterable[EntrySnapshot],
+    entries: Iterable[EntrySnapshot | SourceReadEntry],
     path: str,
     context: RequestContext,
     preparer: ProjectSourcePreparationPort,
     *,
     input_encoding: str | None = None,
+    require_same_entries: bool = False,
 ) -> SourceSnapshot:
     if expected.format_id is not FormatId.PLUGIN_SSE:
         raise ValueError("this operation input must match a project plugin source")
@@ -108,20 +113,26 @@ def bind_plugin_write_input(
         raise DomainError(
             ErrorCategory.PREREQUISITE, "WRITE_STRINGS_INPUT_REQUIRED", "所选插件需要本次操作可读取的配套 Strings。"
         )
-    actual = {entry.entry_key: entry for entry in hydration.entries}
+    if not _matches_source_entries(entries, hydration.entries, exact=require_same_entries):
+        raise DomainError(
+            ErrorCategory.CONFLICT,
+            "WRITE_PLUGIN_ENTRY_MISMATCH",
+            "所选插件或配套 Strings 与工程保存的词条不匹配。",
+        )
+    return chosen
+
+
+def _matches_source_entries(entries, parsed_entries, *, exact: bool) -> bool:
+    actual = {entry.entry_key: entry for entry in parsed_entries}
     for entry in entries:
         # Historical projects can still contain blank rows excluded by the parser.
         if not entry.original.strip():
             continue
-        matched = actual.get(entry.entry_key)
+        matched = actual.pop(entry.entry_key, None) if exact else actual.get(entry.entry_key)
         if matched is None or (matched.original, matched.context, matched.string_id) != (
             entry.original,
             entry.context,
             entry.string_id,
         ):
-            raise DomainError(
-                ErrorCategory.CONFLICT,
-                "WRITE_PLUGIN_ENTRY_MISMATCH",
-                "所选插件或配套 Strings 与工程保存的词条不匹配。",
-            )
-    return chosen
+            return False
+    return not exact or not actual

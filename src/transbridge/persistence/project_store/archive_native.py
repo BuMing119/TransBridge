@@ -10,6 +10,7 @@ import xml.etree.ElementTree as ET
 from transbridge.application.io.contracts import FormatId
 from transbridge.application.io.plugin_dialogue_catalog import METADATA_KEY as CATALOG_METADATA_KEY
 from transbridge.application.io.plugin_dialogue_order import METADATA_KEY
+from transbridge.application.io.plugin_localized_sources import LOCALIZED_RESOURCE_FINGERPRINTS
 from transbridge.application.io.sst_export import (
     PLUGIN_SST_BLOCKER_CODES,
     PLUGIN_SST_LOCATOR,
@@ -40,6 +41,7 @@ _FORMAT_FIELDS = frozenset({
     CATALOG_METADATA_KEY,
     "localized_language",
     "localized_lookup_detected",
+    LOCALIZED_RESOURCE_FINGERPRINTS,
     "stage_policy_version",
     PLUGIN_SST_MASTERS,
     PLUGIN_SST_UNAVAILABLE,
@@ -172,6 +174,25 @@ def _validate_xml_locations(root):
 def _validate_plugin_fields(fields, fingerprint):
     if "localized_lookup_detected" in fields and type(fields["localized_lookup_detected"]) is not bool:
         raise ValueError("plugin localization indicator must be boolean")
+    if LOCALIZED_RESOURCE_FINGERPRINTS in fields:
+        resources = fields[LOCALIZED_RESOURCE_FINGERPRINTS]
+        if not isinstance(resources, tuple):
+            raise ValueError("plugin localized resource fingerprints must be a sequence")
+        formats = set()
+        for resource in resources:
+            if not isinstance(resource, tuple) or len(resource) != 3:
+                raise ValueError("plugin localized resource fingerprint is invalid")
+            format_id, storage, digest = resource
+            if (
+                not isinstance(format_id, str)
+                or format_id not in STRINGS_FORMATS
+                or format_id in formats
+                or storage not in ("loose", "bsa")
+                or not isinstance(digest, str)
+                or not _DIGEST.fullmatch(digest)
+            ):
+                raise ValueError("plugin localized resource fingerprint is invalid")
+            formats.add(format_id)
     if METADATA_KEY in fields:
         version, source_fingerprint, payload = fields[METADATA_KEY]
         if (
