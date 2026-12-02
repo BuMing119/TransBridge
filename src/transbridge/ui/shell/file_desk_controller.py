@@ -3,13 +3,17 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import logging
 from pathlib import Path, PureWindowsPath
+from weakref import WeakKeyDictionary
 
 from PyQt6.QtCore import Qt, QUrl
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import QHBoxLayout, QWidget
 
+from transbridge.application.io.identity import EntryRevision
+from transbridge.application.workbench_statistics import StatisticsSummary
 from transbridge.config.ui_preferences import ThemeMode
 from transbridge.ui.foundation.model import ThemeScheme
 from transbridge.ui.foundation.theme_service import ThemeApplyStatus, ThemePreference
@@ -17,11 +21,18 @@ from transbridge.ui.projection_types import active_source_name
 from transbridge.ui.workbench.file_source_formats import FILE_SOURCE_FORMATS
 from transbridge.ui.workers import ApiWorker
 
-from .start_center_directory import StartCenterDirectorySnapshot, read_start_center_directory
+from .start_center_directory import StartCenterDirectorySnapshot, progress_error_message, read_start_center_directory
 from .workspace_mode_switch import WorkspaceModeSwitch
 
 logger = logging.getLogger(__name__)
 _FORMAT_NAMES = {format_id: label for label, format_id in FILE_SOURCE_FORMATS if format_id}
+
+
+@dataclass(frozen=True, slots=True)
+class _FileDeskProgress:
+    revision: EntryRevision | None
+    summary: StatisticsSummary | None
+    error: str = ""
 
 
 def _read_ai_model_name() -> str:
@@ -65,10 +76,10 @@ class _FileDeskSnapshotLoader:
         self._pending = None
         self._closed = False
 
-    def request(self, revision: int, use_cases, context, collection=None) -> None:
+    def request(self, revision: int, use_cases, context, collection, source_revision: EntryRevision | None) -> None:
         if self._closed or self._is_closing():
             return
-        self._pending = revision, use_cases, context, collection
+        self._pending = revision, use_cases, context, collection, source_revision
         self._start_pending()
 
     def invalidate(self) -> None:
@@ -85,28 +96,28 @@ class _FileDeskSnapshotLoader:
     def _start_pending(self) -> None:
         if self._closed or self._worker is not None or self._pending is None or self._is_closing():
             return
-        revision, use_cases, context, collection = self._pending
-        source_revision = getattr(collection, "collection_revision", None)
+        revision, use_cases, context, collection, source_revision = self._pending
         self._pending = None
         try:
             worker = ApiWorker(_read_file_desk_snapshot, use_cases, context, collection, route_http_errors=False)
             self._worker = worker
             worker.result.connect(lambda value: self._deliver(revision, value, collection, source_revision))
-            worker.error.connect(lambda _error: self._failed(revision))
+            worker.exception.connect(lambda error: self._failed(revision, collection, source_revision, error))
             worker.finished.connect(self._finished)
             worker.start()
-        except Exception:
+        except Exception as error:
             self._worker = None
             logger.exception("Failed to start the file-desk snapshot loader")
+            self._failed(revision, collection, source_revision, error)
 
     def _deliver(self, revision: int, value, collection=None, source_revision=None) -> None:
         if not self._closed and not self._is_closing():
             snapshot, ai_model = value
             self._on_snapshot(revision, snapshot, ai_model, collection, source_revision)
 
-    def _failed(self, revision: int) -> None:
+    def _failed(self, revision: int, collection, source_revision: EntryRevision | None, error: Exception) -> None:
         if not self._closed and not self._is_closing():
-            self._on_snapshot(revision, StartCenterDirectorySnapshot(), "", None, None)
+            self._on_snapshot(revision, None, "", collection, source_revision, progress_error_message(error))
 
     def _finished(self) -> None:
         self._worker = None
@@ -123,8 +134,9 @@ class FileDeskController:
         self._restore_error = ""
         self._directory = StartCenterDirectorySnapshot()
         self._ai_model = ""
-        self._progress_key = None
-        self._active_progress = None
+        self._progress_cache: WeakKeyDictionary[object, _FileDeskProgress] = WeakKeyDictionary()
+        self._requested_progress: tuple[object, EntryRevision | None] | None = None
+        self._directory_refresh_pending = False
         self._snapshot_loader = _FileDeskSnapshotLoader(
             self._apply_snapshot, is_closing=lambda: getattr(host, "close_pending", False)
         )
@@ -145,6 +157,7 @@ class FileDeskController:
         host.context.config_changed.connect(self._refresh_account)
         host.context.user_changed.connect(self._refresh_account)
         host.context.project_installed.connect(self._clear_restore_error)
+        host.close_cancelled.connect(self._resume_snapshots)
         self._refresh_account()
 
     @property
@@ -269,7 +282,7 @@ class FileDeskController:
             self._render_state(force_snapshot=True)
             self.view.focus_default()
         else:
-            self._snapshot_loader.invalidate()
+            self._invalidate_snapshot_request()
 
     def _verified_user(self) -> dict | None:
         ctx = self._host.context
@@ -284,6 +297,15 @@ class FileDeskController:
 
     def close(self) -> None:
         self._snapshot_loader.close()
+
+    def _invalidate_snapshot_request(self) -> None:
+        self._requested_progress = None
+        self._directory_refresh_pending = False
+        self._snapshot_loader.invalidate()
+
+    def _resume_snapshots(self) -> None:
+        self._invalidate_snapshot_request()
+        self._refresh_snapshot()
 
     def refresh(self, *_args) -> None:
         self._render_state(force_snapshot=False)
@@ -316,11 +338,13 @@ class FileDeskController:
         project_sources: tuple[FileDeskSourceChoice, ...] = ()
         count = 0
         translated_count: int | None = None
+        progress_error = ""
         proofread_count = 0
         questionable_count = 0
         busy = bool(status)
         disabled = set()
-        need_snapshot = force_snapshot or self._snapshot_revision == 0
+        progress_collection = None
+        source_revision = None
 
         if slot is not None:
             source_name = active_source_name(ctx)
@@ -341,13 +365,17 @@ class FileDeskController:
                 disabled.update(("ai", "import", "export", "upload"))
                 translated_count = 0
             else:
-                progress_key = (slot.collection, getattr(slot.collection, "collection_revision", None))
-                if self._progress_key == progress_key and self._active_progress is not None:
-                    translated_count = self._active_progress.completed
-                    proofread_count = self._active_progress.proofread
-                    questionable_count = self._active_progress.needs_review
+                source_revision = slot.collection.collection_revision
+                cached = self._progress_cache.get(slot.collection)
+                if cached is not None and cached.revision == source_revision:
+                    progress = cached.summary
+                    progress_error = cached.error
+                    if progress is not None:
+                        translated_count = progress.completed
+                        proofread_count = progress.proofread
+                        questionable_count = progress.needs_review
                 else:
-                    need_snapshot = True
+                    progress_collection = slot.collection
             if not slot.source_id:
                 disabled.add("download")
             profiles = self._host.workbench.terminology_profile_controller
@@ -355,9 +383,6 @@ class FileDeskController:
                 disabled.add("export")
                 if not status:
                     status = profiles.write_error or "正在准备导出…"
-
-        if need_snapshot:
-            self._request_snapshot(slot.collection if slot is not None else None)
 
         self.view.set_state(
             FileDeskState(
@@ -369,6 +394,7 @@ class FileDeskController:
                 project_sources=project_sources,
                 total_count=count,
                 translated_count=translated_count,
+                progress_error=progress_error,
                 proofread_count=proofread_count,
                 questionable_count=questionable_count,
                 dirty=bool(slot is not None and ctx.dirty),
@@ -384,48 +410,59 @@ class FileDeskController:
                 theme_switch_available=getattr(self._host, "ui_foundation", None) is not None,
             )
         )
+        if force_snapshot or self._snapshot_revision == 0 or progress_collection is not None:
+            self._request_snapshot(progress_collection, source_revision, refresh_directory=force_snapshot)
 
-    def _request_snapshot(self, collection) -> None:
+    def _request_snapshot(self, collection, source_revision: EntryRevision | None, *, refresh_directory: bool) -> None:
         runtime = getattr(self._host, "app_runtime", None)
         if runtime is None:
             return
+        requested = self._requested_progress
+        if requested is not None and requested[0] is collection and requested[1] == source_revision:
+            self._directory_refresh_pending |= refresh_directory
+            return
+        self._requested_progress = (collection, source_revision) if collection is not None else None
+        self._directory_refresh_pending = False
         self._snapshot_revision += 1
         self._snapshot_loader.request(
             self._snapshot_revision,
             runtime.use_cases,
             self._host.runtime_context,
             collection,
+            source_revision,
         )
 
     def _apply_snapshot(
         self,
         revision: int,
-        snapshot: StartCenterDirectorySnapshot,
+        snapshot: StartCenterDirectorySnapshot | None,
         ai_model: str,
         collection=None,
-        source_revision=None,
+        source_revision: EntryRevision | None = None,
+        error: str = "",
     ) -> None:
         if revision != self._snapshot_revision or not self.active:
             return
-        self._directory = snapshot
-        if ai_model:
+        if snapshot is not None:
+            self._directory = snapshot
             self._ai_model = ai_model
-        else:
-            self._ai_model = ""
         slot = self._host.context.active_slot
-        progress = snapshot.active_progress
         if (
-            slot is not None
+            collection is not None
+            and slot is not None
             and slot.collection is collection
-            and source_revision == getattr(collection, "collection_revision", None)
-            and progress is not None
+            and source_revision == collection.collection_revision
         ):
-            self._progress_key = (collection, source_revision)
-            self._active_progress = progress
-        elif slot is None:
-            self._progress_key = None
-            self._active_progress = None
-        self._render_state(force_snapshot=False)
+            progress = snapshot.active_progress if snapshot is not None else None
+            if progress is None:
+                if snapshot is not None:
+                    error = snapshot.active_progress_error
+                error = error or "未取得当前文件的翻译统计。"
+            self._progress_cache[collection] = _FileDeskProgress(source_revision, progress, error)
+        refresh_directory = self._directory_refresh_pending
+        self._requested_progress = None
+        self._directory_refresh_pending = False
+        self._render_state(force_snapshot=refresh_directory)
 
     def _dispatch(self, action: str) -> None:
         if not self.active:
@@ -441,6 +478,11 @@ class FileDeskController:
         elif action == "open_workbench":
             self.select_mode(False)
             self._host.show_workbench()
+        elif action == "retry_progress":
+            slot = self._host.context.active_slot
+            if slot is not None:
+                self._progress_cache.pop(slot.collection, None)
+                self.refresh()
         elif action == "open_settings":
             self._open_settings()
         elif action == "toggle_theme":

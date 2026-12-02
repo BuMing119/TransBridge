@@ -76,6 +76,29 @@ def test_empty_desk_shows_recent_files_and_theme_toggle(desk, layout_app):
     assert opened == ["D:/Projects/Remiel/project.sqlite3"]
 
 
+def test_recent_files_share_the_five_most_recent_available_projects(desk):
+    recent = (
+        RecentProjectViewState("a", "Alpha", "/a", True),
+        RecentProjectViewState("b", "Bravo", "/b", True, updated_at="invalid"),
+        RecentProjectViewState("c", "Charlie", "/c", True, updated_at="2026-12-01T09:00:00Z"),
+        RecentProjectViewState("d", "Delta", "/d", True, updated_at="2026-12-01T17:00:00+08:00"),
+        RecentProjectViewState("e", "Echo", "/e", True, updated_at="2026-12-01T13:15:00+03:00"),
+        RecentProjectViewState("f", "Foxtrot", "/f", False, reason="目录不可用", updated_at="2026-12-02T00:00:00Z"),
+        RecentProjectViewState("z", "Zulu", "/z", True, updated_at="2026-12-01T07:40:00-04:00"),
+    )
+    expected_order = ["Zulu", "Echo", "Charlie", "Delta", "Alpha"]
+    state = FileDeskState(recent_projects=recent)
+    desk.set_state(state)
+
+    recent_list = desk._recent_list._list
+    assert desk._recent_list.isVisible()
+    assert [recent_list.item(i).text() for i in range(recent_list.count())] == expected_order
+
+    desk.set_state(replace(state, source_name="Current.esp"))
+    assert desk._recent_menu_button.isVisible()
+    assert [action.text() for action in desk._recent_menu.actions()] == expected_order
+
+
 def test_controls_follow_source_and_remote_capabilities(desk):
     state = FileDeskState(source_name="Remiel.esp", source_summary="12 条原文", total_count=12)
     desk.set_state(state)

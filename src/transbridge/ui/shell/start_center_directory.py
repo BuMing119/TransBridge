@@ -9,6 +9,7 @@ import logging
 from transbridge.application.projects import ProjectCatalogEntry
 from transbridge.application.tasks import OwnerRef
 from transbridge.application.workbench_statistics import StatisticsSummary, scope_statistics
+from transbridge.persistence.project_store.format import ProjectStorageConflict
 from transbridge.ui.workers import ApiWorker
 
 from .start_center import RecentProjectViewState, RecoveryItemViewState
@@ -22,6 +23,7 @@ class StartCenterDirectorySnapshot:
     recovery: tuple[RecoveryItemViewState, ...] = ()
     diagnostic: str = ""
     active_progress: StatisticsSummary | None = None
+    active_progress_error: str = ""
 
     def project_rows(self, active_project_id: str | None) -> tuple[RecentProjectViewState, ...]:
         # Another GUI process can change the shared startup pointer without
@@ -44,6 +46,13 @@ class StartCenterDirectorySnapshot:
             )
             for item in self.projects
         )
+
+
+def progress_error_message(error: Exception) -> str:
+    if isinstance(error, ProjectStorageConflict):
+        return "文件版本已变更，暂时无法读取进度。"
+    detail = str(error).strip()
+    return f"读取进度时出错：{detail}" if detail else "读取进度时出错。"
 
 
 def read_start_center_directory(use_cases, context, collection=None) -> StartCenterDirectorySnapshot:
@@ -83,16 +92,18 @@ def read_start_center_directory(use_cases, context, collection=None) -> StartCen
             logger.exception("Failed to project recoverable tasks for the start center")
             diagnostics.append("任务恢复状态暂时不可用。")
     progress = None
+    progress_error = ""
     if collection is not None:
         try:
             if hasattr(collection, "statistics"):
                 progress = scope_statistics(collection).summary
             else:
                 progress = StatisticsSummary.from_entries(collection)
-        except Exception:
+        except Exception as error:
             logger.exception("Could not read current source progress")
             diagnostics.append("当前文件的翻译进度暂时不可用。")
-    return StartCenterDirectorySnapshot(projects, recovery, "\n".join(diagnostics), progress)
+            progress_error = progress_error_message(error)
+    return StartCenterDirectorySnapshot(projects, recovery, "\n".join(diagnostics), progress, progress_error)
 
 
 class StartCenterDirectoryLoader:

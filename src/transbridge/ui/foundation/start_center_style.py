@@ -1,11 +1,9 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Theme-specific surfaces for the desktop start center."""
+"""Palette-driven surfaces for the desktop start center."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
-
-from PyQt6.QtGui import QColor
 
 from .start_creation_style import START_CREATION_STYLE
 
@@ -14,15 +12,7 @@ if TYPE_CHECKING:
 
 
 def compile_start_center_style(snapshot: ThemeSnapshot) -> str:
-    tokens = snapshot.tokens
-    color = tokens.semantic.focus
-    accent = QColor(color.red, color.green, color.blue)
-    hue, saturation, lightness, _ = accent.getHsl()
-    end = QColor.fromHsl((hue + 16) % 360, saturation, lightness).name()
-    base = snapshot.palette.base().color().name()
-    tint = snapshot.palette.light().color().name()
-    size = tokens.primitives.typography.body_size
-    gradient = f"qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {accent.name()}, stop:1 {end})"
+    size = snapshot.tokens.primitives.typography.body_size
     return f"""
 QWidget#startCenterLanding QLabel, QWidget#startCenterLanding QPushButton, QListWidget#startCenterProjectList {{
     font-family: "Microsoft YaHei UI";
@@ -31,13 +21,14 @@ QLabel#startCenterTitle, QLabel#startCenterProjectTitle {{
     color: palette(text); font-size: {size + 8:g}pt; font-weight: bold;
 }}
 QLabel[tbStartPanelHeading="true"] {{ color: palette(text); font-size: {size + 2:g}pt; font-weight: bold; }}
-QLabel#startBrandTile {{ background: {gradient}; border-radius: 12px; }}
+QLabel#startBrandTile {{ background: palette(link); border-radius: 12px; }}
 QLabel#startVersionTag, QLabel#startProjectCount {{
     background: palette(midlight); color: palette(shadow); padding: 2px 7px; border-radius: 8px;
     font-size: {size - 1:g}pt;
 }}
 QFrame#startCenterCurrent {{
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {base}, stop:0.4 {base}, stop:1 {tint});
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 palette(base), stop:0.4 palette(base),
+                                stop:1 palette(light));
     border: 1px solid palette(mid); border-radius: 16px;
 }}
 QLabel#startCurrentBadge, QLabel#startFolderTile {{
@@ -49,11 +40,11 @@ QLabel#startSourceChip {{
     font-family: Consolas, monospace; font-size: {size - 1:g}pt;
 }}
 QPushButton#startCenterContinue:enabled {{
-    background: {gradient}; color: palette(base); padding: 4px 14px; border-radius: 8px;
+    background: palette(link); color: palette(base); padding: 4px 14px; border-radius: 8px;
     border: 1px solid palette(link); font-weight: bold;
 }}
 QPushButton#startCenterContinue:focus {{ border: 2px solid palette(text); }}
-QPushButton#startCenterContinue:enabled:hover {{ background: palette(link); }}
+QPushButton#startCenterContinue:enabled:hover {{ border-color: palette(text); }}
 QPushButton[tbStartUtility="true"], QPushButton[tbStartBrowse="true"] {{
     color: palette(shadow); background: transparent; border: 1px solid transparent; padding: 3px 4px;
 }}

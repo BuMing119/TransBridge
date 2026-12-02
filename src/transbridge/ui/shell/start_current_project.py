@@ -8,9 +8,10 @@ from PyQt6.QtGui import QIcon, QPalette
 from PyQt6.QtWidgets import QBoxLayout, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, ElidedLabel, SemanticState, ThemedCard
+from transbridge.ui.foundation.components.translation_progress_legend import TranslationProgressLegend
 from transbridge.ui.foundation.tabler_icons import tabler_icon, tabler_pixmap
 
-from .start_translation_progress import TranslationProgressBar, stage_colors
+from .start_translation_progress import TranslationProgressBar
 
 
 class StartCurrentProject(ThemedCard):
@@ -81,7 +82,7 @@ class StartCurrentProject(ThemedCard):
         self.bar.setTextVisible(False)
         self.bar.setFixedHeight(7)
         progress.addWidget(self.bar)
-        self.legend = QLabel()
+        self.legend = TranslationProgressLegend()
         progress.addWidget(self.legend)
         column.addWidget(self.progress)
 
@@ -117,12 +118,7 @@ class StartCurrentProject(ThemedCard):
         return button
 
     def refresh_icons(self, palette):
-        self.legend.setText(
-            "　".join(
-                f'<span style="color:{color.name()}">●</span> {label}'
-                for color, label in zip(stage_colors(palette), ("已翻译", "已校对", "有疑问"), strict=True)
-            )
-        )
+        self.legend.refresh_palette(palette)
         self.mark.setPixmap(tabler_icon(self.mark, "folder", 24, semantic="accent", palette=palette).pixmap(24, 24))
         for button, glyph in ((self.directory_button, "folder"), (self.settings_button, "settings")):
             button.setIcon(tabler_icon(button, glyph, 15, palette=palette))

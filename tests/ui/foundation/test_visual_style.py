@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QFrame, QLabel, QVBoxLayout, QWidget
 import pytest
 
 from transbridge.config.paratranz_credentials import UnavailableCredentialStore
@@ -11,7 +11,9 @@ from transbridge.config.repository import ConfigRepository
 from transbridge.config.ui_preferences import ThemeMode, UiPreferenceRepository
 from transbridge.ui.foundation import theme_service as theme_service_module
 from transbridge.ui.foundation.builtins import DEFAULT_THEME_ID, create_builtin_registry
-from transbridge.ui.foundation.theme_service import ThemePreference, ThemeService
+from transbridge.ui.foundation.model import ThemeScheme
+from transbridge.ui.foundation.theme_service import ThemeApplyStatus, ThemePreference, ThemeService
+from transbridge.ui.foundation.visual_style import compile_application_stylesheet
 
 
 @pytest.fixture(scope="module")
@@ -29,10 +31,13 @@ def test_theme_service_installs_one_compiled_skin_and_restores_previous_style(
     qapp, tmp_path: Path, monkeypatch
 ) -> None:
     original = qapp.styleSheet()
-    service = ThemeService(qapp, create_builtin_registry(), _preferences(tmp_path / "visual.ini"))
+    preferences = _preferences(tmp_path / "visual.ini")
+    assert preferences.save_theme_preference(ThemeMode.LIGHT, DEFAULT_THEME_ID).saved
+    service = ThemeService(qapp, create_builtin_registry(), preferences)
     started = service.start()
 
     assert started.snapshot is not None
+    assert started.snapshot.effective_scheme is ThemeScheme.LIGHT
     light = qapp.styleSheet()
     assert 'QToolButton[tbNavItem="true"]:checked' in light
     assert 'QToolButton[tbNavIntent="true"]:hover' in light
@@ -64,14 +69,58 @@ def test_theme_service_installs_one_compiled_skin_and_restores_previous_style(
         real_set_stylesheet(stylesheet)
 
     monkeypatch.setattr(qapp, "setStyleSheet", count_stylesheet_apply)
-    service.set_preference(ThemePreference(ThemeMode.DARK, DEFAULT_THEME_ID), persist=False)
-    dark = qapp.styleSheet()
-    assert dark == light
+    for mode, scheme in ((ThemeMode.DARK, ThemeScheme.DARK), (ThemeMode.LIGHT, ThemeScheme.LIGHT)):
+        result = service.set_preference(ThemePreference(mode, DEFAULT_THEME_ID), persist=False)
+        assert result.status is ThemeApplyStatus.APPLIED
+        assert result.snapshot is not None
+        assert result.snapshot.effective_scheme is scheme
+        assert compile_application_stylesheet(result.snapshot) == light
+        assert qapp.styleSheet() == light
     assert stylesheet_applies == []
     assert len(service._stylesheet_cache) == 2
 
     service.close()
     assert qapp.styleSheet() == original
+
+
+def test_start_center_and_file_desk_repaint_surfaces_with_the_new_palette(qapp, tmp_path: Path) -> None:
+    preferences = _preferences(tmp_path / "surfaces.ini")
+    assert preferences.save_theme_preference(ThemeMode.LIGHT, DEFAULT_THEME_ID).saved
+    service = ThemeService(qapp, create_builtin_registry(), preferences)
+    host = QWidget()
+    layout = QVBoxLayout(host)
+    cards = [QFrame(host), QFrame(host)]
+    brand_tiles = [QLabel(host), QLabel(host)]
+    for widget, name in zip(
+        [*cards, *brand_tiles],
+        ("startCenterCurrent", "fileDeskSourceCard", "startBrandTile", "fileDeskBrandTile"),
+        strict=True,
+    ):
+        widget.setObjectName(name)
+        widget.setFixedSize(160, 80)
+        layout.addWidget(widget)
+
+    original_palette = qapp.palette()
+    try:
+        assert service.start().snapshot is not None
+        host.show()
+        for mode in (ThemeMode.LIGHT, ThemeMode.DARK, ThemeMode.LIGHT):
+            result = service.set_preference(ThemePreference(mode, DEFAULT_THEME_ID), persist=False)
+            assert result.snapshot is not None
+            palette = result.snapshot.palette
+            qapp.processEvents()
+            for card in cards:
+                image = card.grab().toImage()
+                scale = image.devicePixelRatio()
+                assert image.pixelColor(round(12 * scale), round(12 * scale)) == palette.base().color()
+                assert image.pixelColor(round(148 * scale), round(68 * scale)) != palette.base().color()
+            for tile in brand_tiles:
+                image = tile.grab().toImage()
+                assert image.pixelColor(image.width() // 2, image.height() // 2) == palette.link().color()
+    finally:
+        host.close()
+        service.close()
+        qapp.setPalette(original_palette)
 
 
 def test_stylesheet_apply_failure_restores_last_good_skin(qapp, tmp_path: Path, monkeypatch) -> None:

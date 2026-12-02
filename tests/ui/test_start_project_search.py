@@ -10,7 +10,16 @@ from transbridge.ui.shell.start_center_projects import StartCenterProjectsPanel
 
 def test_search_matches_source_or_name_and_opens_filtered_project(layout_app):
     panel = StartCenterProjectsPanel()
-    a = RecentProjectViewState("a", "城镇", "/a", True, source_name="Riverwood.esm", total=12, translated=3)
+    a = RecentProjectViewState(
+        "a",
+        "城镇",
+        "/a",
+        True,
+        source_name="Riverwood.esm 等 2 个文件",
+        sources=(("riverwood", "Riverwood.esm"), ("whiterun", "Whiterun.esp")),
+        total=12,
+        translated=3,
+    )
     b = RecentProjectViewState("b", "旧译本", "/b", True)
     panel.render((a, b), current=True)
     panel.resize(620, 320)
@@ -24,6 +33,9 @@ def test_search_matches_source_or_name_and_opens_filtered_project(layout_app):
         assert panel.count_badge.text() == "1"
         assert only.text() == "城镇"
         assert "已翻译 25%" in only.data(Qt.ItemDataRole.AccessibleTextRole)
+        panel.search.setText("  RUN.ESP  ")
+        assert panel.project_list.count() == 1
+        assert panel.project_list.item(0).text() == "城镇"
         # A background directory refresh keeps the current query.
         panel.render((b, a), current=True)
         assert panel.project_list.count() == 1

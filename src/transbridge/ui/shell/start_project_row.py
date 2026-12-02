@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QDateTime, QRect, QSize, Qt
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QIcon, QPainter
+from PyQt6.QtGui import QFont, QFontMetrics, QIcon, QPainter
 from PyQt6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 from .start_translation_progress import paint_stage_track
@@ -59,11 +59,11 @@ class ProjectRowDelegate(QStyledItemDelegate):
         rect = option.rect.adjusted(14, 0, -14, 0)
         palette = option.palette
         percent = progress_percent(project)
-        accent = palette.linkVisited().color() if percent == 100 else palette.link().color()
+        accent_brush = palette.linkVisited() if percent == 100 else palette.link()
         if not project.available:
-            accent = palette.shadow().color()
+            accent_brush = palette.shadow()
         tile = QRect(rect.left(), rect.center().y() - 17, 35, 35)
-        tint = QColor(accent)
+        tint = accent_brush.color()
         tint.setAlpha(23)
         self._round_rect(painter, tile, tint, 9)
         icon = index.data(Qt.ItemDataRole.DecorationRole)
@@ -78,7 +78,7 @@ class ProjectRowDelegate(QStyledItemDelegate):
         painter.setFont(secondary)
         if percent is not None and rect.width() >= 230:
             progress = QRect(rect.right() - 85, rect.center().y() - 16, 86, 33)
-            self._progress(painter, progress, percent, accent, palette, project)
+            self._progress(painter, progress, percent, accent_brush.color(), palette, project)
             rect.setRight(progress.left() - 16)
 
         summary = project_summary(project)

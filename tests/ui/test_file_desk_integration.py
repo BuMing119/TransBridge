@@ -1,4 +1,5 @@
 from pathlib import Path
+from threading import Event, current_thread
 from types import SimpleNamespace
 
 from PyQt6.QtCore import QPoint, Qt, QTimer
@@ -10,12 +11,16 @@ import pytest
 from tests.plugin_fixtures import write_plugin
 from tests.ui.test_project_creation_reuse import _until
 from transbridge.application.contracts import RequestContext
+from transbridge.application.io import ChangeSet, EntryPatch, MutationStatus, Provenance
 from transbridge.application.ports.paratranz import ParaTranzProject
 from transbridge.bootstrap import build_runtime
 from transbridge.persistence import WorkspaceState
+from transbridge.persistence.project_store.format import ProjectStorageConflict
 from transbridge.ui.app import create_workbench_context
 from transbridge.ui.main_window import MainWindow
+from transbridge.ui.shell import file_desk_controller, start_center_directory
 from transbridge.ui.shell.file_desk_view import FileDeskView
+from transbridge.ui.shell.start_center_directory import StartCenterDirectorySnapshot
 from transbridge.ui.tools.fomod import FomodPanel
 
 
@@ -69,12 +74,58 @@ def _mode(window, name):
     return window.findChild(QPushButton, f"shell{name}Mode")
 
 
-def _open_plugin(window, tmp_path, monkeypatch):
-    plugin = write_plugin(tmp_path / "Original.esp", [(0x800, "Npc", "Hello")])
+def _open_plugin(window, tmp_path, monkeypatch, records=((0x800, "Npc", "Hello"),)):
+    plugin = write_plugin(tmp_path / "Original.esp", records)
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (str(plugin), ""))
     _button(window, "source").click()
     _until(lambda: window.context.active_slot and not window._file_desk._source.busy)
     return plugin
+
+
+def _edit_collection_in_place(window, collection):
+    entry = next(iter(collection))
+    change = ChangeSet(
+        "file-desk-test",
+        (EntryPatch.create(entry.identity, translation="你好", stage=1),),
+        ((entry.identity, entry.revision),),
+        Provenance("file-desk-test", "user", "inline"),
+    )
+    request = RequestContext(
+        "user", run_id="file-desk-test", permissions=frozenset({"entry.translation.write", "entry.stage.write"})
+    )
+    assert collection.apply(change, request).status is MutationStatus.APPLIED
+    window._file_desk.refresh()
+
+
+@pytest.mark.parametrize("simple", [True, False])
+def test_ai_candidates_follow_opening_mode_with_a_standard_table_selection(desk_window, tmp_path, monkeypatch, simple):
+    window = desk_window
+    records = [(0x800, "One", "First"), (0x801, "Two", "Second"), (0x802, "Three", "Third")]
+    _open_plugin(window, tmp_path, monkeypatch, records)
+    third = next(entry for entry in window.context.collection if entry.original == "Third")
+    assert window.context.update_projected_entry(third.identity, translation="第三", stage=1).is_success
+    _mode(window, "Standard").click()
+    window.show_workbench()
+    preview = window.workbench.preview
+    table = preview._table
+    _until(lambda: table.entry_at_row(0) is not None)
+    table.selectRow(0)
+    assert len(preview.selected_row_entry_keys()) == 1
+    selected = table.entry_at_row(0).original
+    assert selected in {"First", "Second"}
+    if simple:
+        _mode(window, "Simple").click()
+        _button(window, "ai").click()
+    else:
+        window.tool_windows.open_ai_translator()
+    _until(lambda: "ai_translator" in window.workbench._tool_windows)
+    translator = window.workbench._tool_windows["ai_translator"]
+    try:
+        (task,) = translator._task_sources()
+        assert task.key == window.context.active_key
+        assert {entry.original for entry in task.translate_entries} == ({"First", "Second"} if simple else {selected})
+    finally:
+        translator.close()
 
 
 @pytest.mark.parametrize("desk_window", ["standard"], indirect=True)
@@ -291,6 +342,132 @@ def test_simple_mode_progress_updates_and_workbench_handoff(desk_window, tmp_pat
     _button(window, "open_workbench").click()
     assert _mode(window, "Standard").isChecked()
     assert window.central_stack.currentWidget() is window.workbench
+
+
+@pytest.mark.parametrize(
+    ("failure", "message"),
+    [
+        ("missing", "未取得当前文件的翻译统计。"),
+        ("conflict", "文件版本已变更，暂时无法读取进度。"),
+        ("exception", "读取进度时出错：统计读取失败"),
+    ],
+)
+def test_simple_mode_progress_failure_waits_for_retry_or_revision(desk_window, tmp_path, monkeypatch, failure, message):
+    window = desk_window
+    controller = window._file_desk
+    desk = controller.view
+    gui_thread = current_thread()
+    attempts = []
+    conflicts = []
+    read_directory = file_desk_controller.read_start_center_directory
+    summary_type = start_center_directory.StatisticsSummary
+    read_statistics = summary_type.from_entries
+
+    def statistics(_cls, collection):
+        if failure == "conflict" and len(attempts) == 1:
+            attempted_collection, _, worker_thread = attempts[0]
+            if attempted_collection is collection and worker_thread is current_thread():
+                conflicts.append(collection)
+                raise ProjectStorageConflict("stale project revision")
+        return read_statistics(collection)
+
+    def read(use_cases, context, collection):
+        if collection is not None:
+            attempts.append((collection, collection.collection_revision, current_thread()))
+            if len(attempts) == 1:
+                if failure == "missing":
+                    return StartCenterDirectorySnapshot()
+                if failure == "exception":
+                    raise RuntimeError("统计读取失败")
+        return read_directory(use_cases, context, collection)
+
+    monkeypatch.setattr(file_desk_controller, "read_start_center_directory", read)
+    monkeypatch.setattr(summary_type, "from_entries", classmethod(statistics))
+    _open_plugin(window, tmp_path, monkeypatch)
+    retry = _button(window, "retry_progress")
+    _until(lambda: desk._progress_numbers.full_text == "翻译进度暂不可用")
+    _until(lambda: controller._snapshot_loader._worker is None)
+    assert retry.isVisible() and retry.isEnabled()
+    assert desk._progress_error.isVisible() and desk._progress_error.text() == message
+    assert not desk._progress_bar.isVisible()
+    assert _button(window, "ai").isEnabled()
+    collection = window.context.collection
+    revision = collection.collection_revision
+    assert len(attempts) == 1 and attempts[0][:2] == (collection, revision) and attempts[0][2] is not gui_thread
+    assert conflicts == ([collection] if failure == "conflict" else [])
+
+    for _ in range(3):
+        controller.refresh()
+        window.context.collection_changed.emit(collection)
+        window.context.project_changed.emit()
+    _mode(window, "Standard").click()
+    _mode(window, "Simple").click()
+    _until(lambda: controller._snapshot_loader._worker is None)
+    assert len(attempts) == 1
+    assert desk._progress_numbers.full_text == "翻译进度暂不可用"
+    assert desk._progress_error.text() == message
+
+    if failure == "conflict":
+        _edit_collection_in_place(window, collection)
+        _until(lambda: desk._progress_numbers.full_text == "1 / 1 条已翻译 · 100%")
+        assert len(attempts) == 2 and attempts[1][0] is collection and attempts[1][1] != revision
+    else:
+        retry.click()
+        _until(lambda: desk._progress_numbers.full_text == "0 / 1 条已翻译 · 0%")
+        assert len(attempts) == 2 and attempts[1][:2] == (collection, revision)
+    assert not retry.isVisible() and not desk._progress_error.isVisible() and desk._progress_bar.isVisible()
+
+
+@pytest.mark.parametrize("change", ["revision", "source"])
+def test_simple_mode_discards_stale_progress_failure(desk_window, tmp_path, monkeypatch, change):
+    window = desk_window
+    controller = window._file_desk
+    desk = controller.view
+    attempts = []
+    first_release = Event()
+    second_release = Event()
+    read_directory = file_desk_controller.read_start_center_directory
+
+    def read(use_cases, context, collection):
+        if collection is not None:
+            attempts.append((collection, collection.collection_revision))
+            if len(attempts) == 1:
+                assert first_release.wait(10)
+                raise RuntimeError("previous collection revision")
+            if len(attempts) == 2:
+                assert second_release.wait(10)
+        return read_directory(use_cases, context, collection)
+
+    monkeypatch.setattr(file_desk_controller, "read_start_center_directory", read)
+    try:
+        _open_plugin(window, tmp_path, monkeypatch)
+        _until(lambda: len(attempts) == 1)
+        initial = window.context.collection
+        if change == "revision":
+            _edit_collection_in_place(window, initial)
+            expected_progress = "1 / 1 条已翻译 · 100%"
+        else:
+            plugin = write_plugin(tmp_path / "Next.esp", [(0x800, "New", "Other"), (0x801, "More", "Next")])
+            controller._source.open_path(str(plugin))
+            _until(lambda: window.context.collection is not initial and not controller._source.busy)
+            expected_progress = "0 / 2 条已翻译 · 0%"
+        collection = window.context.collection
+        first_release.set()
+        _until(lambda: len(attempts) == 2)
+        assert attempts[0] != attempts[1]
+        assert attempts[1] == (collection, collection.collection_revision)
+        assert desk._progress_numbers.full_text == "正在统计翻译进度…"
+        assert not _button(window, "retry_progress").isVisible() and not desk._progress_error.isVisible()
+        for _ in range(3):
+            controller.refresh()
+            window.context.collection_changed.emit(collection)
+        second_release.set()
+        _until(lambda: desk._progress_numbers.full_text == expected_progress)
+        _until(lambda: controller._snapshot_loader._worker is None)
+        assert len(attempts) == 2
+    finally:
+        first_release.set()
+        second_release.set()
 
 
 def test_simple_mode_settings_and_theme_preserve_header_geometry(desk_window, monkeypatch):

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -26,6 +27,7 @@ from PyQt6.QtWidgets import (
 
 from transbridge.ui.foundation.accessibility import configure_accessible_widget
 from transbridge.ui.foundation.components import ComponentStyle, ElidedLabel, SemanticState, WrappingLabel
+from transbridge.ui.foundation.components.translation_progress_legend import TranslationProgressLegend
 from transbridge.ui.foundation.tabler_icons import tabler_icon, tabler_pixmap
 
 from .file_desk_details import FileDeskWorkflowSection, make_desk_button, make_value_label
@@ -36,10 +38,18 @@ from .file_desk_widgets import (
     populate_recent_menu,
     populate_source_switcher,
 )
-from .start_translation_progress import TranslationProgressBar, stage_colors
+from .start_translation_progress import TranslationProgressBar
 
 if TYPE_CHECKING:
     from .start_center import RecentProjectViewState
+
+
+def _recent_project_sort_key(project: RecentProjectViewState) -> tuple[bool, datetime | None]:
+    try:
+        updated_at = datetime.fromisoformat(project.updated_at)
+    except ValueError:
+        return False, None
+    return True, updated_at if updated_at.tzinfo is not None else updated_at.replace(tzinfo=UTC)
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,6 +75,7 @@ class FileDeskState:
     disabled_actions: frozenset[str] = frozenset()
     recent_projects: tuple[RecentProjectViewState, ...] = ()
     theme_switch_available: bool = False
+    progress_error: str = ""
 
 
 class FileDeskView(QWidget):
@@ -282,6 +293,10 @@ class FileDeskView(QWidget):
         progress_header.addWidget(self._progress_numbers, 1)
         progress_layout.addLayout(progress_header)
 
+        self._progress_error = WrappingLabel(parent=self._progress_box)
+        self._progress_error.setProperty("tbSecondary", True)
+        progress_layout.addWidget(self._progress_error)
+
         self._progress_bar = TranslationProgressBar()
         self._progress_bar.setObjectName("fileDeskProgress")
         self._progress_bar.setAccessibleName("翻译进度")
@@ -291,9 +306,13 @@ class FileDeskView(QWidget):
 
         self._progress_footer = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self._progress_footer.setSpacing(8)
-        self._legend = QLabel(self._progress_box)
+        self._legend = TranslationProgressLegend(self._progress_box)
         self._legend.setWordWrap(True)
         self._progress_footer.addWidget(self._legend, 1)
+        retry_progress = make_desk_button(
+            "retry_progress", "重新统计", self._progress_box, self._buttons, self.requested.emit, link=True
+        )
+        self._progress_footer.addWidget(retry_progress)
         workbench_btn = make_desk_button(
             "open_workbench", "在工作台查看译文 →", self._progress_box, self._buttons, self.requested.emit, link=True
         )
@@ -346,12 +365,7 @@ class FileDeskView(QWidget):
         theme_btn.setToolTip(theme_label)
         theme_btn.setIcon(tabler_icon(theme_btn, "sun" if dark else "moon", 16, palette=palette))
 
-        self._legend.setText(
-            "　".join(
-                f'<span style="color:{color.name()}">●</span> {label}'
-                for color, label in zip(stage_colors(palette), ("已翻译", "已校对", "有疑问"), strict=True)
-            )
-        )
+        self._legend.refresh_palette(palette)
         self._details.refresh_icons(palette, dpr)
         self._recent_list.refresh_icons(palette)
 
@@ -465,29 +479,38 @@ class FileDeskView(QWidget):
     def _update_recent_controls(
         self, has_source: bool, recent: tuple[RecentProjectViewState, ...], active_source_id: str
     ) -> None:
-        available = tuple(item for item in recent if item.available)[:5]
-        self._recent_list.set_projects(available, self.palette())
-        self._recent_list.setVisible(not has_source and bool(available))
+        available = (item for item in recent if item.available)
+        latest = tuple(sorted(available, key=_recent_project_sort_key, reverse=True)[:5])
+        self._recent_list.set_projects(latest, self.palette())
+        self._recent_list.setVisible(not has_source and bool(latest))
         populate_recent_menu(
             self._recent_menu,
-            available,
+            latest,
             active_source_id,
             self.recent_project_requested.emit,
             self.recent_source_requested.emit,
         )
-        self._recent_menu_button.setVisible(has_source and bool(available))
+        self._recent_menu_button.setVisible(has_source and bool(latest))
 
     def _update_progress(self, state: FileDeskState, has_source: bool) -> None:
         total = max(0, state.total_count)
         translated = state.translated_count
-        measured = has_source and total > 0 and translated is not None
-        self._progress_box.setVisible(has_source and total > 0)
-        if measured:
+        show_progress = has_source and total > 0
+        unavailable = show_progress and bool(state.progress_error)
+        self._progress_box.setVisible(show_progress)
+        self._progress_error.setText(state.progress_error)
+        self._progress_error.setVisible(unavailable)
+        self._progress_bar.setVisible(not unavailable)
+        self._legend.setVisible(not unavailable)
+        self._buttons["retry_progress"].setVisible(unavailable)
+        if show_progress and translated is not None:
             percentage = 100 if translated >= total else min(99, round(translated * 100 / total))
             self._progress_numbers.set_full_text(f"{translated:,} / {total:,} 条已翻译 · {percentage}%")
             self._progress_bar.set_counts(total, translated, state.proofread_count, state.questionable_count)
             self._legend.setToolTip(self._progress_bar.toolTip())
-        elif has_source and total > 0:
+        elif unavailable:
+            self._progress_numbers.set_full_text("翻译进度暂不可用")
+        elif show_progress:
             self._progress_numbers.set_full_text("正在统计翻译进度…")
             self._progress_bar.set_counts(total, 0, 0, 0)
 

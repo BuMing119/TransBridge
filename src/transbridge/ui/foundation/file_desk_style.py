@@ -5,8 +5,6 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PyQt6.QtGui import QColor
-
 if TYPE_CHECKING:
     from .theme_service import ThemeSnapshot
 
@@ -14,23 +12,16 @@ if TYPE_CHECKING:
 def compile_file_desk_style(snapshot: ThemeSnapshot) -> str:
     """Compile styles for the simple-mode workspace aligned with the start-center design language."""
 
-    tokens = snapshot.tokens
-    color = tokens.semantic.focus
-    accent = QColor(color.red, color.green, color.blue)
-    hue, saturation, lightness, _ = accent.getHsl()
-    end = QColor.fromHsl((hue + 16) % 360, saturation, lightness).name()
-    base = snapshot.palette.base().color().name()
-    tint = snapshot.palette.light().color().name()
-    body_size = tokens.primitives.typography.body_size
-    small_size = tokens.primitives.typography.small_size
-    radius = round(tokens.primitives.radii.md)
-    gradient = f"qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {accent.name()}, stop:1 {end})"
+    primitives = snapshot.tokens.primitives
+    body_size = primitives.typography.body_size
+    small_size = primitives.typography.small_size
+    radius = round(primitives.radii.md)
     return f"""
 QWidget#fileDesk QLabel, QWidget#fileDesk QPushButton, QListWidget#fileDeskRecentList {{
     font-family: "Microsoft YaHei UI";
 }}
 QLabel#fileDeskBrandTile {{
-    background: {gradient};
+    background: palette(link);
     border-radius: 12px;
 }}
 QLabel#fileDeskTitle {{
@@ -44,7 +35,8 @@ QLabel[fileDeskSectionHeading="true"] {{
     font-weight: 600;
 }}
 QFrame#fileDeskSourceCard {{
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {base}, stop:0.45 {base}, stop:1 {tint});
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 palette(base), stop:0.45 palette(base),
+                                stop:1 palette(light));
     border: 1px solid palette(mid);
     border-radius: 16px;
 }}
@@ -112,7 +104,7 @@ QPushButton[fileDeskActionCard="true"] {{
     text-align: left;
 }}
 QPushButton[fileDeskActionCard="true"][fileDeskEmphasized="true"]:enabled {{
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 {base}, stop:1 {tint});
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 palette(base), stop:1 palette(light));
     border: 2px solid palette(link);
 }}
 QPushButton[fileDeskActionCard="true"]:enabled:hover,
@@ -136,7 +128,7 @@ QLabel[fileDeskCardIcon="true"] {{
     border-radius: 10px;
 }}
 QLabel[fileDeskCardIcon="true"][fileDeskEmphasized="true"] {{
-    background: {gradient};
+    background: palette(link);
 }}
 QLabel[fileDeskCardTitle="true"] {{
     color: palette(text);
@@ -202,7 +194,7 @@ QPushButton#fileDesk_source_switcher::menu-indicator {{
 }}
 QPushButton#fileDesk_source[tbSemanticState="primary"]:enabled,
 QPushButton#fileDesk_export[tbSemanticState="primary"]:enabled {{
-    background: {gradient};
+    background: palette(link);
     color: palette(base);
     border: 1px solid palette(link);
     border-radius: {radius}px;
@@ -211,7 +203,6 @@ QPushButton#fileDesk_export[tbSemanticState="primary"]:enabled {{
 }}
 QPushButton#fileDesk_source[tbSemanticState="primary"]:enabled:hover,
 QPushButton#fileDesk_export[tbSemanticState="primary"]:enabled:hover {{
-    background: palette(link);
     border-color: palette(text);
 }}
 QPushButton#fileDesk_source[tbSemanticState="primary"]:enabled:focus,

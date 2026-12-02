@@ -2,18 +2,10 @@
 """Stage overlays shared by the current project and catalog progress bars."""
 
 from PyQt6.QtCore import QRectF, Qt
-from PyQt6.QtGui import QColor, QPainter, QPainterPath
+from PyQt6.QtGui import QPainter, QPainterPath
 from PyQt6.QtWidgets import QProgressBar
 
-
-def stage_colors(palette):
-    # The warning text token is dark amber in light mode. Use its saturation
-    # to produce a yellow fill that remains distinct at miniature track sizes.
-    warning = palette.dark().color()
-    yellow = QColor.fromHsv(
-        46, max(150, warning.hsvSaturation()), 236 if palette.base().color().lightness() > 128 else 255
-    )
-    return palette.link().color(), palette.linkVisited().color(), yellow
+from transbridge.ui.foundation.components.translation_progress_legend import stage_colors
 
 
 def stage_description(translated, proofread, questionable):

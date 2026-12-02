@@ -166,7 +166,13 @@ class StartCenterProjectsPanel(QWidget):
 
     def _apply_filter(self):
         query = self.search.text().strip().casefold()
-        projects = [p for p in self._projects if query in p.name.casefold() or query in p.source_name.casefold()]
+        projects = [
+            project
+            for project in self._projects
+            if query in project.name.casefold()
+            or query in project.source_name.casefold()
+            or any(query in source_name.casefold() for _, source_name in project.sources)
+        ]
         selected = self.project_list.currentItem()
         selected_id = selected.data(PROJECT_ID_ROLE) if selected else None
         scroll = self.project_list.verticalScrollBar().value()
