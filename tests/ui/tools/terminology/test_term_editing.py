@@ -2,20 +2,25 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 from PyQt6.QtCore import QItemSelectionModel, Qt
-from PyQt6.QtGui import QStandardItem, QStandardItemModel
+from PyQt6.QtGui import QStandardItem, QStandardItemModel, QTextCursor
 from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
 import pytest
 
 from tests.application.terminology.test_build import _entry
 from tests.integration.bootstrap.test_terminology_build_review import _Harness
+from tests.ui.responsive_layout_support import apply_layout_font, settle_layout, themed_layout_app as themed_layout_app
+from tests.ui.tools import test_narrow_terminology_surfaces as layout_support
 from transbridge.application.terminology.models import DecisionStatus, ScopeKind, TermDecision, TermScope
+from transbridge.config.ui_preferences import ThemeMode
 from transbridge.persistence.terminology.repository import SqliteTerminologyRepository
+from transbridge.ui.foundation.theme_service import ThemePreference
 from transbridge.ui.tools.terminology.draft_interactions import DraftInteractionController
 from transbridge.ui.tools.terminology.draft_view import DraftView
 from transbridge.ui.tools.terminology.presenter import TerminologyPresenter, TerminologyUiServices
 from transbridge.ui.tools.terminology.term_edit_dialog import TermEditDialog
 
 _APP = QApplication.instance() or QApplication([])
+theme = layout_support.theme
 
 
 @pytest.fixture
@@ -77,6 +82,42 @@ def test_complete_form_validates_without_losing_inputs_and_waits_for_save():
     dialog.save_button.click()
     dialog.saved()
     assert dialog.result() == QDialog.DialogCode.Accepted
+
+
+def test_long_review_inputs_stay_editable_and_copyable_after_invalidation(layout_app, theme):
+    dialog = TermEditDialog()
+    dialog.resize(640, 660)
+    dialog.variants.setPlainText("Alias A\n" + "Alias B " * 400 + "ending")
+    notes = "Original note\n" + "备注" * 1500 + "备注结尾"
+    dialog.notes.setPlainText(notes)
+    dialog.original.setText("Original")
+    dialog.translation.setText("译名")
+    values = dialog.values()
+    try:
+        dialog.show()
+        for mode in (ThemeMode.LIGHT, ThemeMode.DARK, ThemeMode.LIGHT):
+            snapshot = theme.set_preference(ThemePreference(mode), persist=False).snapshot
+            apply_layout_font(dialog, snapshot, 14)
+            settle_layout(layout_app)
+            assert dialog.values() == values and dialog.has_unsaved_inputs
+            assert dialog.save_button.property("tbSemanticState") == "primary"
+            for field in (dialog.variants, dialog.notes):
+                assert field.width() == dialog.form_widget.width()
+                assert field.height() > 100 and not field.isReadOnly()
+        dialog._context_changed()
+        settle_layout(layout_app)
+        assert not dialog.save_button.isEnabled() and dialog.has_unsaved_inputs
+        assert dialog.values() == values
+        dialog.notes.selectAll()
+        dialog.notes.copy()
+        assert layout_app.clipboard().text() == notes
+        for field in (dialog.variants, dialog.notes):
+            assert field.isReadOnly() and field.property("tbReadOnlyField")
+            field.moveCursor(QTextCursor.MoveOperation.Start)
+            image = field.viewport().grab().toImage()
+            assert image.pixelColor(image.width() - 3, 3) == snapshot.palette.midlight().color()
+    finally:
+        dialog.deleteLater()
 
 
 def test_add_prepares_before_asking_for_input_and_guides_first_time_user(monkeypatch):
@@ -320,6 +361,8 @@ def test_draft_multi_selection_has_count_and_does_not_offer_bulk_translation_cho
         item.setData(term, Qt.ItemDataRole.UserRole)
         model.appendRow(item)
     view = DraftView(model)
+    assert view.table.parentWidget().objectName() == "tbTableSurface"
+    assert not view.table.showGrid() and not view.table.alternatingRowColors()
     selected = []
     view.batch_requested.connect(lambda items, action: selected.append((items, action)))
     for index in (0, 2):

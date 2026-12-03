@@ -14,6 +14,7 @@ from transbridge.application.contracts import JobRef
 from transbridge.application.tasks import JobSnapshot, JobState
 from transbridge.application.tasks.activity import TaskActivityViewState
 from transbridge.application.terminology_sync.models import TerminologySyncMode
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
 
 from .sync_copy import ACTION_LABELS, STATUS_LABELS, label, target_text
 from .sync_details import SyncDetailsTable, plan_rows
@@ -104,9 +105,11 @@ class TerminologySyncPanel(QFrame):
         ):
             row = QHBoxLayout()
             for button in buttons:
+                ComponentStyle.apply_static(button, ComponentKind.BUTTON)
                 row.addWidget(button)
             row.addStretch(1)
             layout.addLayout(row)
+        ComponentStyle.apply_state(self.execute_button, SemanticState.PRIMARY)
         for button in (
             self.activate_button,
             self.confirm_button,

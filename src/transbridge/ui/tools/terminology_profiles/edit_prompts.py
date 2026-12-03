@@ -3,11 +3,15 @@
 
 from __future__ import annotations
 
-from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QListWidget, QMessageBox, QVBoxLayout
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QListWidget, QListWidgetItem, QMessageBox, QVBoxLayout
+
+from transbridge.ui.foundation.components.review import style_dialog_buttons, style_review_list
 
 
 def choose_unsaved_action(parent, name: str) -> QMessageBox.StandardButton:
     box = QMessageBox(parent)
+    box.setTextFormat(Qt.TextFormat.PlainText)
     box.setWindowTitle("未保存的修改")
     box.setIcon(QMessageBox.Icon.Warning)
     box.setText(f"“{name}”有未保存的修改。")
@@ -17,6 +21,7 @@ def choose_unsaved_action(parent, name: str) -> QMessageBox.StandardButton:
     box.button(buttons.Save).setText("保存")
     box.button(buttons.Discard).setText("放弃修改")
     box.button(buttons.Cancel).setText("取消")
+    style_dialog_buttons(box, primary=buttons.Save, danger=buttons.Discard)
     box.setDefaultButton(buttons.Cancel)
     return QMessageBox.StandardButton(box.exec())
 
@@ -33,13 +38,15 @@ def confirm_archive(parent, name: str, selections, variant_names: dict[str, str]
         dialog,
     )
     text.setWordWrap(True)
+    text.setTextFormat(Qt.TextFormat.PlainText)
     layout.addWidget(text)
     affected = QListWidget(dialog)
+    style_review_list(affected)
     affected.setAccessibleName("删除方案后保留关联的翻译版本")
     for selection in selections:
         name = variant_names.get(selection.variant_id, selection.variant_id)
         label = name if name == selection.variant_id else f"{name}（{selection.variant_id}）"
-        affected.addItem(label)
+        QListWidgetItem(label, affected).setToolTip(label)
     if not selections:
         affected.addItem("当前没有翻译版本使用此方案。")
     layout.addWidget(affected)
@@ -47,6 +54,7 @@ def confirm_archive(parent, name: str, selections, variant_names: dict[str, str]
     buttons.button(QDialogButtonBox.StandardButton.Ok).setText("删除方案")
     buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
     buttons.button(QDialogButtonBox.StandardButton.Cancel).setDefault(True)
+    style_dialog_buttons(buttons, danger=QDialogButtonBox.StandardButton.Ok)
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
     layout.addWidget(buttons)

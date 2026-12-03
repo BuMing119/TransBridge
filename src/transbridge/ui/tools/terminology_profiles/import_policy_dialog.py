@@ -5,6 +5,7 @@ from PyQt6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QFormLayout, Q
 
 from transbridge.application.terminology_profiles import TerminologyProfileImportPolicy
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.ui.foundation.components.review import style_dialog_buttons, style_readonly_field
 
 
 class TerminologyImportPolicyDialog(QDialog):
@@ -16,19 +17,20 @@ class TerminologyImportPolicyDialog(QDialog):
         layout = QVBoxLayout(self)
         form = QFormLayout()
         self.source_edit = QLineEdit(selection.label, self)
-        self.source_edit.setReadOnly(True)
+        style_readonly_field(self.source_edit)
         self.source_edit.setAccessibleName("本次导入来源")
         self.source_edit.setToolTip(selection.request.file_path or selection.label)
         self.source_edit.setAccessibleDescription(selection.request.file_path or selection.label)
         self.source_edit.setCursorPosition(0)
-        ComponentStyle.apply_static(self.source_edit, ComponentKind.INPUT)
         form.addRow("导入来源", self.source_edit)
         self.target_combo = QComboBox(self)
+        ComponentStyle.apply_static(self.target_combo, ComponentKind.INPUT)
         if target is not None:
             self.target_combo.addItem(f"导入当前方案：{target.name}", target.profile_id)
         self.target_combo.addItem("创建新方案", None)
         form.addRow("导入到", self.target_combo)
         self.name_edit = QLineEdit(getattr(selection, "default_name", "新术语方案"), self)
+        ComponentStyle.apply_static(self.name_edit, ComponentKind.INPUT)
         self.name_edit.setAccessibleName("新方案名称")
         form.addRow("新方案名称", self.name_edit)
         self.target_combo.currentIndexChanged.connect(lambda: self.name_edit.setEnabled(self.target_profile_id is None))
@@ -46,6 +48,7 @@ class TerminologyImportPolicyDialog(QDialog):
         layout.addWidget(hint)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self)
         buttons.button(QDialogButtonBox.StandardButton.Ok).setText("继续预览")
+        style_dialog_buttons(buttons, primary=QDialogButtonBox.StandardButton.Ok)
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)

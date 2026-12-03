@@ -64,6 +64,9 @@ def test_real_window_distinguishes_draft_from_complete_actual_profile_mapping(tm
         _wait(lambda: window.effective_model.rowCount() > 0)
         assert window.effective_model.rowCount() == 2
         assert window.terms_view.pages.currentWidget() is window.effective_view
+        table = window.effective_view.table
+        assert table.parentWidget().objectName() == "tbTableSurface"
+        assert not table.showGrid() and not table.alternatingRowColors() and table.verticalHeader().isHidden()
         assert window.effective_model.index(0, 1).data() == "巨龙"
         assert window.effective_model.index(1, 0).data() == "Missing"
         assert window.effective_model.index(1, 1).data() == "孤立映射"

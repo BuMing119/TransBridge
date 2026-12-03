@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from PyQt6.QtWidgets import QApplication, QDialog, QWidget
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox, QWidget
 import pytest
 
 from transbridge.application.terminology.models import CanonicalDiff, DraftRef, TerminologyDraft
@@ -169,3 +170,25 @@ def test_restore_without_draft_needs_only_history_confirmation(flow, monkeypatch
     assert reads == []
     jobs[0][0]()
     assert presenter.events[-1] == ("restore", "old-version")
+
+
+@pytest.mark.parametrize("has_draft", [True, False])
+def test_real_restore_confirmation_emphasizes_the_effect_and_keeps_cancel_default(flow, monkeypatch, has_draft):
+    controller, presenter, reads, jobs = flow
+    if not has_draft:
+        presenter.draft = None
+
+    def inspect(box):
+        cancel = box.defaultButton()
+        assert cancel.text() == "取消" and box.escapeButton() is cancel
+        assert box.buttonRole(cancel) is QMessageBox.ButtonRole.RejectRole
+        assert box.textFormat() is Qt.TextFormat.PlainText and "<historical>" in box.text()
+        accept = next(button for button in box.buttons() if button is not cancel)
+        assert accept.property("tbComponentKind") == cancel.property("tbComponentKind") == "button"
+        assert accept.property("tbSemanticState") == ("error" if has_draft else "primary")
+        cancel.click()
+
+    monkeypatch.setattr(QMessageBox, "exec", inspect)
+    controller.restore("<historical>")
+    _finish_read(reads)
+    assert not reads and not jobs

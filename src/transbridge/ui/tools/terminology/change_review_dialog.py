@@ -18,6 +18,8 @@ from PyQt6.QtWidgets import (
 )
 
 from transbridge.application.terminology.models import CanonicalChange, CanonicalDiff, ChangeType, TermDecision
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.ui.foundation.components.review import style_dialog_buttons, style_readonly_field, wrap_review_table
 
 from .async_row_filter import AsyncRowFilter
 from .filtered_rows_model import FilteredRowsModel
@@ -151,6 +153,7 @@ class CanonicalDiffView(QWidget):
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
         self.search = QLineEdit(self)
+        ComponentStyle.apply_static(self.search, ComponentKind.INPUT)
         self.search.setPlaceholderText("搜索全部变化：原词、译名、插件、状态或备注")
         self.search.setAccessibleName("搜索全部术语变化")
         self.search.setClearButtonEnabled(True)
@@ -158,19 +161,19 @@ class CanonicalDiffView(QWidget):
         self.model = _ChangesModel(self)
         self.filtered = FilteredRowsModel(self.model, self)
         splitter = QSplitter(Qt.Orientation.Vertical, self)
-        self.table = QTableView(splitter)
+        splitter.setProperty("tbReviewSplitter", True)
+        self.table = QTableView()
         self.table.setAccessibleName("术语实际变化")
-        self.table.setProperty("tbComponentKind", "table")
         self.table.setModel(self.filtered)
         self.table.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableView.SelectionMode.SingleSelection)
-        self.table.setAlternatingRowColors(True)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.table.horizontalHeader().setStretchLastSection(True)
         for column in (1, 2, 3):
             self.table.setColumnWidth(column, 150)
+        splitter.addWidget(wrap_review_table(self.table))
         self.details = QPlainTextEdit(splitter)
-        self.details.setReadOnly(True)
+        style_readonly_field(self.details)
         self.details.setAccessibleName("选中变化的完整前后内容")
         self.details.setPlaceholderText("选择一项变化，查看完整前后内容。")
         splitter.setSizes([310, 170])
@@ -240,6 +243,7 @@ class ChangeReviewDialog(QDialog):
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self)
         self.publish_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
         self.publish_button.setText("确认应用")
+        style_dialog_buttons(buttons, primary=QDialogButtonBox.StandardButton.Ok)
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)

@@ -18,6 +18,9 @@ from PyQt6.QtWidgets import (
 )
 
 from transbridge.application.terminology_sync.inbound import INBOUND_PAGE_SIZE, InboundReviewDecision
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
+from transbridge.ui.foundation.components.review import style_readonly_field, wrap_review_table
+from transbridge.ui.foundation.components.text_comparison import TextComparison
 
 from .inbound_review import InboundReviewDrafts, InboundReviewEdit
 from .sync_copy import INBOUND_LABELS, REASON_LABELS, content_text, label
@@ -35,13 +38,14 @@ class SyncInboundReviewPanel(QFrame):
         self._rendered_items = ()
         self._committed_ref = None
         self._shown_projection = None
-        self.setProperty("tbTerminologyCard", True)
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
         self.notice = QLabel(self)
         self.notice.setTextFormat(Qt.TextFormat.PlainText)
         self.notice.setWordWrap(True)
         layout.addWidget(self.notice)
         self.selector = QComboBox(self)
+        ComponentStyle.apply_static(self.selector, ComponentKind.INPUT)
         self.selector.setAccessibleName("待复核远端变化集")
         layout.addWidget(self.selector)
         self.table = QTableWidget(0, 7, self)
@@ -56,7 +60,14 @@ class SyncInboundReviewPanel(QFrame):
             "说明",
         ))
         self.table.setMinimumHeight(180)
-        layout.addWidget(self.table)
+        self.table.setWordWrap(False)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        layout.addWidget(wrap_review_table(self.table, self))
+        self.comparison = TextComparison("本地现有内容", "远端变更内容", self)
+        self.comparison.setMaximumHeight(160)
+        self.comparison.hide()
+        layout.addWidget(self.comparison)
+        self.table.currentCellChanged.connect(self._show_comparison)
         controls = QHBoxLayout()
         self.previous_button = QPushButton("上一页", self)
         self.next_button = QPushButton("下一页", self)
@@ -64,15 +75,18 @@ class SyncInboundReviewPanel(QFrame):
         self.preview_button = QPushButton("预览草稿变更", self)
         self.commit_button = QPushButton("提交到待发布草稿", self)
         self.commit_button.setEnabled(False)
-        for widget in (
-            self.previous_button,
-            self.next_button,
-            self.page_label,
-            self.preview_button,
-            self.commit_button,
-        ):
+        for button in (self.previous_button, self.next_button, self.preview_button, self.commit_button):
+            ComponentStyle.apply_static(button, ComponentKind.BUTTON)
+        ComponentStyle.apply_state(self.commit_button, SemanticState.PRIMARY)
+        for widget in (self.previous_button, self.next_button, self.page_label):
             controls.addWidget(widget)
+        controls.addStretch(1)
         layout.addLayout(controls)
+        submit = QHBoxLayout()
+        submit.addWidget(self.preview_button)
+        submit.addWidget(self.commit_button)
+        submit.addStretch(1)
+        layout.addLayout(submit)
         self.preview_details = SyncDetailsTable(
             "拟写入草稿的逐项影响",
             ("草稿操作", "变更前", "变更后", "阻断原因 / 后续操作"),
@@ -81,11 +95,12 @@ class SyncInboundReviewPanel(QFrame):
         )
         layout.addWidget(self.preview_details)
         self.diagnostics = QPlainTextEdit(self)
-        self.diagnostics.setReadOnly(True)
+        style_readonly_field(self.diagnostics)
         self.diagnostics.setAccessibleName("入站预览诊断")
         self.diagnostics.setMaximumHeight(100)
         layout.addWidget(self.diagnostics)
         self.blocked_button = QPushButton("定位首个阻断项", self)
+        ComponentStyle.apply_static(self.blocked_button, ComponentKind.BUTTON)
         layout.addWidget(self.blocked_button)
         self.selector.currentIndexChanged.connect(self._select)
         self.previous_button.clicked.connect(lambda: self.page(-INBOUND_PAGE_SIZE))
@@ -131,6 +146,7 @@ class SyncInboundReviewPanel(QFrame):
                 self.table.setItem(row, column, cell)
             edit = self._drafts.row(selected, item, choices.get(item.item_id))
             choice = QComboBox(self.table)
+            ComponentStyle.apply_static(choice, ComponentKind.INPUT)
             for title, decision in (("接受", "accept"), ("拒绝", "reject"), ("编辑", "edit")):
                 if decision != "edit" or content is not None:
                     choice.addItem(title, decision)
@@ -138,8 +154,13 @@ class SyncInboundReviewPanel(QFrame):
             choice.setCurrentIndex(choice.findData(edit.decision.value))
             self.table.setCellWidget(row, 2, choice)
             edited = QLineEdit(edit.translation, self.table)
+            ComponentStyle.apply_static(edited, ComponentKind.INPUT)
             edited.setEnabled(edit.decision is InboundReviewDecision.EDIT)
             self.table.setCellWidget(row, 3, edited)
+            if row == 0:
+                self.table.verticalHeader().setDefaultSectionSize(
+                    max(choice.sizeHint().height(), edited.sizeHint().height()) + 2
+                )
             choice.currentIndexChanged.connect(self._edited)
             edited.textChanged.connect(self._edited)
         start = state.inbound_offset + 1 if state.inbound_total else 0
@@ -153,7 +174,17 @@ class SyncInboundReviewPanel(QFrame):
         )
         self.selector.setEnabled(not state.busy)
         self.table.setEnabled(not state.busy)
+        self._show_comparison()
         self._render_proposal(state)
+
+    def _show_comparison(self) -> None:
+        row = self.table.currentRow()
+        if not 0 <= row < len(self._rendered_items):
+            self.comparison.hide()
+            return
+        item = self._rendered_items[row]
+        self.comparison.set_texts(content_text(item.local), content_text(item.remote) if item.remote else "（已删除）")
+        self.comparison.show()
 
     def _render_proposal(self, state) -> None:
         proposal = state.inbound_proposal

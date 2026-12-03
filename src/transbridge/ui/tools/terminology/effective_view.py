@@ -4,6 +4,8 @@
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableView, QVBoxLayout, QWidget
 
+from transbridge.ui.foundation.components.review import wrap_review_table
+
 from .pagination_bar import PaginationBar
 from .term_filters import TermFilterBar
 
@@ -28,13 +30,12 @@ class EffectiveTermsView(QWidget):
         layout.addWidget(self.filters)
         self.table = QTableView(self)
         self.table.setModel(model)
-        self.table.setProperty("tbComponentKind", "table")
         self.table.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QTableView.EditTrigger.NoEditTriggers)
-        self.table.verticalHeader().hide()
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        layout.addWidget(self.table, 1)
+        self._table_surface = wrap_review_table(self.table, self)
+        layout.addWidget(self._table_surface, 1)
         self.empty_panel = QWidget(self)
         empty_layout = QVBoxLayout(self.empty_panel)
         empty_layout.addStretch(1)
@@ -81,7 +82,7 @@ class EffectiveTermsView(QWidget):
     def _render(self, *_args):
         state = self.table.model().pagination
         empty = not state.loading and not state.error and state.has_query and state.total == 0
-        self.table.setVisible(not empty)
+        self._table_surface.setVisible(not empty)
         self.empty_panel.setVisible(empty)
         self.empty.setVisible(empty)
         self.description.hide()

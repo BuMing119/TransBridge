@@ -1,7 +1,7 @@
 from dataclasses import replace
 from threading import Event, get_ident
 
-from PyQt6.QtCore import QItemSelectionModel, QTimer
+from PyQt6.QtCore import QItemSelectionModel, QModelIndex, QTimer
 from PyQt6.QtWidgets import QApplication, QDialog, QInputDialog, QListWidget, QMessageBox, QTableView
 import pytest
 
@@ -14,6 +14,7 @@ from transbridge.application.terminology_profiles import (
     TerminologyProfileContent,
     TerminologyProfileService,
 )
+from transbridge.ui.foundation.components.text_comparison import TextComparison
 from transbridge.ui.tools.terminology_profiles import (
     TerminologyProfileManagerDialog,
     manager_dialog as manager_module,
@@ -59,6 +60,7 @@ def manager(monkeypatch):
 def test_search_all_three_names_and_remove_multiple_filtered_rows_only_after_confirmation(manager, monkeypatch):
     _service, _repository, dialog, _profile = manager
     model = dialog.mapping_table.model()
+    assert dialog.mapping_selection.isHidden() and not dialog.remove_mapping_button.isEnabled()
     for query, original in (("alp", "Alpha"), ("默认乙", "Beta"), ("伽马", "Gamma")):
         dialog.mapping_search.setText(query)
         assert model.rowCount() == 1
@@ -68,14 +70,41 @@ def test_search_all_three_names_and_remove_multiple_filtered_rows_only_after_con
     flags = QItemSelectionModel.SelectionFlag.Select | QItemSelectionModel.SelectionFlag.Rows
     selection.select(model.index(0, 0), flags)
     selection.select(model.index(2, 0), flags)
-    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Cancel)
+    assert not dialog.mapping_selection.isHidden()
+    assert dialog.mapping_selection.count_label.text() == "已选 2 项"
+
+    def cancel_removal(box):
+        assert "Alpha、Gamma" in box.text()
+        assert box.detailedText().splitlines() == ["Alpha", "Gamma"]
+        assert box.defaultButton() is box.button(QMessageBox.StandardButton.Cancel)
+        assert box.button(QMessageBox.StandardButton.Yes).property("tbSemanticState") == "error"
+        return QMessageBox.StandardButton.Cancel
+
+    monkeypatch.setattr(QMessageBox, "exec", cancel_removal)
     dialog.remove_mapping_button.click()
     assert model.rowCount() == 3
-    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(QMessageBox, "exec", lambda _box: QMessageBox.StandardButton.Yes)
     dialog.remove_mapping_button.click()
     assert model.rowCount() == 1
     assert model.index(0, 0).data() == "Beta"
     assert [item.original for item in dialog.mapping_table.read_mappings()] == ["Beta"]
+
+
+def test_clearing_mapping_selection_survives_proxy_reset_and_never_targets_previous_current(manager):
+    _service, _repository, dialog, _profile = manager
+    table = dialog.mapping_table
+    table.setCurrentIndex(table.model().index(1, 0))
+    assert dialog.remove_mapping_button.isEnabled()
+    dialog.mapping_search.setText("Beta")
+    table.selectionModel().setCurrentIndex(QModelIndex(), QItemSelectionModel.SelectionFlag.NoUpdate)
+    dialog.mapping_selection.clear_btn.click()
+    assert not table.selectionModel().hasSelection()
+    for query in ("", "Alpha", ""):
+        dialog.mapping_search.setText(query)
+        assert not table.selectionModel().hasSelection()
+        assert dialog.mapping_selection.isHidden() and not dialog.remove_mapping_button.isEnabled()
+        dialog.remove_mapping_button.click()
+    assert [item.original for item in table.read_mappings()] == ["Alpha", "Beta", "Gamma"]
 
 
 def test_edit_filtered_row_and_changed_filter_keep_correct_source_identity(manager):
@@ -260,3 +289,28 @@ def test_publication_dialog_renders_exact_changes_and_all_affected_versions(mana
     assert len(observed) == 32
     assert any("中文" in text for text in observed)
     assert any("new（本次预览此方案）" in text for text in observed)
+
+
+def test_publication_previews_complete_selected_translations_before_writing(manager, monkeypatch):
+    service, _repository, dialog, profile = manager
+    alpha, beta, gamma = profile.draft.mappings
+    prefix = "<原样显示>\n" + "相同前缀" * 300
+    changed = replace(
+        profile.draft,
+        mappings=(replace(alpha, translation=prefix + "甲"), replace(beta, translation=prefix + "乙"), gamma),
+    )
+    preview = service.preview_publication(profile.profile_id, changed, expected_revision=0, target_variant_id="new")
+
+    def inspect(popup):
+        table = popup.findChild(QTableView)
+        comparison = popup.findChild(TextComparison)
+        assert comparison.left.toPlainText() == alpha.translation
+        assert comparison.right.toPlainText() == prefix + "甲"
+        table.setCurrentIndex(table.model().index(1, 0))
+        assert comparison.left.toPlainText() == beta.translation
+        assert comparison.right.toPlainText() == prefix + "乙"
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(QDialog, "exec", inspect)
+    assert not confirm_publication(dialog, preview, {})
+    assert service.published_revision(profile.profile_id, 1).content == profile.draft

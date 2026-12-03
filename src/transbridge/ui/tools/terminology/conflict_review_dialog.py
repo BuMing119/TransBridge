@@ -15,11 +15,9 @@ from PyQt6.QtWidgets import (
     QHeaderView,
     QLabel,
     QMessageBox,
-    QPlainTextEdit,
     QPushButton,
     QRadioButton,
     QScrollArea,
-    QSplitter,
     QTableView,
     QVBoxLayout,
     QWidget,
@@ -27,6 +25,9 @@ from PyQt6.QtWidgets import (
 
 from transbridge.application.terminology.conflict_usage import conflict_usage
 from transbridge.application.terminology.conflicts import ConflictResolutionOperation
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.ui.foundation.components.review import style_dialog_buttons, wrap_review_table
+from transbridge.ui.foundation.components.text_comparison import TextComparison
 
 from .draft_write_queue import DraftWriteDiscarded
 
@@ -84,6 +85,7 @@ class ConflictReviewDialog(QDialog):
         self.resize(960, 620)
         outer = QVBoxLayout(self)
         scroll = QScrollArea(self)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         scroll.setWidgetResizable(True)
         body = QWidget(scroll)
         layout = QVBoxLayout(body)
@@ -120,10 +122,12 @@ class ConflictReviewDialog(QDialog):
         )
         judgment_scroll = QScrollArea(self)
         judgment_scroll.setWidgetResizable(True)
+        judgment_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         judgment_scroll.setWidget(self.judgment_label)
         judgment_scroll.setMaximumHeight(100)
         judgment_scroll.hide()
         judgment_toggle = QPushButton("查看 LLM 判断说明", self)
+        ComponentStyle.apply_static(judgment_toggle, ComponentKind.BUTTON)
         judgment_toggle.setCheckable(True)
         judgment_toggle.setVisible(bool(self.judgment_label.text()))
         judgment_toggle.toggled.connect(judgment_scroll.setVisible)
@@ -141,23 +145,15 @@ class ConflictReviewDialog(QDialog):
         self.evidence.setModel(_EvidenceModel(details.evidence, self.evidence))
         self.evidence.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         self.evidence.setEditTriggers(QTableView.EditTrigger.NoEditTriggers)
+        self.evidence.setWordWrap(False)
         self.evidence.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         for column in (2, 3, 4, 5):
             self.evidence.hideColumn(column)
         self.evidence.setMaximumHeight(120)
-        layout.addWidget(self.evidence)
-        self.original_text = QPlainTextEdit(self)
-        self.translation_text = QPlainTextEdit(self)
-        reader = QSplitter(Qt.Orientation.Horizontal, self)
-        for title_text, editor in (("完整原文", self.original_text), ("完整译文", self.translation_text)):
-            editor.setReadOnly(True)
-            pane = QWidget(reader)
-            pane_layout = QVBoxLayout(pane)
-            pane_layout.setContentsMargins(0, 0, 0, 0)
-            pane_layout.addWidget(QLabel(title_text, pane))
-            pane_layout.addWidget(editor)
-            reader.addWidget(pane)
-        layout.addWidget(reader, 1)
+        layout.addWidget(wrap_review_table(self.evidence))
+        self.reader = TextComparison("完整原文", "完整译文")
+        self.original_text, self.translation_text = self.reader.left, self.reader.right
+        layout.addWidget(self.reader, 1)
         self.evidence.selectionModel().currentRowChanged.connect(self._read_evidence)
         form = QFormLayout()
         self.operation = QComboBox(self)
@@ -175,6 +171,7 @@ class ConflictReviewDialog(QDialog):
         for usage in conflict_usage(details.conflict, details.evidence):
             button = QRadioButton(f"{usage.translation}（{usage.count} 条去重词条）", self)
             button.setProperty("translation", usage.translation)
+            button.setToolTip(usage.translation)
             button.clicked.connect(lambda _checked=False, text=usage.translation: self.translation.setCurrentText(text))
             self.candidate_group.addButton(button)
             self.candidate_buttons.append(button)
@@ -192,6 +189,8 @@ class ConflictReviewDialog(QDialog):
         if effective is not None:
             self.translation.setCurrentText(effective.translation)
         self.plugin = QComboBox(self)
+        for field in (self.operation, self.translation, self.plugin):
+            ComponentStyle.apply_static(field, ComponentKind.INPUT)
         self.plugin.addItems(list(details.plugin_ids))
         if selected_plugin and effective is not None:
             self.operation.setCurrentIndex(1)
@@ -204,6 +203,7 @@ class ConflictReviewDialog(QDialog):
         self.advanced = QWidget(self)
         self.advanced.setLayout(form)
         self.advanced_toggle = QPushButton("进阶选项：自定义译名、插件特例或排除", self)
+        ComponentStyle.apply_static(self.advanced_toggle, ComponentKind.BUTTON)
         self.advanced_toggle.setCheckable(True)
         self.advanced_toggle.toggled.connect(self.advanced.setVisible)
         layout.addWidget(self.advanced_toggle)
@@ -211,6 +211,7 @@ class ConflictReviewDialog(QDialog):
         self.advanced.setVisible(self.operation.currentIndex() != 0)
         self.advanced_toggle.setChecked(self.operation.currentIndex() != 0)
         self.keep_button = QPushButton("确认保留当前译名", self)
+        ComponentStyle.apply_static(self.keep_button, ComponentKind.BUTTON)
         self.keep_button.setVisible(effective is not None)
         self.keep_button.clicked.connect(lambda: self._keep(effective))
         layout.addWidget(self.keep_button)
@@ -227,6 +228,7 @@ class ConflictReviewDialog(QDialog):
         )
         self.buttons.button(QDialogButtonBox.StandardButton.Save).setText("保存审核决定")
         self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("稍后处理")
+        style_dialog_buttons(self.buttons, primary=QDialogButtonBox.StandardButton.Save)
         self.buttons.accepted.connect(self._save)
         self.buttons.rejected.connect(self.reject)
         outer.addWidget(self.buttons)
@@ -243,8 +245,7 @@ class ConflictReviewDialog(QDialog):
     def _read_evidence(self, index, _previous):
         if index.isValid():
             item = self.details.evidence[index.row()]
-            self.original_text.setPlainText(item.original)
-            self.translation_text.setPlainText(item.translation)
+            self.reader.set_texts(item.original, item.translation)
             self.evidence.setToolTip(f"来源：{' → '.join(item.source_chain)}\n条目：{item.entry_key}")
 
     def showEvent(self, event):  # noqa: N802 - Qt API

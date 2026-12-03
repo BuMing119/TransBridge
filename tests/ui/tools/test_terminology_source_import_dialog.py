@@ -84,6 +84,9 @@ def test_import_dialog_explains_full_import_and_freezes_policy(policy) -> None:
 
     dialog = TerminologySourceImportDialog(preview, "社区方案")
 
+    assert dialog.table.parentWidget().objectName() == "tbTableSurface"
+    assert dialog.row_details.property("tbReadOnlyField") is True
+    assert dialog.create_button.property("tbSemanticState") == "primary"
     assert dialog.profile_name == "社区方案"
     assert not dialog.select_after_create
     assert "导入结果将写入新方案，搜索和筛选不会改变导入范围。" in [

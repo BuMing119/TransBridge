@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
 )
 
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.ui.foundation.components.review import wrap_review_table
 
 from .conflict_review_pane import ConflictReviewPane
 from .pagination_bar import PaginationBar
@@ -87,12 +88,14 @@ class ConflictsView(QWidget):
         self.toolbar.addWidget(self.undo_button)
         root.addLayout(self.toolbar)
         self.splitter = QSplitter(Qt.Orientation.Horizontal, self)
+        self.splitter.setProperty("tbReviewSplitter", True)
         self.splitter.setChildrenCollapsible(False)
         root.addWidget(self.splitter, 1)
         self.queue = QWidget(self.splitter)
         left = QVBoxLayout(self.queue)
         left.setContentsMargins(0, 0, 8, 0)
         self.tabs = QTabBar(self.queue)
+        self.tabs.setProperty("tbParaTranzNav", "secondary")
         for title in ("待处理", "已处理", "无需处理"):
             self.tabs.addTab(title)
         left.addWidget(self.tabs)
@@ -104,6 +107,7 @@ class ConflictsView(QWidget):
         left.addWidget(self.search)
         filters = QHBoxLayout()
         self.risk = QComboBox(self.queue)
+        ComponentStyle.apply_static(self.risk, ComponentKind.INPUT)
         self.risk.setAccessibleName("异译风险筛选")
         for title, value in (("全部优先级", "all"), ("优先处理", "high"), ("一般", "medium")):
             self.risk.addItem(title, value)
@@ -118,7 +122,6 @@ class ConflictsView(QWidget):
         left.addLayout(filters)
         self.table = QTableView(self.queue)
         self.table.setModel(model)
-        self.table.setProperty("tbComponentKind", "table")
         self.table.setItemDelegateForColumn(0, ConflictQueueDelegate(self.table))
         self.table.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableView.SelectionMode.SingleSelection)
@@ -130,7 +133,7 @@ class ConflictsView(QWidget):
         for column in range(1, model.columnCount()):
             self.table.hideColumn(column)
         self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        left.addWidget(self.table, 1)
+        left.addWidget(wrap_review_table(self.table, self.queue), 1)
         self.pagination = PaginationBar(model, self.queue)
         controls = self.pagination.layout().itemAt(0).layout()
         controls.removeWidget(self.pagination.range_label)

@@ -17,7 +17,6 @@ from PyQt6.QtWidgets import (
     QRadioButton,
     QScrollArea,
     QSizePolicy,
-    QSplitter,
     QVBoxLayout,
     QWidget,
 )
@@ -25,7 +24,9 @@ from PyQt6.QtWidgets import (
 from transbridge.application.terminology.conflict_usage import conflict_usage
 from transbridge.application.terminology.conflicts import ConflictResolutionOperation
 from transbridge.application.terminology.models import DecisionStatus
-from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
+from transbridge.ui.foundation.components.review import style_readonly_field
+from transbridge.ui.foundation.components.text_comparison import TextComparison
 
 from .conflict_review_dialog import ConflictReviewChoice
 
@@ -109,21 +110,10 @@ class ConflictReviewPane(QWidget):
         self.source_label = _label(self)
         self.source_label.setMaximumHeight(54)
         layout.addWidget(self.source_label)
-        self.reader = QSplitter(Qt.Orientation.Horizontal, self)
-        self.reader.setChildrenCollapsible(False)
-        self.original_text = QPlainTextEdit(self)
-        self.translation_text = QPlainTextEdit(self)
-        for name, editor in (("原文", self.original_text), ("现有译文", self.translation_text)):
-            pane = QWidget(self.reader)
-            pane.setMinimumWidth(0)
-            column = QVBoxLayout(pane)
-            column.setContentsMargins(0, 0, 0, 0)
-            column.addWidget(QLabel(name, pane))
-            editor.setReadOnly(True)
+        self.reader = TextComparison("原文", "现有译文", self)
+        self.original_text, self.translation_text = self.reader.left, self.reader.right
+        for editor in (self.original_text, self.translation_text):
             editor.setMinimumSize(0, 90)
-            editor.setAccessibleName(name)
-            column.addWidget(editor)
-            self.reader.addWidget(pane)
         layout.addWidget(self.reader, 1)
         examples = QHBoxLayout()
         self.previous_example = _button("上一例", self)
@@ -138,7 +128,7 @@ class ConflictReviewPane(QWidget):
         self.judgment_toggle = _button("查看 LLM 判断依据", self)
         self.judgment_toggle.setCheckable(True)
         self.judgment_text = QPlainTextEdit(self)
-        self.judgment_text.setReadOnly(True)
+        style_readonly_field(self.judgment_text)
         self.judgment_text.setMaximumHeight(110)
         self.judgment_text.hide()
         self.judgment_toggle.toggled.connect(self.judgment_text.setVisible)
@@ -163,6 +153,8 @@ class ConflictReviewPane(QWidget):
         ):
             self.operation.addItem(name, value)
         self.plugin = QComboBox(self)
+        for field in (self.operation, self.plugin):
+            ComponentStyle.apply_static(field, ComponentKind.INPUT)
         form.addRow("处理方式", self.operation)
         form.addRow("插件", self.plugin)
         self.advanced_toggle.toggled.connect(self.advanced.setVisible)
@@ -176,6 +168,7 @@ class ConflictReviewPane(QWidget):
         layout.insertWidget(layout.indexOf(self.translation) + 1, self.advanced_toggle, 0, Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(self.advanced)
         self.exclude_button = _button("排除此术语", self)
+        ComponentStyle.apply_state(self.exclude_button, SemanticState.WARNING)
         self.exclude_button.setToolTip("保存排除决定并进入下一条；可撤销上次决定。应用后生效，原文译文不删除。")
         self.exclude_button.clicked.connect(self._exclude)
         layout.addWidget(self.exclude_button, 0, Qt.AlignmentFlag.AlignLeft)
@@ -290,8 +283,7 @@ class ConflictReviewPane(QWidget):
             f"{self._example_index + 1} / {len(self._examples)}" if self._examples else "暂无示例"
         )
         item = self._examples[self._example_index] if self._examples else None
-        self.original_text.setPlainText(item.original if item else "")
-        self.translation_text.setPlainText(item.translation if item else "")
+        self.reader.set_texts(item.original if item else "", item.translation if item else "")
         source = (
             f"{item.plugin_scope or '项目'} · {' → '.join(item.source_chain)}\n{item.entry_key} · {item.context}"
             if item

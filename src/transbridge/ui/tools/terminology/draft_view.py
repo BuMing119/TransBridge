@@ -4,9 +4,12 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableView, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFrame, QHeaderView, QLabel, QPushButton, QTableView, QVBoxLayout, QWidget
 
 from transbridge.application.terminology.models import DecisionStatus
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
+from transbridge.ui.foundation.components.review import wrap_review_table
+from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
 
 from .paged_models import KeysetPagedTableModel
 from .pagination_bar import PaginationBar
@@ -30,10 +33,13 @@ class DraftView(QWidget):
         self.filters.changed.connect(self.query_changed)
         layout.addWidget(self.filters)
         self.add_button = QPushButton("＋  新增术语", self)
-        self.add_button.setProperty("tbComponentKind", "button")
-        self.row_actions = QWidget(self)
-        controls = QHBoxLayout(self.row_actions)
-        controls.setContentsMargins(0, 0, 0, 0)
+        ComponentStyle.apply_static(self.add_button, ComponentKind.BUTTON)
+        self.row_actions = QFrame(self)
+        self.row_actions.setObjectName("tbSelectionActionsBar")
+        controls = FilterFlowLayout()
+        controls.setSpacing(6)
+        controls.setContentsMargins(10, 4, 10, 4)
+        self.row_actions.setLayout(controls)
         self.selection_label = QLabel(self.row_actions)
         controls.addWidget(self.selection_label)
         self.edit_button = QPushButton("编辑词条", self.row_actions)
@@ -46,27 +52,24 @@ class DraftView(QWidget):
         self.suppress_button.clicked.connect(self._suppress_selection)
         self.reenable_button.clicked.connect(lambda: self._emit_batch("reenable"))
         for button in (self.edit_button, self.confirm_button, self.suppress_button, self.reenable_button):
-            button.setProperty("tbComponentKind", "button")
+            ComponentStyle.apply_static(button, ComponentKind.BUTTON)
             controls.addWidget(button)
-        controls.addStretch(1)
+        ComponentStyle.apply_state(self.confirm_button, SemanticState.PRIMARY)
         layout.addWidget(self.row_actions)
         self.table = QTableView(self)
         self.table.setModel(model)
-        self.table.setProperty("tbComponentKind", "table")
-        self.table.setAlternatingRowColors(True)
         self.table.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QTableView.SelectionMode.ExtendedSelection)
         self.table.setAccessibleName("草稿术语；可用 Ctrl 或 Shift 多选，Ctrl+A 选择本页")
         self.table.setEditTriggers(QTableView.EditTrigger.NoEditTriggers)
-        self.table.setShowGrid(False)
-        self.table.verticalHeader().hide()
+        self.table.setWordWrap(False)
         self.table.verticalHeader().setDefaultSectionSize(36)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table.selectionModel().selectionChanged.connect(self._update_actions)
         self.model.modelReset.connect(self._update_actions)
         self.model.dataChanged.connect(self._update_actions)
         self.table.doubleClicked.connect(lambda _index: self._emit_selected(self.edit_requested))
-        layout.addWidget(self.table, 1)
+        layout.addWidget(wrap_review_table(self.table, self), 1)
         if isinstance(model, KeysetPagedTableModel):
             self.pagination = PaginationBar(model, self)
             layout.addWidget(self.pagination)

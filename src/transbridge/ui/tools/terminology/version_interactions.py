@@ -3,7 +3,11 @@
 
 from __future__ import annotations
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QDialog, QMessageBox
+
+from transbridge.ui.foundation.components import ComponentStyle, SemanticState
+from transbridge.ui.foundation.components.review import style_dialog_buttons
 
 from .change_review_dialog import ChangeReviewDialog
 
@@ -43,6 +47,7 @@ class VersionInteractionController:
                 "丢弃本次结果",
                 _discard_impact(draft) + "\n当前生效术语和历史会保留。此操作无法撤销。",
                 "丢弃结果",
+                SemanticState.ERROR,
             )
             or self._presenter.closed
         ):
@@ -73,6 +78,7 @@ class VersionInteractionController:
                 "恢复历史内容",
                 message,
                 "放弃草稿并恢复" if draft is not None else "创建新版",
+                SemanticState.ERROR if draft is not None else SemanticState.PRIMARY,
             )
             or self._presenter.closed
         ):
@@ -101,14 +107,18 @@ def _discard_impact(draft) -> str:
     )
 
 
-def _confirm(parent, title: str, message: str, accept_text: str) -> bool:
+def _confirm(parent, title: str, message: str, accept_text: str, state: SemanticState) -> bool:
     dialog = QMessageBox(parent)
     dialog.setWindowTitle(title)
     dialog.setIcon(QMessageBox.Icon.Warning)
+    dialog.setTextFormat(Qt.TextFormat.PlainText)
     dialog.setText(message)
     accept = dialog.addButton(accept_text, QMessageBox.ButtonRole.AcceptRole)
     cancel = dialog.addButton("取消", QMessageBox.ButtonRole.RejectRole)
+    style_dialog_buttons(dialog)
+    ComponentStyle.apply_state(accept, state)
     dialog.setDefaultButton(cancel)
+    dialog.setEscapeButton(cancel)
     dialog.exec()
     return dialog.clickedButton() is accept
 

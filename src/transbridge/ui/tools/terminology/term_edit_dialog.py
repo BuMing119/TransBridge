@@ -20,6 +20,8 @@ from PyQt6.QtWidgets import (
 )
 
 from transbridge.application.terminology.models import DecisionStatus, ScopeKind, TermScope
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.ui.foundation.components.review import style_dialog_buttons, style_readonly_field
 
 from .draft_write_queue import DraftWriteDiscarded
 
@@ -51,8 +53,13 @@ class TermEditDialog(QDialog):
         intro.setWordWrap(True)
         layout.addWidget(intro)
         self.form_widget = QWidget(self)
-        form = QFormLayout(self.form_widget)
+        body = QVBoxLayout(self.form_widget)
+        body.setContentsMargins(0, 0, 0, 0)
+        form = QFormLayout()
         form.setContentsMargins(0, 0, 0, 0)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        body.addLayout(form)
         self.original = QLineEdit(getattr(decision, "original", ""), self)
         self.original.setAccessibleName("术语原名")
         self.translation = QLineEdit(getattr(decision, "translation", ""), self)
@@ -72,23 +79,25 @@ class TermEditDialog(QDialog):
         self.variants.setPlainText("\n".join(getattr(decision, "variants", ())))
         self.variants.setPlaceholderText("每行填写一个原名别名；可留空")
         self.variants.setAccessibleName("术语别名，每行一个")
-        self.variants.setMaximumHeight(100)
         self.notes = QPlainTextEdit(self)
         self.notes.setPlainText(getattr(decision, "notes", ""))
         self.notes.setPlaceholderText("说明选用此译名的原因或使用注意事项；可留空")
         self.notes.setAccessibleName("术语备注")
-        self.notes.setMaximumHeight(100)
         for label, widget in (
             ("原名（必填）", self.original),
             ("译名（必填）", self.translation),
             ("使用范围", self.scope),
             ("插件", self.plugin),
-            ("别名", self.variants),
-            ("备注", self.notes),
         ):
-            widget.setProperty("tbComponentKind", "input")
+            ComponentStyle.apply_static(widget, ComponentKind.INPUT)
             form.addRow(label, widget)
-        layout.addWidget(self.form_widget)
+        for title, field in (("别名", self.variants), ("备注", self.notes)):
+            label = QLabel(title, self.form_widget)
+            label.setBuddy(field)
+            ComponentStyle.apply_static(field, ComponentKind.INPUT)
+            body.addWidget(label)
+            body.addWidget(field, 1)
+        layout.addWidget(self.form_widget, 1)
         current_scope = getattr(decision, "scope", TermScope.project())
         self.scope.setCurrentIndex(self.scope.findData(current_scope.kind))
         if current_scope.plugin_id:
@@ -101,6 +110,7 @@ class TermEditDialog(QDialog):
         self.error.setAccessibleName("术语保存状态")
         layout.addWidget(self.error)
         self.buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        style_dialog_buttons(self.buttons, primary=QDialogButtonBox.StandardButton.Save)
         self.save_button = self.buttons.button(QDialogButtonBox.StandardButton.Save)
         self.save_button.setText("保存并确认" if decision is not None else "保存到草稿")
         self._save_label = self.save_button.text()
@@ -123,7 +133,7 @@ class TermEditDialog(QDialog):
     def _context_changed(self) -> None:
         self._context_active = False
         for field in (self.original, self.translation, self.variants, self.notes):
-            field.setReadOnly(True)
+            style_readonly_field(field)
         self.scope.setEnabled(False)
         self.plugin.setEnabled(False)
         self.buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("关闭")

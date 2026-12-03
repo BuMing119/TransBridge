@@ -16,6 +16,9 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.ui.foundation.components.review import style_readonly_field, wrap_review_table
+
 from .sync_projection import SyncDetailRow, outcome_rows, plan_rows, proposal_rows
 
 __all__ = ["SyncDetailRow", "SyncDetailsTable", "outcome_rows", "plan_rows", "proposal_rows"]
@@ -46,9 +49,10 @@ class SyncDetailsTable(QFrame):
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.horizontalHeader().setStretchLastSection(True)
         self.table.setMinimumHeight(160)
-        layout.addWidget(self.table)
+        self.table.setWordWrap(False)
+        layout.addWidget(wrap_review_table(self.table, self))
         self.detail = QPlainTextEdit(self)
-        self.detail.setReadOnly(True)
+        style_readonly_field(self.detail)
         self.detail.setAccessibleName(title + "完整条目详情")
         self.detail.setMaximumHeight(150)
         layout.addWidget(self.detail)
@@ -58,6 +62,8 @@ class SyncDetailsTable(QFrame):
         self.range_label = QLabel(self)
         self.locate_button = QPushButton("定位此项并处理", self)
         self.locate_button.setVisible(locate)
+        for button in (self.previous_button, self.next_button, self.locate_button):
+            ComponentStyle.apply_static(button, ComponentKind.BUTTON)
         for widget in (self.previous_button, self.next_button, self.range_label, self.locate_button):
             controls.addWidget(widget)
         controls.addStretch(1)

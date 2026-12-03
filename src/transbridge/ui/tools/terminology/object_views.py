@@ -312,9 +312,8 @@ class VersionsView(QWidget):
         self._sync_panel: QWidget | None = None
 
         self._history_card = history_card = QFrame(self)
-        history_card.setProperty("tbTerminologyCard", True)
         history_layout = QVBoxLayout(history_card)
-        history_layout.setContentsMargins(22, 18, 22, 18)
+        history_layout.setContentsMargins(0, 0, 0, 0)
         history_title = QLabel("历史版本", history_card)
         history_title.setProperty("tbTerminologySectionTitle", True)
         history_layout.addWidget(history_title)

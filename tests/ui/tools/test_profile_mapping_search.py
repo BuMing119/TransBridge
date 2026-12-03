@@ -239,7 +239,7 @@ def test_filtered_edit_delete_and_insert_keep_source_row_identity(monkeypatch):
         wait_search(editor.filter_model.search)
         assert editor.mapping_model.index(299, 2).data() == "改后的译名"
         editor.selectRow(0)
-        monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Yes)
+        monkeypatch.setattr(QMessageBox, "exec", lambda _box: QMessageBox.StandardButton.Yes)
         editor.remove_selected()
         wait_search(editor.filter_model.search)
         assert editor.mapping_model.rowCount() == 299

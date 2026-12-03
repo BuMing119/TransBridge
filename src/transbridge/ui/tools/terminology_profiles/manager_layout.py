@@ -3,7 +3,9 @@
 
 from PyQt6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QVBoxLayout
 
-from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
+from transbridge.ui.foundation.components.review import wrap_review_table
+from transbridge.ui.paratranz._ui_primitives import ParaTranzSelectionBar
 
 from .mapping_editor import ProfileMappingEditor
 
@@ -37,6 +39,7 @@ def build_manager_layout(view):
     view.copy_button = button("复制…", view._copy_profile)
     view.rename_button = button("重命名…", view._rename_profile)
     view.archive_button = button("删除方案…", view._archive_profile)
+    ComponentStyle.apply_state(view.archive_button, SemanticState.ERROR)
     view.archive_button.setToolTip("将方案移入已删除列表，可恢复；现有翻译版本保留原关联修订。")
     view.restore_button = button("恢复", view._restore_profile)
     for item in (view.create_button, view.copy_button, view.rename_button, view.archive_button, view.restore_button):
@@ -70,7 +73,7 @@ def build_manager_layout(view):
     view.mapping_table.search_status.connect(view._search_status)
     view.mapping_search.textChanged.connect(view.mapping_table.search)
     view.changed_only.toggled.connect(view.mapping_table.show_changed_only)
-    layout.addWidget(view.mapping_table, 1)
+    layout.addWidget(wrap_review_table(view.mapping_table, view), 1)
 
     def add_mapping():
         view.mapping_search.clear()
@@ -80,10 +83,19 @@ def build_manager_layout(view):
     mappings = QHBoxLayout()
     view.add_mapping_button = button("+ 添加术语", add_mapping)
     view.remove_mapping_button = button("移除所选映射…", view.mapping_table.remove_selected)
+    ComponentStyle.apply_state(view.remove_mapping_button, SemanticState.ERROR)
     mappings.addWidget(view.add_mapping_button)
-    mappings.addWidget(view.remove_mapping_button)
     mappings.addStretch(1)
     layout.addLayout(mappings)
+    view.mapping_selection = ParaTranzSelectionBar(
+        view,
+        actions=(view.remove_mapping_button,),
+        on_clear=view.mapping_table.clearSelection,
+        accessible_name="所选方案映射操作",
+    )
+    layout.addWidget(view.mapping_selection)
+    view.mapping_table.selectionModel().selectionChanged.connect(view._sync_mapping_selection)
+    view.mapping_table.model().modelReset.connect(view._sync_mapping_selection)
     view.status_label = QLabel("", view)
     view.status_label.setWordWrap(True)
     view.status_label.setAccessibleName("译名方案管理状态")
@@ -91,6 +103,7 @@ def build_manager_layout(view):
     view.mapping_table.focus_failed.connect(view.status_label.setText)
     footer = QHBoxLayout()
     view.save_button = button("保存修改", view._save_draft)
+    ComponentStyle.apply_state(view.save_button, SemanticState.PRIMARY)
     view.publish_button = button("预览并发布…", view._publish)
     view.publish_use_button = button("发布并预览…", lambda: view._workflows.publish(adopt=True))
     view.close_button = button("关闭", view.close)

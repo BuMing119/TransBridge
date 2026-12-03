@@ -8,9 +8,13 @@ from PyQt6.QtWidgets import (
     QHeaderView,
     QLabel,
     QListWidget,
+    QListWidgetItem,
     QTableView,
     QVBoxLayout,
 )
+
+from transbridge.ui.foundation.components.review import style_dialog_buttons, style_review_list, wrap_review_table
+from transbridge.ui.foundation.components.text_comparison import TextComparison
 
 
 class PublicationChangesModel(QAbstractTableModel):
@@ -74,15 +78,34 @@ def confirm_publication(parent, preview, variant_names) -> bool:
         + "发布保留现有翻译版本的正文与关联修订；新修订可供预览和另存为翻译版本。",
         dialog,
     )
+    summary.setTextFormat(Qt.TextFormat.PlainText)
     summary.setWordWrap(True)
     layout.addWidget(summary)
     table = QTableView(dialog)
     table.setAccessibleName("方案发布条目差异")
     table.setModel(PublicationChangesModel(preview.changes, table))
+    table.setSelectionBehavior(QTableView.SelectionBehavior.SelectRows)
+    table.setSelectionMode(QTableView.SelectionMode.SingleSelection)
+    table.setWordWrap(False)
+    table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
     table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-    layout.addWidget(table, 1)
+    layout.addWidget(wrap_review_table(table, dialog), 1)
+    if preview.changes:
+        comparison = TextComparison("发布前译名", "发布后译名", dialog)
+        layout.addWidget(comparison, 1)
+
+        def show_change(current, _previous):
+            change = preview.changes[current.row()] if current.isValid() else None
+            comparison.set_texts(
+                change.before.translation if change and change.before else "",
+                change.after.translation if change and change.after else "",
+            )
+
+        table.selectionModel().currentRowChanged.connect(show_change)
+        table.setCurrentIndex(table.model().index(0, 0))
     layout.addWidget(QLabel("关联历史与本次预览", dialog))
     affected = QListWidget(dialog)
+    style_review_list(affected)
     affected.setAccessibleName("发布受影响的翻译版本")
     affected.setMaximumHeight(150)
     ids = {item.variant_id for item in preview.selections}
@@ -90,7 +113,8 @@ def confirm_publication(parent, preview, variant_names) -> bool:
         ids.add(preview.target_variant_id)
     for variant_id in sorted(ids):
         suffix = "（本次预览此方案）" if variant_id == preview.target_variant_id else "（保留原关联修订）"
-        affected.addItem(f"{variant_names.get(variant_id, variant_id)}{suffix}")
+        item = QListWidgetItem(f"{variant_names.get(variant_id, variant_id)}{suffix}", affected)
+        item.setToolTip(f"{item.text()}\n{variant_id}")
     if not ids:
         affected.addItem("目前没有翻译版本关联此方案；发布后可选择预览。")
     layout.addWidget(affected)
@@ -103,6 +127,7 @@ def confirm_publication(parent, preview, variant_names) -> bool:
         else "确认发布"
     )
     buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("返回编辑")
+    style_dialog_buttons(buttons, primary=QDialogButtonBox.StandardButton.Ok)
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
     layout.addWidget(buttons)

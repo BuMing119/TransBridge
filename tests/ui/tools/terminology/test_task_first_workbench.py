@@ -65,7 +65,8 @@ def test_main_discard_removes_only_pending_results(workbench, monkeypatch, confi
     _wait(lambda: window._workflow.state is not None and window._workflow.state.has_draft)
     prompts = []
 
-    def confirm(_parent, title, message, _accept):
+    def confirm(_parent, title, message, _accept, state):
+        assert state.value == "error"
         prompts.append((title, message))
         return confirmed
 

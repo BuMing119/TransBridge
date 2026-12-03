@@ -159,12 +159,12 @@ class TerminologyProfileManagerDialog(QDialog):
         self.restore_button.setVisible(bool(archived))
         for widget in (
             self.add_mapping_button,
-            self.remove_mapping_button,
             self.mapping_table,
             self.save_button,
             self.publish_button,
         ):
             widget.setEnabled(enabled and not archived)
+        self._sync_mapping_selection()
         self.publish_use_button.setEnabled(enabled and not archived and self._variant_id is not None)
         self.status_label.setText("请选择或新建译名方案。" if not enabled else self._profile_status(self._current))
 
@@ -305,7 +305,14 @@ class TerminologyProfileManagerDialog(QDialog):
         if self._current is not None:
             self.status_label.setText("有未保存的修改。" if dirty else self._profile_status(self._current))
 
+    def _sync_mapping_selection(self) -> None:
+        editable = self._current is not None and self._current.state is not ProfileState.ARCHIVED
+        count = len(self.mapping_table.selectionModel().selectedRows()) if editable else 0
+        self.mapping_selection.update_selection(count)
+        self.remove_mapping_button.setEnabled(count > 0 and not self.mapping_table.filter_model.search.is_pending)
+
     def _search_status(self, pending: bool, error: str) -> None:
+        self._sync_mapping_selection()
         if pending or error:
             self.status_label.setText(error or "正在搜索全部方案映射…")
         elif self._current is not None:

@@ -3,8 +3,8 @@ from __future__ import annotations
 import threading
 import time
 
-from PyQt6.QtCore import QThreadPool
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtCore import Qt, QThreadPool
+from PyQt6.QtWidgets import QApplication, QPushButton
 
 from transbridge.application.terminology import CursorStaleError, Page, SnapshotCursor
 from transbridge.ui.tools.terminology.history_view import HistoryView
@@ -27,6 +27,31 @@ def test_history_status_hides_loading_details_but_restores_empty_and_comparison_
         model.clear()
         assert not view.status.isHidden()
         assert view.status.text() == "尚无已发布版本。"
+    finally:
+        model.close()
+        view.close()
+
+
+def test_history_restore_requires_selected_version_and_keeps_its_complete_id():
+    model = KeysetPagedTableModel(lambda _ref, _request: Page((), "snapshot"), (PagedColumn("v", "版本", str),))
+    view = HistoryView(model)
+    requested = []
+    view.restore_requested.connect(requested.append)
+    restore = next(button for button in view.selection_bar.findChildren(QPushButton) if "创建新版" in button.text())
+    version_id = "v-" + "0" * 2100 + "-original"
+    try:
+        model.accept_page(model.generation, Page((version_id,), "snapshot"))
+        assert view.table.parentWidget().objectName() == "tbTableSurface"
+        assert not view.table.showGrid() and not view.table.alternatingRowColors()
+        assert model.index(0, 0).data(Qt.ItemDataRole.ToolTipRole) == version_id
+        view.table.selectRow(0)
+        assert not view.selection_bar.isHidden()
+        restore.click()
+        assert requested == [version_id]
+        view.table.clearSelection()
+        assert view.selection_bar.isHidden() and view.table.currentIndex().isValid()
+        restore.click()
+        assert requested == [version_id]
     finally:
         model.close()
         view.close()

@@ -3,11 +3,12 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QModelIndex, QPersistentModelIndex, pyqtSignal
+from PyQt6.QtCore import QModelIndex, QPersistentModelIndex, Qt, pyqtSignal
 from PyQt6.QtWidgets import QAbstractItemView, QHeaderView, QMessageBox, QTableView
 
 from transbridge.application.terminology_profiles import ProfileTermMapping
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.ui.foundation.components.review import style_dialog_buttons
 
 from .mapping_delegate import ProfileMappingDelegate
 from .mapping_filter import ProfileMappingFilter
@@ -26,6 +27,7 @@ class ProfileMappingEditor(QTableView):
         self.setModel(self.filter_model)
         self._focus_request = None
         self._selected_source = QPersistentModelIndex()
+        self.selectionModel().selectionChanged.connect(self._selection_changed)
         self.filter_model.rows_changing.connect(self._remember_selection)
         self.filter_model.modelReset.connect(self._restore_selection)
         self.filter_model.status_changed.connect(self._search_status)
@@ -93,9 +95,16 @@ class ProfileMappingEditor(QTableView):
         self.setFocus()
 
     def _remember_selection(self):
-        source = self.filter_model.mapToSource(self.currentIndex())
-        if source.isValid():
+        current = self.currentIndex()
+        if current.isValid():
+            source = (
+                self.filter_model.mapToSource(current) if self.selectionModel().isSelected(current) else QModelIndex()
+            )
             self._selected_source = QPersistentModelIndex(source)
+
+    def _selection_changed(self):
+        if not self.selectionModel().hasSelection():
+            self._selected_source = QPersistentModelIndex()
 
     def _restore_selection(self):
         if self._focus_request is None and self._selected_source.isValid():
@@ -123,16 +132,26 @@ class ProfileMappingEditor(QTableView):
         if not rows:
             return
         names = [self.mapping_model.index(row, 0).data() or "未命名术语" for row in reversed(rows)]
-        answer = QMessageBox.question(
-            self,
-            "移除方案映射",
-            f"将从此方案草稿移除所选 {len(rows)} 条映射：\n"
-            + "、".join(names[:10])
-            + ("……" if len(names) > 10 else "")
-            + "\n发布后，这些术语将不再由此方案提供译名。项目术语和项目译文会保留。",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-            QMessageBox.StandardButton.Cancel,
-        )
+        box = QMessageBox(self)
+        box.setWindowTitle("移除方案映射")
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setTextFormat(Qt.TextFormat.PlainText)
+        overview = f"将从此方案草稿移除所选 {len(rows)} 条映射。"
+        listing = "、".join(names)
+        if len(names) <= 10 and len(listing) <= 240:
+            box.setText(f"{overview}\n{listing}")
+        else:
+            box.setText(f"{overview}\n展开详细信息可查看全部所选术语。")
+        box.setInformativeText("发布后，这些术语将不再由此方案提供译名。项目术语和项目译文会保留。")
+        box.setDetailedText("\n".join(names))
+        buttons = QMessageBox.StandardButton
+        box.setStandardButtons(buttons.Yes | buttons.Cancel)
+        box.button(buttons.Yes).setText("移除所选映射")
+        style_dialog_buttons(box, danger=buttons.Yes)
+        box.setDefaultButton(buttons.Cancel)
+        box.setEscapeButton(buttons.Cancel)
+        answer = box.exec()
+        box.deleteLater()
         if answer == QMessageBox.StandardButton.Yes:
             for row in rows:
                 self.mapping_model.removeRow(row)

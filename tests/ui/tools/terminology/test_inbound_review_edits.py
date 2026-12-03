@@ -79,6 +79,24 @@ def test_changing_review_after_preview_blocks_old_commit(inbound_panel):
     assert service.committed[0].decision.value == "reject"
 
 
+def test_opening_complete_local_and_remote_content_preserves_the_pending_edit(inbound_panel):
+    panel, service = inbound_panel
+    prefix = "术语" * 1800
+    item = service.items[0]
+    item.local = TerminologyContentSummary("Dragon", "dragon", prefix + "本地结尾", "global")
+    item.remote = TerminologyContentSummary("Dragon", "dragon", prefix + "远端结尾", "global")
+    panel.render_sync(panel.presenter.state)
+    _choose(panel, "edit")
+    panel.inbound_table.cellWidget(0, 3).setText("另一个草稿译名")
+    panel.inbound_table.setCurrentCell(0, 0)
+    comparison = panel.inbound_review.comparison
+    assert not comparison.isHidden()
+    assert prefix + "本地结尾" in comparison.left.toPlainText()
+    assert prefix + "远端结尾" in comparison.right.toPlainText()
+    assert panel.inbound_table.cellWidget(0, 3).text() == "另一个草稿译名"
+    assert not panel.commit_inbound_button.isEnabled() and not service.committed
+
+
 def test_edited_translation_is_repreviewed_with_its_new_content_digest(inbound_panel):
     panel, service = inbound_panel
     panel.preview_inbound_button.click()
