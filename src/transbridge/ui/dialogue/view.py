@@ -4,19 +4,15 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QSignalBlocker, Qt, pyqtSignal
-from PyQt6.QtGui import QContextMenuEvent, QKeySequence, QShortcut, QTextCursor
+from PyQt6.QtGui import QKeySequence, QShortcut, QTextCursor
 from PyQt6.QtWidgets import (
-    QAbstractItemView,
     QApplication,
     QCheckBox,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QMenu,
-    QPlainTextEdit,
     QPushButton,
     QSplitter,
-    QTableView,
     QTabWidget,
     QToolButton,
     QTreeView,
@@ -34,11 +30,13 @@ from transbridge.converter.translation_entry import (
     STAGE_UNTRANSLATED,
 )
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
+from transbridge.ui.foundation.components.review import wrap_review_table
 
+from .entry_table import EntryFieldsTable
+from .entry_text_fields import EntryTextFields
 from .models import DialogueTableModel, TopicTreeModel
 from .quest_picker import QuestPicker
 from .record_view import RecordFieldsView
-from .table_delegate import ContextTableStageDelegate
 
 
 def _label(text: str, parent: QWidget) -> QLabel:
@@ -46,24 +44,6 @@ def _label(text: str, parent: QWidget) -> QLabel:
     label.setTextFormat(Qt.TextFormat.PlainText)
     label.setWordWrap(True)
     return label
-
-
-class _LookupTextEdit(QPlainTextEdit):
-    lookup_requested = pyqtSignal(str)
-
-    def contextMenuEvent(self, event: QContextMenuEvent) -> None:  # noqa: N802 - Qt override
-        query = self.textCursor().selectedText().replace("\u2029", "\n").strip()
-        if not query:
-            super().contextMenuEvent(event)
-            return
-        menu = self.createStandardContextMenu(event.pos())
-        menu.addSeparator()
-        action = menu.addAction("查询词典…")
-        event.accept()
-        chosen = menu.exec(event.globalPos())
-        menu.deleteLater()
-        if chosen is action:
-            self.lookup_requested.emit(query)
 
 
 class DialogueEditorView(QWidget):
@@ -127,6 +107,8 @@ class DialogueEditorView(QWidget):
         context_layout.addWidget(self.quest_combo)
         vertical = QSplitter(Qt.Orientation.Vertical, self)
         horizontal = QSplitter(Qt.Orientation.Horizontal, self)
+        vertical.setProperty("tbReviewSplitter", True)
+        horizontal.setProperty("tbReviewSplitter", True)
         self.context_splitter = horizontal
         self.vertical_splitter = vertical
         self._context_available = True
@@ -145,29 +127,15 @@ class DialogueEditorView(QWidget):
         self.tree.setMinimumWidth(180)
         self.tree_model = TopicTreeModel(self.tree)
         self.tree.setModel(self.tree_model)
-        context_layout.addWidget(self.tree, 1)
+        context_layout.addWidget(wrap_review_table(self.tree), 1)
         horizontal.addWidget(self.context_panel)
-        self.table = QTableView(self)
-        self.table.setAccessibleName("话题原文与译文")
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setAlternatingRowColors(False)
-        self.table.setShowGrid(False)
-        self.table.setWordWrap(False)
-        self.table.verticalHeader().hide()
-        self.table.verticalHeader().setDefaultSectionSize(34)
-        self.table_model = DialogueTableModel(self.table)
-        self.table.setModel(self.table_model)
-        self._table_delegate = ContextTableStageDelegate(self.table)
-        self.table.setItemDelegate(self._table_delegate)
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        horizontal.addWidget(self.table)
+        self.table = EntryFieldsTable("话题原文与译文", DialogueTableModel, self)
+        self.table_model = self.table.model()
+        horizontal.addWidget(wrap_review_table(self.table))
         horizontal.setStretchFactor(1, 1)
         horizontal.setSizes([270, 850])
         self.browse_tabs = QTabWidget(self)
+        ComponentStyle.apply_static(self.browse_tabs, ComponentKind.TABS)
         self.browse_tabs.setAccessibleName("词条浏览方式")
         self.record_page = RecordFieldsView(self.browse_tabs)
         self.record_table = self.record_page.table
@@ -186,47 +154,18 @@ class DialogueEditorView(QWidget):
         self.entry_label.setProperty("tbSecondary", "true")
         self.entry_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         editor_layout.addWidget(self.entry_label)
-        fields = QSplitter(Qt.Orientation.Horizontal, self)
-        self.original = _LookupTextEdit(self)
-        self.original.setReadOnly(True)
-        self.original.setProperty("tbReadOnlyField", "true")
-        self.original.setAccessibleName("完整原文（只读）")
-        self.original.setPlaceholderText("原文（只读）")
-        self.translation = _LookupTextEdit(self)
-        self.translation.setAccessibleName("译文草稿")
-        self.original_label = _label("原文（只读）", self)
-        self.translation_label = _label("译文草稿", self)
         self.copy_original_button = self._inline_button("复制原文", self._copy_original, "复制原文到剪贴板")
         self.use_original_button = self._inline_button(
             "代入原文", self._use_original, "将原文代入到译文框 (Ctrl+Shift+C)"
         )
-        self.char_count_label = _label("0 → 0 字", self)
-        self.char_count_label.setProperty("tbSecondary", "true")
-        self.char_count_label.setWordWrap(False)
-        for index, (label, field) in enumerate((
-            (self.original_label, self.original),
-            (self.translation_label, self.translation),
-        )):
-            field.lookup_requested.connect(self.dictionary_lookup_requested.emit)
-            panel = QWidget(fields)
-            field_layout = QVBoxLayout(panel)
-            field_layout.setContentsMargins(0, 0, 0, 0)
-            field_layout.setSpacing(4)
-            label.setBuddy(field)
-            header_row = QHBoxLayout()
-            header_row.setSpacing(6)
-            header_row.addWidget(label)
-            header_row.addStretch(1)
-            if index == 0:
-                header_row.addWidget(self.copy_original_button)
-                header_row.addWidget(self.use_original_button)
-            else:
-                header_row.addWidget(self.char_count_label)
-            field_layout.addLayout(header_row)
-            field_layout.addWidget(field, 1)
-            fields.addWidget(panel)
-        fields.setChildrenCollapsible(False)
-        fields.setSizes([400, 600])
+        fields = EntryTextFields(self.copy_original_button, self.use_original_button, self)
+        self.original = fields.original
+        self.translation = fields.translation
+        self.original_label = fields.original_label
+        self.translation_label = fields.translation_label
+        self.char_count_label = fields.char_count_label
+        self.original.lookup_requested.connect(self.dictionary_lookup_requested.emit)
+        self.translation.lookup_requested.connect(self.dictionary_lookup_requested.emit)
         editor_layout.addWidget(fields, 1)
         draft_status = QHBoxLayout()
         draft_status.setSpacing(10)
@@ -270,9 +209,7 @@ class DialogueEditorView(QWidget):
         horizontal.setChildrenCollapsible(False)
         body_layout.addWidget(vertical, 1)
         layout.addWidget(self.body, 1)
-        ComponentStyle.apply_static(self.table, ComponentKind.TABLE)
-        for field in (self.original, self.translation, self.quest_combo):
-            ComponentStyle.apply_static(field, ComponentKind.INPUT)
+        ComponentStyle.apply_static(self.quest_combo, ComponentKind.INPUT)
         self.quest_combo.record_chosen.connect(self.quest_selected.emit)
         self.tree.selectionModel().currentChanged.connect(self._tree_selected)
         self.table.selectionModel().currentRowChanged.connect(

@@ -8,7 +8,6 @@ from PyQt6.QtWidgets import (
     QDialogButtonBox,
     QFileDialog,
     QFormLayout,
-    QFrame,
     QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
@@ -21,7 +20,13 @@ from PyQt6.QtWidgets import (
 )
 
 from transbridge.application.io.open_file_options import OpenFileOptions
-from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState, configure_dialog
+from transbridge.ui.foundation.components import (
+    ComponentKind,
+    ComponentStyle,
+    SemanticState,
+    configure_dialog,
+    make_separator,
+)
 from transbridge.ui.operations.export_format_combo import ExportFormatComboBox
 from transbridge.ui.workbench.file_source_formats import (
     FILE_FILTER_HINTS as _FILTER_HINTS,
@@ -59,9 +64,7 @@ class OpenFileDialog(QDialog):
         source_form.addRow("文件格式", self.format_combo)
         layout.addLayout(source_form)
 
-        separator = QFrame()
-        separator.setFrameShape(QFrame.Shape.HLine)
-        layout.addWidget(separator)
+        layout.addWidget(make_separator(self))
         self.with_translations = QCheckBox("同时导入已有译文（可选）")
         layout.addWidget(self.with_translations)
         self.translation_fields = QWidget()

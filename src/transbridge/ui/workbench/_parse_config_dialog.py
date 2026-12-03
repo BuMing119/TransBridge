@@ -16,7 +16,6 @@ from PyQt6.QtWidgets import (
     QDialogButtonBox,
     QFileDialog,
     QFormLayout,
-    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -28,7 +27,13 @@ from PyQt6.QtWidgets import (
 )
 
 from transbridge.ui.foundation.accessibility import configure_accessible_widget, update_accessible_state
-from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState, configure_dialog
+from transbridge.ui.foundation.components import (
+    ComponentKind,
+    ComponentStyle,
+    SemanticState,
+    configure_dialog,
+    make_separator,
+)
 
 
 @dataclass
@@ -259,10 +264,7 @@ class ParseConfigDialog(QDialog):
         layout.addLayout(form)
 
         # ── 分隔线 ──
-        line = QFrame()
-        line.setFrameShape(QFrame.Shape.HLine)
-        line.setFrameShadow(QFrame.Shadow.Sunken)
-        layout.addWidget(line)
+        layout.addWidget(make_separator(self))
 
         self._feedback = QLabel(self)
         self._feedback.setTextFormat(Qt.TextFormat.PlainText)

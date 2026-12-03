@@ -10,6 +10,7 @@ from PyQt6.QtGui import QHideEvent, QKeyEvent, QWheelEvent
 from PyQt6.QtWidgets import QAbstractItemView, QFrame, QLineEdit, QListView, QVBoxLayout, QWidget
 
 from transbridge.application.dialogue.index import DialogueIndex
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 from transbridge.ui.foundation.components.elided_combo_box import ElidedComboBox
 
 
@@ -59,15 +60,17 @@ class _SearchPopup(QFrame):
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent, Qt.WindowType.Popup)
-        self.setFrameShape(QFrame.Shape.StyledPanel)
+        ComponentStyle.apply_static(self, ComponentKind.CARD)
         self.setAccessibleName("搜索任务、话题或场景")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(6, 6, 6, 6)
         self.search_input = QLineEdit(self)
+        ComponentStyle.apply_static(self.search_input, ComponentKind.INPUT)
         self.search_input.setPlaceholderText("搜索任务、话题或场景（名称 / FormID）")
         self.search_input.setAccessibleName(self.search_input.placeholderText())
         self.search_input.setClearButtonEnabled(True)
         self.results = QListView(self)
+        self.results.setProperty("tbTaskList", True)
         self.results.setAccessibleName("任务、话题与场景搜索结果")
         self.results.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.results.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)

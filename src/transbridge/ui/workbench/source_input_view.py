@@ -14,7 +14,6 @@ from PyQt6.QtWidgets import (
     QComboBox,
     QFileDialog,
     QFormLayout,
-    QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -25,6 +24,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from transbridge.ui.foundation.components import make_separator
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,10 +71,7 @@ class SourceInputView(QWidget):
         slot_row.addWidget(self.remove_button)
         layout.addLayout(slot_row)
 
-        line = QFrame()
-        line.setFrameShape(QFrame.Shape.HLine)
-        line.setFrameShadow(QFrame.Shadow.Sunken)
-        layout.addWidget(line)
+        layout.addWidget(make_separator(box))
 
         source_row = QHBoxLayout()
         source_row.addWidget(QLabel("解析来源："))

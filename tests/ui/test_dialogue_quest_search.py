@@ -83,6 +83,9 @@ def picker():
 
 
 def test_empty_query_lists_only_quests_and_opening_does_not_choose(picker):
+    assert picker.popup.property("tbComponentKind") == "card"
+    assert picker.search_input.property("tbComponentKind") == "input"
+    assert picker.results.property("tbTaskList") and picker.search_input.hasFocus()
     chosen = []
     picker.record_chosen.connect(lambda quest, topic: chosen.append((quest, topic)))
     assert [index.data() for index in result_rows(picker)] == [

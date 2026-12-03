@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import uuid
 
-from PyQt6.QtCore import QSignalBlocker, QSize, Qt
+from PyQt6.QtCore import QEvent, QSignalBlocker, QSize, Qt
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QDialog,
@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
 from transbridge.ui.foundation.accessibility import contrast_ratio, update_accessible_state
 from transbridge.ui.foundation.adapters import ThemeView
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState, configure_dialog
+from transbridge.ui.foundation.components.review import style_review_list
 
 from ._theme_support import readable_user_color
 
@@ -35,6 +36,7 @@ PRESET_COLORS = (
     "#795548",
     "#607D8B",
 )
+_DPR_CHANGE = getattr(QEvent.Type, "DevicePixelRatioChange", None)
 
 
 class LabelManagerDialog(QDialog):
@@ -55,6 +57,8 @@ class LabelManagerDialog(QDialog):
         self._refresh_list()
         if theme_view is not None:
             theme_view.subscribe(self, self._apply_theme)
+        else:
+            self._list.installEventFilter(self)
 
     def _init_ui(self) -> None:
         layout = QHBoxLayout(self)
@@ -65,11 +69,11 @@ class LabelManagerDialog(QDialog):
         self._new_button.setEnabled(False)
         left.addWidget(self._new_button)
         self._list = QListWidget()
-        self._list.setProperty("tbTaskList", True)
-        self._list.setFixedWidth(180)
+        style_review_list(self._list)
+        self._list.setAccessibleName("标签列表")
         self._list.currentRowChanged.connect(self._on_select)
         left.addWidget(self._list, 1)
-        layout.addLayout(left)
+        layout.addLayout(left, 1)
 
         right = QVBoxLayout()
         right.setSpacing(8)
@@ -131,13 +135,21 @@ class LabelManagerDialog(QDialog):
         bottom.addWidget(ok_button)
         bottom.addWidget(cancel_button)
         right.addLayout(bottom)
-        layout.addLayout(right)
+        layout.addLayout(right, 2)
+
+    @staticmethod
+    def _set_item_name(item: QListWidgetItem, name: str) -> None:
+        display_name = name or "（名称未填写）"
+        item.setText(f"● {display_name}")
+        item.setToolTip(display_name)
+        item.setData(Qt.ItemDataRole.AccessibleTextRole, display_name)
 
     def _refresh_list(self) -> None:
         with QSignalBlocker(self._list):
             self._list.clear()
             for label_id, info in self._labels.items():
-                item = QListWidgetItem(f"● {info['name'] or '（名称未填写）'}")
+                item = QListWidgetItem()
+                self._set_item_name(item, info["name"])
                 item.setData(Qt.ItemDataRole.UserRole, label_id)
                 item.setForeground(readable_user_color(info.get("color"), self._list.palette()))
                 self._list.addItem(item)
@@ -157,7 +169,7 @@ class LabelManagerDialog(QDialog):
             self._labels[self._selected_id]["name"] = name.strip()
             item = self._list.currentItem()
             if item is not None:
-                item.setText(f"● {name.strip() or '（名称未填写）'}")
+                self._set_item_name(item, name.strip())
 
     def _clear_feedback(self) -> None:
         self._feedback.clear()
@@ -196,7 +208,7 @@ class LabelManagerDialog(QDialog):
         self._refresh_color_buttons()
         if self._selected_id:
             self._labels[self._selected_id]["color"] = color
-            self._refresh_list()
+            self._list.currentItem().setForeground(readable_user_color(color, self._list.palette()))
         else:
             self._new_color = color
 
@@ -266,5 +278,19 @@ class LabelManagerDialog(QDialog):
             self._apply_color_button(button, color)
 
     def _apply_theme(self, _snapshot) -> None:
-        self._refresh_list()
-        self._refresh_color_buttons()
+        palette = self._list.palette()
+        for row in range(self._list.count()):
+            item = self._list.item(row)
+            label = self._labels[item.data(Qt.ItemDataRole.UserRole)]
+            item.setForeground(readable_user_color(label.get("color"), palette))
+
+    def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt override
+        if watched is self._list and event.type() == QEvent.Type.PaletteChange:
+            self._apply_theme(None)
+        return super().eventFilter(watched, event)
+
+    def event(self, event) -> bool:
+        handled = super().event(event)
+        if event.type() == _DPR_CHANGE and hasattr(self, "_color_buttons"):
+            self._refresh_color_buttons()
+        return handled

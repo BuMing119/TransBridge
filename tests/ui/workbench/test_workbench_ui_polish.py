@@ -151,9 +151,11 @@ def test_delegate_distinguishes_translated_pills_middle_elides_keys_and_italiciz
         assert hidden_opt.palette.color(QPalette.ColorRole.Text) == QColor("#64748B")
         assert hidden_opt.palette.color(QPalette.ColorRole.HighlightedText) != QColor("#64748B")
 
-        assert delegate._background(untranslated, COL_ORIGINAL) is None
-        assert delegate._background(translated, COL_ORIGINAL) == delegate._stage_backgrounds[str(STAGE_TRANSLATED)]
-        assert delegate._background(translated, COL_CONTEXT) == delegate._stage_backgrounds[str(STAGE_TRANSLATED)]
+        assert delegate.row_background_color(STAGE_UNTRANSLATED) is None
+        for column in (COL_ORIGINAL, COL_CONTEXT):
+            option = QStyleOptionViewItem()
+            delegate.initStyleOption(option, table.model().index(1, column))
+            assert option.backgroundBrush.color() == delegate.row_background_color(STAGE_TRANSLATED)
         table.close()
 
     _with_theme(check)
@@ -220,7 +222,9 @@ def test_field_text_is_drawn_only_by_the_badge(monkeypatch) -> None:
 
         empty_field = render_field(1)
         assert render_field(0) != empty_field
-        monkeypatch.setattr(delegate, "_paint_field_badge", lambda *args, **kwargs: None)
+        from transbridge.ui.workbench.stage_row_paint import StageRowPaint
+
+        monkeypatch.setattr(StageRowPaint, "paint_badge", lambda *args, **kwargs: None)
         assert render_field(0) == empty_field
     finally:
         table.close()

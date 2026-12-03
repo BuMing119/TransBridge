@@ -4,6 +4,7 @@ from copy import deepcopy
 from types import SimpleNamespace
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QPalette
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QDialog, QPushButton
 import pytest
@@ -13,6 +14,7 @@ from transbridge.config.ui_preferences import DEFAULT_THEME_ID, ThemeMode
 from transbridge.ui.foundation.adapters import ThemeView
 from transbridge.ui.foundation.builtins import create_builtin_registry
 from transbridge.ui.foundation.theme_service import ThemePreference, ThemeService
+from transbridge.ui.workbench._theme_support import readable_user_color
 from transbridge.ui.workbench.labels_view import LabelManagerDialog
 
 
@@ -40,6 +42,62 @@ def test_changing_colour_keeps_the_selected_label_and_name(labels, layout_app):
     assert dialog._delete_button.isEnabled()
     assert dialog.get_label_library()["a"]["color"] == "#4CAF50"
     assert original == before
+
+
+@pytest.mark.parametrize("with_theme_view", [False, True])
+def test_long_names_resize_recolour_and_keep_the_same_scrolled_item(layout_app, with_theme_view):
+    prefs = SimpleNamespace(
+        load=lambda: SimpleNamespace(theme_mode=ThemeMode.LIGHT, theme_id=DEFAULT_THEME_ID, diagnostics=())
+    )
+    service = ThemeService(layout_app, create_builtin_registry(), prefs)
+    service.start()
+    theme = ThemeView(service) if with_theme_view else None
+    name = "同名前缀的项目标签" * 36 + "最终批次"
+    library = {str(i): {"name": name + str(i), "color": "#ffffff"} for i in range(60)}
+    dialog = LabelManagerDialog(library, theme_view=theme)
+    try:
+        dialog.show()
+        dialog.resize(500, 300)
+        settle_layout(layout_app)
+        choices = dialog._list
+        choices.setCurrentRow(30)
+        selected = choices.currentItem()
+        assert selected.toolTip() == selected.data(Qt.ItemDataRole.AccessibleTextRole) == name + "30"
+        assert choices.visualItemRect(selected).width() == choices.viewport().width()
+        assert choices.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        assert choices.textElideMode() == Qt.TextElideMode.ElideMiddle
+        small_width = choices.width()
+        dialog.resize(920, 300)
+        settle_layout(layout_app)
+        assert choices.width() > small_width
+        dialog._name_edit.setFocus()
+        dialog._name_edit.selectAll()
+        renamed = "renamed-" * 40 + "suffix"
+        QTest.keyClicks(dialog._name_edit, renamed)
+        assert selected.toolTip() == selected.data(Qt.ItemDataRole.AccessibleTextRole) == renamed
+        choices.scrollToBottom()
+        scroll = choices.verticalScrollBar().value()
+        assert scroll > 0
+        for mode in (ThemeMode.DARK, ThemeMode.LIGHT):
+            theme_result = service.set_preference(ThemePreference(mode, DEFAULT_THEME_ID), persist=False)
+            settle_layout(layout_app)
+            assert choices.palette().color(QPalette.ColorRole.Base) == theme_result.snapshot.palette.color(
+                QPalette.ColorRole.Base
+            )
+            assert choices.currentItem() is selected
+            assert choices.verticalScrollBar().value() == scroll
+            assert selected.foreground().color() == readable_user_color("#ffffff", choices.palette())
+            assert selected.toolTip() == dialog._name_edit.text() == renamed
+            assert dialog._name_edit.hasFocus()
+        dialog.reject()
+        assert library["30"]["name"] == name + "30"
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+        settle_layout(layout_app)
+        if theme is not None:
+            theme.close()
+        service.close()
 
 
 def test_name_edits_survive_selection_and_are_saved_only_in_the_detached_value(labels, layout_app):

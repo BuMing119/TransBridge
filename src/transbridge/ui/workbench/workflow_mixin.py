@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QApplication
+
 from transbridge.application.projects.source_registry import select_workbench_source
 from transbridge.ui.shell.action_catalog import IntentId
 from transbridge.ui.workbench.workflow_presenter import WorkbenchContentKind
@@ -32,6 +35,8 @@ class WorkflowPresentationMixin:
         self._workflow_actions.set_actions(states)
         if hasattr(self, "_selection_bar"):
             ai_state = next((item for item in states if item.intent_id is IntentId.TRANSLATION_AI), None)
+            if not selected_count and self._selection_bar.isAncestorOf(QApplication.focusWidget()):
+                self._table.setFocus(Qt.FocusReason.OtherFocusReason)
             self._selection_bar.update_selection(
                 selected_count,
                 ai_enabled=bool(ai_state and ai_state.enabled),

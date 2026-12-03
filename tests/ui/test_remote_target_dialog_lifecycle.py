@@ -3,11 +3,14 @@ from __future__ import annotations
 from functools import partial
 from types import SimpleNamespace
 
+from PyQt6.QtCore import Qt
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 import pytest
 
 from transbridge.application.ports.paratranz import ParaTranzProject
 from transbridge.application.projects import ParaTranzTargetSource, ParaTranzTargetStatus, ResolvedParaTranzTarget
+import transbridge.ui.workbench.remote_target_dialog as remote_target_dialog
 import transbridge.ui.workbench.remote_target_view as remote_target_view
 
 
@@ -57,7 +60,7 @@ class _ControlledWorker:
 
 def test_reject_cancels_catalog_request_and_defers_destruction_until_worker_finishes(qapp, monkeypatch) -> None:
     _ControlledWorker.instances.clear()
-    monkeypatch.setattr(remote_target_view, "ApiWorker", _ControlledWorker)
+    monkeypatch.setattr(remote_target_dialog, "ApiWorker", _ControlledWorker)
     context = SimpleNamespace(
         config=SimpleNamespace(token="configured", base_url="https://paratranz.cn", user_id=7),
         current_user={"id": 7},
@@ -85,7 +88,7 @@ def test_reject_cancels_catalog_request_and_defers_destruction_until_worker_fini
 
 
 def test_cancel_during_binding_recheck_discards_late_success(qapp, monkeypatch):
-    monkeypatch.setattr(remote_target_view, "ApiWorker", _ControlledWorker)
+    monkeypatch.setattr(remote_target_dialog, "ApiWorker", _ControlledWorker)
     context = SimpleNamespace(
         active_project_id="local",
         config=SimpleNamespace(token="configured", base_url="https://paratranz.cn", user_id=7),
@@ -162,17 +165,20 @@ def test_picker_only_explains_shared_binding_for_multiple_files(binding_view, mo
     view.choose_target(file_desk_parent=view if file_count else None)
 
 
-def test_open_picker_resumes_after_first_verified_account_and_binds(binding_view, monkeypatch):
+@pytest.mark.parametrize("confirm", ["button", "double_click"])
+def test_open_picker_resumes_after_first_verified_account_and_binds(binding_view, monkeypatch, qapp, confirm):
     context, view, operations = binding_view
     context.current_user = context.config.user_id = None
     context.config.config_revision = 3
     request_accounts = []
-    monkeypatch.setattr(remote_target_view, "ApiWorker", _ControlledWorker)
+    prefix = "同一工程的翻译项目" * 40
+    projects = (ParaTranzProject(98, prefix + "正式版"), ParaTranzProject(99, prefix + "测试版"))
+    monkeypatch.setattr(remote_target_dialog, "ApiWorker", _ControlledWorker)
 
     def from_config(config):
         def list_projects(*, uid, cancellation):
             request_accounts.append((config.user_id, uid))
-            return (ParaTranzProject(99, "选择的项目"),)
+            return projects
 
         return SimpleNamespace(list_projects=list_projects, close=lambda: None)
 
@@ -187,18 +193,41 @@ def test_open_picker_resumes_after_first_verified_account_and_binds(binding_view
         (load,) = dialog._workers
         load.result.emit(load.run_request())
         load.finish()
-        assert dialog._list.count() == 1
-        dialog._list.setCurrentRow(0)
-        dialog._ok.click()
+        dialog.show()
+        qapp.processEvents()
+        choices = dialog._list
+        assert choices.count() == 2
+        assert choices.property("tbTaskList") is True
+        assert choices.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        assert choices.textElideMode() == Qt.TextElideMode.ElideMiddle
+        assert dialog._ok.property("tbSemanticState") == "primary"
+        for row, project in enumerate(projects):
+            item = choices.item(row)
+            assert choices.visualItemRect(item).width() == choices.viewport().width()
+            assert item.toolTip() == f"{project.name}  ·  #{project.project_id}"
+        choices.setCurrentRow(0)
+        choices.clearSelection()
+        assert choices.currentRow() == 0 and not dialog._ok.isEnabled()
+        assert dialog.selected_project() is None
+        dialog.accept()
+        assert not dialog._workers
+        choices.setCurrentRow(1)
+        if confirm == "button":
+            dialog._ok.click()
+        else:
+            point = choices.visualItemRect(choices.item(1)).center()
+            QTest.mouseClick(choices.viewport(), Qt.MouseButton.LeftButton, pos=point)
+            QTest.mouseDClick(choices.viewport(), Qt.MouseButton.LeftButton, pos=point)
         (verify,) = dialog._workers
         verify.result.emit(verify.run_request())
         verify.finish()
         return dialog.result()
 
-    monkeypatch.setattr(remote_target_view.ParaTranzService, "from_config", from_config)
+    monkeypatch.setattr(remote_target_dialog.ParaTranzService, "from_config", from_config)
     monkeypatch.setattr(remote_target_view.ParaTranzTargetDialog, "exec", choose)
     view.choose_target()
     assert [(binding.project_id, binding.account_user_id) for binding in operations] == [(99, 7)]
+    assert operations[0].project_name == projects[1].name
     assert request_accounts == [(7, "my"), (7, "my")]
 
 
@@ -208,7 +237,7 @@ def test_pending_picker_ignores_late_verification_after_context_changes(binding_
     context.current_user = context.config.user_id = None
     context.project_open_generation = 1
     _ControlledWorker.instances.clear()
-    monkeypatch.setattr(remote_target_view, "ApiWorker", _ControlledWorker)
+    monkeypatch.setattr(remote_target_dialog, "ApiWorker", _ControlledWorker)
     dialog = remote_target_view.ParaTranzTargetDialog(
         context, view._catalog, 0, binding_selection=remote_target_view.BindingSelection.capture(context)
     )

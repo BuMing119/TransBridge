@@ -51,6 +51,10 @@ def test_failed_edit_retains_complete_input_then_retries(editing):
     assert not view.isHidden()
     assert "文件暂时不可写" in view.message.text()
     assert view.text.toPlainText() == text
+    assert view.committed.isReadOnly() and view.text.isReadOnly()
+    assert view.committed.toPlainText() == "Old"
+    assert view.retry_button.property("tbSemanticState") == "primary"
+    assert view.discard_button.property("tbSemanticState") == "error"
     view.copy_button.click()
     assert QApplication.clipboard().text() == text
     response.is_success = True
@@ -68,6 +72,7 @@ def test_changed_entry_blocks_retry_without_losing_draft(editing):
     assert entry.translation == "New committed value"
     view = widget._inline_edits.view
     assert "词条已变化" in view.message.text()
+    assert view.committed.toPlainText() == "New committed value"
     assert not view.retry_button.isEnabled()
     assert view.text.toPlainText() == "Draft"
 
@@ -88,6 +93,8 @@ def test_collection_switch_blocks_old_draft_and_explicit_discard_clears_it(editi
     assert other.translation == "Other translation"
     view = widget._inline_edits.view
     assert "已切换" in view.message.text()
+    assert view.committed.toPlainText() == "Old"
+    assert view.committed_label.text() == "编辑时的译文"
     assert view.text.toPlainText() == "Draft"
     view.discard_button.click()
     assert view.isHidden()
@@ -119,7 +126,7 @@ def test_multiple_original_qualified_entries_keep_independent_drafts(editing):
             "NPC_:FULL",
             entry_key=EntryKey(SourceNamespace.legacy(), "key", original),
         )
-        for original in ("First", "Second")
+        for original in ("前缀" * 100 + "First", "前缀" * 100 + "Second")
     ]
     widget._editing_project.install(entries)
     widget._table.model().setData(
@@ -130,6 +137,8 @@ def test_multiple_original_qualified_entries_keep_independent_drafts(editing):
     )
     view = widget._inline_edits.view
     assert view.drafts.count() == 2
+    assert view.drafts.itemData(0, Qt.ItemDataRole.ToolTipRole).endswith(entries[0].original)
+    assert view.drafts.itemData(1, Qt.ItemDataRole.ToolTipRole).endswith(entries[1].original)
     view.drafts.setCurrentIndex(0)
     assert view.text.toPlainText() == "Draft first"
     response.is_success = True

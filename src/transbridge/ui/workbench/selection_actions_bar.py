@@ -4,10 +4,11 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton
+from PyQt6.QtWidgets import QFrame, QLabel, QPushButton
 
 from transbridge.converter.translation_entry import STAGE_QUESTIONABLE, STAGE_TRANSLATED
 from transbridge.ui.foundation.components import ComponentDensity, ComponentKind, ComponentStyle, SemanticState
+from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
 
 
 class SelectionActionsBar(QFrame):
@@ -23,7 +24,7 @@ class SelectionActionsBar(QFrame):
         self.setObjectName("tbSelectionActionsBar")
         self.setAccessibleName("已选词条批量操作")
 
-        layout = QHBoxLayout(self)
+        layout = FilterFlowLayout(self)
         layout.setContentsMargins(10, 4, 10, 4)
         layout.setSpacing(8)
 
@@ -54,8 +55,6 @@ class SelectionActionsBar(QFrame):
         ComponentStyle.apply_static(self._label_btn, ComponentKind.BUTTON, ComponentDensity.COMPACT)
         self._label_btn.clicked.connect(lambda: self.label_menu_requested.emit(self._label_btn))
         layout.addWidget(self._label_btn)
-
-        layout.addStretch(1)
 
         self._clear_btn = QPushButton("取消选择", self)
         ComponentStyle.apply_static(self._clear_btn, ComponentKind.BUTTON, ComponentDensity.COMPACT)

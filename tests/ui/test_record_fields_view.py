@@ -184,6 +184,11 @@ def test_dialogue_and_record_tables_share_flat_stage_colors_and_top_locked_badge
         ]
         assert not view.table.alternatingRowColors()
         assert not view.record_table.alternatingRowColors()
+        assert view.browse_tabs.property("tbComponentKind") == "tabs"
+        assert all(table.parentWidget().objectName() == "tbTableSurface" for table in (view.table, view.record_table))
+        assert view.context_splitter.widget(1) is view.table.parentWidget()
+        for splitter in (view.context_splitter, view.vertical_splitter):
+            assert splitter.property("tbReviewSplitter")
 
         view.resize(1000, 720)
         view.set_record_available(True)
