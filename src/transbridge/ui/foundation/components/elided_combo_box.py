@@ -7,6 +7,10 @@ from PyQt6.QtWidgets import QComboBox, QStyle, QStyleOptionComboBox, QStylePaint
 
 
 class ElidedComboBox(QComboBox):
+    def __init__(self, parent=None, **kwargs) -> None:
+        super().__init__(parent, **kwargs)
+        self.setProperty("tbCustomArrow", True)
+
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt override
         option = QStyleOptionComboBox()
         self.initStyleOption(option)
@@ -20,6 +24,7 @@ class ElidedComboBox(QComboBox):
             option.currentText, Qt.TextElideMode.ElideRight, max(0, label_rect.width() - 4)
         )
         painter = QStylePainter(self)
+        option.subControls &= ~QStyle.SubControl.SC_ComboBoxArrow
         painter.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, option)
         painter.drawControl(QStyle.ControlElement.CE_ComboBoxLabel, option)
         if not arrow_rect.isEmpty():

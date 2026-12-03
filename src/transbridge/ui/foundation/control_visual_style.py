@@ -68,6 +68,11 @@ QMenuBar#tbProgressiveMenuBar[tbComponentKind="menu"]::item {{
     min-height: {height}px;
     padding: 0 12px;
 }}
+QPushButton[tbComponentKind="button"][tbDensity="compact"],
+QToolButton[tbComponentKind="button"][tbDensity="compact"] {{
+    min-height: {max(22, height - 4)}px;
+    padding: 0 8px;
+}}
 {_selectors(_BUTTONS, ":enabled:hover")} {{
     color: palette(link);
     background: palette(light);

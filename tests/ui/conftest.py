@@ -1,6 +1,25 @@
-"""Keep optional model consent and its persistence isolated from real user preferences."""
+"""Test-owned Qt windows and isolated alignment-consent preferences."""
 
 import pytest
+
+
+@pytest.fixture
+def own_window(request):
+    """Release a test's window tree even if the test fails or Qt only hides it on close."""
+    from PyQt6 import sip
+    from PyQt6.QtCore import QCoreApplication, QEvent
+
+    def register(window):
+        def release():
+            if not sip.isdeleted(window):
+                window.deleteLater()
+                QCoreApplication.sendPostedEvents(window, QEvent.Type.DeferredDelete)
+                assert sip.isdeleted(window)
+
+        request.addfinalizer(release)
+        return window
+
+    return register
 
 
 class _AlignmentSettings:

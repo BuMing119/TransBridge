@@ -54,11 +54,13 @@ QFrame[tbParaTranzKpiTile="true"] {{
     border: 1px solid palette(mid);
     border-radius: {radius}px;
 }}
-QLabel[tbParaTranzChip="true"] {{
+QFrame[tbParaTranzChip="true"] {{
     color: palette(text);
     background: palette(midlight);
     border: 1px solid palette(mid);
     border-radius: 9px;
+}}
+QLabel[tbParaTranzChip="true"] {{
     padding: 2px 8px;
 }}
 QLabel[tbParaTranzChip="true"][tbSemanticState="info"] {{
@@ -225,14 +227,17 @@ QPushButton[tbParaTranzBindBtn="true"]:disabled {{
     border-color: palette(mid);
 }}
 
-QSplitter[tbParaTranzSplitter="true"]::handle {{
+QSplitter[tbParaTranzSplitter="true"]::handle,
+QSplitter[tbReviewSplitter="true"]::handle {{
     background: transparent;
 }}
-QSplitter[tbParaTranzSplitter="true"]::handle:horizontal {{
+QSplitter[tbParaTranzSplitter="true"]::handle:horizontal,
+QSplitter[tbReviewSplitter="true"]::handle:horizontal {{
     border-left: 1px solid palette(mid);
     margin: 6px 2px;
 }}
-QSplitter[tbParaTranzSplitter="true"]::handle:vertical {{
+QSplitter[tbParaTranzSplitter="true"]::handle:vertical,
+QSplitter[tbReviewSplitter="true"]::handle:vertical {{
     border-top: 1px solid palette(mid);
     margin: 2px 6px;
 }}

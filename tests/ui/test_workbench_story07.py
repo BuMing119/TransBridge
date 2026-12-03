@@ -174,10 +174,10 @@ def test_unified_ai_remains_available_with_loaded_content_outside_current_scope(
     view.close()
 
 
-def test_ai_action_tracks_other_loaded_content_when_current_collection_is_empty(monkeypatch) -> None:
+def test_ai_action_tracks_other_loaded_content_when_current_collection_is_empty(monkeypatch, own_window) -> None:
     monkeypatch.setattr(context_module.ParatranzConfig, "create_or_load", lambda: _Config())
     context = context_module.AppContext()
-    widget = Step2PreviewWidget(context)
+    widget = own_window(Step2PreviewWidget(context))
     context.add_slot("empty", context_module.CollectionSlot(label="Empty", collection=TranslationEntryCollection([])))
     assert not widget._workflow_actions._ai_button.isEnabled()
 
@@ -246,10 +246,10 @@ def test_save_failure_has_retry_and_transition_requires_application_dirty_decisi
     assert state.allows_transition(DirtyDecision.DISCARD) is True
 
 
-def test_filter_rerender_preserves_visible_row_selection_identity(monkeypatch) -> None:
+def test_filter_rerender_preserves_visible_row_selection_identity(monkeypatch, own_window) -> None:
     monkeypatch.setattr(context_module.ParatranzConfig, "create_or_load", lambda: _Config())
     entries = [_entry(index, 1) for index in range(400)]
-    widget = Step2PreviewWidget(context_module.AppContext())
+    widget = own_window(Step2PreviewWidget(context_module.AppContext()))
     widget.resize(1_000, 500)
     widget.show()
     widget.refresh(TranslationEntryCollection(entries))

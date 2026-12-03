@@ -3,15 +3,19 @@ from __future__ import annotations
 from pathlib import Path
 import re
 
-from PyQt6.QtWidgets import QApplication, QFrame, QLabel, QVBoxLayout, QWidget
+from PyQt6.QtCore import QRect
+from PyQt6.QtGui import QColor, QImage, QPainter, QPalette
+from PyQt6.QtWidgets import QApplication, QFrame, QLabel, QMenu, QStyle, QStyleOptionMenuItem, QVBoxLayout, QWidget
 import pytest
 
 from transbridge.config.paratranz_credentials import UnavailableCredentialStore
 from transbridge.config.repository import ConfigRepository
 from transbridge.config.ui_preferences import ThemeMode, UiPreferenceRepository
 from transbridge.ui.foundation import theme_service as theme_service_module
+from transbridge.ui.foundation.accessibility import contrast_ratio
 from transbridge.ui.foundation.builtins import DEFAULT_THEME_ID, create_builtin_registry
 from transbridge.ui.foundation.model import ThemeScheme
+from transbridge.ui.foundation.palette_refresh import refresh_palette_styles
 from transbridge.ui.foundation.theme_service import ThemeApplyStatus, ThemePreference, ThemeService
 from transbridge.ui.foundation.visual_style import compile_application_stylesheet
 
@@ -121,6 +125,48 @@ def test_start_center_and_file_desk_repaint_surfaces_with_the_new_palette(qapp, 
         host.close()
         service.close()
         qapp.setPalette(original_palette)
+
+
+def test_selected_menu_text_uses_readable_palette_roles_for_each_state(qapp, tmp_path):
+    original = qapp.palette()
+    service = ThemeService(qapp, create_builtin_registry(), _preferences(tmp_path / "menus.ini"))
+    menu = QMenu()
+    action = menu.addAction("████████")
+    try:
+        service.start()
+        for mode in (ThemeMode.LIGHT, ThemeMode.DARK, None):
+            if mode is None:
+                palette = QPalette(qapp.palette())
+                palette.setColor(QPalette.ColorRole.HighlightedText, QColor("yellow"))
+                palette.setColor(QPalette.ColorRole.Highlight, QColor("black"))
+                qapp.setPalette(palette)
+                refresh_palette_styles(qapp)
+            else:
+                service.set_preference(ThemePreference(mode, DEFAULT_THEME_ID), persist=False)
+            menu.ensurePolished()
+            for enabled in (True, False):
+                action.setEnabled(enabled)
+                option = QStyleOptionMenuItem()
+                menu.initStyleOption(option, action)
+                option.state |= QStyle.StateFlag.State_Selected
+                option.rect = QRect(0, 0, 180, 40)
+                image = QImage(option.rect.size(), QImage.Format.Format_ARGB32)
+                image.fill(QColor("transparent"))
+                painter = QPainter(image)
+                menu.style().drawControl(QStyle.ControlElement.CE_MenuItem, option, painter, menu)
+                painter.end()
+                colors = {image.pixel(x, y) for x in range(8, 160) for y in range(8, 32)}
+                group = QPalette.ColorGroup.Active if enabled else QPalette.ColorGroup.Disabled
+                role = QPalette.ColorRole.HighlightedText if enabled else QPalette.ColorRole.Text
+                text = menu.palette().color(group, role)
+                background = menu.palette().color(group, QPalette.ColorRole.Highlight)
+                assert text.rgb() in colors and background.rgb() in colors
+                if enabled:
+                    assert contrast_ratio(text.name(), background.name()) >= 4.5
+    finally:
+        menu.close()
+        service.close()
+        qapp.setPalette(original)
 
 
 def test_stylesheet_apply_failure_restores_last_good_skin(qapp, tmp_path: Path, monkeypatch) -> None:

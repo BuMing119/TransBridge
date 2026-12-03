@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import QApplication, QStyleFactory
 from transbridge.config.ui_preferences import DEFAULT_THEME_ID, ThemeMode, UiPreferenceRepository
 
 from .model import ThemeError, ThemeScheme, ThemeTokens
-from .palette_refresh import refresh_palette_styles
+from .palette_refresh import refresh_palette_styles, retain_style_windows
 from .qt_palette import compile_palette
 from .registry import ThemeRegistry
 from .visual_style import compile_application_stylesheet
@@ -151,8 +151,11 @@ class ThemeService(QObject):
         self._style_hints_connected = False
         self._palette_cache.clear()
         self._stylesheet_cache.clear()
-        if self._application.styleSheet() == self._last_good_stylesheet:
-            self._application.setStyleSheet(self._initial_stylesheet)
+        if (
+            self._initial_stylesheet != self._last_good_stylesheet
+            and self._application.styleSheet() == self._last_good_stylesheet
+        ):
+            self._set_application_stylesheet(self._initial_stylesheet)
         self._closed = True
 
     def _apply(
@@ -190,22 +193,17 @@ class ThemeService(QObject):
         previous_stylesheet = self._application.styleSheet()
         stylesheet_changed = previous_stylesheet != stylesheet
         try:
-            self._application.setPalette(palette)
-            if stylesheet_changed:
-                self._application.setStyleSheet(stylesheet)
-            elif previous_palette != palette:
-                self._refresh_palette_styles()
+            self._apply_qt_appearance(
+                palette, stylesheet if stylesheet_changed else None, refresh=previous_palette != palette
+            )
         except Exception:
             try:
-                self._application.setPalette(
-                    previous_palette if self._snapshot is not None else self._last_good_palette
+                restore_sheet = previous_stylesheet if self._snapshot is not None else self._last_good_stylesheet
+                self._apply_qt_appearance(
+                    previous_palette if self._snapshot is not None else self._last_good_palette,
+                    restore_sheet if stylesheet_changed else None,
+                    refresh=True,
                 )
-                if stylesheet_changed:
-                    self._application.setStyleSheet(
-                        previous_stylesheet if self._snapshot is not None else self._last_good_stylesheet
-                    )
-                else:
-                    self._refresh_palette_styles()
             except Exception:
                 pass
             return ThemeApplyResult(
@@ -227,6 +225,19 @@ class ThemeService(QObject):
         self.theme_changed.emit(candidate.revision, candidate)
         status = ThemeApplyStatus.FALLBACK if fallback_applied else ThemeApplyStatus.APPLIED
         return ThemeApplyResult(status, persisted, candidate, diagnostics)
+
+    def _apply_qt_appearance(self, palette: QPalette, stylesheet: str | None, *, refresh: bool) -> None:
+        with retain_style_windows(self._application):
+            self._application.setPalette(palette)
+        if stylesheet is not None:
+            self._set_application_stylesheet(stylesheet)
+        elif refresh:
+            with retain_style_windows(self._application):
+                self._refresh_palette_styles()
+
+    def _set_application_stylesheet(self, stylesheet: str) -> None:
+        with retain_style_windows(self._application):
+            self._application.setStyleSheet(stylesheet)
 
     def _refresh_palette_styles(self) -> None:
         refresh_palette_styles(self._application)
@@ -300,7 +311,8 @@ class ThemeService(QObject):
         try:
             if QStyleFactory.create("Fusion") is None:
                 return ("theme_fusion_style_unavailable",)
-            self._application.setStyle("Fusion")
+            with retain_style_windows(self._application):
+                self._application.setStyle("Fusion")
         except Exception:
             return ("theme_fusion_style_unavailable",)
         return ()

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import gc
 import os
 from pathlib import Path
 import threading
+import weakref
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -147,6 +149,78 @@ def test_close_is_idempotent_disconnects_and_rejects_late_apply(qapp, tmp_path: 
     assert result.status is ThemeApplyStatus.FAILED
     assert result.snapshot is before
     assert result.diagnostics == ("theme_service_closed",)
+
+
+def test_nested_service_keeps_the_owners_identical_stylesheet(qapp, tmp_path, monkeypatch):
+    outer = ThemeService(qapp, create_builtin_registry(), _preferences(tmp_path))
+    outer.start()
+    inner = ThemeService(qapp, create_builtin_registry(), _preferences(tmp_path))
+    inner.start()
+    calls = []
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(qapp, "setStyleSheet", calls.append)
+            inner.close()
+        assert calls == []
+    finally:
+        outer.close()
+
+
+@pytest.mark.parametrize("phase", ["style", "palette", "stylesheet", "refresh", "rollback", "close"])
+def test_application_style_changes_retain_and_release_hidden_windows(qapp, tmp_path, monkeypatch, phase):
+    # Give start/close a real stylesheet transition regardless of the previous test.
+    initial = qapp.styleSheet()
+    qapp.setStyleSheet("QWidget { margin: 0px; }")
+    preferences = _preferences(tmp_path)
+    preferences.save_theme_preference(ThemeMode.LIGHT, DEFAULT_THEME_ID)
+    service = ThemeService(qapp, create_builtin_registry(), preferences)
+    try:
+        if phase in ("refresh", "rollback", "close"):
+            service.start()
+        windows = [QWidget()]
+        window_ref = weakref.ref(windows[0])
+        windows[0].cycle = windows[0]
+        observed = []
+        if phase == "refresh":
+            owner, method = service, "_refresh_palette_styles"
+        else:
+            owner = qapp
+            method = {"style": "setStyle", "palette": "setPalette"}.get(phase, "setStyleSheet")
+        previous = getattr(owner, method)
+
+        def inspect_lifetime(*args):
+            if phase == "rollback" and not observed:
+                previous(*args)
+                observed.append("applied")
+                raise RuntimeError("fail after installing the candidate stylesheet")
+            windows.clear()
+            gc.collect()
+            observed.append(window_ref() is not None)
+            return previous(*args)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(owner, method, inspect_lifetime)
+            if phase == "rollback":
+                compile_style = theme_service_module.compile_application_stylesheet
+                patch.setattr(
+                    theme_service_module,
+                    "compile_application_stylesheet",
+                    lambda snapshot: compile_style(snapshot) + "/* candidate */",
+                )
+                result = service.set_preference(ThemePreference(ThemeMode.DARK), persist=False)
+                assert result.status is ThemeApplyStatus.FAILED
+            elif phase == "refresh":
+                service.set_preference(ThemePreference(ThemeMode.DARK), persist=False)
+            elif phase == "close":
+                service.close()
+            else:
+                service.start()
+        assert observed == (["applied", True] if phase == "rollback" else [True])
+        gc.collect()
+        assert window_ref() is None
+    finally:
+        service.close()
+        qapp.setStyleSheet(initial)
 
 
 def test_wrong_thread_is_fail_fast_without_palette_or_snapshot_mutation(qapp, tmp_path: Path) -> None:

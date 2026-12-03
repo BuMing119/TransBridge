@@ -212,7 +212,7 @@ def test_collapsed_configuration_exposes_load_preview_and_remote_failure(monkeyp
         ("snapshot_load_requested", IntentId.PROJECT_SNAPSHOT_LOAD),
     ],
 )
-def test_cancelled_snapshot_dialog_does_not_reopen(monkeypatch, signal_name, intent):
+def test_cancelled_snapshot_dialog_does_not_reopen(monkeypatch, signal_name, intent, own_window):
     monkeypatch.setattr(context_module.ParatranzConfig, "create_or_load", lambda: SimpleNamespace(token=""))
     monkeypatch.setattr("transbridge.ui.paratranz.widget.ParaTranzWidget", lambda *_a, **_kw: QWidget())
     shown = []
@@ -222,7 +222,7 @@ def test_cancelled_snapshot_dialog_does_not_reopen(monkeypatch, signal_name, int
         return "", False
 
     monkeypatch.setattr(QInputDialog, "getText", cancel)
-    window = QMainWindow()
+    window = own_window(QMainWindow())
     window._ctx = context_module.AppContext()
     window._theme_view = window._terminology_profile_factory = None
     window._app_runtime = window._runtime_context = None

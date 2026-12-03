@@ -3,12 +3,12 @@
 
 from __future__ import annotations
 
+import re
+
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QPalette
+from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import (
-    QFrame,
     QGridLayout,
-    QGroupBox,
     QLabel,
     QLineEdit,
     QPushButton,
@@ -18,17 +18,30 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from .qt_palette import qcolor
+from .components import ComponentKind, ComponentStyle, SemanticState, StatusBadge, ThemedCard, make_primary_button
+from .components.review import wrap_review_table
 from .theme_service import ThemeSnapshot
+from .visual_style import compile_application_stylesheet
+
+_PALETTE_ROLES = {role.name.lower(): role for role in QPalette.ColorRole}
 
 
-class ThemePreviewWidget(QFrame):
+def _preview_stylesheet(snapshot: ThemeSnapshot) -> str:
+    # Qt resolves QSS palette(...) against QApplication, even on a widget with a local palette.
+    # Use the same component rules, resolving only their colour roles for this isolated subtree.
+    def candidate_color(match: re.Match[str]) -> str:
+        role = _PALETTE_ROLES[match[1].replace("-", "")]
+        return snapshot.palette.color(role).name(QColor.NameFormat.HexArgb)
+
+    return re.sub(r"palette\(([a-z-]+)\)", candidate_color, compile_application_stylesheet(snapshot))
+
+
+class ThemePreviewWidget(ThemedCard):
     """Render a small component matrix under a candidate root palette."""
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.setObjectName("theme-preview")
-        self.setFrameShape(QFrame.Shape.StyledPanel)
         self.setAutoFillBackground(True)
         self.setAccessibleName("主题预览")
         self._snapshot: ThemeSnapshot | None = None
@@ -58,7 +71,7 @@ class ThemePreviewWidget(QFrame):
         self._fingerprint = snapshot.fingerprint
         self._apply_count += 1
         self.setPalette(QPalette(snapshot.palette))
-        self._apply_domain_colors(snapshot)
+        self.setStyleSheet(_preview_stylesheet(snapshot))
         self.update()
         return True
 
@@ -82,28 +95,31 @@ class ThemePreviewWidget(QFrame):
         title.setFont(font)
         layout.addWidget(title)
 
-        controls = QGroupBox("控件状态")
-        grid = QGridLayout(controls)
-        grid.addWidget(QLabel("输入"), 0, 0)
+        grid = QGridLayout()
+        grid.addWidget(QLabel("控件状态"), 0, 0, 1, 2)
+        grid.addWidget(QLabel("输入"), 1, 0)
         self._input = QLineEdit("示例内容")
         self._input.setAccessibleName("预览输入框")
-        grid.addWidget(self._input, 0, 1, 1, 2)
-        grid.addWidget(QPushButton("主要操作"), 1, 0)
+        ComponentStyle.apply_static(self._input, ComponentKind.INPUT)
+        grid.addWidget(self._input, 1, 1)
+        grid.addWidget(make_primary_button("主要操作"), 2, 0)
         disabled = QPushButton("已禁用")
+        ComponentStyle.apply_static(disabled, ComponentKind.BUTTON)
         disabled.setEnabled(False)
-        grid.addWidget(disabled, 1, 1)
-        layout.addWidget(controls)
+        grid.addWidget(disabled, 2, 1)
+        layout.addLayout(grid)
 
         status_row = QWidget(self)
         status_layout = QGridLayout(status_row)
         status_layout.setContentsMargins(0, 0, 0, 0)
-        self._success = QLabel("✓ 成功")
-        self._warning = QLabel("! 警告")
-        self._error = QLabel("× 错误")
-        for column, label in enumerate((self._success, self._warning, self._error)):
+        for column, (text, state) in enumerate((
+            ("✓ 成功", SemanticState.SUCCESS),
+            ("! 警告", SemanticState.WARNING),
+            ("× 错误", SemanticState.ERROR),
+        )):
+            label = StatusBadge(text, state)
+            label.setProperty("tbStageBadge", True)
             label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            label.setAutoFillBackground(True)
-            label.setMargin(5)
             status_layout.addWidget(label, 0, column)
         layout.addWidget(status_row)
 
@@ -117,20 +133,7 @@ class ThemePreviewWidget(QFrame):
         self._table.setItem(1, 1, QTableWidgetItem("另一行"))
         self._table.selectRow(0)
         self._table.setMaximumHeight(105)
-        layout.addWidget(self._table)
-
-    def _apply_domain_colors(self, snapshot: ThemeSnapshot) -> None:
-        semantic = snapshot.tokens.semantic
-        values = (
-            (self._success, semantic.success),
-            (self._warning, semantic.warning),
-            (self._error, semantic.error),
-        )
-        for label, foreground in values:
-            palette = QPalette(snapshot.palette)
-            palette.setColor(QPalette.ColorRole.WindowText, qcolor(foreground))
-            palette.setColor(QPalette.ColorRole.Window, qcolor(semantic.surface_alt))
-            label.setPalette(palette)
+        layout.addWidget(wrap_review_table(self._table, self))
 
 
 __all__ = ["ThemePreviewWidget"]

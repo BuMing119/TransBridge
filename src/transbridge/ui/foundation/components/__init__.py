@@ -10,6 +10,7 @@ from __future__ import annotations
 from enum import StrEnum
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QPalette
 from PyQt6.QtWidgets import QDialog, QFrame, QLabel, QPushButton, QSizePolicy, QWidget
 
 from .wrapping_label import WrappingLabel
@@ -136,6 +137,16 @@ def make_primary_button(text: str, parent: QWidget | None = None) -> QPushButton
     return button
 
 
+def make_separator(parent: QWidget | None = None) -> QFrame:
+    """Draw a single logical pixel using the current palette's divider colour."""
+    line = QFrame(parent)
+    line.setObjectName("tbSeparator")
+    line.setFixedHeight(1)
+    line.setBackgroundRole(QPalette.ColorRole.Mid)
+    line.setAutoFillBackground(True)
+    return line
+
+
 def configure_dialog(dialog: QDialog) -> QDialog:
     ComponentStyle.apply_static(dialog, ComponentKind.DIALOG)
     dialog.setProperty("tbDialog", True)
@@ -226,5 +237,6 @@ __all__ = [
     "WrappingLabel",
     "configure_dialog",
     "make_primary_button",
+    "make_separator",
     "reserve_text_width",
 ]

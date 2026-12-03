@@ -104,20 +104,20 @@ QTabWidget[tbComponentKind="tabs"] QTabBar::tab:selected {{
     border-color: palette(link);
     font-weight: 600;
 }}
-QListWidget[tbTaskList="true"] {{
+QListView[tbTaskList="true"] {{
     color: palette(text);
     background: palette(base);
     border: 1px solid palette(mid);
     border-radius: {radius}px;
     outline: 0;
 }}
-QListWidget[tbTaskList="true"]::item {{
+QListView[tbTaskList="true"]::item {{
     border: 0;
     border-bottom: 1px solid palette(midlight);
     padding: 6px 8px;
 }}
-QListWidget[tbTaskList="true"]::item:hover {{ background: palette(light); }}
-QListWidget[tbTaskList="true"]::item:selected {{
+QListView[tbTaskList="true"]::item:hover {{ background: palette(light); }}
+QListView[tbTaskList="true"]::item:selected {{
     color: palette(highlighted-text);
     background: palette(highlight);
 }}

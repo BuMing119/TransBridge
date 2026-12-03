@@ -1,9 +1,22 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Refresh QSS palette roles without replacing the application stylesheet."""
+"""Support native application style changes and refresh existing widgets' QSS palette roles."""
+
+from contextlib import contextmanager
 
 from PyQt6 import sip
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication, QWidget
+
+
+@contextmanager
+def retain_style_windows(application: QApplication):
+    # Native style propagation iterates widgets and may call Python event handlers.
+    # A collection there must not destroy the last Python owner of a window mid-traversal.
+    windows = application.topLevelWidgets()
+    try:
+        yield
+    finally:
+        windows.clear()
 
 
 def _depth(widget: QWidget) -> int:

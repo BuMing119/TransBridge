@@ -88,10 +88,11 @@ def test_theme_switch_preserves_table_identity_selection_scroll_edit_and_generat
     qapp: QApplication,
     tmp_path: Path,
     monkeypatch,
+    own_window,
 ) -> None:
     monkeypatch.setattr(context_module.ParatranzConfig, "create_or_load", lambda: _Config())
     service, theme_view = _theme(qapp, tmp_path)
-    widget = Step2PreviewWidget(context_module.AppContext(), theme_view=theme_view)
+    widget = own_window(Step2PreviewWidget(context_module.AppContext(), theme_view=theme_view))
     widget.resize(900, 640)
     widget.show()
     widget.refresh(_collection(600))
@@ -149,10 +150,11 @@ def test_filter_and_stage_states_have_text_and_accessible_metadata(
     qapp: QApplication,
     tmp_path: Path,
     monkeypatch,
+    own_window,
 ) -> None:
     monkeypatch.setattr(context_module.ParatranzConfig, "create_or_load", lambda: _Config())
     service, theme_view = _theme(qapp, tmp_path)
-    widget = Step2PreviewWidget(context_module.AppContext(), theme_view=theme_view)
+    widget = own_window(Step2PreviewWidget(context_module.AppContext(), theme_view=theme_view))
     widget.refresh(_collection(3))
     _drain_render(qapp, widget, 3)
 
@@ -173,12 +175,13 @@ def test_status_cell_text_and_theme_visual_follow_the_same_stage(
     qapp: QApplication,
     tmp_path: Path,
     monkeypatch,
+    own_window,
 ) -> None:
     monkeypatch.setattr(context_module.ParatranzConfig, "create_or_load", lambda: _Config())
     service, theme_view = _theme(qapp, tmp_path)
     collection = _collection(1)
     project = CurrentEditingProject(collection)
-    widget = Step2PreviewWidget(project.context, theme_view=theme_view)
+    widget = own_window(Step2PreviewWidget(project.context, theme_view=theme_view))
     widget.refresh(collection)
     _drain_render(qapp, widget, 1)
     entry = collection.get_by_id("0")

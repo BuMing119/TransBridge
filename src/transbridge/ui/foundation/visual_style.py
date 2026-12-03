@@ -6,6 +6,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from .control_visual_style import compile_control_visual_styles
+from .field_table_style import compile_field_table_style
 from .file_desk_style import compile_file_desk_style
 from .paratranz_panel_style import compile_paratranz_panel_style
 from .start_center_style import compile_start_center_style
@@ -31,7 +32,6 @@ def compile_application_stylesheet(snapshot: ThemeSnapshot) -> str:
     border = _CssColor("mid")
     focus = _CssColor("link")
     selection = _CssColor("highlight")
-    selection_text = _CssColor("highlighted-text")
     disabled_text = _CssColor("text")
     success = _CssColor("link-visited")
     info = _CssColor("link")
@@ -290,37 +290,7 @@ QComboBox {{
     combobox-popup: 0;
     qproperty-maxVisibleItems: 12;
 }}
-QLineEdit[tbComponentKind="input"], QComboBox[tbComponentKind="input"],
-QSpinBox[tbComponentKind="input"], QDoubleSpinBox[tbComponentKind="input"] {{
-    color: {text.canonical};
-    background: {surface.canonical};
-    border: 1px solid {subtle_border.canonical};
-    border-radius: {radius}px;
-    min-height: {control_height - 2}px;
-    padding: 0 10px;
-    selection-background-color: {selection.canonical};
-    selection-color: {selection_text.canonical};
-}}
-QLineEdit[tbComponentKind="input"]:focus, QComboBox[tbComponentKind="input"]:focus,
-QSpinBox[tbComponentKind="input"]:focus, QDoubleSpinBox[tbComponentKind="input"]:focus {{
-    border: 1px solid {focus.canonical};
-}}
-QPlainTextEdit[tbComponentKind="input"] {{
-    color: {text.canonical};
-    background: {surface.canonical};
-    border: 1px solid {subtle_border.canonical};
-    border-radius: {radius}px;
-    padding: 4px 6px;
-    selection-background-color: {selection.canonical};
-    selection-color: {selection_text.canonical};
-}}
-QPlainTextEdit[tbComponentKind="input"]:focus {{
-    border: 1px solid {focus.canonical};
-}}
-QPlainTextEdit[tbComponentKind="input"][tbReadOnlyField="true"] {{
-    color: {text.canonical};
-    background: {header_surface.canonical};
-}}
+{compile_field_table_style(radius=radius, control_height=control_height, small_size=small_size)}
 QLabel[tbStageBadge="true"] {{
     color: {muted.canonical};
     background: {header_surface.canonical};
@@ -346,11 +316,11 @@ QLabel[tbStageBadge="true"][tbSemanticState="error"] {{
     color: {error.canonical};
     border-color: {error.canonical};
 }}
-QComboBox[tbComponentKind="input"]::drop-down {{
+QComboBox[tbCustomArrow="true"]::drop-down {{
     border: 0;
     width: 24px;
 }}
-QComboBox[tbComponentKind="input"]::down-arrow {{
+QComboBox[tbCustomArrow="true"]::down-arrow {{
     image: none;
     width: 0;
     height: 0;
@@ -477,36 +447,6 @@ QPushButton[tbComponentKind="badge"]:checked {{
     border-color: {focus.canonical};
 }}
 
-QTableView[tbComponentKind="table"] {{
-    color: {text.canonical};
-    background: {surface.canonical};
-    alternate-background-color: {row_alternate.canonical};
-    border: 0;
-    border-radius: 0;
-    gridline-color: {subtle_border.canonical};
-    selection-background-color: {selected_row.canonical};
-    selection-color: {selected_row_text.canonical};
-    outline: 0;
-}}
-QTableView[tbComponentKind="table"]::item {{
-    border: 0;
-    border-bottom: 1px solid {header_surface.canonical};
-    padding: 3px 8px;
-}}
-QTableView[tbComponentKind="table"]::item:selected {{
-    color: {selected_row_text.canonical};
-    background: {selected_row.canonical};
-}}
-QTableView[tbComponentKind="table"] QHeaderView::section {{
-    color: {muted.canonical};
-    background: {header_surface.canonical};
-    border: 0;
-    border-right: 1px solid {subtle_border.canonical};
-    border-bottom: 1px solid {subtle_border.canonical};
-    padding: 7px 8px;
-    font-size: {small_size:g}pt;
-    font-weight: 600;
-}}
 
 QMenu {{
     color: {text.canonical};
@@ -516,7 +456,7 @@ QMenu {{
     padding: 6px;
 }}
 QMenu::item {{ padding: 7px 28px 7px 10px; border-radius: {radius}px; }}
-QMenu::item:selected:enabled {{ color: {focus.canonical}; background: {selected_row.canonical}; }}
+QMenu::item:selected:enabled {{ color: {selected_row_text.canonical}; background: {selected_row.canonical}; }}
 QMenu::item:selected:disabled {{ color: {disabled_text.canonical}; background: {selected_row.canonical}; }}
 QMenu::separator {{ height: 1px; background: {subtle_border.canonical}; margin: 5px 8px; }}
 
