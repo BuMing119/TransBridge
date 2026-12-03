@@ -570,7 +570,7 @@ LLMClient (ABC)
 class LLMClient(ABC):
     @abstractmethod
     def chat(self, messages: list[dict], max_tokens: int = 0) -> str:
-        """发送消息并返回模型回复。供应商支持时，max_tokens=0 表示不设置应用上限。"""
+        """发送消息并返回模型回复。max_tokens=0 时按供应商自动确定翻译输出预算。"""
 
     def chat_stream(self, messages: list[dict], max_tokens: int,
                     chunk_callback: Callable[[str], None]) -> str:
@@ -611,14 +611,13 @@ def chat(self, messages: list[dict], max_tokens: int = 0) -> str:
         else:
             user_messages.append(msg)
 
-    if max_tokens <= 0:
-        raise ValueError("Anthropic API requires a positive max_tokens value")
+    max_tokens = resolve_output_tokens("anthropic", max_tokens)
     kwargs = dict(model=self._model, max_tokens=max_tokens, messages=user_messages)
     if system_content:
         kwargs["system"] = system_content
 ```
 
-OpenAI 兼容供应商在配置为 `0` 时省略 `max_tokens`，由模型/服务端决定输出上限。Anthropic Messages API 要求该参数为正整数，因此配置为 `0` 时在发送请求前给出明确错误，并要求用户在「输出 Token」中设置正数；不得隐式替换为固定上限。
+翻译窗口「输出 Token 上限」的 `0` 显示为「自动」。OpenAI 兼容请求省略输出上限参数，由服务端决定。Anthropic 翻译请求使用 `TRANSLATION_OUTPUT_TOKENS`（8192）。显式设置正数时，两类供应商均使用该值。
 
 ---
 

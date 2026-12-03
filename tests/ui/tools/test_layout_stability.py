@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import QApplication, QSizePolicy, QVBoxLayout, QWidget
 import pytest
 
 from tests.ui.tools.ai_read_projection_support import wait_for
+from transbridge.infra.llm_request_config import TRANSLATION_OUTPUT_TOKENS
 from transbridge.ui.tools.ai_translator._llm_log_viewer import _LLMLogViewer
 from transbridge.ui.tools.ai_translator.config_view import AITranslatorView
 from transbridge.ui.tools.smart_assistant.composer_editor import ComposerEditor
@@ -41,13 +42,16 @@ class _Callbacks:
         return lambda *_args, **_kwargs: None
 
 
-def test_output_token_zero_label_is_conditional_on_provider_support(qapp) -> None:
+def test_output_token_zero_documents_automatic_limits_for_each_provider(qapp) -> None:
     parent = QWidget()
     view = AITranslatorView(parent, _Callbacks())
 
     view._output_tokens_spin.setValue(0)
 
-    assert view._output_tokens_spin.specialValueText() == "不限制（供应商支持时）"
+    assert view._output_tokens_spin.specialValueText() == "自动"
+    hint = view._output_tokens_spin.toolTip()
+    assert f"Anthropic 使用 {TRANSLATION_OUTPUT_TOKENS:,} Token" in hint
+    assert "OpenAI 兼容服务使用服务端默认值" in hint
     parent.close()
 
 
