@@ -16,7 +16,6 @@ from transbridge.application.projections import ProjectionSnapshot, ProjectionSt
 from transbridge.converter.translation_entry import STAGE_TRANSLATED, TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 from transbridge.ui.context import AppContext, CollectionSlot
-from transbridge.ui.workbench.stats_panel import CollectionStatsPanel
 from transbridge.ui.workbench.step2 import Step2PreviewWidget
 from transbridge.ui.workbench.translation_table_columns import COL_KEY, COL_TRANSLATION
 
@@ -75,7 +74,6 @@ def workbench(monkeypatch):
     store = ProjectionStore(_snapshot(first + second))
     context = AppContext(project_projection=store)
     preview = Step2PreviewWidget(context)
-    stats = CollectionStatsPanel(context)
     context.add_slot("first", CollectionSlot("First.esp", TranslationEntryCollection(first)))
     context.add_slot("second", CollectionSlot("Second.esp", TranslationEntryCollection(second)))
     context.activate_slot("first")
@@ -83,12 +81,10 @@ def workbench(monkeypatch):
     preview.show()
     _APP.processEvents()
     assert not context.authoritative_projection_diverged()
-    yield SimpleNamespace(context=context, store=store, preview=preview, stats=stats, first=first, second=second)
+    yield SimpleNamespace(context=context, store=store, preview=preview, first=first, second=second)
     preview.close()
-    stats.close()
     context.close_projection()
     preview.deleteLater()
-    stats.deleteLater()
     _APP.processEvents()
 
 
@@ -113,7 +109,7 @@ def _displayed(preview):
 
 
 @pytest.mark.parametrize("background", [False, True])
-def test_persisted_translations_refresh_table_and_both_statistics_immediately(workbench, background):
+def test_persisted_translations_refresh_table_and_visible_statistics_immediately(workbench, background):
     view, context = workbench.preview, workbench.context
     observations = []
     context.collection_changed.connect(
@@ -129,8 +125,7 @@ def test_persisted_translations_refresh_table_and_both_statistics_immediately(wo
     assert view._summary.untranslated == 0
     assert view._summary.completed == 44
     assert view._summary_view._buttons["untranslated"].toolTip() == "翻译状态：未翻译，共 0 条；点击筛选"
-    assert workbench.stats._lbl_translated.text() == "已翻译：44（100%）"
-    assert workbench.stats._tree.topLevelItem(0).text(2) == "44"
+    assert view._summary_view._buttons["completed"].text() == "已翻译 44"
     assert workbench.store.snapshot().dirty is False
 
 
@@ -150,7 +145,7 @@ def test_inactive_content_updates_without_resetting_visible_table_and_is_ready_o
     assert observations == []
     assert view._table.render_session.generation == generation
     assert _displayed(view) == tuple((entry.identity, "（无译文）") for entry in workbench.second)
-    assert workbench.stats._lbl_translated.text() == "已翻译：0（0%）"
+    assert view._summary_view._buttons["completed"].text() == "已翻译 0"
     assert not context.authoritative_projection_diverged()
 
     context.activate_slot("first")
@@ -158,7 +153,7 @@ def test_inactive_content_updates_without_resetting_visible_table_and_is_ready_o
 
     assert _displayed(view) == tuple((entry.identity, entry.translation) for entry in translated)
     assert view._summary.completed == 44
-    assert workbench.stats._lbl_translated.text() == "已翻译：44（100%）"
+    assert view._summary_view._buttons["completed"].text() == "已翻译 44"
 
 
 def test_same_local_keys_in_other_source_receive_only_their_own_authoritative_content(workbench):
@@ -173,7 +168,7 @@ def test_same_local_keys_in_other_source_receive_only_their_own_authoritative_co
     assert _displayed(workbench.preview) == tuple((entry.identity, entry.translation) for entry in second)
     assert workbench.preview._summary.total == 2
     assert workbench.preview._summary.completed == 2
-    assert workbench.stats._lbl_translated.text() == "已翻译：2（100%）"
+    assert workbench.preview._summary_view._buttons["completed"].text() == "已翻译 2"
     assert not workbench.context.authoritative_projection_diverged()
 
 
@@ -219,7 +214,7 @@ def test_untranslated_filter_recalculates_membership_from_new_authoritative_stag
     assert view._summary.total == 44
     assert view._summary.untranslated == 0
     assert view._summary.completed == 44
-    assert workbench.stats._lbl_translated.text() == "已翻译：44（100%）"
+    assert view._summary_view._buttons["completed"].text() == "已翻译 44"
     view.apply_filter_state({"stage": [STAGE_TRANSLATED], "search_key": "key-"})
     assert _displayed(view) == tuple((entry.identity, entry.translation) for entry in translated)
 

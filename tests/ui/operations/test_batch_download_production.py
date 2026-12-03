@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from dataclasses import fields
 
-from PyQt6.QtCore import QEvent, QObject, pyqtSignal
+from PyQt6.QtCore import QEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMainWindow, QMessageBox
 import pytest
@@ -27,7 +27,6 @@ from transbridge.ui.operations.batch_download_view import DownloadPreview, Downl
 from transbridge.ui.operations.plan_view import OperationKind
 from transbridge.ui.shell.menu_builder import MenuBuilder, MenuCallbacks
 from transbridge.ui.workbench.cards.download_card import DownloadCard
-from transbridge.ui.workbench.step3 import Step3OpsWidget
 
 _APP = QApplication.instance() or QApplication([])
 
@@ -154,33 +153,6 @@ def test_current_project_without_current_collection_can_open_the_source_selector
     assert facade.active_plan_count == 1
     window.destroyed.emit()
     assert facade.active_plan_count == 0
-
-
-def test_workbench_download_entry_stays_enabled_with_no_current_collection_and_has_no_batch_button():
-    class ProjectContext(QObject):
-        collection_changed = pyqtSignal(object)
-        paratranz_binding_changed = pyqtSignal(object)
-        navigate_to = pyqtSignal(int)
-
-    ctx = ProjectContext()
-    ctx.uses_authoritative_projection = True
-    ctx.active_project_id = "project"
-    ctx.collection = None
-    ctx.slots = {"one": object(), "two": object()}
-    widget = Step3OpsWidget(ctx)
-    try:
-        assert widget._card_download.btn.isEnabled()
-        assert widget._card_download.title() == "从paratranz上同步"
-        assert widget._card_download.btn.text() == "从paratranz上同步"
-        assert widget._card_download.batch_btn.isHidden()
-        assert widget._card_upload.btn.isEnabled()
-        assert widget._card_upload.batch_btn.isHidden()
-        ctx.collection_changed.emit(None)
-        assert widget._card_download.btn.isEnabled()
-        assert widget._card_download.batch_btn.isHidden()
-    finally:
-        widget.close()
-        widget.deleteLater()
 
 
 def test_batch_window_is_retained_until_destroyed_and_count_includes_other_uploads(composed):

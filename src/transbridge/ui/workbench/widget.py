@@ -1,9 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""
-WorkbenchWidget: 工作台布局（集合工具栏 + 词条预览全宽）。
-Story-18: Step1/Step3 面板已移除。
-Story-19: 左侧 CollectionStatsPanel 已移除，分类统计以标签组形式嵌入 Step2。
-"""
+"""Workbench project and collection controls with a full-width translation preview."""
 
 import logging
 

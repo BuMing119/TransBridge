@@ -399,7 +399,7 @@ def test_representative_fixture_fingerprint_and_current_composition_are_stable()
         "FomodPanel",
     ):
         assert any(item.endswith(f".{expected}") for item in components)
-    assert not any(item.endswith((".Step1Widget", ".Step3Widget")) for item in components)
+    assert not any(item.endswith(".Step1SourceWidget") for item in components)
 
 
 def test_style_audit_is_stable_complete_and_machine_checkable() -> None:
@@ -420,9 +420,7 @@ def test_style_audit_is_stable_complete_and_machine_checkable() -> None:
     assert {"stylesheet", "qsettings", "accessibility", "rich_text"}.issubset(first["counts"])
     legacy = first["production_reachability"]["legacy"]
     assert legacy["transbridge.ui.workbench.step1"]["exists"]
-    assert legacy["transbridge.ui.workbench.step3"]["exists"]
     assert not legacy["transbridge.ui.workbench.step1"]["reachable"]
-    assert not legacy["transbridge.ui.workbench.step3"]["reachable"]
 
 
 def test_final_audit_blocks_theme_ownership_and_unbounded_runtime_antipatterns() -> None:

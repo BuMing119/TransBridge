@@ -461,13 +461,11 @@ def production_reachability() -> dict[str, object]:
 
     files = {_module_name(path): path for path in UI_ROOT.rglob("*.py")}
     reached = _production_module_names()
-    legacy = {}
-    for name in ("transbridge.ui.workbench.step1", "transbridge.ui.workbench.step3"):
-        legacy[name] = {"exists": name in files, "reachable": name in reached}
+    step1 = "transbridge.ui.workbench.step1"
     return {
         "roots": ["transbridge.ui.app", "transbridge.ui.main_window"],
         "reachable_module_count": len(reached),
-        "legacy": legacy,
+        "legacy": {step1: {"exists": step1 in files, "reachable": step1 in reached}},
     }
 
 
