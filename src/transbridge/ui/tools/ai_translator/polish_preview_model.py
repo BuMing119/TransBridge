@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from PyQt6.QtCore import QAbstractTableModel, QModelIndex, Qt, pyqtSignal
 
 from transbridge.application.translation.entry_alias import ai_entry_id
+from transbridge.ui.foundation.components.text_comparison import ReviewText
 
 ACCEPTED, REJECTED, PENDING, FAILED = "accepted", "rejected", "pending", "failed"
 CHOICE_LABELS = {ACCEPTED: "采用候选", REJECTED: "保留原译文", PENDING: "待选择", FAILED: "生成失败"}
@@ -76,6 +77,7 @@ class PolishPreviewModel(QAbstractTableModel):
         self._default = PENDING
         self._choices = {}
         self._backgrounds = {}
+        self._foregrounds = {}
 
     def set_projection(self, projection):
         self.beginResetModel()
@@ -108,19 +110,24 @@ class PolishPreviewModel(QAbstractTableModel):
             return None
         row, column = index.row(), index.column()
         status = self.status(row)
-        if role == Qt.ItemDataRole.DisplayRole:
-            return CHOICE_LABELS[status] if column == 6 else self.rows[row].values[column][:240]
-        if role == Qt.ItemDataRole.ToolTipRole:
-            if column != 6:
-                text = self.rows[row].values[column]
-                return text if len(text) <= 2048 else text[:2048] + "\n[显示已截断，完整候选仍保留在任务结果中]"
-            return "未生成有效候选，将保留原译文。" if status == FAILED else CHOICE_TOOLTIP
+        if role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole):
+            if column == 6:
+                if role == Qt.ItemDataRole.DisplayRole:
+                    return CHOICE_LABELS[status]
+                return "未生成有效候选，将保留原译文。" if status == FAILED else CHOICE_TOOLTIP
+            text = self.rows[row].values[column]
+            if len(text) > ReviewText.page_length:
+                page = "译文对照" if column in (1, 4) else "原文与检查依据"
+                return f"长文本（{len(text):,} 字），在下方「{page}」查看全文"
+            return text
         if role == Qt.ItemDataRole.CheckStateRole and column == 6:
             return CHECK_STATES.get(status)
         if role == Qt.ItemDataRole.UserRole and column == 4:
             return status
         if role == Qt.ItemDataRole.BackgroundRole and column == 4:
             return self._backgrounds.get(status)
+        if role == Qt.ItemDataRole.ForegroundRole and column == 4:
+            return self._foregrounds.get(status)
         return None
 
     def flags(self, index):
@@ -156,8 +163,9 @@ class PolishPreviewModel(QAbstractTableModel):
         self._repaint()
         self.choices_changed.emit()
 
-    def set_backgrounds(self, backgrounds):
+    def set_backgrounds(self, backgrounds, *, foregrounds=None):
         self._backgrounds = backgrounds
+        self._foregrounds = foregrounds or {}
         self._repaint()
 
     def _repaint(self):

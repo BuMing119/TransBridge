@@ -25,7 +25,8 @@ from PyQt6.QtWidgets import (
 
 from transbridge.ai_translator.report_history import list_exported_reports
 from transbridge.ui.foundation.adapters import ThemeView
-from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
+from transbridge.ui.foundation.components import ComponentStyle, SemanticState
+from transbridge.ui.foundation.components.review import wrap_review_table
 
 from ._theme_support import AiThemeBinding
 from .task_widget_style import configure_task_button, configure_task_host
@@ -54,7 +55,6 @@ class _ReportHistoryDialog(QDialog):
         # 表格
         headers = ["文件名", "类型", "插件名", "生成时间", "文件大小"]
         self._table = QTableWidget()
-        ComponentStyle.apply_static(self._table, ComponentKind.TABLE)
         self._table.setColumnCount(len(headers))
         self._table.setHorizontalHeaderLabels(headers)
         self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -63,7 +63,8 @@ class _ReportHistoryDialog(QDialog):
         self._table.cellDoubleClicked.connect(self._on_double_click)
         self._table.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self._table.customContextMenuRequested.connect(self._on_context_menu)
-        layout.addWidget(self._table)
+        self._table_surface = wrap_review_table(self._table, self)
+        layout.addWidget(self._table_surface)
 
         # 空状态提示
         self._empty_label = QLabel("暂无历史报告")
@@ -109,12 +110,12 @@ class _ReportHistoryDialog(QDialog):
         self._table.setRowCount(0)
         self._btn_delete.setEnabled(False)
         if not self._reports:
-            self._table.hide()
+            self._table_surface.hide()
             self._empty_label.show()
             return
 
         self._empty_label.hide()
-        self._table.show()
+        self._table_surface.show()
         self._table.setRowCount(len(self._reports))
         for i, r in enumerate(self._reports):
             self._table.setItem(i, 0, QTableWidgetItem(r["filename"]))
@@ -124,7 +125,9 @@ class _ReportHistoryDialog(QDialog):
             self._table.setItem(i, 3, QTableWidgetItem(ts_str))
             self._table.setItem(i, 4, QTableWidgetItem(_format_size(r["size"])))
             for column in range(self._table.columnCount()):
-                self._table.item(i, column).setSelected(r["path"] in selected_paths)
+                item = self._table.item(i, column)
+                item.setToolTip(f"{item.text()}\n{r['path']}" if column == 0 else item.text())
+                item.setSelected(r["path"] in selected_paths)
 
         self._table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         self._btn_delete.setEnabled(bool(self._table.selectedItems()))

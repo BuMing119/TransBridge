@@ -11,10 +11,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
-from threading import Event
 from typing import Any
 
-from PyQt6.QtCore import QEvent, Qt, QThread, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, Qt, QTimer
 from PyQt6.QtGui import QCloseEvent, QPalette
 from PyQt6.QtWidgets import (
     QApplication,
@@ -30,6 +29,12 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
+from transbridge.ui.foundation.components.review import style_review_list
+
+from .embedding_download_worker import EmbeddingDownloadWorker as _DownloadWorker
+from .task_widget_style import configure_task_button, configure_task_host, configure_task_surface, configure_task_title
 
 
 class LocalEmbeddingGuideDialog(QDialog):
@@ -55,7 +60,8 @@ class LocalEmbeddingGuideDialog(QDialog):
 
         title = QLabel("需要先安装本地向量模型", self)
         title.setObjectName("guideTitle")
-        title.setStyleSheet("font-size: 18px; font-weight: 600;")
+        configure_task_host(self)
+        configure_task_title(title)
         layout.addWidget(title)
 
         explanation = QLabel(
@@ -83,6 +89,8 @@ class LocalEmbeddingGuideDialog(QDialog):
         configure_button = QPushButton("前往模型配置", self)
         configure_button.setObjectName("configureButton")
         configure_button.setDefault(True)
+        configure_task_button(disable_button)
+        configure_task_button(configure_button, primary=True)
         configure_button.clicked.connect(self._choose_configure)
         actions.addWidget(configure_button)
         layout.addLayout(actions)
@@ -100,47 +108,6 @@ class LocalEmbeddingGuideDialog(QDialog):
     def reject(self) -> None:
         self._decision = "disable"
         super().reject()
-
-
-class _DownloadWorker(QThread):
-    """Run one store download without blocking the GUI thread."""
-
-    succeeded = pyqtSignal(object)
-    failed = pyqtSignal(str)
-    progress_changed = pyqtSignal(int, int, str)
-
-    def __init__(self, store: Any, model_id: str) -> None:
-        super().__init__()
-        self._store = store
-        self._model_id = model_id
-        self._cancelled = Event()
-
-    def cancel(self) -> None:
-        self._cancelled.set()
-
-    @property
-    def cancel_requested(self) -> bool:
-        return self._cancelled.is_set()
-
-    def _report_progress(self, current: int, total: int | None = None, message: str = "") -> None:
-        """Accept the store's percentage callback and legacy current/total callbacks."""
-
-        if total is None:
-            self.progress_changed.emit(int(current), 100, str(message))
-            return
-        self.progress_changed.emit(int(current), int(total), str(message))
-
-    def run(self) -> None:
-        try:
-            path = self._store.download(
-                self._model_id,
-                progress=self._report_progress,
-                cancelled=self._cancelled.is_set,
-            )
-        except Exception as exc:  # UI boundary: display the store's actionable error.
-            self.failed.emit(str(exc))
-            return
-        self.succeeded.emit(Path(path))
 
 
 class EmbeddingModelManagerDialog(QDialog):
@@ -179,7 +146,8 @@ class EmbeddingModelManagerDialog(QDialog):
         root.setSpacing(12)
 
         title = QLabel("选择本地向量模型", self)
-        title.setStyleSheet("font-size: 18px; font-weight: 600;")
+        configure_task_host(self)
+        configure_task_title(title)
         root.addWidget(title)
         description = QLabel("下载完成后会自动设为当前模型。", self)
         description.setWordWrap(True)
@@ -187,13 +155,13 @@ class EmbeddingModelManagerDialog(QDialog):
 
         self._model_list = QListWidget(self)
         self._model_list.setObjectName("modelList")
-        self._model_list.setAlternatingRowColors(True)
+        style_review_list(self._model_list)
         self._model_list.setSelectionMode(QListWidget.SelectionMode.SingleSelection)
         self._model_list.currentRowChanged.connect(self._update_actions)
         root.addWidget(self._model_list, 1)
 
         status_frame = QFrame(self)
-        status_frame.setFrameShape(QFrame.Shape.StyledPanel)
+        configure_task_surface(status_frame)
         status_layout = QVBoxLayout(status_frame)
         status_layout.setContentsMargins(10, 8, 10, 8)
         self._status = QLabel("", status_frame)
@@ -202,6 +170,7 @@ class EmbeddingModelManagerDialog(QDialog):
         status_layout.addWidget(self._status)
         self._progress = QProgressBar(status_frame)
         self._progress.setObjectName("progressBar")
+        ComponentStyle.apply_static(self._progress, ComponentKind.PROGRESS)
         self._progress.setRange(0, 100)
         self._progress.hide()
         status_layout.addWidget(self._progress)
@@ -224,6 +193,9 @@ class EmbeddingModelManagerDialog(QDialog):
         self._close_button = QPushButton("关闭", self)
         self._close_button.setObjectName("closeButton")
         self._close_button.clicked.connect(self.accept)
+        for button in (self._download_button, self._use_button, self._remove_button, self._close_button):
+            configure_task_button(button)
+        ComponentStyle.apply_state(self._remove_button, SemanticState.ERROR)
         actions.addWidget(self._close_button)
         root.addLayout(actions)
 
@@ -268,7 +240,7 @@ class EmbeddingModelManagerDialog(QDialog):
             detail = f"{preset.description}\n{preset.dimension} 维 · {size:g} MB · {summary}"
             item = QListWidgetItem(f"{preset.title}\n{detail}")
             item.setData(Qt.ItemDataRole.UserRole, str(preset.id))
-            item.setToolTip(detail)
+            item.setToolTip(item.text())
             item.setData(Qt.ItemDataRole.AccessibleTextRole, f"{preset.title}，{summary}")
             self._model_list.addItem(item)
             if str(preset.id) == selected_id:
@@ -317,6 +289,14 @@ class EmbeddingModelManagerDialog(QDialog):
         self._model_list.setEnabled(not busy)
         self._download_button.setEnabled(state is not None and (busy or not installed))
         self._download_button.setText("取消下载" if busy else "下载")
+        ComponentStyle.apply_state(
+            self._download_button,
+            SemanticState.PRIMARY if state and not busy and not installed else SemanticState.DEFAULT,
+        )
+        ComponentStyle.apply_state(
+            self._use_button,
+            SemanticState.PRIMARY if installed and not is_current and not busy else SemanticState.DEFAULT,
+        )
         self._use_button.setEnabled(installed and not busy and not is_current)
         self._use_button.setText("当前使用" if is_current else "设为当前")
         self._remove_button.setEnabled(installed and not busy)

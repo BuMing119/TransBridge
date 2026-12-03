@@ -128,6 +128,83 @@ def test_history_empty_and_busy_actions_are_disabled_and_keyboard_opens_selected
     assert dialog._dialogs[0].record["run_id"] == "past-run"
 
 
+def test_history_refresh_preserves_explicitly_cleared_selection_across_record_changes(views):
+    dialog = views(history=True)
+    records = _history_records(3)
+    dialog._records = records
+    dialog._populate()
+    dialog.tasks.setCurrentItem(dialog.tasks.topLevelItem(1))
+    dialog.selection_bar.clear_btn.click()
+    # Moving the old current item recreates its model index. The current item can
+    # remain a keyboard anchor, but must not silently become an action target.
+    reordered = ({**records[1], "created_at": "2026-11-01"}, records[0], records[2])
+    for changed in (reordered, (records[0],), (), records):
+        dialog._records = changed
+        dialog._populate()
+        assert not dialog.tasks.selectedItems() and dialog.selection_bar.isHidden()
+        assert all(
+            not button.isEnabled()
+            for button in (dialog.open_button, dialog.delete_button, dialog.reclaim_button, dialog.continue_button)
+        )
+    dialog.tasks.setCurrentItem(dialog.tasks.topLevelItem(1))
+    assert dialog.open_button.isEnabled() and not dialog.selection_bar.isHidden()
+
+
+@pytest.mark.parametrize("managed_history", [False, True])
+def test_history_selection_tab_order_and_busy_recovery(layout_app, monkeypatch, managed_history):
+    record = dict(_record(), state="completed", project_id="project", variant_id="variant")
+    key = record["run_id"]
+    recovery = dict(record, task_id=key, saved_count=1)
+    history = SimpleNamespace(catalog=lambda: ((record,), (recovery,)))
+    monkeypatch.setattr("transbridge.ui.tools.ai_translator.task_history_dialog.TaskHistoryService", lambda *_: history)
+    registry = SimpleNamespace(
+        ctx=SimpleNamespace(
+            active_version_identity=("project", "variant"),
+            project_commands=None,
+            task_store=object() if managed_history else None,
+        ),
+        shutting_down=False,
+        windows={},
+        is_recovery_active=lambda _: False,
+        directory_provider=lambda: None,
+    )
+    dialog = TaskHistoryDialog(registry)
+    dialog.timer.stop()
+    dialog.setStyleSheet("QWidget { font-size: 14pt; }")
+    try:
+        dialog.show()
+        wait_for(lambda: not dialog.busy)
+        dialog._records = (record,)
+        dialog._recovery_records = {key: recovery}
+        dialog._populate()
+        dialog.resize(640, 500)
+        settle_layout(layout_app)
+        ordered = [dialog.open_button]
+        if managed_history:
+            ordered.extend((dialog.delete_button, dialog.reclaim_button))
+        ordered.extend((
+            dialog.continue_button,
+            dialog.restart_button,
+            dialog.selection_bar.clear_btn,
+            dialog.refresh_button,
+        ))
+        dialog.tasks.setFocus()
+        for button in ordered:
+            QTest.keyClick(layout_app.focusWidget(), Qt.Key.Key_Tab)
+            assert button.hasFocus()
+            assert button.font().pointSizeF() == 14
+            assert dialog.rect().contains(button.rect().translated(button.mapTo(dialog, QPoint())))
+        dialog.worker = object()
+        dialog._update_recovery_buttons()
+        assert not dialog.continue_button.isEnabled() and not dialog.restart_button.isEnabled()
+        dialog.worker = None
+        dialog.selection_bar.clear_btn.click()
+        assert dialog.selection_bar.isHidden() and dialog.refresh_button.isEnabled()
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+
+
 @pytest.mark.parametrize("mode", [ThemeMode.LIGHT, ThemeMode.DARK])
 def test_long_result_metadata_and_source_fit_narrow_window_across_themes(views, layout_app, mode):
     record = _record()
@@ -139,6 +216,7 @@ def test_long_result_metadata_and_source_fit_narrow_window_across_themes(views, 
     service = ThemeService(layout_app, create_builtin_registry(), preferences)
     assert service.start().status is not ThemeApplyStatus.FAILED
     dialog = views(record)
+    dialog.table.selectRow(0)
     dialog.setFont(QFont("Microsoft YaHei", 14))
     try:
         for current in (mode, ThemeMode.DARK if mode is ThemeMode.LIGHT else ThemeMode.LIGHT):
@@ -159,6 +237,14 @@ def test_long_result_metadata_and_source_fit_narrow_window_across_themes(views, 
             assert not dialog.sources.geometry().intersects(dialog.search.geometry())
             assert not dialog.search.geometry().intersects(dialog.filter.geometry())
             assert dialog.export_buttons[0].property("tbSemanticState") == "primary"
+            assert dialog.table.parentWidget().objectName() == "tbTableSurface"
+            assert not dialog.table.showGrid() and dialog.table.verticalHeader().isHidden()
+            for field in (dialog.detail, dialog.diagnostics):
+                assert field.property("tbReadOnlyField") and field.isReadOnly()
+                image = field.viewport().grab().toImage()
+                assert image.pixelColor(image.width() // 2, image.height() // 2) == result.snapshot.palette.color(
+                    QPalette.ColorRole.Midlight
+                )
             assert (
                 dialog.grab().toImage().pixelColor(2, 2).name()
                 == result.snapshot.palette.color(QPalette.ColorRole.Window).name()

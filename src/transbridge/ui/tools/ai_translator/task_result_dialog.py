@@ -24,6 +24,7 @@ from PyQt6.QtWidgets import (
 from transbridge.application.translation.review_report import REVIEW_STATUS_LABELS, review_label
 from transbridge.application.translation.task_history import restore_report_snapshot
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, ElidedLabel, SemanticState
+from transbridge.ui.foundation.components.review import style_readonly_field, wrap_review_table
 from transbridge.ui.workers import ApiWorker
 
 from ._theme_support import AiThemeBinding
@@ -145,9 +146,9 @@ class TaskResultDialog(QDialog):
         configure_task_title(self.summary, "hint")
         layout.addWidget(self.summary)
         splitter = QSplitter(Qt.Orientation.Vertical)
+        splitter.setProperty("tbReviewSplitter", True)
         self.table = QTableView()
         self.table.setAccessibleName("任务结果条目")
-        ComponentStyle.apply_static(self.table, ComponentKind.TABLE)
         self.model = TaskEntriesModel(self)
         self.table.setModel(self.model)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -158,16 +159,16 @@ class TaskResultDialog(QDialog):
             self.table.setColumnWidth(column, 220)
         self.table.setColumnWidth(6, 180)
         self.table.selectionModel().currentRowChanged.connect(self._detail)
-        splitter.addWidget(self.table)
+        splitter.addWidget(wrap_review_table(self.table))
         self.detail = QTextEdit()
         self.detail.setAccessibleName("所选条目详情")
-        self.detail.setReadOnly(True)
+        style_readonly_field(self.detail)
         splitter.addWidget(self.detail)
         splitter.setSizes([300, 240])
         layout.addWidget(splitter, 1)
         self.diagnostics = QTextEdit()
         self.diagnostics.setAccessibleName("任务诊断")
-        self.diagnostics.setReadOnly(True)
+        style_readonly_field(self.diagnostics)
         self.diagnostics.setMaximumHeight(100)
         layout.addWidget(self.diagnostics)
         self.export_status = QLabel()
@@ -251,7 +252,7 @@ class TaskResultDialog(QDialog):
             if not entries
             else "没有匹配的条目，请清除搜索或将状态筛选改为“全部”。"
             if not visible
-            else "请选择一条结果，查看完整原文、译文及处理原因。"
+            else "请选择一条结果查看原文、译文及处理原因。超长内容可导出全文。"
         )
         if self._diagnostic_text != projection.index.diagnostics:
             self._diagnostic_text = projection.index.diagnostics

@@ -48,6 +48,10 @@ def test_saved_result_opened_on_another_variant_cannot_change_that_variant(
     try:
         support._wait(qapp, lambda: not dialog.busy)
         assert dialog.review.rows  # Old results remain available for read-only viewing.
+        dialog.table.selectRow(dialog.model.keys.index(entry.identity))
+        assert not any(button.isEnabled() for button in dialog.buttons[:3])
+        assert dialog.comparison.left.toPlainText() == "当前版本内容不可用"
+        assert dialog.comparison.right.toPlainText() == "AI from original variant"
         dialog.review.resolve({entry.identity}, keep=action == "keep")
         support._wait(qapp, lambda: not dialog.busy)
         assert entry.translation == "Other variant manual"

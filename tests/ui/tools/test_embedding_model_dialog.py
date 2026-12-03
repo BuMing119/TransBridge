@@ -127,11 +127,16 @@ def test_manager_lists_metadata_and_selects_installed_model(tmp_path: Path) -> N
     assert "下载完成后会自动设为当前模型。" in {label.text() for label in dialog.findChildren(QLabel)}
     assert model_list is not None
     assert model_list.count() == 2
+    assert not model_list.alternatingRowColors()
+    assert model_list.item(0).toolTip() == model_list.item(0).text()
+    assert dialog._download_button.property("tbSemanticState") == "primary"
+    assert dialog._remove_button.property("tbSemanticState") == "error"
     assert "推荐" in model_list.item(0).text()
     assert "384 维" in model_list.item(0).text()
     assert "已安装" in model_list.item(1).text()
 
     model_list.setCurrentRow(1)
+    assert dialog._use_button.property("tbSemanticState") == "primary"
     use = dialog.findChild(QPushButton, "useButton")
     assert use is not None and use.isEnabled()
     use.click()
@@ -159,6 +164,8 @@ def test_manager_download_is_async_and_auto_selects_result(tmp_path: Path) -> No
     assert dialog.result() == 0
     progress = dialog.findChild(QProgressBar, "progressBar")
     assert progress is not None
+    assert progress.property("tbComponentKind") == "progress"
+    assert dialog._download_button.property("tbSemanticState") == "default"
     _process_until(lambda: progress.maximum() == 2 and progress.value() == 1)
     assert "已接收 5.0 MB" in dialog._status.text()
 

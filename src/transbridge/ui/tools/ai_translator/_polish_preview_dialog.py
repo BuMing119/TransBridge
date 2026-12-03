@@ -14,11 +14,14 @@ from PyQt6.QtWidgets import (
     QLabel,
     QPushButton,
     QTableView,
+    QTabWidget,
     QVBoxLayout,
 )
 
 from transbridge.ui.foundation.adapters import ThemeView
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
+from transbridge.ui.foundation.components.review import wrap_review_table
+from transbridge.ui.foundation.components.text_comparison import ReviewText, TextComparison
 
 from ._theme_support import AiThemeBinding
 from .polish_preview_model import ACCEPTED, FAILED, PENDING, REJECTED, PolishPreviewModel, build_preview
@@ -67,6 +70,8 @@ class _PolishPreviewDialog(QDialog):
         self._accept_all_btn.clicked.connect(self._on_accept_all)
         toolbar.addWidget(self._accept_all_btn)
         self._reject_all_btn = QPushButton("全部保留原译文")
+        for button in (self._accept_all_btn, self._reject_all_btn):
+            ComponentStyle.apply_static(button, ComponentKind.BUTTON)
         self._reject_all_btn.clicked.connect(self._on_reject_all)
         toolbar.addWidget(self._reject_all_btn)
         toolbar.addStretch()
@@ -83,12 +88,22 @@ class _PolishPreviewDialog(QDialog):
         self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._table.setTabKeyNavigation(False)
-        self._table.verticalHeader().setVisible(False)
+        self._table.setWordWrap(False)
         self._table.clicked.connect(self._clicked)
-        layout.addWidget(self._table)
+        layout.addWidget(wrap_review_table(self._table, self), 3)
+        self._details = QTabWidget(self)
+        self._details.setProperty("tbParaTranzSubTabs", True)
+        self._comparison = TextComparison("当前译文", "最终候选")
+        self._details.addTab(self._comparison, "译文对照")
+        self._evidence = ReviewText("完整原文、检测问题、纠错候选与裁决")
+        self._details.addTab(self._evidence, "原文与检查依据")
+        self._details.hide()
+        layout.addWidget(self._details, 2)
+        self._table.selectionModel().currentRowChanged.connect(self._show_details)
         bottom = QHBoxLayout()
         bottom.addStretch()
         cancel_btn = QPushButton("取消")
+        ComponentStyle.apply_static(cancel_btn, ComponentKind.BUTTON)
         cancel_btn.clicked.connect(self.reject)
         bottom.addWidget(cancel_btn)
         self._apply_btn = QPushButton("确认应用")
@@ -97,6 +112,9 @@ class _PolishPreviewDialog(QDialog):
         self._apply_btn.clicked.connect(self._on_apply)
         bottom.addWidget(self._apply_btn)
         layout.addLayout(bottom)
+        self.setTabOrder(self._table, cancel_btn)
+        self.setTabOrder(cancel_btn, self._apply_btn)
+        self.setTabOrder(self._apply_btn, self._details.tabBar())
 
     def _populate(self):
         self._loading = True
@@ -108,7 +126,20 @@ class _PolishPreviewDialog(QDialog):
     def _loaded(self, _request, projection):
         self._loading = False
         self._model.set_projection(projection)
+        if self._model.rowCount():
+            self._table.setCurrentIndex(self._model.index(0, 0))
+        else:
+            self._details.hide()
         self._set_actions_enabled(True)
+
+    def _show_details(self, current, _previous):
+        if not current.isValid():
+            self._details.hide()
+            return
+        values = self._model.rows[current.row()].values
+        self._comparison.set_texts(values[1], values[4])
+        self._evidence.set_text("\n\n".join(f"{self._model.headers[col]}\n{values[col]}" for col in (0, 2, 3, 5)))
+        self._details.show()
 
     @pyqtSlot(str)
     def _failed(self, error):
@@ -146,15 +177,19 @@ class _PolishPreviewDialog(QDialog):
     def _apply_theme(self, binding):
         self._resize_choice_column()
         if binding.domain is not None:
-            self._model.set_backgrounds({
-                status: binding.domain.diff(key).background
+            brushes = {
+                status: binding.domain.diff(key)
                 for status, key in (
                     (ACCEPTED, "added"),
                     (REJECTED, "removed"),
                     (PENDING, "changed"),
                     (FAILED, "unchanged"),
                 )
-            })
+            }
+            self._model.set_backgrounds(
+                {status: style.background for status, style in brushes.items()},
+                foregrounds={status: style.foreground for status, style in brushes.items()},
+            )
 
     def _resize_choice_column(self):
         self._table.setColumnWidth(6, self._table.fontMetrics().horizontalAdvance("保留原译文") + 48)

@@ -46,6 +46,7 @@ def test_deleting_last_report_clears_selection_and_disables_repeat_delete(histor
     settle_layout(layout_app)
     assert not report.exists()
     assert dialog._empty_label.isVisible()
+    assert dialog._table.parentWidget().isHidden()
     assert dialog._table.rowCount() == 0
     assert not dialog._table.selectedItems()
     assert not dialog._btn_delete.isEnabled()
@@ -132,7 +133,8 @@ def test_dynamic_terms_are_read_only_instead_of_accepting_lost_edits(qapp, layou
     dialog.show()
     settle_layout(layout_app)
     try:
-        assert dialog.layout().itemAt(0).widget() is dialog._table
+        surface = dialog.layout().itemAt(0).widget()
+        assert surface.objectName() == "tbTableSurface" and dialog._table.parentWidget() is surface
         cell = dialog._table.item(0, 1)
         dialog._table.setCurrentItem(cell)
         dialog._table.setFocus()
@@ -173,6 +175,12 @@ def test_secondary_dialogs_keep_actions_reachable_and_background_current_across_
                     QPalette.ColorRole.Window
                 )
                 viewport = dialog._table.viewport()
+                assert dialog._table.parentWidget().objectName() == "tbTableSurface"
+                assert not dialog._table.showGrid() and dialog._table.verticalHeader().isHidden()
+                assert not dialog._table.alternatingRowColors()
+                assert dialog._table.item(0, 0).text() in dialog._table.item(0, 0).toolTip()
+                if dialog is report:
+                    assert str(_path) in report._table.item(0, 0).toolTip()
                 surface = viewport.mapTo(dialog, QPoint(5, viewport.height() - 5))
                 assert dialog.grab().toImage().pixelColor(surface) == result.snapshot.palette.color(
                     QPalette.ColorRole.Base

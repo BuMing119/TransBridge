@@ -8,16 +8,21 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSplitter,
     QTableView,
+    QTabWidget,
     QTextEdit,
     QVBoxLayout,
 )
 
-from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.converter.translation_entry import STAGE_LABELS
+from transbridge.ui.foundation.components.review import wrap_review_table
+from transbridge.ui.foundation.components.text_comparison import ReviewText, TextComparison
+from transbridge.ui.paratranz._ui_primitives import ParaTranzSelectionBar
 
 from ._theme_support import AiThemeBinding
 from .task_merge_review import TaskMergeReview
-from .task_widget_style import configure_task_button, configure_task_host, configure_task_title
+from .task_widget_style import configure_task_button, configure_task_host, configure_task_tabs, configure_task_title
 
 _REASONS = {
     "source_changed_or_missing": "原文、上下文已变化或词条已删除",
@@ -37,6 +42,10 @@ class MergeRowsModel(QAbstractTableModel):
         self.beginResetModel()
         self.keys = tuple(self.review.rows)
         self.endResetModel()
+
+    @property
+    def missing_current_label(self):
+        return "当前版本内容不可用" if self.review.error else "词条已不存在"
 
     def rowCount(self, parent=QModelIndex()):
         return 0 if parent.isValid() else len(self.keys)
@@ -58,14 +67,16 @@ class MergeRowsModel(QAbstractTableModel):
         labels = {"applied": "已应用", "kept_current": "已保留当前", "pending": "待处理", "restored": "已恢复"}
         values = (
             key.local_key,
-            current.translation if current is not None else "词条已不存在",
+            current.translation if current is not None else self.missing_current_label,
             row["text"],
             previous[0].translation if previous else "—",
             labels.get(row.get("merge_status", ""), "待应用")
             + (f" · {_REASONS.get(row['merge_reason'], '存在内容分歧')}" if row.get("merge_reason") else ""),
         )
         text = values[index.column()]
-        return text[:2048] if role == Qt.ItemDataRole.ToolTipRole else text[:240].replace("\n", " ")
+        if len(text) > ReviewText.page_length and index.column() in (1, 2, 3):
+            return f"长文本（{len(text):,} 字），选择此行后在下方查看全文"
+        return text
 
 
 class TaskMergeDialog(QDialog):
@@ -80,37 +91,57 @@ class TaskMergeDialog(QDialog):
         self.status.setWordWrap(True)
         configure_task_title(self.status, "hint")
         layout.addWidget(self.status)
+        splitter = QSplitter(Qt.Orientation.Vertical, self)
+        splitter.setProperty("tbReviewSplitter", True)
         self.table = QTableView()
-        ComponentStyle.apply_static(self.table, ComponentKind.TABLE)
+        self.table.setAccessibleName("待处理的已保存结果")
         self.model = MergeRowsModel(self.review)
         self.table.setModel(self.model)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setWordWrap(False)
         for column in (1, 2, 3):
             self.table.setColumnWidth(column, 250)
-        layout.addWidget(self.table)
+        splitter.addWidget(wrap_review_table(self.table))
+        self.details = QTabWidget()
+        configure_task_tabs(self.details)
+        self.comparison = TextComparison("当前译文", "AI 结果")
+        self.previous_text = ReviewText("最近覆盖前译文")
+        self.comparison.addWidget(self.previous_text)
+        self.details.addTab(self.comparison, "译文对照")
         self.detail = QTextEdit()
-        self.detail.setReadOnly(True)
-        self.detail.setAccessibleName("所选结果的完整当前译文、AI 结果与最近覆盖前译文")
-        self.detail.setMaximumHeight(180)
-        layout.addWidget(self.detail)
+        self.record_text = ReviewText("当前行的完整记录", editor=self.detail)
+        self.details.addTab(self.record_text, "原文与完整记录")
+        splitter.addWidget(self.details)
+        splitter.setSizes([280, 240])
+        layout.addWidget(splitter, 1)
         self.table.selectionModel().currentRowChanged.connect(self._detail)
-        actions = QHBoxLayout()
         self.buttons = []
         for text, action in (
             ("保留所选当前译文", lambda: self.review.resolve(self.selected_keys(), keep=True)),
             ("采纳所选 AI 结果", lambda: self.review.resolve(self.selected_keys())),
             ("恢复所选覆盖前译文", lambda: self.review.resolve(self.selected_keys(), restore=True)),
-            ("刷新当前内容", self.review.refresh),
         ):
             button = QPushButton(text)
             configure_task_button(button, primary=text == "采纳所选 AI 结果")
             button.clicked.connect(action)
-            actions.addWidget(button)
             self.buttons.append(button)
+        self.selection_bar = ParaTranzSelectionBar(
+            self, actions=self.buttons, on_clear=self.table.clearSelection, accessible_name="所选结果的合入操作"
+        )
+        layout.addWidget(self.selection_bar)
+        self.table.selectionModel().selectionChanged.connect(self._sync_actions)
+        actions = QHBoxLayout()
+        refresh = QPushButton("刷新当前内容")
+        configure_task_button(refresh)
+        refresh.clicked.connect(self.review.refresh)
+        self.buttons.append(refresh)
+        actions.addWidget(refresh)
+        actions.addStretch(1)
         close = QPushButton("关闭")
         configure_task_button(close)
+        close.setDefault(True)
         close.clicked.connect(self.close)
         actions.addWidget(close)
         layout.addLayout(actions)
@@ -131,25 +162,55 @@ class TaskMergeDialog(QDialog):
             if self.busy and self.review.confirmation_finish_pending
             else self.review.error or "处理期间再次修改的词条会保留待处理。"
         )
-        for button in self.buttons:
-            button.setEnabled(not self.busy and not self.review.shutting_down)
         if self.busy:
+            self._sync_actions()
             return
         self.model.reset()
+        self._detail(QModelIndex(), QModelIndex())
+        self._sync_actions()
+
+    def _sync_actions(self):
+        keys = self.selected_keys()
+        available = not self.busy and not self.review.shutting_down
+        can_resolve = bool(keys) and available and self.review.ctx.active_version_identity == self.review.identity
+        count = len(keys)
+        scope_label = f"对照区显示当前行，操作将作用于所选 {count} 项" if count > 1 else None
+        self.selection_bar.update_selection(count, label=scope_label)
+        for button in self.buttons[:2]:
+            button.setEnabled(can_resolve)
+        restorable = all(self.review.previous.get(key) and key in self.review.current for key in keys)
+        self.buttons[2].setEnabled(can_resolve and restorable)
+        self.buttons[3].setEnabled(available)
 
     def _detail(self, current, _previous):
         if not current.isValid():
-            self.detail.clear()
+            self.details.hide()
+            self.comparison.set_texts("", "")
+            self.previous_text.set_text("")
+            self.record_text.set_text("")
             return
         key = self.model.keys[current.row()]
         row, live = self.review.rows[key], self.review.current.get(key)
         previous = self.review.previous.get(key, ())
-        self.detail.setPlainText(
-            f"任务原文\n{row['before']['original']}\n\n当前原文\n{live.original if live else '词条已不存在'}"
-            f"\n\n当前译文（状态 {live.stage if live else '—'}）\n{live.translation if live else '—'}"
-            f"\n\nAI 结果（状态 {row['stage']}）\n{row['text']}"
-            f"\n\n最近覆盖前译文\n{previous[0].translation if previous else '没有已确认的覆盖记录'}"
+        live_stage = STAGE_LABELS.get(live.stage, str(live.stage)) if live else "—"
+        candidate_stage = STAGE_LABELS.get(row["stage"], str(row["stage"]))
+        current_title, candidate_title = f"当前译文（{live_stage}）", f"AI 结果（{candidate_stage}）"
+        self.comparison.left_field.set_title(current_title)
+        self.comparison.right_field.set_title(candidate_title)
+        self.comparison.set_texts(live.translation if live else self.model.missing_current_label, row["text"])
+        self.previous_text.setVisible(bool(previous))
+        prior_title = "最近覆盖前译文"
+        if previous:
+            prior_title += f"（{STAGE_LABELS.get(previous[0].stage, str(previous[0].stage))}）"
+        self.previous_text.set_title(prior_title)
+        self.previous_text.set_text(previous[0].translation if previous else "")
+        original = live.original if live else self.model.missing_current_label
+        self.record_text.set_text(
+            f"任务原文\n{row['before']['original']}\n\n当前原文\n{original}"
+            f"\n\n{current_title}\n{live.translation if live else '—'}\n\n{candidate_title}\n{row['text']}"
+            f"\n\n{prior_title}\n{previous[0].translation if previous else '没有已确认的覆盖记录'}"
         )
+        self.details.show()
 
     def shutdown(self):
         self.review.shutdown()

@@ -1,14 +1,20 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtGui import QPalette
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMessageBox, QPushButton
 import pytest
 
 from tests.ui.tools.ai_read_projection_support import wait_for
+from tests.ui.tools.test_ai_translator_theme_migration import _theme
+from transbridge.config.ui_preferences import ThemeMode
 from transbridge.converter.translation_entry import TranslationEntry
+from transbridge.ui.foundation.accessibility import contrast_ratio
+from transbridge.ui.foundation.theme_service import ThemePreference
 from transbridge.ui.tools.ai_translator._polish_preview_dialog import _PolishPreviewDialog
 
 _APP = QApplication.instance() or QApplication([])
@@ -101,6 +107,64 @@ def test_candidate_clicks_and_keyboard_choices_are_reversible(dialog_factory) ->
         assert choice.data(Qt.ItemDataRole.CheckStateRole) == (
             Qt.CheckState.Checked if expected else Qt.CheckState.Unchecked
         )
+
+
+def test_full_text_comparison_reaches_different_tails_without_changing_choices(dialog_factory):
+    prefix = "A" * (2 * 1024 * 1024)
+    entry = replace(_entry("long"), translation=prefix + "原译文结尾")
+    result = _result("long")
+    result.polished_translation = prefix + "候选译文结尾"
+    result.note = "检查说明\n" + "依据" * 1400 + "说明结尾"
+    other = _entry("other")
+    dialog = dialog_factory([entry, other], {entry.id: result, other.id: _result(other.id)})
+    current, candidate = dialog._comparison.left_field, dialog._comparison.right_field
+    for field, text in ((current, entry.translation), (candidate, result.polished_translation)):
+        assert field.editor.isReadOnly() and field.pager.isVisible()
+        assert len(field.editor.toPlainText()) <= field.page_length
+        field.page.setValue(field.page.maximum())
+        assert field.editor.toPlainText() == text[field.page_length * (field.page.maximum() - 1) :]
+        field.pager.findChild(QPushButton).click()
+        assert QApplication.clipboard().text() == text
+    assert current.editor.toPlainText() != candidate.editor.toPlainText()
+    assert dialog._model.index(0, 5).data(Qt.ItemDataRole.ToolTipRole).endswith(result.note)
+    dialog._details.setCurrentWidget(dialog._evidence)
+    assert result.note in dialog._evidence.editor.toPlainText()
+    dialog._table.setCurrentIndex(dialog._model.index(1, 0))
+    assert current.editor.toPlainText() == other.translation and current.pager.isHidden()
+    assert candidate.editor.toPlainText() == "最终 other"
+    assert dialog.get_results() == {entry.id: None, other.id: None}
+
+
+def test_open_comparison_keeps_choice_and_paints_readable_text_across_theme_switches(tmp_path):
+    service, theme_view = _theme(_APP, tmp_path)
+    entry = replace(_entry("one"), translation="MMMM Current")
+    result = _result("one")
+    result.polished_translation = "MMMM Candidate"
+    dialog = _PolishPreviewDialog([entry], {entry.id: result}, theme_view=theme_view)
+    try:
+        dialog.show()
+        wait_for(lambda: not dialog._loading)
+        dialog._table.clicked.emit(dialog._model.index(0, 4))
+        for mode in (ThemeMode.LIGHT, ThemeMode.DARK, ThemeMode.LIGHT):
+            snapshot = service.set_preference(ThemePreference(mode), persist=False).snapshot
+            _APP.processEvents()
+            assert dialog.get_results() == {"one": result.polished_translation}
+            assert dialog._table.currentIndex().row() == 0
+            for field in (dialog._comparison.left, dialog._comparison.right):
+                pixels = field.viewport().grab().toImage()
+                background = pixels.pixelColor(pixels.width() // 2, pixels.height() // 2)
+                assert background == snapshot.palette.color(QPalette.ColorRole.Midlight)
+                scale = pixels.devicePixelRatio()
+                assert any(
+                    contrast_ratio(pixels.pixelColor(x, y).name(), background.name()) >= 4.5
+                    for y in range(round((field.fontMetrics().height() + 6) * scale))
+                    for x in range(round((field.fontMetrics().horizontalAdvance("MMMM") + 12) * scale))
+                )
+    finally:
+        dialog.close()
+        dialog.deleteLater()
+        theme_view.close()
+        service.close()
 
 
 def test_explicit_checkbox_can_adopt_a_pending_candidate_with_mouse(dialog_factory) -> None:

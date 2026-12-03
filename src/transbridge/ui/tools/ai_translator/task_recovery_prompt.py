@@ -11,6 +11,8 @@ from PyQt6.QtWidgets import QDialog, QHBoxLayout, QLabel, QMessageBox, QPushButt
 
 from transbridge.ui.workers import ApiWorker
 
+from .task_widget_style import configure_task_button, configure_task_host
+
 INTERRUPTED_STATES = frozenset({"preparing", "running", "applying", "pending_confirmation", "interrupted"})
 RECOVERABLE_STATES = INTERRUPTED_STATES | {"partial", "failed", "cancelled", "error", "completed"}
 logger = logging.getLogger(__name__)
@@ -98,7 +100,7 @@ class TaskRecoveryPrompt(QDialog):
     def __init__(self, registry, record):
         super().__init__()
         self.setWindowTitle("发现未完成的 AI 任务")
-        self.setMinimumWidth(500)
+        configure_task_host(self)
         layout = QVBoxLayout(self)
         label = QLabel(
             f"时间：{record.get('created_at', '')[:19].replace('T', ' ')}\n"
@@ -119,12 +121,15 @@ class TaskRecoveryPrompt(QDialog):
         self.continue_button = QPushButton("继续任务")
         self.restart_button = QPushButton("重新开始")
         self.later_button = QPushButton("稍后处理")
+        for button in (self.continue_button, self.restart_button, self.later_button):
+            configure_task_button(button, primary=button is self.continue_button)
         for button, restart in ((self.continue_button, False), (self.restart_button, True)):
             button.clicked.connect(lambda _checked=False, restart=restart: self._choose(registry, record, restart))
             buttons.addWidget(button)
         self.later_button.clicked.connect(self._defer)
         buttons.addWidget(self.later_button)
         layout.addLayout(buttons)
+        self.resize(500, self.sizeHint().height())
 
     def _defer(self):
         self.deferred.emit()

@@ -18,6 +18,9 @@ from PyQt6.QtWidgets import (
 
 from transbridge.application.tasks.history_service import TaskHistoryService
 from transbridge.application.translation.imported_task_history import ProjectTaskHistoryReader
+from transbridge.ui.foundation.components import ComponentStyle, SemanticState
+from transbridge.ui.foundation.components.review import wrap_review_table
+from transbridge.ui.paratranz._ui_primitives import ParaTranzSelectionBar
 from transbridge.ui.windowing import show_and_activate
 from transbridge.ui.workers import ApiWorker
 
@@ -62,6 +65,7 @@ class TaskHistoryDialog(QDialog):
         self._result_generation = 0
         self._closed = False
         self._selection_recovery_error = ""
+        self._selection_cleared = False
         self.setWindowTitle("AI 任务记录")
         configure_task_host(self)
         self.resize(1060, 540)
@@ -78,33 +82,46 @@ class TaskHistoryDialog(QDialog):
         for column, width in enumerate((170, 200, 130, 240, 100)):
             self.tasks.setColumnWidth(column, width)
         self.tasks.itemDoubleClicked.connect(lambda *_: self.open_selected())
-        self.tasks.itemSelectionChanged.connect(self._update_recovery_buttons)
-        layout.addWidget(self.tasks)
-        buttons = QHBoxLayout()
+        self.tasks.itemSelectionChanged.connect(self._selection_changed)
+        layout.addWidget(wrap_review_table(self.tasks, self), 1)
         self.open_button = QPushButton("查看任务")
         configure_task_button(self.open_button, primary=True)
         self.open_button.setDefault(True)
         self.open_button.clicked.connect(self.open_selected)
         self.refresh_button = QPushButton("刷新")
         self.refresh_button.clicked.connect(self.refresh)
-        buttons.addWidget(self.open_button)
         self.delete_button = QPushButton("删除任务记录")
         self.delete_button.clicked.connect(self._delete_selected)
         self.reclaim_button = QPushButton("回收临时检查点")
         self.reclaim_button.clicked.connect(self._reclaim_selected)
-        if self.history is not None:
-            buttons.addWidget(self.delete_button)
-            buttons.addWidget(self.reclaim_button)
         self.continue_button = QPushButton("继续任务")
         self.restart_button = QPushButton("重新开始")
-        for button in (self.continue_button, self.restart_button, self.refresh_button):
+        for button in (
+            self.continue_button,
+            self.restart_button,
+            self.delete_button,
+            self.reclaim_button,
+            self.refresh_button,
+        ):
             configure_task_button(button)
+        ComponentStyle.apply_state(self.delete_button, SemanticState.ERROR)
         self.continue_button.clicked.connect(lambda: self._recover_selected(False))
         self.restart_button.clicked.connect(lambda: self._recover_selected(True))
-        buttons.addWidget(self.continue_button)
-        buttons.addWidget(self.restart_button)
+        selection_actions = [self.open_button]
+        if self.history is not None:
+            selection_actions.extend((self.delete_button, self.reclaim_button))
+        selection_actions.extend((self.continue_button, self.restart_button))
+        self.selection_bar = ParaTranzSelectionBar(
+            self, actions=selection_actions, on_clear=self.tasks.clearSelection, accessible_name="所选任务记录操作"
+        )
+        layout.addWidget(self.selection_bar)
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
         buttons.addWidget(self.refresh_button)
         layout.addLayout(buttons)
+        focus_order = [self.tasks, *selection_actions, self.selection_bar.clear_btn, self.refresh_button]
+        for current, following in zip(focus_order, focus_order[1:]):
+            self.setTabOrder(current, following)
         self._theme = AiThemeBinding(self, theme_view, lambda _: None)
         # Refresh live status at a bounded rate, without reading disk on each progress event.
         self.timer = QTimer(self)
@@ -248,6 +265,8 @@ class TaskHistoryDialog(QDialog):
             current = self.tasks.topLevelItem(0)
         if self.tasks.currentItem() is not current:
             self.tasks.setCurrentItem(current)
+        if self._selection_cleared:
+            self.tasks.clearSelection()
         if anchor is not None and anchor.treeWidget() is self.tasks:
             self.tasks.scrollToItem(anchor, QAbstractItemView.ScrollHint.PositionAtTop)
         elif selected is not None:
@@ -258,8 +277,16 @@ class TaskHistoryDialog(QDialog):
             self.status.setText("所选任务记录已不存在，请刷新。")
         self._update_recovery_buttons()
 
-    def _selected_recovery(self, *, restart=False):
+    def _selected_row(self):
         row = self.tasks.currentItem()
+        return row if row is not None and row.isSelected() else None
+
+    def _selection_changed(self):
+        self._selection_cleared = not self.tasks.selectedItems()
+        self._update_recovery_buttons()
+
+    def _selected_recovery(self, *, restart=False):
+        row = self._selected_row()
         key = row.data(0, Qt.ItemDataRole.UserRole) if row else None
         record = self._recovery_records.get(key)
         if (
@@ -274,8 +301,9 @@ class TaskHistoryDialog(QDialog):
         return record
 
     def _update_recovery_buttons(self):
-        row = self.tasks.currentItem()
+        row = self._selected_row()
         key = row.data(0, Qt.ItemDataRole.UserRole) if row else None
+        self.selection_bar.update_selection(int(row is not None))
         error = self._recovery_records.get(key, {}).get("recovery_error", "")
         text = f"无法恢复任务：{error}。原记录已保留，可查看结果。" if error else ""
         if text or self.status.text() == self._selection_recovery_error:
@@ -283,7 +311,7 @@ class TaskHistoryDialog(QDialog):
         self._selection_recovery_error = text
         available = not self.registry.shutting_down and not self._closed and not self.busy
         cleanup_pending = self._recovery_records.get(key, {}).get("state") == "cleanup_pending"
-        self.open_button.setEnabled(available and self.tasks.currentItem() is not None and not cleanup_pending)
+        self.open_button.setEnabled(available and row is not None and not cleanup_pending)
         self.delete_button.setText("重试清理" if cleanup_pending else "删除任务记录")
         self.delete_button.setEnabled(
             available
@@ -296,12 +324,12 @@ class TaskHistoryDialog(QDialog):
             self.delete_button.isEnabled() and record.get("state") == "completed" and not record.get("result_kind")
         )
         self.refresh_button.setEnabled(available)
-        self.continue_button.setEnabled(not self.registry.shutting_down and self._selected_recovery() is not None)
-        self.restart_button.setEnabled(
-            not self.registry.shutting_down and self._selected_recovery(restart=True) is not None
-        )
+        self.continue_button.setEnabled(available and self._selected_recovery() is not None)
+        self.restart_button.setEnabled(available and self._selected_recovery(restart=True) is not None)
 
     def _recover_selected(self, restart):
+        if self.busy or self._closed or self.registry.shutting_down:
+            return
         record = self._selected_recovery(restart=restart)
         if record is not None:
             self.registry.request_recovery(record, restart=restart)
@@ -309,7 +337,7 @@ class TaskHistoryDialog(QDialog):
     def open_selected(self):
         if self._closed or self.registry.shutting_down:
             return
-        row = self.tasks.currentItem()
+        row = self._selected_row()
         if row is None or self.busy:
             return
         run_id = row.data(0, Qt.ItemDataRole.UserRole)
@@ -331,7 +359,7 @@ class TaskHistoryDialog(QDialog):
             self._dispatch(lambda: self.store.load(run_id), lambda record: self._open_record(record, generation))
 
     def _delete_selected(self):
-        row = self.tasks.currentItem()
+        row = self._selected_row()
         if self.history is None or row is None or not self.delete_button.isEnabled():
             return
         run_id = row.data(0, Qt.ItemDataRole.UserRole)
@@ -351,7 +379,7 @@ class TaskHistoryDialog(QDialog):
     def _reclaim_selected(self):
         if self.history is None or not self.reclaim_button.isEnabled():
             return
-        row = self.tasks.currentItem()
+        row = self._selected_row()
         if row is not None:
             run_id = row.data(0, Qt.ItemDataRole.UserRole)
             self._dispatch(

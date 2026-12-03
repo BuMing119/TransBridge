@@ -10,6 +10,7 @@ from PyQt6.QtCore import QCoreApplication, QEvent
 from PyQt6.QtWidgets import QApplication
 import pytest
 
+from tests.ui.tools.ai_read_projection_support import wait_for
 from transbridge.application.translation import build_polish_report_snapshot
 from transbridge.config.paratranz_credentials import UnavailableCredentialStore
 from transbridge.config.repository import ConfigRepository
@@ -20,8 +21,8 @@ from transbridge.ui.foundation.adapters import ThemeView
 from transbridge.ui.foundation.builtins import DEFAULT_THEME_ID, create_builtin_registry
 from transbridge.ui.foundation.theme_service import ThemePreference, ThemeService
 from transbridge.ui.tools.ai_translator import config_presenter as config_module
-from transbridge.ui.tools.ai_translator._translation_report_dialog import _TranslationReportDialog
 from transbridge.ui.tools.ai_translator.ai_translator_window import AITranslatorWindow
+from transbridge.ui.tools.ai_translator.task_result_dialog import TaskResultDialog
 
 
 @pytest.fixture(scope="module")
@@ -83,7 +84,13 @@ def test_theme_revision_preserves_run_scope_inputs_report_and_subscription_lifec
         accepted_entry_ids=(report_entry.id,),
         run_id="theme-report-run",
     )
-    report = _TranslationReportDialog(report_snapshot, theme_view=theme_view)
+    record = {
+        "run_id": report_snapshot.run_id,
+        "sources": [{"key": "polish", "label": "润色来源", "snapshot": report_snapshot.to_dict()}],
+    }
+    report = TaskResultDialog(record, theme_view=theme_view)
+    wait_for(lambda: not report._projecting)
+    report.table.selectRow(0)
     window._view.controls.model_edit.setText("unsaved-model-draft")
     scope_before = window._scope_presenter.state
     request = window._run_controller.begin(
@@ -93,7 +100,6 @@ def test_theme_revision_preserves_run_scope_inputs_report_and_subscription_lifec
         esp_path=None,
     )
     run_spec = request.spec
-    report_identity = id(report._snapshot)
     subscriptions = theme_view.active_subscription_count
 
     changed = service.set_preference(ThemePreference(ThemeMode.DARK, DEFAULT_THEME_ID), persist=False)
@@ -101,14 +107,15 @@ def test_theme_revision_preserves_run_scope_inputs_report_and_subscription_lifec
 
     assert changed.snapshot is not None
     assert window._theme_binding.revision == changed.snapshot.revision
-    assert report.theme_revision == changed.snapshot.revision
+    assert report._theme.revision == changed.snapshot.revision
     assert window._view.controls.model_edit.text() == "unsaved-model-draft"
     assert window._scope_presenter.state == scope_before
     assert window._run_controller.active_request is request
     assert request.run_id == run_spec.run_id
     assert request.spec is run_spec
-    assert id(report._snapshot) == report_identity
-    assert report._snapshot is report_snapshot
+    assert report.record is record
+    assert report.sources.currentData() == "polish"
+    assert "新译文" in report.detail.toPlainText()
     assert window._view.controls.preflight_label.accessibleName() == "AI 运行条件"
     assert theme_view.active_subscription_count == subscriptions
 

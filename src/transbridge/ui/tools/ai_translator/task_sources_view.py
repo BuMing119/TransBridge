@@ -18,7 +18,9 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from .task_widget_style import configure_task_button, configure_task_list, configure_task_title
+from transbridge.ui.foundation.components.review import style_review_list
+
+from .task_widget_style import configure_task_button, configure_task_title
 
 _ROLE_NAME = int(Qt.ItemDataRole.UserRole) + 1
 _ROLE_TOTAL = _ROLE_NAME + 1
@@ -43,11 +45,10 @@ class TaskSourcesView(QWidget):
         layout.addWidget(self.header)
         self.list = QListWidget(self)
         self.list.setToolTip("拖拽可调整处理顺序")
-        configure_task_list(self.list)
+        style_review_list(self.list)
         self.list.setAccessibleName("AI 任务处理内容")
         self.list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self.list.setMinimumHeight(100)
         layout.addWidget(self.list, 1)
         buttons = QHBoxLayout()
@@ -117,13 +118,23 @@ class TaskSourcesView(QWidget):
     def _checked(item: QListWidgetItem) -> bool:
         return item.checkState() == Qt.CheckState.Checked
 
-    @staticmethod
-    def _render_item(item: QListWidgetItem) -> None:
+    def _render_item(self, item: QListWidgetItem) -> None:
         count = item.data(_ROLE_COUNT)
         pending = "待估算" if count is None else f"本次 {count} 条"
         text = f"{item.data(_ROLE_NAME)}\n共 {item.data(_ROLE_TOTAL)} 条 · {pending}"
         item.setText(text)
-        item.setToolTip(text)
+        key = item.data(Qt.ItemDataRole.UserRole)
+        slot = self._slots[key]
+        paths = tuple(
+            dict.fromkeys(
+                str(path)
+                for attr in ("esp_path", "strings_path", "eet_path", "xt_path", "sst_path", "reference_path")
+                if (path := getattr(slot, attr, None))
+            )
+        )
+        if not paths and ("/" in str(key) or "\\" in str(key)):
+            paths = (str(key),)
+        item.setToolTip("\n".join((text, *paths)))
 
     def _set_checks(self, predicate: Callable[[QListWidgetItem], bool]) -> None:
         previous = self.list.blockSignals(True)

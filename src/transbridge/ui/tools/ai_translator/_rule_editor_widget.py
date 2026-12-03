@@ -11,7 +11,7 @@ from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
-    QGridLayout,
+    QHBoxLayout,
     QHeaderView,
     QLabel,
     QPushButton,
@@ -24,6 +24,9 @@ from PyQt6.QtWidgets import (
 
 from transbridge.config.llm import default_action_rules
 from transbridge.converter.context_categories import ALL_DISPLAY_CATEGORIES
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
+from transbridge.ui.foundation.components.review import wrap_review_table
+from transbridge.ui.paratranz._ui_primitives import ParaTranzSelectionBar
 
 from ._filter_popup import FilterPopupMenu
 
@@ -51,6 +54,7 @@ class _CheckableFilterButton(QToolButton):
 
     def __init__(self, options: list[tuple[object, str]], selected: set | None, parent=None) -> None:
         super().__init__(parent)
+        ComponentStyle.apply_static(self, ComponentKind.BUTTON)
         self._menu = FilterPopupMenu(self, "全部", self._clear)
         self._actions = []
         selected_values = set(selected or ())
@@ -106,23 +110,29 @@ class _RuleEditorWidget(QWidget):
         title.setToolTip("从上到下按优先级匹配")
         title.setWordWrap(True)
         layout.addWidget(title)
-        toolbar = QGridLayout()
-        toolbar.setColumnStretch(3, 1)
+        toolbar = QHBoxLayout()
         self._btn_add = QPushButton("＋ 添加")
         self._btn_add.clicked.connect(self._on_add)
-        toolbar.addWidget(self._btn_add, 0, 0)
+        toolbar.addWidget(self._btn_add)
         self._btn_up = QPushButton("↑")
+        self._btn_up.setAccessibleName("上移当前规则")
+        self._btn_up.setToolTip("将选中的当前规则上移一位")
         self._btn_up.clicked.connect(self._on_move_up)
-        toolbar.addWidget(self._btn_up, 0, 1)
         self._btn_down = QPushButton("↓")
+        self._btn_down.setAccessibleName("下移当前规则")
+        self._btn_down.setToolTip("将选中的当前规则下移一位")
         self._btn_down.clicked.connect(self._on_move_down)
-        toolbar.addWidget(self._btn_down, 0, 2)
         self._btn_delete = QPushButton("删除")
         self._btn_delete.clicked.connect(self._on_delete)
-        toolbar.addWidget(self._btn_delete, 1, 0)
         self._btn_reset = QPushButton("重置默认")
         self._btn_reset.clicked.connect(self.reset_to_default)
-        toolbar.addWidget(self._btn_reset, 1, 1, 1, 2)
+        self._btn_reset.setToolTip("用默认规则替换当前全部规则")
+        toolbar.addWidget(self._btn_reset)
+        toolbar.addStretch()
+        for button in (self._btn_add, self._btn_up, self._btn_down, self._btn_delete, self._btn_reset):
+            ComponentStyle.apply_static(button, ComponentKind.BUTTON)
+        ComponentStyle.apply_state(self._btn_delete, SemanticState.ERROR)
+        ComponentStyle.apply_state(self._btn_reset, SemanticState.ERROR)
         layout.addLayout(toolbar)
 
         # 表格
@@ -134,7 +144,17 @@ class _RuleEditorWidget(QWidget):
         self._table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         self._table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self._table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        layout.addWidget(self._table)
+        self._table.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self._selection_bar = ParaTranzSelectionBar(
+            self,
+            actions=(self._btn_up, self._btn_down, self._btn_delete),
+            on_clear=self._table.clearSelection,
+            accessible_name="所选规则操作",
+        )
+        self._table.itemSelectionChanged.connect(self._update_row_actions)
+        self._table.currentCellChanged.connect(self._update_row_actions)
+        layout.addWidget(wrap_review_table(self._table, self))
+        layout.addWidget(self._selection_bar)
 
         self.reset_to_default()
 
@@ -209,11 +229,27 @@ class _RuleEditorWidget(QWidget):
             self._table.setCellWidget(i, 2, category_filter)
             # 动作（QComboBox）
             combo = QComboBox()
+            ComponentStyle.apply_static(combo, ComponentKind.INPUT)
             for value, label in _ACTION_OPTIONS:
                 combo.addItem(label, value)
             combo.setCurrentIndex(max(0, combo.findData(r.get("action", "skip"))))
             combo.currentIndexChanged.connect(lambda _idx, row=i, widget=combo: self._on_action_changed(row, widget))
             self._table.setCellWidget(i, 3, combo)
+        self._update_row_actions()
+
+    def _selected_current_row(self) -> int:
+        index = self._table.currentIndex()
+        if index.isValid() and index.row() < len(self._rules) and self._table.selectionModel().isSelected(index):
+            return index.row()
+        return -1
+
+    def _update_row_actions(self) -> None:
+        row = self._selected_current_row()
+        self._btn_up.setEnabled(row > 0)
+        self._btn_down.setEnabled(0 <= row < len(self._rules) - 1)
+        count = len(self._table.selectionModel().selectedRows())
+        self._btn_delete.setEnabled(count > 0)
+        self._selection_bar.update_selection(count)
 
     def _on_filter_changed(self, row: int, field: str, selected: set | None) -> None:
         if row >= len(self._rules):
@@ -242,7 +278,7 @@ class _RuleEditorWidget(QWidget):
         self.rules_changed.emit()
 
     def _on_delete(self):
-        rows = set(i.row() for i in self._table.selectedItems())
+        rows = [index.row() for index in self._table.selectionModel().selectedRows()]
         if not rows:
             return
         for row in sorted(rows, reverse=True):
@@ -252,7 +288,7 @@ class _RuleEditorWidget(QWidget):
         self.rules_changed.emit()
 
     def _on_move_up(self):
-        row = self._table.currentRow()
+        row = self._selected_current_row()
         if row > 0:
             self._rules[row], self._rules[row - 1] = self._rules[row - 1], self._rules[row]
             self._refresh_table()
@@ -260,8 +296,8 @@ class _RuleEditorWidget(QWidget):
             self.rules_changed.emit()
 
     def _on_move_down(self):
-        row = self._table.currentRow()
-        if row < len(self._rules) - 1:
+        row = self._selected_current_row()
+        if 0 <= row < len(self._rules) - 1:
             self._rules[row], self._rules[row + 1] = self._rules[row + 1], self._rules[row]
             self._refresh_table()
             self._table.selectRow(row + 1)

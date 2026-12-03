@@ -25,7 +25,7 @@ from .task_widget_style import configure_task_input, configure_task_panel, confi
 class _QualityStages(QWidget):
     """Keep strict workflow stages readable in one, two or three columns."""
 
-    def __init__(self, panels: tuple[QGroupBox, ...]):
+    def __init__(self, panels: tuple[QWidget, ...]):
         super().__init__()
         self._panels = panels
         self._columns = 0
@@ -112,10 +112,18 @@ def build_postprocess_view(view: TranslatorViewOwner, *, attach: bool = True) ->
     return tab_pp
 
 
+def _quality_section(title: str) -> tuple[QWidget, QVBoxLayout]:
+    section = QWidget()
+    layout = QVBoxLayout(section)
+    layout.setContentsMargins(16, 6, 16, 8)
+    heading = QLabel(title, section)
+    configure_task_title(heading, "section")
+    layout.addWidget(heading)
+    return section, layout
+
+
 def _build_strict_stages(view: TranslatorViewOwner) -> QWidget:
-    detection = QGroupBox("质量检测")
-    configure_task_panel(detection)
-    detection_layout = QVBoxLayout(detection)
+    detection, detection_layout = _quality_section("质量检测")
     view.controls.pp_consistency_check = QCheckBox("术语一致性检查")
     view.controls.pp_consistency_check.setChecked(True)
     view.controls.pp_consistency_check.setToolTip("检查译文是否使用了术语表中的标准译法")
@@ -132,9 +140,7 @@ def _build_strict_stages(view: TranslatorViewOwner) -> QWidget:
     detection_layout.addWidget(view.controls.pp_quality_gate_check)
     detection_layout.addStretch(1)
 
-    refinement = QGroupBox("修复与润色")
-    configure_task_panel(refinement)
-    refinement_layout = QVBoxLayout(refinement)
+    refinement, refinement_layout = _quality_section("修复与润色")
     view.controls.pp_refinement_check = QCheckBox("自动修复问题")
     view.controls.pp_refinement_check.setChecked(True)
     view.controls.pp_refinement_check.setToolTip("对检测出的问题使用 LLM 进行自动修复")
@@ -146,9 +152,7 @@ def _build_strict_stages(view: TranslatorViewOwner) -> QWidget:
     refinement_layout.addWidget(view.controls.pp_polish_check)
     refinement_layout.addStretch(1)
 
-    arbitration = QGroupBox("质量裁决")
-    configure_task_panel(arbitration)
-    arbitration_layout = QVBoxLayout(arbitration)
+    arbitration, arbitration_layout = _quality_section("质量裁决")
     view.controls.pp_arbitration_check = QCheckBox("模型质量裁决")
     view.controls.pp_arbitration_check.setChecked(True)
     view.controls.pp_arbitration_check.setToolTip("对修复/润色后的译文进行最终质量裁决（通过/打回/待审）")
@@ -162,10 +166,8 @@ def _build_strict_stages(view: TranslatorViewOwner) -> QWidget:
     return _QualityStages((detection, refinement, arbitration))
 
 
-def _build_polish_options(view: TranslatorViewOwner) -> QGroupBox:
-    group = QGroupBox("润色与结果确认")
-    configure_task_panel(group)
-    layout = QVBoxLayout(group)
+def _build_polish_options(view: TranslatorViewOwner) -> QWidget:
+    group, layout = _quality_section("润色与结果确认")
     form = QFormLayout()
     form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
     form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)

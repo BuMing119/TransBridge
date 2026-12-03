@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.ui.foundation.components.review import wrap_review_table
 
 from .task_widget_style import configure_task_button, configure_task_host
 
@@ -33,7 +33,6 @@ class _TermEditorDialog(QDialog):
     def _init_ui(self):
         layout = QVBoxLayout(self)
         self._table = QTableWidget(0, 4)
-        ComponentStyle.apply_static(self._table, ComponentKind.TABLE)
         self._table.setAccessibleName("动态术语只读列表")
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self._table.setHorizontalHeaderLabels(["原词", "译词", "来源", "上下文"])
@@ -41,7 +40,7 @@ class _TermEditorDialog(QDialog):
         self._table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         self._table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self._table.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        layout.addWidget(self._table)
+        layout.addWidget(wrap_review_table(self._table, self))
 
         btn_row = QHBoxLayout()
         btn_row.addStretch()

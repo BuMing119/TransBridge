@@ -129,7 +129,9 @@ def test_task_center_missing_history_does_not_open_another_tasks_result(qapp, tm
         assert dialog.tasks.currentItem() is None
         assert dialog._dialogs == []
         assert "不存在" in dialog.status.text()
-        assert dialog.layout().indexOf(dialog.tasks) == dialog.layout().indexOf(dialog.status) + 1
+        surface = dialog.tasks.parentWidget()
+        assert surface.objectName() == "tbTableSurface" and surface.layout().indexOf(dialog.tasks) == 0
+        assert dialog.layout().indexOf(surface) == dialog.layout().indexOf(dialog.status) + 1
     finally:
         dialog.close()
 

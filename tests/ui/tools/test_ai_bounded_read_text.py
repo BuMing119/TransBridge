@@ -71,16 +71,16 @@ def test_log_delivers_bounded_tail_without_changing_original_file(qapp, tmp_path
         viewer.close()
 
 
-def test_preview_bounds_cell_and_tooltip_but_keeps_complete_accepted_candidate(qapp):
+def test_preview_keeps_megabyte_values_out_of_cell_layout_and_accepts_the_full_candidate(qapp):
     payload = "完整候选" + "x" * (2 * 1024 * 1024)
     entry, result = _entry("long"), _result("long")
     result.polished_translation = payload
     model = PolishPreviewModel()
     model.set_projection(build_preview(([entry], {entry.id: result})))
     index = model.index(0, 4)
-    assert model.data(index) == payload[:240]
-    tooltip = model.data(index, Qt.ItemDataRole.ToolTipRole)
-    assert len(tooltip) < 2200 and "显示已截断" in tooltip
+    for role in (Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole):
+        notice = model.data(index, role)
+        assert len(notice) < 100 and "译文对照" in notice
     assert model.rows[0].values[4] == payload
     model.set_status(0, ACCEPTED)
     assert model.results() == {entry.id: payload}

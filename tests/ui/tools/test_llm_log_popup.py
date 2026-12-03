@@ -45,6 +45,9 @@ def test_log_popup_height_is_bounded_and_last_log_remains_selectable(
     layout_app.processEvents()
     size_before = viewer.size()
     try:
+        assert viewer._text_edit.property("tbReadOnlyField")
+        assert viewer._refresh_btn.width() >= viewer._refresh_btn.sizeHint().width()
+        assert selector.itemData(77, Qt.ItemDataRole.ToolTipRole) == str(tmp_path / "translate_call_077.log")
         selector.showPopup()
         layout_app.processEvents()
         view = selector.view()
@@ -65,6 +68,7 @@ def test_log_popup_height_is_bounded_and_last_log_remains_selectable(
         layout_app.processEvents()
         assert selector.currentIndex() == 77
         wait_for(lambda: viewer._text_edit.toPlainText() == "response 77")
+        assert selector.toolTip() == str(tmp_path / "translate_call_077.log")
         assert viewer._text_edit.toPlainText() == "response 77"
 
         selector.showPopup()

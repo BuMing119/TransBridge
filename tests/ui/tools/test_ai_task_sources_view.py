@@ -25,6 +25,7 @@ def _context() -> SimpleNamespace:
 
 def test_task_sources_default_to_active_and_use_only_scope_counts(qapp: QApplication) -> None:
     ctx = _context()
+    ctx.slots["first"].esp_path = "/games/Skyrim/" + "source-" * 20 + ".esp"
     panel = TaskSourcesView(ctx)
     events = []
     panel.selection_changed.connect(lambda: events.append(panel.selected_slots()))
@@ -35,6 +36,9 @@ def test_task_sources_default_to_active_and_use_only_scope_counts(qapp: QApplica
     panel.set_counts({"first": 1, "second": 0})
     assert events == []
     assert "共 2 条 · 本次 1 条" in panel.list.item(0).text()
+    assert ctx.slots["first"].esp_path in panel.list.item(0).toolTip()
+    assert panel.list.textElideMode() is Qt.TextElideMode.ElideMiddle
+    assert panel.list.horizontalScrollBarPolicy() is Qt.ScrollBarPolicy.ScrollBarAlwaysOff
     assert "本次 0 条" in panel.summary.text()
     panel.pending_button.click()
     assert panel.selected_slots() == [ctx.slots["first"]]

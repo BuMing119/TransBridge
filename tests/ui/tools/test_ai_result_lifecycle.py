@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QPushButton
+from PyQt6.QtWidgets import QPushButton, QTextEdit
 import pytest
 
 from tests.application.projects.test_categorized_upload import project as project_fixture
@@ -249,22 +249,59 @@ def test_result_review_checks_actual_current_then_restores_overwritten_text(real
     case = real_task
     run = case.window.run
     key = run.session.tasks[0].entries[0].identity
-    assert case.services.gui_project_commands.update_entry(key, case.context, translation="manual", stage=5).is_success
+    manual = "恢复前记录\n" + "手动译文" * 800 + "手动编辑结尾"
+    assert case.services.gui_project_commands.update_entry(key, case.context, translation=manual, stage=5).is_success
     publish(case)
     dialog = open_review(case)
     support._wait(qapp, lambda: not dialog.busy)
+    assert dialog.selection_bar.isHidden() and not any(button.isEnabled() for button in dialog.buttons[:3])
     # Drive the same selected-row QAction used by the result window buttons.
     row_index = dialog.model.keys.index(key)
     dialog.table.selectRow(row_index)
+    assert not dialog.selection_bar.isHidden() and dialog.selected_keys() == {key}
+    assert isinstance(dialog.detail, QTextEdit)
+    assert dialog.comparison.left.toPlainText() == manual
+    assert dialog.model.index(row_index, 1).data(Qt.ItemDataRole.ToolTipRole) == manual
+    assert dialog.comparison.right.toPlainText() == "AI result"
+    assert dialog.comparison.left.accessibleName() == "当前译文（已审核）"
+    assert dialog.comparison.right.accessibleName() == "AI 结果（已检查）"
+    assert dialog.previous_text.isHidden() and not dialog.buttons[2].isEnabled()
     dialog.buttons[1].click()
     support._wait(qapp, lambda: not dialog.busy)
     assert current(case, key).translation == "AI result", dialog.review.error
-    assert dialog.review.previous[key][0].translation == "manual"
+    assert dialog.review.previous[key][0].translation == manual
     dialog.table.selectRow(dialog.model.keys.index(key))
+    assert not dialog.previous_text.isHidden() and dialog.previous_text.editor.toPlainText() == manual
+    assert "已审核" in dialog.previous_text.title.text()
+    assert manual in dialog.detail.toPlainText() and dialog.buttons[2].isEnabled()
     dialog.buttons[2].click()
     support._wait(qapp, lambda: not dialog.busy)
-    assert (current(case, key).translation, current(case, key).stage) == ("manual", 5), dialog.review.error
+    assert (current(case, key).translation, current(case, key).stage) == (manual, 5), dialog.review.error
     dialog.close()
+
+
+def test_result_review_keeps_only_the_selected_target(real_task, qapp):
+    case = real_task
+    publish(case)
+    dialog = open_review(case)
+    try:
+        support._wait(qapp, lambda: not dialog.busy)
+        keys = dialog.model.keys
+        assert len(keys) >= 2
+        original_rows = {key: dict(dialog.review.rows[key]) for key in keys}
+        dialog.table.selectAll()
+        assert dialog.selected_keys() == set(keys)
+        assert f"操作将作用于所选 {len(keys)} 项" in dialog.selection_bar.count_label.text()
+        dialog.selection_bar.clear_btn.click()
+        assert not dialog.selected_keys() and dialog.selection_bar.isHidden()
+        key = keys[-1]
+        dialog.table.selectRow(len(keys) - 1)
+        dialog.buttons[0].click()
+        support._wait(qapp, lambda: not dialog.busy)
+        assert dialog.review.rows[key]["merge_status"] == "kept_current"
+        assert all(dialog.review.rows[other] == original_rows[other] for other in keys[:-1])
+    finally:
+        dialog.close()
 
 
 def test_real_launch_auto_merge_retains_restorable_evidence_under_admitted_runtime_id(real_task, qapp):

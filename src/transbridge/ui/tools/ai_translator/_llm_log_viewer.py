@@ -6,7 +6,7 @@ from __future__ import annotations
 import os
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSlot
-from PyQt6.QtGui import QFont
+from PyQt6.QtGui import QFontDatabase
 from PyQt6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -18,7 +18,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from transbridge.ui.foundation.components import ElidedLabel
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, ElidedLabel
+from transbridge.ui.foundation.components.review import style_readonly_field
 
 from .llm_log_reader import LogReadRequest, read_log_snapshot, read_log_tail
 from .read_projection import LatestReadController
@@ -63,7 +64,7 @@ class _LLMLogViewer(QWidget):
         toolbar.addWidget(path_lbl, 1)
 
         refresh_btn = QPushButton("刷新列表")
-        refresh_btn.setFixedWidth(76)
+        ComponentStyle.apply_static(refresh_btn, ComponentKind.BUTTON)
         refresh_btn.clicked.connect(self._scan_and_refresh)
         self._refresh_btn = refresh_btn
         toolbar.addWidget(refresh_btn)
@@ -72,8 +73,9 @@ class _LLMLogViewer(QWidget):
         selector_row = QHBoxLayout()
         selector_row.addWidget(QLabel("日志："))
         selector = QComboBox()
+        ComponentStyle.apply_static(selector, ComponentKind.INPUT)
         selector.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        selector.setMinimumContentsLength(24)
+        selector.setMinimumContentsLength(8)
         selector.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         selector.setAccessibleName("日志文件选择")
         selector.currentIndexChanged.connect(self._on_selection_changed)
@@ -92,8 +94,10 @@ class _LLMLogViewer(QWidget):
         layout.addWidget(self._refresh_status)
 
         text_edit = QPlainTextEdit()
-        text_edit.setReadOnly(True)
-        text_edit.setFont(QFont("Consolas", 9))
+        style_readonly_field(text_edit)
+        font = text_edit.font()
+        font.setFamily(QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont).family())
+        text_edit.setFont(font)
         text_edit.document().setMaximumBlockCount(self._MAX_VISIBLE_BLOCKS)
         self._text_edit = text_edit
         layout.addWidget(text_edit, 1)
@@ -140,10 +144,12 @@ class _LLMLogViewer(QWidget):
             for index, filename in enumerate(files):
                 path = os.path.join(self._log_dir, filename)
                 self._log_selector.addItem(f"{self._tab_label(filename)}  —  {filename}", path)
+                self._log_selector.setItemData(index, path, Qt.ItemDataRole.ToolTipRole)
                 if path == snapshot.path:
                     selected_index = index
             self._log_selector.setCurrentIndex(selected_index)
             self._log_selector.blockSignals(False)
+        self._log_selector.setToolTip(str(self._log_selector.currentData() or ""))
         self._count_label.setText(f"{len(self._known_files)} 个日志")
         self._log_selector.setEnabled(bool(self._known_files))
         if snapshot.message:
@@ -188,6 +194,7 @@ class _LLMLogViewer(QWidget):
         self._log_selector.clear()
         self._log_selector.blockSignals(False)
         self._log_selector.setEnabled(False)
+        self._log_selector.setToolTip("")
         self._count_label.setText("0 个日志")
         self._text_edit.setPlainText(message)
 

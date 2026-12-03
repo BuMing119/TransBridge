@@ -1,8 +1,7 @@
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont
-from PyQt6.QtWidgets import QGroupBox, QWidget
+from PyQt6.QtWidgets import QWidget
 import pytest
 
 from tests.ui.responsive_layout_support import settle_layout, themed_layout_app  # noqa: F401
@@ -112,7 +111,9 @@ def test_quality_page_never_needs_horizontal_scrolling(quality_view, layout_app,
     assert not scroll.horizontalScrollBar().isVisible()
     if strategy == "strict":
         stages = view.controls.pp_stages
-        for panel in stages.findChildren(QGroupBox, options=Qt.FindChildOption.FindDirectChildrenOnly):
+        assert view.controls.pp_box.property("tbTaskPanel")
+        for panel in stages._panels:
+            assert not panel.property("tbTaskPanel")
             assert panel.geometry().left() >= 0
             assert panel.geometry().right() < stages.width()
             assert panel.width() >= panel.minimumSizeHint().width()
