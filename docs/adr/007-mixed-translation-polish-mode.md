@@ -82,17 +82,7 @@ class ActionRule:
 
 #### 5. 合并报告
 
-`ReportGenerator` 新增 `generate_mixed_report()`：
-
-```
-Excel 结构:
-  └── 翻译-Summary / 翻译-Entries / 翻译-Issues / 翻译-Refinements / 翻译-Arbitrations
-  └── 润色-Summary / 润色-Entries / 润色-Polish
-```
-
-应用内对话框新增「混合报告」模板：QTabWidget 含「翻译部分」和「润色部分」两个父级 Tab，各自内部包含原有的子 Tab。
-
-**影响**: `report_generator.py` 新增方法，`_translation_report_dialog.py` 新增混合模板
+同一来源的翻译和润色结果合并为一份报告。现行实现使用 `build_mixed_report_snapshot()` 生成 `transbridge.mixed-report.v1`，保留执行顺序、两部分候选和诊断。任务结果窗口按来源读取快照，支持导出 JSON、CSV 和 Excel。[混合报告实现](../../src/transbridge/application/translation/mixed_report.py) · [桌面报告格式与入口](../dev/post_process_report.md)
 
 #### 6. 后处理润色冲突处理
 

@@ -1,5 +1,15 @@
 # 变更日志索引
 
+- 2026-12-03 [关闭剩余 14 组 UI 问题，删除退役工作台与 AI 展示，修复回归失败](maintenance/ui-interaction-hardening/2026-12-03-006-remaining-ui-and-retired-views.md)。
+
+- 2026-12-03 [统一委托绘制、词典高亮与兼容配置窗，清点 55 组 UI 审查问题](maintenance/ui-interaction-hardening/2026-12-03-005-batch-4-delegates-and-audit-closure.md)。
+
+- 2026-12-03 [统一高频工具和设置，验证任务中心与工作台窄窗选择操作](maintenance/ui-interaction-hardening/2026-12-03-004-batch-3-tools-settings-and-selection.md)。
+
+- 2026-12-03 [统一写入与覆盖前的比较和确认，验证同前缀译文、保护条目及写入目标](maintenance/ui-interaction-hardening/2026-12-03-003-batch-2-write-review.md)。
+
+- 2026-12-03 [修复技能窗主题切换、混合规则误移动、下拉箭头和导航指示条](maintenance/ui-interaction-hardening/2026-12-03-002-batch-1-theme-and-rule-selection.md)。
+
 - 2026-12-03 [修复词条草稿撤销、筛选分页和重新登录后的查询恢复](paratranz-panel-ui-polish/story-01-to-03/2026-12-03-006-string-editing-paging-and-relogin.md)。
 
 - 2026-12-03 [修复词条分页跳转、默认切换我参与的项目并统一词条详情弹窗](paratranz-panel-ui-polish/story-01-to-03/2026-12-03-005-auto-open-bound-project-and-string-detail-polish.md)。

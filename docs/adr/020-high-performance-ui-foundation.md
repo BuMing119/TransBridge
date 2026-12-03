@@ -28,7 +28,7 @@ Qt 官方说明 `QApplication.setPalette()` 可改变应用级 palette，但部�
 - FR25/ADR-021 已把 MainWindow、Workbench、AI Translator 和 Smart Assistant 拆到公开 View/Presenter/Binding/composition 边界；FR24 不再向历史上帝窗口增加主题职责。
 - FR26 已完成开始中心、Action Catalog/Intent Router、状态引导、任务中心、命令搜索、AI 快速运行、非模态操作计划、安全拖放和关键无障碍合同。FR24 迁移这些现有 View，不重建导航、工作流或第二条 command 路径。
 - `build_runtime()` 已注册统一 `UiPreferenceRepository`；主题和 locale 偏好扩展该 `[ui]` 适配器及其原子 `ConfigRepository` 写入，不创建第二配置 owner。ThemeService 本身仍是 GUI adapter，由 `ui/app.py` 在 `QApplication` 创建后、`MainWindow` 构造前创建，不注册进 Qt-free `AppRuntime`。
-- 当前 `WorkbenchWidget` 的生产组合以 Workbench/Step2 公开 facade、Guidance 和工作流切片为核心；历史 Step1/Step3 文件不是默认迁移目标，只有可达性审计证明仍由生产入口构造时才迁移。
+- 当前 `WorkbenchWidget` 组合 Workbench/Step2 公开 facade、Guidance 和工作流切片。独立 Step1 面板在可达性审计发现生产入口后再迁移。
 - Theme/Locale revision 与 project/projection/render/run/operation revision 正交。订阅由 shell、Workbench、AI、Smart Assistant、ParaTranz/FOMOD 等 composition root 持有并随 root 释放；一次视觉 revision 不得提交 intent、重新预检、创建 Run ID、重建业务数据或触发网络/文件副作用。
 
 权威交接清单见 [FR26 → FR24 migration inventory](../../plans/ui-foundation-framework/migration-inventory.md)，验收证据见 [FR26 S10 QA](../test-reports/guided-ui-workflows-s10-qa-2026-08-24.md)。

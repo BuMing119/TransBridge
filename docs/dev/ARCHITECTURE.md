@@ -404,14 +404,12 @@ class AppContext(QObject):
 │  user_changed ───────────────> MainWindow._on_user_changed    │
 │                                更新状态栏用户标签              │
 │                                                               │
-│  project_selected ───────────> MainWindow._on_project_selected│
-│                                Step3OpsWidget._on_project_changed
+│  project_selected ───────────> OperationCoordinator.update_operation_menu_state
 │                                各Tab加载项目数据               │
 │                                                               │
 │  collection_changed ─────────> MainWindow._on_collection_changed
 │                                Step2PreviewWidget.refresh      │
-│                                CollectionStatsPanel.refresh    │
-│                                Step3OpsWidget._on_collection_changed
+│                                WorkbenchWidget._sync_active_collection
 │                                                               │
 │  collection_list_changed ───> Step1SourceWidget._refresh_combo│
 │                                （集合 ComboBox 重建）          │
@@ -642,7 +640,7 @@ manual > auto_name/auto_dialogue > paratranz > json > excel
 1. 在 `writer/` 下实现写入器类：
    - 更新模式：需要 `__init__(parser)` + `apply_collection(collection)` + `write(path)`
    - 新建模式：提供静态 `build(collection, output)` 方法
-2. 在 `ui/workbench/step3.py` 添加导出选项
+2. 在 `application/io/catalog.py` 登记格式能力，并接入导出操作的格式选择
 3. 更新 `INDEX.md` 和本文档的写入流程部分
 
 ### 新增术语来源
@@ -716,9 +714,7 @@ src/transbridge/
     │   ├── widget.py          # 工作台主Widget
     │   ├── step1.py           # Step1: 解析插件
     │   ├── step2.py           # Step2: 词条预览（多选/筛选）
-    │   ├── step3.py           # Step3: 操作面板
-    │   ├── stats_panel.py     # 左侧统计面板
-    │   ├── project_prompt_overlay.py
+    │   ├── workflow_actions_view.py  # 翻译状态计数与工作流操作
     │   └── cards/             # 操作卡片
     │       ├── base.py
     │       ├── upload_card.py

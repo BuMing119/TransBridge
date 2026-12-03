@@ -21,7 +21,7 @@
 ### Workbench / MainWindow -> FR24 S06
 
 - **FR26 state**: `interaction-frozen`, with public intent routing, start-center entry, Workbench slices, save/filter/table state and TaskActivity projection covered by tests.
-- **FR24 state**: `verified` for the production MainWindow/Workbench/Step2/project-bar/cards composition. Unreachable Step1/Step3/prompt-overlay compatibility files remain `pending` and are not reintroduced into production.
+- **FR24 state**: `verified` for the production MainWindow/Workbench/Step2/project-bar/cards composition. The standalone Step1 source widget remains `pending`.
 - **Stable component boundaries**:
   - shell ownership: `ui/shell/*`, coordinators and canonical `IntentId` routing;
   - Workbench composition: `workbench/widget.py` and public Step2 facade;
@@ -30,7 +30,7 @@
   - operation surfaces: Workbench cards delegate execution to application/operation ports.
 - **Theme migration constraint**: a theme revision may update palette/brush/delegate caches only. It must not change collection identity, row keys, selection, scroll, edit buffers, render generation, save state, operation draft or TaskRuntime state.
 - **Current FR25 exemptions retained**: `context.py`, `workbench/step1.py`, `workbench/step2.py`, `workbench/cards/download_card.py`, `workbench/cards/upload_views.py`. Each remains owned and expiring in `scripts/audit_ui_modularity.py`; FR24 must not silently broaden them.
-- **Production reachability note**: `WorkbenchWidget` currently composes the Workbench/Step2 facade plus Guidance; historical Step1/Step3 and prompt-overlay modules are not default visual targets. S01 must prove a compatibility module is constructed by a production entry before S06 spends migration work on it.
+- **Production reachability note**: `WorkbenchWidget` composes the Workbench/Step2 facade and Guidance. The Foundation audit tracks Step1 separately to identify a future production caller.
 
 ### AI Translator -> FR24 S07
 

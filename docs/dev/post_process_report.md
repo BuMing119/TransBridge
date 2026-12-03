@@ -2,7 +2,7 @@
 
 ## 目标
 
-桌面翻译和润色任务以应用层 `ReportSnapshot` 生成质量报告。Qt 报告对话框、JSON、CSV 和 Excel 从同一快照读取计数、候选和诊断。助手查询已保存的任务成果时，使用任务中心的报告读取流程。
+桌面翻译和润色任务以应用层 `ReportSnapshot` 记录每个来源的候选和诊断。任务结果窗口按来源读取记录，JSON、CSV 和 Excel 导出复用该来源的快照。助手查询已保存的任务成果时，使用任务中心的报告读取流程。
 
 这项约束保证同一次运行的 `run_id`、终态、计数、词条候选、诊断和阶段信息在所有展示方式中一致。报告渲染失败不会回滚已经提交的翻译或润色结果。
 
@@ -30,10 +30,10 @@
 
 1. `AutoTranslator` 完成候选提交和可选后处理。
 2. `build_translation_report_snapshot()` 合并翻译计数、失败/取消诊断和后处理快照。
-3. 单文件或批量 worker 在后台调用统一 bundle renderer。
-4. 完成窗口与详细报告对话框直接消费相同快照和 worker 返回的产物路径。
+3. 任务记录保存各来源的快照和处理状态，供当前任务和历史记录查看。
+4. 用户从任务结果窗口选择来源、格式和目标文件后，后台导出该来源的完整快照。
 
-未启用后处理时仍生成报告；此时 stage outcomes 可以为空。批量运行按真实 ESP stem 为每个插件生成独立快照和产物。
+未启用后处理时仍生成快照，此时 stage outcomes 可以为空。批量运行按来源分别记录候选与诊断。
 
 ### 从智能助手启动校对
 
@@ -43,11 +43,11 @@
 
 ### 独立校对
 
-润色 worker 返回逐条候选后，由唯一提交边界记录 accepted/rejected/failed entry IDs。`build_polish_report_snapshot()` 将原始候选、最终用户决定和有效执行档案合并；报告对话框只读取该快照。预览对话框仍只负责逐条接受/拒绝，不拥有第二套报表数据模型。
+润色 worker 返回逐条候选后，润色预览收集逐条接受或拒绝的决定。`build_polish_report_snapshot()` 将原始候选、处理状态和有效执行档案合并，任务结果窗口按所选来源展示。
 
 ## 产物
 
-每份快照默认生成：
+任务结果窗口支持以下导出格式。
 
 - JSON：完整 canonical snapshot，供审计和程序读取；
 - CSV：一行一个候选，并携带 JSON 形式的 report details；
@@ -60,13 +60,13 @@ Excel 固定包含：
 - `Diagnostics`：entry ID、诊断代码、严重度、分类、消息和 retryable；
 - `Stages`：阶段、耗时、候选数和诊断数。
 
-插件报告保存到：
+使用三格式整组渲染时，插件报告的保存目录为
 
 ```text
 data/ai_translator/{esp_stem}/reports/
 ```
 
-文件名使用内容摘要：
+文件名由报告类别、内容摘要和扩展名组成。例如
 
 ```text
 postprocess-report-{sha256前16位}.{json|csv|xlsx}
@@ -76,9 +76,9 @@ postprocess-report-{sha256前16位}.{json|csv|xlsx}
 
 ## UI 与历史
 
-`_TranslationReportDialog` 只接收 `ReportSnapshot`，根据 snapshot schema/source 显示翻译或润色字段。汇总、条目筛选、诊断筛选、双击定位和打开 Excel 均不重新计算业务结果。
+用户可从任务进度或任务历史打开“AI 任务结果”，按来源、关键词和状态浏览，选择条目后查看原文、译文与处理原因。导出使用所选来源的完整快照，界面筛选只影响当前显示行。[任务结果窗口](../../src/transbridge/ui/tools/ai_translator/task_result_dialog.py)
 
-AI 翻译窗口底部的“任务记录”打开“历史报告”。窗口与助手 `list_quality_reports` 均调用 [list_exported_reports](../../src/transbridge/ai_translator/report_history.py)，读取配置数据目录下 `ai_translator/*/reports/*.xlsx`。桌面支持打开和删除，助手只列出元数据。带时间的 `{esp}_{mode}_report_{timestamp}.xlsx` 按文件名时间排序，摘要文件名和其他无法解析时间的文件按修改时间排序。新报告继续使用摘要文件名。
+AI 翻译配置窗口底部的“任务记录”可打开“历史报告”。它与助手 `list_quality_reports` 都读取配置数据目录下 `ai_translator/*/reports/*.xlsx`。桌面支持打开和删除，助手可列出元数据。带时间的 `{esp}_{mode}_report_{timestamp}.xlsx` 按文件名时间排序，摘要文件名和其他无法解析时间的文件按修改时间排序。[历史文件读取](../../src/transbridge/ai_translator/report_history.py)
 
 ## 失败语义
 

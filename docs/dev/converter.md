@@ -418,7 +418,7 @@ converter
     │
     └── 被依赖
         ├── ai_translator.translator
-        ├── ui.workbench.step1/step2/step3
+        ├── ui.workbench.step1/step2
         ├── writer.*_writer
         └── paratranz.workflow.*
 ```

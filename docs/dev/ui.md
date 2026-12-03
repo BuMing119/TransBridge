@@ -18,12 +18,10 @@ ui/
 │
 ├── workbench/                 # 翻译工作台
 │   ├── __init__.py
-│   ├── widget.py              # 工作台主 Widget（左统计 + 右三步）
+│   ├── widget.py              # 工程、内容选择与全宽词条预览
 │   ├── step1.py               # 步骤1：源文件解析
 │   ├── step2.py               # 步骤2：词条预览与选择
-│   ├── step3.py               # 步骤3：操作（上传/下载/写回）
-│   ├── stats_panel.py         # 左侧集合统计面板
-│   ├── project_prompt_overlay.py  # 项目提示遮罩层
+│   ├── workflow_actions_view.py  # 翻译状态计数、筛选与操作入口
 │   └── cards/                 # 操作卡片组件
 │       ├── __init__.py
 │       ├── base.py            # OpCard 基类
@@ -244,7 +242,7 @@ MainWindow
 
 **路径**: `src/transbridge/ui/workbench/widget.py`
 
-**职责**: 翻译工作台主界面。顶部显示工程、翻译版本与当前内容，主体是全宽词条列表；主布局已不使用旧 Step1/Step3 三步骤面板。
+顶部显示工程、翻译版本与当前内容。全宽词条列表上方显示翻译状态计数，点击计数可筛选对应状态。
 
 **结构**:
 ```
@@ -448,23 +446,13 @@ ESP-ESM Translator XML ──Collection.from_eet_xml()──> TranslationEntryCo
 
 ---
 
-### Step3OpsWidget
-
-**路径**: `src/transbridge/ui/workbench/step3.py`
-
-兼容操作面板包含上传、下载和导出卡片，以及云端目标指示和共享进度。主窗口的 ParaTranz 菜单通过同一上传卡片发起操作。
-
-- 上传从「上传…」进入。在普通或分类布局确定后，单插件与多插件共用文件选择窗口。
-- 下载通过统一窗口选择所需插件。导出卡片在有多个来源时提供批量按钮，输出位置和格式由导出窗口负责。
-- 上传按钮在存在当前集合或已加载来源时可用，账号及目标项目由文件上传入口校验。兼容面板的状态更新会隐藏 `ProjectPromptOverlay`。
-
----
-
 ### OpCard
 
 **路径**: `src/transbridge/ui/workbench/cards/base.py`
 
 **职责**: 操作卡片基类，包含标题、说明、主按钮、可选批量按钮。
+
+主窗口创建上传、下载和写回卡片。`OperationCoordinator` 接收菜单操作，上传由 `UploadCard` 发起，下载和写回会优先进入当前工程支持的操作窗口。
 
 ```python
 class OpCard(QGroupBox):
@@ -530,29 +518,6 @@ BSA 模式禁止覆盖来源依赖的原归档，避免仅包含 STRINGS 的输�
 - 文件窗口使用已选布局，显示目标项目、插件、文件和词条数量。当前插件默认勾选。插件和当前显示的文件可分别全选或全部不选。
 - 打开窗口和变更插件勾选时，后台读取本地来源并生成文件预览。点击最终上传按钮后，上传会话才读取 ParaTranz 文件并按所选策略比较和写入。
 - 窗口按已处理文件显示进度，在回执中分别显示已更新和无变化。失败或待核实的文件按现有规则提供详情和补传。上传内容策略及文件布局见[文件上传说明](paratranz-categorized-upload.md)。
-
----
-
-### CollectionStatsPanel
-
-**路径**: `src/transbridge/ui/workbench/stats_panel.py`
-
-**职责**: 工作台左侧集合统计面板，显示总词条数、已翻译数、来源文件名以及按分类的树形统计。
-
-**分类映射**:
-```python
-_CONTEXT_TO_CATEGORY = {
-    "NPC_:FULL": "人名",
-    "BOOK:FULL": "书籍_书名",
-    "BOOK:DESC": "书籍_内容",
-    "CELL:FULL": "地名与门",
-    "QUST:FULL": "任务日志",
-    "ENCH:FULL": "法术_龙吼_技能",
-    "ACTI:FULL": "物品",
-    # ... 更多映射
-    # INFO/DIAL → "对话"（特殊处理）
-}
-```
 
 ---
 
@@ -641,14 +606,12 @@ AppContext
 ├── user_changed ─────────────> MainWindow._on_user_changed
 │                              （更新状态栏用户标签）
 │
-├── project_selected ─────────> MainWindow._on_project_selected
-│                              Step3OpsWidget._on_project_changed
+├── project_selected ─────────> OperationCoordinator.update_operation_menu_state
 │                              各 Tab 加载项目数据
 │
 ├── collection_changed ───────> MainWindow._on_collection_changed
 │                              Step2PreviewWidget.refresh
-│                              CollectionStatsPanel.refresh
-│                              Step3OpsWidget._on_collection_changed
+│                              WorkbenchWidget._sync_active_collection
 │
 ├── collection_list_changed ──> Step1SourceWidget._refresh_combo
 │                              （集合 ComboBox 重建）
@@ -756,8 +719,8 @@ ui
 ### 新增操作卡片
 
 1. 继承 `OpCard` 基类
-2. 在 `step3.py` 中实例化并添加到布局
-3. 在 `_update_button_states()` 中控制按钮状态
+2. 在 `MainWindow` 中创建卡片，并在 `OperationCoordinator` 接入相应操作
+3. 在 `OperationCoordinator.update_operation_menu_state()` 中设置操作的可用状态
 
 ### 新增 ParaTranz Tab
 

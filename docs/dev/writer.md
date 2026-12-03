@@ -376,7 +376,7 @@ writer
 └── sse-plugin-interface (RawString, StringSubrecord)
 
 被依赖:
-└── ui/workbench (step3 导出功能)
+└── application/io/plugin_write.py（插件写回）
 ```
 
 ---

@@ -118,11 +118,10 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 | `_http_error_bus` | `src/transbridge/ui/workers.py` | 全局HTTP错误信号总线（401/403统一处理） |
 | `_api_status_bus` | `src/transbridge/ui/workers.py` | 全局API状态信号总线（状态栏指示器） |
 | `MainWindow` | `src/transbridge/ui/main_window.py` | 主窗口，工作台+ParaTranz管理双Tab |
-| `WorkbenchWidget` | `src/transbridge/ui/workbench/widget.py` | 翻译工作台主界面（左统计+右三步） |
+| `WorkbenchWidget` | `src/transbridge/ui/workbench/widget.py` | 工程与内容选择、全宽词条预览 |
 | `Step1SourceWidget` | `src/transbridge/ui/workbench/step1.py` | 步骤1：源文件解析面板（支持批量选择ESP、已加载集合追加迁移源） |
 | `Step2PreviewWidget` | `src/transbridge/ui/workbench/step2.py` | 步骤2：词条预览与选择面板（多选/筛选） |
-| `Step3OpsWidget` | `src/transbridge/ui/workbench/step3.py` | 步骤3：操作面板（上传/下载/写回三卡片） |
-| `CollectionStatsPanel` | `src/transbridge/ui/workbench/stats_panel.py` | 左侧集合统计面板（分类树形统计） |
+| `StatisticsSummaryView` | `src/transbridge/ui/workbench/workflow_actions_view.py` | 显示当前内容的翻译状态计数，点击计数切换筛选 |
 | `OpCard` | `src/transbridge/ui/workbench/cards/base.py` | 操作卡片基类，含主按钮和可选批量按钮 |
 | `UploadCard` | `src/transbridge/ui/workbench/cards/upload_card.py` | 从同一入口发起单插件或多插件上传 |
 | `DownloadCard` | `src/transbridge/ui/workbench/cards/download_card.py` | 下载卡片（单文件/批量下载，支持分割文件自动合并） |
