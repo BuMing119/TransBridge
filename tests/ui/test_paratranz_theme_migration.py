@@ -116,12 +116,12 @@ def test_stage_brush_refresh_preserves_rows_selection_and_payload_identity(qapp)
 
 def test_navigation_delegate_compiles_brushes_outside_paint() -> None:
     delegate = NavItemDelegate(domain_brushes=DomainBrushes(_snapshot(ThemeScheme.LIGHT, 1)))
-    first = delegate._normal_brush.color()
+    first = delegate._normal_pen.color()
 
     delegate.apply_domain_brushes(DomainBrushes(_snapshot(ThemeScheme.DARK, 2)))
     paint_source = inspect.getsource(NavItemDelegate.paint)
 
-    assert delegate._normal_brush.color() != first
+    assert delegate._normal_pen.color() != first
     assert "QColor" not in paint_source
     assert "QBrush(" not in paint_source
     assert "QPen(" not in paint_source

@@ -2,7 +2,8 @@
 
 from types import SimpleNamespace
 
-from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
+from PyQt6 import sip
+from PyQt6.QtCore import QCoreApplication, QEvent, QObject, Qt, QTimer, pyqtSignal
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QLabel, QMessageBox
 import pytest
@@ -264,8 +265,9 @@ def test_pending_page_results_preserve_edited_filter_and_file_refresh(view):
     assert widget._active_query["file_id"] is None and widget._active_query["page"] == 7
 
 
-def test_details_use_the_loaded_query_when_pending_filter_controls_change(view, monkeypatch, layout_app):
-    _context, widget, _notices = view
+def test_details_use_the_loaded_query_when_pending_filter_controls_change(view, layout_app):
+    context, widget, _notices = view
+    context.current_user = {}
     _loaded(widget)
     widget._file_combo.setCurrentIndex(1)
     widget._page_spin.setValue(2)
@@ -276,28 +278,44 @@ def test_details_use_the_loaded_query_when_pending_filter_controls_change(view, 
     widget._page_spin.setValue(5)
     opened = []
 
-    class Detail:
-        def __init__(self, *_args, **kwargs):
-            opened.append(kwargs)
-            self.strings_updated = SimpleNamespace(connect=lambda _callback: None)
+    def close_detail():
+        dialog = QApplication.activeModalWidget()
+        opened.append((dialog, dialog._file_id, dialog._page))
+        dialog.reject()
 
-        def exec(self):
-            return 0
-
-        def was_modified(self):
-            return False
-
-    monkeypatch.setattr(strings_tab, "StringDetailDialog", Detail)
     settle_layout(layout_app)
     assert "双击" in widget._table.toolTip()
     assert "双击" in widget._table.accessibleDescription()
     assert not any("双击" in label.text() for label in widget.findChildren(QLabel))
     point = widget._table.visualItemRect(widget._table.item(0, 0)).center()
-    QTest.mouseClick(widget._table.viewport(), Qt.MouseButton.LeftButton, pos=point)
-    QTest.mouseDClick(widget._table.viewport(), Qt.MouseButton.LeftButton, pos=point)
-    assert len(opened) == 1
-    assert opened[0]["file_id"] == 10
-    assert opened[0]["page"] == 2
+    for _ in range(2):
+        QTest.mouseClick(widget._table.viewport(), Qt.MouseButton.LeftButton, pos=point)
+        QTimer.singleShot(0, close_detail)
+        QTest.mouseDClick(widget._table.viewport(), Qt.MouseButton.LeftButton, pos=point)
+        dialog, file_id, page = opened[-1]
+        assert (file_id, page) == (10, 2)
+        QCoreApplication.sendPostedEvents(dialog, QEvent.Type.DeferredDelete)
+        assert sip.isdeleted(dialog)
+    assert len(opened) == 2
+
+
+def test_owner_destruction_during_detail_modal_skips_post_close_actions(layout_app, monkeypatch, own_window):
+    context = _Context()
+    context.current_user = {}
+    monkeypatch.setattr(strings_tab, "ApiWorker", _Worker)
+    widget = own_window(strings_tab.StringsTab(context))
+    context.select({"id": 7})
+    _loaded(widget)
+    dialogs = []
+
+    def destroy_owner():
+        dialogs.append(QApplication.activeModalWidget())
+        widget.deleteLater()
+
+    QTimer.singleShot(0, destroy_owner)
+    widget._on_double_clicked(widget._table.item(0, 0))
+    assert len(dialogs) == 1 and isinstance(dialogs[0], strings_tab.StringDetailDialog)
+    assert sip.isdeleted(dialogs[0]) and sip.isdeleted(widget)
 
 
 @pytest.mark.parametrize("action", ("create", "stage", "delete"))

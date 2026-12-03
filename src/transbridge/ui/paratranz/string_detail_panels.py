@@ -90,10 +90,7 @@ def _build_filter_panel(dialog) -> QFrame:
         stage_grid.addWidget(cb, i // 2, i % 2)
     layout.addLayout(stage_grid)
 
-    sep = QFrame(panel)
-    sep.setFrameShape(QFrame.Shape.HLine)
-    sep.setFrameShadow(QFrame.Shadow.Sunken)
-    layout.addWidget(sep)
+    layout.addSpacing(4)
 
     layout.addWidget(_muted_label("修改者", panel))
     dialog._modifier_group = QButtonGroup(panel)

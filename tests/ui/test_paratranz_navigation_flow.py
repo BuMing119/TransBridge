@@ -350,6 +350,37 @@ def test_filter_changes_and_project_clear_discard_pending_results(history):
     assert widget._hist_pager.status.text() == widget._rev_pager.status.text() == "请先选择项目"
 
 
+@pytest.mark.parametrize("kind", ["history", "revisions"])
+@pytest.mark.parametrize(
+    "action,expected", [("enter", 123), ("previous", 122), ("next", 124), ("refresh", 123), ("up", 124)]
+)
+def test_history_page_draft_submits_only_the_final_request(qapp, history, kind, action, expected):
+    _context, widget, calls = history
+    revision = kind == "revisions"
+    widget._tabs.setCurrentIndex(int(revision))
+    pager = widget._rev_pager if revision else widget._hist_pager
+    initial = len(widget._workers)
+    pager.set_page(88)
+    pager.show_result(2, pager.PAGE_SIZE)
+    pager.page.setFocus()
+    pager.page.selectAll()
+    QTest.keyClicks(pager.page, "123")
+    assert len(widget._workers) == initial
+    assert pager.page.value() == 2
+    if action in ("enter", "up"):
+        QTest.keyClick(pager.page, Qt.Key.Key_Return if action == "enter" else Qt.Key.Key_Up)
+    elif action == "refresh":
+        button = widget._rev_refresh_btn if revision else widget._hist_refresh_btn
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    else:
+        QTest.mouseClick(getattr(pager, action), Qt.MouseButton.LeftButton)
+    qapp.processEvents()
+    assert len(widget._workers) == initial + 1
+    widget._workers[-1].complete()
+    assert calls[-1][0] == kind
+    assert calls[-1][2]["page"] == expected
+
+
 @pytest.mark.parametrize("history_type", ("", "text"))
 def test_specific_text_history_does_not_offer_ineffective_paging(history, history_type):
     _context, widget, calls = history

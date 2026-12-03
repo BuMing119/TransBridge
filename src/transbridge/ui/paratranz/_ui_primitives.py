@@ -9,20 +9,23 @@ import logging
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QPainter
 from PyQt6.QtWidgets import (
+    QFormLayout,
     QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
+    QListWidget,
     QProgressBar,
     QPushButton,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
-    QVBoxLayout,
+    QTextEdit,
     QWidget,
 )
 
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
+from transbridge.ui.foundation.components.review import configure_elided_list, wrap_table_surface
 from transbridge.ui.shell.start_translation_progress import paint_stage_track, stage_description
 from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
 
@@ -81,11 +84,30 @@ def style_paratranz_input(widget: QWidget) -> QWidget:
     return ComponentStyle.apply_static(widget, ComponentKind.INPUT)
 
 
+def add_paratranz_text_field(form: QFormLayout, title: str, text: str = "") -> QTextEdit:
+    """Give multiline plain-text fields both form columns and the available vertical space."""
+    field = QTextEdit()
+    field.setAcceptRichText(False)
+    field.setPlainText(text)
+    field.setAccessibleName(title)
+    style_paratranz_input(field)
+    label = QLabel(title)
+    label.setBuddy(field)
+    form.addRow(label)
+    form.addRow(field)
+    return field
+
+
 def style_paratranz_card_group(box: QGroupBox) -> QGroupBox:
     """Style a QGroupBox as a rounded modern card without altering its class contract."""
 
     box.setProperty("tbParaTranzCard", True)
     return box
+
+
+def style_paratranz_list(view: QListWidget) -> None:
+    view.setProperty("tbParaTranzList", True)
+    configure_elided_list(view)
 
 
 def style_paratranz_table(
@@ -111,13 +133,7 @@ def style_paratranz_table(
 def wrap_paratranz_table_surface(table: QTableWidget, parent: QWidget | None = None) -> QFrame:
     """Wrap a ParaTranz table in the Workbench surface card frame."""
 
-    surface = QFrame(parent)
-    surface.setObjectName("tbTableSurface")
-    layout = QVBoxLayout(surface)
-    layout.setContentsMargins(1, 1, 1, 1)
-    layout.setSpacing(0)
-    layout.addWidget(table, stretch=1)
-    return surface
+    return wrap_table_surface(table, parent)
 
 
 def make_inline_filter_group(
@@ -333,6 +349,7 @@ __all__ = [
     "ParaTranzSelectionBar",
     "SegmentedOverviewProgressBar",
     "StringsPagerBar",
+    "add_paratranz_text_field",
     "format_export_duration",
     "format_paratranz_timestamp",
     "make_inline_filter_group",
@@ -342,6 +359,7 @@ __all__ = [
     "style_paratranz_button",
     "style_paratranz_card_group",
     "style_paratranz_input",
+    "style_paratranz_list",
     "style_paratranz_table",
     "wrap_paratranz_table_surface",
 ]

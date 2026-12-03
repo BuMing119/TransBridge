@@ -34,7 +34,7 @@ class _Worker(QObject):
 
 
 @pytest.fixture
-def dialog(layout_app, monkeypatch):
+def dialog(layout_app, monkeypatch, own_window):
     _Worker.instances.clear()
     monkeypatch.setattr(module, "ApiWorker", _Worker)
     monkeypatch.setattr(QMessageBox, "warning", lambda *_args: QMessageBox.StandardButton.Cancel)
@@ -45,7 +45,7 @@ def dialog(layout_app, monkeypatch):
         {"id": index, "key": f"key-{index}", "original": f"Text {index}", "translation": f"Saved {index}", "stage": 0}
         for index in (1, 2)
     ]
-    view = module.StringDetailDialog(rows, 0, context, 1, page=2, page_size=2)
+    view = own_window(module.StringDetailDialog(rows, 0, context, 1, page=2, page_size=2))
     view.show()
     settle_layout(layout_app)
     yield view

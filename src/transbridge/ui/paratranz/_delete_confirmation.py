@@ -4,6 +4,8 @@
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QMessageBox, QWidget
 
+from transbridge.ui.foundation.components.review import style_dialog_buttons
+
 
 def confirm_cloud_removal(
     parent: QWidget,
@@ -26,6 +28,7 @@ def confirm_cloud_removal(
     delete_button.setText(action_text)
     cancel_button = dialog.button(QMessageBox.StandardButton.No)
     cancel_button.setText("取消")
+    style_dialog_buttons(dialog, danger=QMessageBox.StandardButton.Yes)
     dialog.setDefaultButton(QMessageBox.StandardButton.No)
     dialog.setEscapeButton(QMessageBox.StandardButton.No)
     cancel_button.setFocus()

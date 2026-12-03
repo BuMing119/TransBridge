@@ -3,13 +3,12 @@
 UserInfoDialog: 当前用户信息查看与编辑对话框。
 """
 
-from PyQt6.QtCore import QEvent
+from PyQt6.QtCore import QEvent, Qt
 from PyQt6.QtWidgets import (
     QDialog,
     QFormLayout,
     QGroupBox,
     QHBoxLayout,
-    QHeaderView,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -20,8 +19,16 @@ from PyQt6.QtWidgets import (
 )
 
 from transbridge.paratranz.api.paratranz_user_api import ParatranzUserAPI
+from transbridge.ui.foundation.components import SemanticState
 
 from ..workers import ApiWorker, ParaTranzOperation
+from ._ui_primitives import (
+    style_paratranz_button,
+    style_paratranz_card_group,
+    style_paratranz_input,
+    style_paratranz_table,
+    wrap_paratranz_table_surface,
+)
 
 
 class UserInfoDialog(QDialog):
@@ -40,10 +47,12 @@ class UserInfoDialog(QDialog):
         layout = QVBoxLayout(self)
 
         # 基本信息
-        info_box = QGroupBox("用户信息")
+        info_box = style_paratranz_card_group(QGroupBox("用户信息"))
         form = QFormLayout(info_box)
 
         self._lbl_username = QLabel("—")
+        self._lbl_username.setTextFormat(Qt.TextFormat.PlainText)
+        self._lbl_username.setWordWrap(True)
         self._lbl_credit = QLabel("—")
         self._lbl_stats = QLabel("—")
         form.addRow("用户名:", self._lbl_username)
@@ -52,7 +61,7 @@ class UserInfoDialog(QDialog):
         layout.addWidget(info_box)
 
         # 可编辑字段
-        edit_box = QGroupBox("编辑资料")
+        edit_box = style_paratranz_card_group(QGroupBox("编辑资料"))
         edit_form = QFormLayout(edit_box)
         self._nickname_input = QLineEdit()
         self._bio_input = QLineEdit()
@@ -66,6 +75,7 @@ class UserInfoDialog(QDialog):
         }
         self._profile_preedit: set[QLineEdit] = set()
         for editor in self._profile_inputs.values():
+            style_paratranz_input(editor)
             editor.installEventFilter(self)
         edit_form.addRow("昵称:", self._nickname_input)
         edit_form.addRow("个人介绍:", self._bio_input)
@@ -73,24 +83,21 @@ class UserInfoDialog(QDialog):
         layout.addWidget(edit_box)
 
         # 近期动态
-        activity_box = QGroupBox("近期动态")
-        activity_layout = QVBoxLayout(activity_box)
+        layout.addWidget(QLabel("近期动态"))
         self._activity_table = QTableWidget(0, 3)
         self._activity_table.setHorizontalHeaderLabels(["时间", "项目 ID", "词条 ID"])
-        self._activity_table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        self._activity_table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        self._activity_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        style_paratranz_table(self._activity_table, fixed_widths={0: 140, 1: 110}, stretch_columns=(2,))
         self._activity_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self._activity_table.setMaximumHeight(150)
-        activity_layout.addWidget(self._activity_table)
-        layout.addWidget(activity_box)
+        layout.addWidget(wrap_paratranz_table_surface(self._activity_table, self), 1)
 
         # 按钮
         btn_row = QHBoxLayout()
         btn_row.addStretch()
         save_btn = QPushButton("保存资料")
+        style_paratranz_button(save_btn, SemanticState.PRIMARY)
         save_btn.clicked.connect(self._save_profile)
         close_btn = QPushButton("关闭")
+        style_paratranz_button(close_btn)
         close_btn.clicked.connect(self.accept)
         btn_row.addWidget(save_btn)
         btn_row.addWidget(close_btn)

@@ -22,9 +22,12 @@ from PyQt6.QtWidgets import (
 )
 
 from transbridge.paratranz.api.paratranz_mails_api import ParatranzMailsAPI
-from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, ElidedLabel, SemanticState
+from transbridge.ui.foundation.components import ElidedLabel, SemanticState
+from transbridge.ui.foundation.components.review import literal_tooltip
 
 from ..workers import ApiWorker, ParaTranzOperation
+from ._ui_primitives import style_paratranz_button, style_paratranz_input, style_paratranz_list
+from .mail_presentation import mail_bubble
 
 
 def _extract_list(data) -> list:
@@ -78,6 +81,7 @@ class MailsDialog(QDialog):
         layout = QVBoxLayout(self)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setProperty("tbParaTranzSplitter", True)
         splitter.setChildrenCollapsible(False)
 
         # 左侧：对话列表
@@ -91,17 +95,18 @@ class MailsDialog(QDialog):
         new_btn = QPushButton("新建私信")
         new_btn.clicked.connect(self._new_mail)
         for button in (refresh_btn, new_btn):
-            ComponentStyle.apply_static(button, ComponentKind.BUTTON)
+            style_paratranz_button(button)
             button.setAutoDefault(False)
         toolbar.addWidget(refresh_btn)
         toolbar.addStretch()
         toolbar.addWidget(new_btn)
         left_layout.addLayout(toolbar)
         self._conv_list = QListWidget()
+        style_paratranz_list(self._conv_list)
         self._conv_list.currentItemChanged.connect(self._on_conv_clicked)
         left_layout.addWidget(self._conv_list, stretch=1)
         self._more_mails_btn = QPushButton("加载更多对话")
-        ComponentStyle.apply_static(self._more_mails_btn, ComponentKind.BUTTON)
+        style_paratranz_button(self._more_mails_btn)
         self._more_mails_btn.setAutoDefault(False)
         self._more_mails_btn.clicked.connect(lambda: self._load_mails(page=self._mails_page + 1))
         left_layout.addWidget(self._more_mails_btn)
@@ -114,6 +119,7 @@ class MailsDialog(QDialog):
         right_layout.setContentsMargins(4, 0, 0, 0)
 
         self._conv_label = ElidedLabel("（选择联系人查看对话）")
+        self._conv_label.setTextFormat(Qt.TextFormat.PlainText)
         conversation_font = QFont(self._conv_label.font())
         conversation_font.setWeight(QFont.Weight.DemiBold)
         self._conv_label.setFont(conversation_font)
@@ -131,7 +137,7 @@ class MailsDialog(QDialog):
         self._retry_btn = QPushButton("重试加载")
         self._retry_btn.clicked.connect(lambda: self._load_conversation(self._current_uid, before=self._retry_before))
         for button in (self._more_messages_btn, self._retry_btn):
-            ComponentStyle.apply_static(button, ComponentKind.BUTTON)
+            style_paratranz_button(button)
             button.setAutoDefault(False)
             message_actions.addWidget(button)
         self._retry_btn.hide()
@@ -144,21 +150,21 @@ class MailsDialog(QDialog):
         self._msg_layout = QVBoxLayout(self._msg_container)
         self._msg_layout.addStretch()
         self._msg_scroll.setWidget(self._msg_container)
-        right_layout.addWidget(self._msg_scroll, stretch=1)
+        right_layout.addWidget(self._msg_scroll, stretch=3)
 
         # 发送区
         right_layout.addWidget(QLabel("消息："))
         self._send_input = QTextEdit()
-        self._send_input.setMaximumHeight(80)
+        self._send_input.setAcceptRichText(False)
+        style_paratranz_input(self._send_input)
         self._send_input.setPlaceholderText("支持 Markdown")
         self._send_input.setEnabled(False)
-        right_layout.addWidget(self._send_input)
+        right_layout.addWidget(self._send_input, stretch=1)
 
         send_row = QHBoxLayout()
         send_row.addStretch()
         self._send_btn = QPushButton("发送")
-        ComponentStyle.apply_static(self._send_btn, ComponentKind.BUTTON)
-        ComponentStyle.apply_state(self._send_btn, SemanticState.PRIMARY)
+        style_paratranz_button(self._send_btn, SemanticState.PRIMARY)
         self._send_btn.setAutoDefault(False)
         self._send_btn.setEnabled(False)
         self._send_btn.clicked.connect(self._send_message)
@@ -253,10 +259,12 @@ class MailsDialog(QDialog):
             for info in sorted_convs:
                 last = info["last"]
                 name = info["name"]
-                preview = str(last.get("content", ""))[:30]
+                preview = str(last.get("content") or "")
                 unread_count = last.get("unreadCount")
                 unread = unread_count > 0 if type(unread_count) is int else last.get("status") == 0
-                item = QListWidgetItem(f"{'[未读] ' if unread else ''}{name}\n{preview}")
+                heading = f"{'[未读] ' if unread else ''}{name}"
+                item = QListWidgetItem(f"{heading}\n{' '.join(preview.splitlines())}")
+                item.setToolTip(literal_tooltip(f"{heading}\n{preview}"))
                 item.setData(Qt.ItemDataRole.UserRole, {"uid": info["uid"], "name": name})
                 self._conv_list.addItem(item)
                 if info["uid"] == self._current_uid:
@@ -281,7 +289,7 @@ class MailsDialog(QDialog):
         self._current_uid = uid
         self._current_name = name
         self._conv_label.set_full_text(name)
-        self._conv_label.setToolTip(name)
+        self._conv_label.setToolTip(literal_tooltip(name))
         self._send_input.setPlainText(self._drafts.get(uid, ""))
         self._send_input.setEnabled(True)
         self._send_btn.setEnabled(uid not in self._sending_uids)
@@ -361,17 +369,7 @@ class MailsDialog(QDialog):
         self._retry_btn.hide()
         for msg in msgs:
             is_mine = msg.get("from") == my_uid
-            content = msg.get("html") or msg.get("content") or ""
-            created = str(msg.get("createdAt", ""))[:16]
-
-            bubble = QLabel(f"{content}\n<small>{created}</small>")
-            bubble.setWordWrap(True)
-            bubble.setTextFormat(Qt.TextFormat.RichText)
-            bubble.setMaximumWidth(450)
-            bubble.setAccessibleName("我发送的私信" if is_mine else "收到的私信")
-            bubble.setAccessibleDescription(f"{created}：{content}")
-            ComponentStyle.apply_static(bubble, ComponentKind.CARD)
-            ComponentStyle.apply_state(bubble, SemanticState.INFO if is_mine else SemanticState.DEFAULT)
+            bubble = mail_bubble(msg, outgoing=is_mine)
 
             if is_mine:
                 row = QHBoxLayout()
@@ -391,6 +389,10 @@ class MailsDialog(QDialog):
 
         def _restore_scroll():
             if not self._closed and self._conv_gen == generation:
+                # QScrollArea recomputes its range when the content layout's new
+                # height reaches it. The zero timer can run before that request.
+                self._msg_layout.activate()
+                self._msg_container.adjustSize()
                 scrollbar.setValue(scrollbar.maximum() - offset_from_bottom)
 
         QTimer.singleShot(0, _restore_scroll)

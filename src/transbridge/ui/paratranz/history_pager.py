@@ -10,6 +10,18 @@ from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
 from ._ui_primitives import style_paratranz_button, style_paratranz_input
 
 
+class _PageSpinBox(QSpinBox):
+    """Report arrow or wheel steps without treating focus-out text commits as queries."""
+
+    stepped = pyqtSignal(int)
+
+    def stepBy(self, steps):  # noqa: N802 - Qt override
+        previous = self.value()
+        super().stepBy(steps)
+        if self.value() != previous:
+            self.stepped.emit(self.value())
+
+
 class HistoryPager(QWidget):
     page_requested = pyqtSignal(int)
     PAGE_SIZE = HISTORY_PAGE_SIZE
@@ -30,7 +42,7 @@ class HistoryPager(QWidget):
         style_paratranz_button(self.previous)
         self.next = QPushButton("下一页", self)
         style_paratranz_button(self.next)
-        self.page = QSpinBox(self)
+        self.page = _PageSpinBox(self)
         self.page.setRange(1, HISTORY_LAST_PAGE)
         self.page.setKeyboardTracking(False)
         self.page.setAccessibleName("历史记录页码")
@@ -46,10 +58,19 @@ class HistoryPager(QWidget):
         row.addWidget(page_group)
         row.addWidget(self.next)
         layout.addLayout(row)
-        self.previous.clicked.connect(lambda: self.page_requested.emit(max(1, self.page.value() - 1)))
-        self.next.clicked.connect(lambda: self.page_requested.emit(self.page.value() + 1))
-        self.page.valueChanged.connect(self.page_requested.emit)
+        self.previous.clicked.connect(lambda: self._request_offset(-1))
+        self.next.clicked.connect(lambda: self._request_offset(1))
+        self.page.lineEdit().returnPressed.connect(lambda: self._request_offset(0))
+        self.page.stepped.connect(self.page_requested.emit)
         self.reset()
+
+    def input_page(self) -> int:
+        self.page.interpretText()
+        return self.page.value()
+
+    def _request_offset(self, offset: int) -> None:
+        target = self.input_page() + offset
+        self.page_requested.emit(min(self.page.maximum(), max(self.page.minimum(), target)))
 
     def set_page(self, page: int) -> None:
         with QSignalBlocker(self.page):

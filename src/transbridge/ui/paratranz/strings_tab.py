@@ -441,9 +441,14 @@ class StringsTab(QWidget):
             domain_brushes=self._domain_brushes,
         )
         dlg.strings_updated.connect(self.load_strings)
-        dlg.exec()
-        if dlg.was_modified():
-            self.load_strings()
+        try:
+            dlg.exec()
+            if not sip.isdeleted(dlg) and dlg.was_modified():
+                self.load_strings()
+        finally:
+            # The owning tab can itself be destroyed during the modal event loop.
+            if not sip.isdeleted(dlg):
+                dlg.deleteLater()
 
     def _batch_set_stage(self):
         self._stage_actions.run()

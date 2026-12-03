@@ -132,19 +132,19 @@ def test_every_string_dialog_exit_waits_without_blocking_and_preserves_result(ex
 
 
 @pytest.mark.parametrize("selected", [False, True])
-def test_navigation_delegate_paints_real_text_with_brush_colors(selected, monkeypatch):
+def test_navigation_delegate_paints_real_text_with_brush_colors(selected):
     original, key, highlighted = QColor("#d02020"), QColor("#2040d0"), QColor("#209040")
     palette = QPalette(_APP.palette())
     palette.setColor(QPalette.ColorRole.Text, original)
     palette.setColor(QPalette.ColorRole.PlaceholderText, key)
     palette.setColor(QPalette.ColorRole.HighlightedText, highlighted)
-    monkeypatch.setattr(QApplication, "palette", staticmethod(lambda: palette))
     delegate = NavItemDelegate()
     model = QStandardItemModel()
     item = QStandardItem("Original text")
     item.setData("ENTRY KEY", _KEY_ROLE)
     model.appendRow(item)
     option = QStyleOptionViewItem()
+    option.palette = palette
     option.rect = QRect(0, 0, 300, 60)
     option.font = QFont("Arial", 12)
     option.state = QStyle.StateFlag.State_Enabled

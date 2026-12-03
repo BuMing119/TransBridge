@@ -2,10 +2,12 @@
 """词条相关小对话框：创建词条、批量设置状态、同步译文确认。"""
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QTextOption
 from PyQt6.QtWidgets import (
     QComboBox,
     QDialog,
     QFormLayout,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -18,9 +20,19 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from transbridge.ui.foundation.components import ComponentStyle, SemanticState
+from transbridge.ui.dialogue.models import STAGE_ROLE
+from transbridge.ui.dialogue.sync_preview import add_current_translation_preview, literal_tooltip
+from transbridge.ui.dialogue.table_delegate import ContextTableStageDelegate
+from transbridge.ui.foundation.components import SemanticState
 
 from ._strings_common import _STAGE_LABELS
+from ._ui_primitives import (
+    add_paratranz_text_field,
+    style_paratranz_button,
+    style_paratranz_input,
+    style_paratranz_table,
+    wrap_paratranz_table_surface,
+)
 
 
 class _CreateStringDialog(QDialog):
@@ -32,31 +44,34 @@ class _CreateStringDialog(QDialog):
         form = QFormLayout()
 
         self._key = QLineEdit()
+        style_paratranz_input(self._key)
         self._key.setPlaceholderText("必填，唯一键名")
         form.addRow("键名 *", self._key)
 
         self._original = QLineEdit()
+        style_paratranz_input(self._original)
         self._original.setPlaceholderText("必填，原文")
         form.addRow("原文 *", self._original)
 
-        self._translation = QTextEdit()
-        self._translation.setMaximumHeight(70)
+        self._translation = add_paratranz_text_field(form, "译文")
         self._translation.setPlaceholderText("可选，译文")
-        form.addRow("译文", self._translation)
 
         self._file_combo = QComboBox()
+        style_paratranz_input(self._file_combo)
         self._file_combo.addItem("不指定文件", None)
         for f in files:
             self._file_combo.addItem(f.get("name", str(f.get("id"))), f.get("id"))
         form.addRow("所属文件", self._file_combo)
 
         self._stage_combo = QComboBox()
+        style_paratranz_input(self._stage_combo)
         for val, name in _STAGE_LABELS.items():
             if val != -2:
                 self._stage_combo.addItem(name, val)
         form.addRow("状态", self._stage_combo)
 
         self._context = QLineEdit()
+        style_paratranz_input(self._context)
         self._context.setPlaceholderText("可选，上下文说明")
         form.addRow("上下文", self._context)
 
@@ -65,8 +80,10 @@ class _CreateStringDialog(QDialog):
         btn_row = QHBoxLayout()
         btn_row.addStretch()
         ok_btn = QPushButton("创建")
+        style_paratranz_button(ok_btn, SemanticState.PRIMARY)
         ok_btn.clicked.connect(self._validate)
         cancel_btn = QPushButton("取消")
+        style_paratranz_button(cancel_btn)
         cancel_btn.clicked.connect(self.reject)
         btn_row.addWidget(ok_btn)
         btn_row.addWidget(cancel_btn)
@@ -111,14 +128,17 @@ class _BatchStageDialog(QDialog):
         self._stage_combo = QComboBox()
         for stage in stages:
             self._stage_combo.addItem(_STAGE_LABELS[stage], stage)
+        style_paratranz_input(self._stage_combo)
         layout.addWidget(self._stage_combo)
 
         btn_row = QHBoxLayout()
         btn_row.addStretch()
         ok_btn = QPushButton("更新")
+        style_paratranz_button(ok_btn, SemanticState.PRIMARY)
         ok_btn.setDefault(True)
         ok_btn.clicked.connect(self.accept)
         cancel_btn = QPushButton("取消")
+        style_paratranz_button(cancel_btn)
         cancel_btn.clicked.connect(self.reject)
         btn_row.addWidget(ok_btn)
         btn_row.addWidget(cancel_btn)
@@ -149,20 +169,27 @@ class _SyncTranslationDialog(QDialog):
         info.setWordWrap(True)
         layout.addWidget(info)
 
-        orig_short = original[:60] + "…" if len(original) > 60 else original
-        trans_short = translation[:40] + "…" if len(translation) > 40 else translation
-        detail = QLabel(f"原文：「{orig_short}」\n同步为：「{trans_short}」  →  {stage_text}")
-        detail.setWordWrap(True)
-        detail.setAccessibleName("同步译文摘要")
-        ComponentStyle.apply_state(detail, SemanticState.INFO)
-        layout.addWidget(detail)
+        preview = QGridLayout()
+        for column, (title, text) in enumerate((("相同原文", original), ("同步为", translation))):
+            preview.addWidget(QLabel(title), 0, column)
+            field = QTextEdit(self)
+            field.setReadOnly(True)
+            field.setProperty("tbReadOnlyField", True)
+            field.setWordWrapMode(QTextOption.WrapMode.WordWrap)
+            field.setPlainText(text)
+            style_paratranz_input(field)
+            field.setAccessibleName(title)
+            field.setToolTip(literal_tooltip(text))
+            preview.addWidget(field, 1, column)
+            preview.setColumnStretch(column, 1)
+        layout.addLayout(preview, 1)
 
         # 全选 / 全不选
         sel_row = QHBoxLayout()
         sel_all_btn = QPushButton("全选")
         sel_none_btn = QPushButton("全不选")
-        sel_all_btn.setFixedHeight(22)
-        sel_none_btn.setFixedHeight(22)
+        style_paratranz_button(sel_all_btn)
+        style_paratranz_button(sel_none_btn)
         sel_all_btn.clicked.connect(lambda: self._set_all(True))
         sel_none_btn.clicked.connect(lambda: self._set_all(False))
         self._sel_label = QLabel()
@@ -175,33 +202,39 @@ class _SyncTranslationDialog(QDialog):
         # 词条列表（带复选框，显示全部）
         self._table = QTableWidget(len(matches), 3)
         self._table.setHorizontalHeaderLabels(["键名", "当前译文", "状态变化"])
-        self._table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        self._table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        style_paratranz_table(self._table, fixed_widths={0: 160}, stretch_columns=(1,))
         self._table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._table.setSelectionMode(QTableWidget.SelectionMode.NoSelection)
+        self._table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self._table.setWordWrap(False)
+        self._table.setItemDelegate(ContextTableStageDelegate(self._table, field_badge_column=None))
 
         for i, m in enumerate(matches):
-            old_stage_text = _STAGE_LABELS.get(m.get("stage", 0), str(m.get("stage", 0)))
+            stage = m.get("stage", 0)
+            old_stage_text = _STAGE_LABELS.get(stage, str(stage))
 
             key_item = QTableWidgetItem(m.get("key", "—"))
             key_item.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable)
             key_item.setCheckState(Qt.CheckState.Checked)
-            self._table.setItem(i, 0, key_item)
-
-            cur_trans = m.get("translation") or ""
-            trans_display = (cur_trans[:40] + "…") if len(cur_trans) > 40 else (cur_trans or "（空）")
-            self._table.setItem(i, 1, QTableWidgetItem(trans_display))
-            self._table.setItem(i, 2, QTableWidgetItem(f"{old_stage_text} → {stage_text}"))
+            current = QTableWidgetItem(m.get("translation") or "（空）")
+            transition = QTableWidgetItem(f"{old_stage_text} → {stage_text}")
+            for column, item in enumerate((key_item, current, transition)):
+                item.setData(STAGE_ROLE, stage)
+                item.setToolTip(literal_tooltip(item.text()))
+                self._table.setItem(i, column, item)
 
         self._table.itemChanged.connect(self._on_check_changed)
-        layout.addWidget(self._table, stretch=1)
+        layout.addWidget(wrap_paratranz_table_surface(self._table, self), stretch=3)
+        add_current_translation_preview(layout, self._table, 1, lambda row: matches[row].get("translation") or "")
 
         btn_row = QHBoxLayout()
         btn_row.addStretch()
         skip_btn = QPushButton("跳过")
+        style_paratranz_button(skip_btn)
         skip_btn.clicked.connect(self.reject)
         self._sync_btn = QPushButton()
+        style_paratranz_button(self._sync_btn, SemanticState.PRIMARY)
         self._sync_btn.setDefault(True)
         self._sync_btn.clicked.connect(self.accept)
         btn_row.addWidget(skip_btn)
@@ -209,6 +242,8 @@ class _SyncTranslationDialog(QDialog):
         layout.addLayout(btn_row)
 
         self._update_count()
+        if self._sync_btn.isEnabled():
+            self._sync_btn.setFocus()
 
     def _set_all(self, checked: bool):
         self._table.itemChanged.disconnect(self._on_check_changed)

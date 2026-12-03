@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
 
 from transbridge.paratranz.api.paratranz_strings_api import ParatranzStringsAPI
 from transbridge.ui.foundation.adapters import DomainBrushes, ThemeSubscription, ThemeView
+from transbridge.ui.foundation.components.review import literal_tooltip
 from transbridge.ui.foundation.theme_service import ThemeSnapshot
 
 from ..workers import ApiWorker
@@ -166,9 +167,8 @@ class StringDetailDialog(QDialog):
                 item = QListWidgetItem(s.get("original") or "（无原文）")
                 item.setData(_KEY_ROLE, s.get("key", ""))
                 item.setData(STAGE_ROLE, stage)
-                orig_preview = (s.get("original") or "")[:200]
                 stage_text = _STAGE_LABELS.get(stage, str(stage))
-                item.setToolTip(f"键名：{s.get('key', '')}\n状态：{stage_text}\n原文：{orig_preview}")
+                item.setToolTip(literal_tooltip(f"键名：{s.get('key', '')}\n状态：{stage_text}\n原文：{item.text()}"))
                 self._nav_list.addItem(item)
 
         # 页码标签

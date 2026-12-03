@@ -1,7 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""
-IssuesTab: 讨论（Issues）标签页，左侧列表 + 右侧详情。
-"""
+"""IssuesTab: 讨论（Issues）标签页，左侧列表 + 右侧详情。"""
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont
@@ -24,9 +22,10 @@ from PyQt6.QtWidgets import (
 
 from transbridge.paratranz.api.paratranz_issues_api import ParatranzIssuesAPI
 from transbridge.ui.foundation.components import ElidedLabel, SemanticState
+from transbridge.ui.foundation.components.review import literal_tooltip
 
 from ..workers import ApiWorker, ParaTranzOperation
-from ._ui_primitives import style_paratranz_button, style_paratranz_input
+from ._ui_primitives import style_paratranz_button, style_paratranz_input, style_paratranz_list
 
 
 def _extract_list(data) -> list:
@@ -106,13 +105,13 @@ class IssuesTab(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setProperty("tbParaTranzSplitter", True)
 
         # 左侧：列表
         left = QWidget()
         left_layout = QVBoxLayout(left)
         left_layout.setContentsMargins(0, 0, 0, 0)
 
-        # 状态切换
         tab_row = QHBoxLayout()
         self._tab_bar = QTabBar()
         self._tab_bar.setProperty("tbParaTranzSegmented", True)
@@ -136,7 +135,7 @@ class IssuesTab(QWidget):
         left_layout.addLayout(toolbar)
 
         self._list = QListWidget()
-        self._list.setProperty("tbParaTranzList", True)
+        style_paratranz_list(self._list)
         self._list.currentItemChanged.connect(self._on_issue_clicked)
         left_layout.addWidget(self._list, stretch=1)
         self._list_status = QLabel("选择项目查看讨论")
@@ -158,7 +157,6 @@ class IssuesTab(QWidget):
 
         splitter.addWidget(left)
 
-        # 右侧：详情
         right = QWidget()
         right_layout = QVBoxLayout(right)
         right_layout.setContentsMargins(8, 0, 0, 0)
@@ -167,6 +165,7 @@ class IssuesTab(QWidget):
         title_row = QHBoxLayout()
         title_row.setSpacing(8)
         self._title_lbl = ElidedLabel("（选择一个讨论查看详情）")
+        self._title_lbl.setTextFormat(Qt.TextFormat.PlainText)
         title_font = QFont(self._title_lbl.font())
         title_font.setPointSizeF(max(11.0, title_font.pointSizeF() + 1.0))
         title_font.setWeight(QFont.Weight.DemiBold)
@@ -230,7 +229,7 @@ class IssuesTab(QWidget):
 
     def _set_title(self, title: str) -> None:
         self._title_lbl.set_full_text(title)
-        self._title_lbl.setToolTip(title)
+        self._title_lbl.setToolTip(literal_tooltip(title))
         self._title_lbl.setAccessibleDescription(title)
 
     def _on_status_changed(self, idx: int):
@@ -326,6 +325,7 @@ class IssuesTab(QWidget):
         for issue in issues:
             title = issue.get("title", "（无标题）")
             item = QListWidgetItem(title)
+            item.setToolTip(literal_tooltip(item.text()))
             item.setData(Qt.ItemDataRole.UserRole, issue)
             self._list.addItem(item)
 

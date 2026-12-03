@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import (
 )
 
 from transbridge.paratranz.api.paratranz_contribution_api import ParatranzScoresAPI
-from transbridge.ui.foundation.components import SemanticState, reserve_text_width
+from transbridge.ui.foundation.components import SemanticState
 from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
 
 from ..workers import ApiWorker, ParaTranzOperation
@@ -77,7 +77,6 @@ class ContributionTab(QWidget):
         filters.setSpacing(8)
         self._uid_input = QLineEdit()
         self._uid_input.setPlaceholderText("留空查全部")
-        self._uid_input.setFixedWidth(90)
         style_paratranz_input(self._uid_input)
         filters.addWidget(make_inline_filter_group("用户 ID", self._uid_input, self))
 
@@ -89,8 +88,9 @@ class ContributionTab(QWidget):
 
         self._page_spin = QSpinBox()
         self._page_spin.setRange(1, 9999)
-        self._page_spin.setFixedWidth(68)
+        self._page_spin.setKeyboardTracking(False)
         style_paratranz_input(self._page_spin)
+        self._page_spin.lineEdit().returnPressed.connect(self.load_scores)
         filters.addWidget(make_inline_filter_group("页码", self._page_spin, self))
 
         start_wrap = QWidget(self)
@@ -103,7 +103,6 @@ class ContributionTab(QWidget):
         self._start_date.setDate(QDate(2000, 1, 1))
         self._start_date.setMinimumDate(QDate(2000, 1, 1))
         self._start_date.setCalendarPopup(True)
-        self._start_date.setFixedWidth(118)
         style_paratranz_input(self._start_date)
         self._start_enabled = QPushButton("启用")
         style_paratranz_button(self._start_enabled)
@@ -122,7 +121,6 @@ class ContributionTab(QWidget):
         self._end_date.setDisplayFormat("yyyy-MM-dd")
         self._end_date.setDate(QDate.currentDate())
         self._end_date.setCalendarPopup(True)
-        self._end_date.setFixedWidth(118)
         self._end_date.setEnabled(False)
         style_paratranz_input(self._end_date)
         self._end_enabled = QPushButton("启用")
@@ -153,16 +151,13 @@ class ContributionTab(QWidget):
 
         # 汇总面板
         summary_box = style_paratranz_card_group(QGroupBox("汇总（当前筛选数据）"))
-        summary_layout = QHBoxLayout(summary_box)
-        self._lbl_total_scores = QLabel("总贡献值：—")
-        self._lbl_count = QLabel("条数：—")
-        self._lbl_count.setFixedWidth(reserve_text_width(self._lbl_count, ("条数：—", "条数：999999")))
-        self._lbl_total_scores.setMinimumWidth(
-            reserve_text_width(self._lbl_total_scores, ("总贡献值：—", "总贡献值：-9999999999.99"))
-        )
+        summary_layout = FilterFlowLayout(summary_box)
+        summary_layout.setContentsMargins(8, 8, 8, 8)
+        summary_layout.setSpacing(8)
+        self._lbl_count = _ScoreSummaryLabel("条数：—", "条数：999999")
+        self._lbl_total_scores = _ScoreSummaryLabel("总贡献值：—", "总贡献值：-9999999999.99")
         summary_layout.addWidget(self._lbl_count)
         summary_layout.addWidget(self._lbl_total_scores)
-        summary_layout.addStretch()
         layout.addWidget(summary_box)
 
     def _on_project_changed(self, project):
@@ -182,6 +177,7 @@ class ContributionTab(QWidget):
         uid_text = self._uid_input.text().strip()
         uid = int(uid_text) if uid_text.isdigit() else None
         op = self._op_combo.currentData() or None
+        self._page_spin.interpretText()
         page = self._page_spin.value()
         self._gen += 1
         gen = self._gen
@@ -229,3 +225,16 @@ class ContributionTab(QWidget):
         total = sum(s.get("value", 0) for s in self._scores)
         self._lbl_count.setText(f"条数：{count}")
         self._lbl_total_scores.setText(f"总贡献值：{total:.2f}")
+
+
+class _ScoreSummaryLabel(QLabel):
+    """Reserve numeric space at the current theme's text size, including after a font change."""
+
+    def __init__(self, text: str, sample: str):
+        super().__init__(text)
+        self._sample = sample
+
+    def sizeHint(self):  # noqa: N802 - Qt override
+        hint = super().sizeHint()
+        hint.setWidth(max(hint.width(), self.fontMetrics().horizontalAdvance(self._sample)))
+        return hint

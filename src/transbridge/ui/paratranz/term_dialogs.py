@@ -16,13 +16,19 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QTableWidget,
     QTableWidgetItem,
-    QTextEdit,
     QVBoxLayout,
 )
 
 from transbridge.ui.foundation.components import SemanticState
+from transbridge.ui.foundation.components.review import literal_tooltip, style_dialog_buttons
 
-from ._ui_primitives import style_paratranz_button, style_paratranz_input, style_paratranz_table
+from ._ui_primitives import (
+    add_paratranz_text_field,
+    style_paratranz_button,
+    style_paratranz_input,
+    style_paratranz_table,
+    wrap_paratranz_table_surface,
+)
 
 
 class TermFormDialog(QDialog):
@@ -54,10 +60,7 @@ class TermFormDialog(QDialog):
         style_paratranz_input(self._pos_combo)
         form.addRow("词性", self._pos_combo)
 
-        self._note_input = QTextEdit(term.get("note", ""))
-        self._note_input.setMaximumHeight(70)
-        style_paratranz_input(self._note_input)
-        form.addRow("注释", self._note_input)
+        self._note_input = add_paratranz_text_field(form, "注释", term.get("note") or "")
 
         self._case_check = QCheckBox("大小写敏感")
         self._case_check.setChecked(bool(term.get("caseSensitive", False)))
@@ -115,9 +118,10 @@ class TermHistoryDialog(QDialog):
         self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self._table.setWordWrap(False)
-        layout.addWidget(self._table)
+        layout.addWidget(wrap_paratranz_table_surface(self._table, self))
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        style_dialog_buttons(buttons)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
@@ -136,7 +140,7 @@ class TermHistoryDialog(QDialog):
 
             for col, val in enumerate([created_at, nickname, operation, field, from_val, to_val]):
                 item = QTableWidgetItem(val)
-                item.setToolTip(val)
+                item.setToolTip(literal_tooltip(val))
                 self._table.setItem(row, col, item)
 
 

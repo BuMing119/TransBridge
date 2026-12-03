@@ -8,7 +8,6 @@ import math
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
-    QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -22,13 +21,15 @@ from PyQt6.QtWidgets import (
 
 from transbridge.paratranz.api.paratranz_history_api import ParatranzHistoryAPI
 from transbridge.paratranz.api.paratranz_terms_api import ParatranzTermsAPI
-from transbridge.ui.foundation.components import SemanticState, reserve_text_width
+from transbridge.ui.foundation.components import SemanticState
+from transbridge.ui.foundation.components.review import literal_tooltip
 from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
 
 from ..workers import ApiWorker, ParaTranzOperation
 from ._delete_confirmation import confirm_cloud_removal
 from ._ui_primitives import (
     ParaTranzSelectionBar,
+    make_inline_filter_group,
     style_paratranz_button,
     style_paratranz_input,
     style_paratranz_table,
@@ -117,6 +118,8 @@ class TermsTab(QWidget):
         self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self._table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self._table.setToolTip("双击术语可快速编辑")
+        self._table.setWordWrap(False)
+        self._table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         self._table.itemSelectionChanged.connect(self._on_selection_changed)
         self._table.itemDoubleClicked.connect(lambda _item: self._edit_term())
 
@@ -129,8 +132,7 @@ class TermsTab(QWidget):
         layout.addWidget(self._selection_bar)
         layout.addWidget(wrap_paratranz_table_surface(self._table, self), stretch=1)
 
-        # 翻页栏（左侧固定锚定上下页+页码标签，右侧提供页码跳转）
-        page_bar = QHBoxLayout()
+        page_bar = FilterFlowLayout()
         page_bar.setSpacing(8)
         self._prev_btn = QPushButton("上一页")
         style_paratranz_button(self._prev_btn)
@@ -138,21 +140,12 @@ class TermsTab(QWidget):
         self._prev_btn.clicked.connect(self._go_prev)
         self._page_label = QLabel("第 1 页")
         self._page_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        page_label_width = reserve_text_width(
-            self._page_label,
-            ("第 1 页", "第 9999 页 / 共 999999999 条"),
-        )
-        self._page_label.setFixedWidth(page_label_width)
         self._next_btn = QPushButton("下一页")
         style_paratranz_button(self._next_btn)
         self._next_btn.setEnabled(False)
         self._next_btn.clicked.connect(self._go_next)
         page_bar.addWidget(self._prev_btn)
-        page_bar.addWidget(self._page_label)
         page_bar.addWidget(self._next_btn)
-        page_bar.addStretch()
-        jump_lbl = QLabel("跳至")
-        jump_lbl.setProperty("tbParaTranzMuted", True)
         self._page_spin = QSpinBox()
         self._page_spin.setRange(1, 9999)
         self._page_spin.setKeyboardTracking(False)
@@ -165,9 +158,9 @@ class TermsTab(QWidget):
         style_paratranz_button(self._jump_btn)
         self._jump_btn.setEnabled(False)
         self._jump_btn.clicked.connect(self._jump_to_page)
-        page_bar.addWidget(jump_lbl)
-        page_bar.addWidget(self._page_spin)
+        page_bar.addWidget(make_inline_filter_group("跳至", self._page_spin, self))
         page_bar.addWidget(self._jump_btn)
+        page_bar.addWidget(self._page_label)
         layout.addLayout(page_bar)
 
     def _on_project_changed(self, project):
@@ -241,12 +234,13 @@ class TermsTab(QWidget):
                 t.get("term", ""),
                 t.get("translation", ""),
                 t.get("pos") or "—",
-                (t.get("note") or "")[:60],
+                t.get("note") or "",
                 variants or "—",
                 "是" if t.get("caseSensitive") else "否",
             ]
             for col, val in enumerate(cells):
                 item = QTableWidgetItem(val)
+                item.setToolTip(literal_tooltip(item.text()))
                 item.setData(Qt.ItemDataRole.UserRole, t)
                 self._table.setItem(row, col, item)
         self._on_selection_changed()

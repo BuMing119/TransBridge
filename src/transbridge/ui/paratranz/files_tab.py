@@ -97,6 +97,7 @@ class FilesTab(QWidget):
 
         # 主分割区
         splitter = QSplitter(Qt.Orientation.Vertical)
+        splitter.setProperty("tbParaTranzSplitter", True)
         splitter.setChildrenCollapsible(False)
 
         # 上半：文件列表

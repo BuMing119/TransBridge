@@ -23,6 +23,7 @@ from PyQt6.QtWidgets import (
 from transbridge.paratranz.api.paratranz_history_api import ParatranzHistoryAPI
 from transbridge.paratranz.management_queries import read_file_revision_page
 from transbridge.ui.foundation.components import SemanticState
+from transbridge.ui.foundation.components.review import literal_tooltip
 from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
 
 from ..workers import ApiWorker, ParaTranzOperation
@@ -136,7 +137,9 @@ class HistoryTab(QWidget):
         )
         self._hist_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._hist_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self._hist_table.itemDoubleClicked.connect(self._on_hist_row_double_clicked)
+        self._hist_table.setWordWrap(False)
+        self._hist_table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self._hist_table.itemActivated.connect(self._on_hist_row_double_clicked)
         layout.addWidget(wrap_paratranz_table_surface(self._hist_table, w), stretch=1)
         self._hist_pager = HistoryPager(w)
         self._page_spin = self._hist_pager.page
@@ -209,7 +212,7 @@ class HistoryTab(QWidget):
         uid = int(uid_text) if uid_text.isdigit() else None
         tid_text = self._tid_input.text().strip()
         tid = int(tid_text) if tid_text.isdigit() else None
-        page = self._page_spin.value()
+        page = self._hist_pager.input_page()
         # ParaTranz returns a single unpaged history when a text ID is specified.
         paginated = not (tid is not None and history_type in (None, "text"))
         if not paginated:
@@ -258,11 +261,12 @@ class HistoryTab(QWidget):
                 _OPERATION_LABELS.get(raw_op.lower(), raw_op),
                 target.get("key", "—") if isinstance(target, dict) else "—",
                 _FIELD_LABELS.get(raw_field.lower(), raw_field),
-                from_full[:60],
-                to_full[:60],
+                from_full,
+                to_full,
             ]
             for col, val in enumerate(cells):
                 cell_item = QTableWidgetItem(val)
+                cell_item.setToolTip(literal_tooltip(cell_item.text()))
                 # 第5、6列存储完整内容供双击详情使用
                 if col == 5:
                     cell_item.setData(Qt.ItemDataRole.UserRole, from_full)
@@ -275,7 +279,7 @@ class HistoryTab(QWidget):
             return
         config = self._ctx.config
         pid = self._project_id
-        page = self._rev_pager.page.value()
+        page = self._rev_pager.input_page()
         self._rev_gen += 1
         gen = self._rev_gen
         self._rev_table.setRowCount(0)
@@ -330,6 +334,7 @@ class HistoryTab(QWidget):
         dlg.resize(700, 400)
         layout = QVBoxLayout(dlg)
         splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setProperty("tbParaTranzSplitter", True)
 
         left_box = QWidget()
         left_layout = QVBoxLayout(left_box)

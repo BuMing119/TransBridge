@@ -23,6 +23,7 @@ from transbridge.paratranz.api.paratranz_files_api import ParatranzFilesAPI
 from transbridge.paratranz.api.paratranz_project_api import ParatranzProjectAPI
 from transbridge.paratranz.service import ParaTranzService
 from transbridge.ui.foundation.components import ElidedLabel, SemanticState
+from transbridge.ui.foundation.components.review import literal_tooltip
 from transbridge.ui.foundation.components.translation_progress_legend import TranslationProgressLegend
 from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
 
@@ -73,6 +74,7 @@ class OverviewTab(QWidget):
         hero_header = QHBoxLayout()
         hero_header.setSpacing(8)
         self._lbl_name = ElidedLabel("—")
+        self._lbl_name.setTextFormat(Qt.TextFormat.PlainText)
         self._lbl_name.setProperty("tbParaTranzHeading", True)
         name_font = QFont(self._lbl_name.font())
         name_font.setPointSizeF(max(12.0, name_font.pointSizeF() + 2.5))
@@ -106,6 +108,7 @@ class OverviewTab(QWidget):
             ("成员", self._lbl_members),
         ):
             chip = QFrame(hero_card)
+            value_lbl.setTextFormat(Qt.TextFormat.PlainText)
             chip.setProperty("tbParaTranzChip", True)
             chip_layout = QHBoxLayout(chip)
             chip_layout.setContentsMargins(8, 2, 8, 2)
@@ -118,6 +121,7 @@ class OverviewTab(QWidget):
         hero_layout.addLayout(meta_flow)
 
         self._lbl_desc = QLabel("—")
+        self._lbl_desc.setTextFormat(Qt.TextFormat.PlainText)
         self._lbl_desc.setProperty("tbParaTranzMuted", True)
         self._lbl_desc.setWordWrap(True)
         hero_layout.addWidget(self._lbl_desc)
@@ -255,7 +259,7 @@ class OverviewTab(QWidget):
 
     def _show_project_name(self, name):
         self._lbl_name.set_full_text(name or "—")
-        self._lbl_name.setToolTip(name)
+        self._lbl_name.setToolTip(literal_tooltip(name))
         self._lbl_name.setAccessibleDescription(name)
 
     def _show_overview_fields(self, visibility, count):
