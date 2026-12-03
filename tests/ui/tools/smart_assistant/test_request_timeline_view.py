@@ -83,10 +83,12 @@ def test_dialog_pages_refreshes_and_reveals_only_explicit_plain_text_diagnostics
         _until(lambda: dialog.events.count() == 1)
         assert dialog.details.isHidden()
         assert "internal-" not in dialog.events.item(0).text()
+        assert dialog.events.item(0).toolTip() == dialog.events.item(0).text()
+        assert dialog.events.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         dialog.diagnostics.click()
         assert not dialog.details.isHidden()
         assert injected.replace('"', '\\"') in dialog.details.toPlainText()
-        assert dialog.details.isReadOnly()
+        assert dialog.details.isReadOnly() and dialog.details.property("tbReadOnlyField")
         assert dialog.status.textFormat() == Qt.TextFormat.PlainText
         dialog.more.click()
         _until(lambda: dialog.events.count() == 2)

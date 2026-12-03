@@ -70,7 +70,7 @@ class RequestBinding(QObject):
         self.control_results = RequestControlBinding(self)
         self.delivered.connect(lambda callback: callback())
         self._unsubscribe = service.subscribe(lambda sid: self.delivered.emit(lambda: self._changed(sid)))
-        self.view = RequestListView(facade)
+        self.view = RequestListView(facade, theme=getattr(facade, "_theme", None))
         self.view.message_scopes_changed.connect(facade._message_list.set_scopes)
         self.undo = RequestUndoBinding(self)
         self.view.undo_round.connect(self.undo.request)

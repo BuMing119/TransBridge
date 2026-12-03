@@ -12,10 +12,13 @@ import pytest
 from tests.ui.tools.smart_assistant.test_request_lifecycle_panel import _until
 from tests.ui.tools.smart_assistant.test_theme_migration import _snapshot
 from transbridge.application.assistant_requests.models import ItemStatus, RequestItem, RequestStatus, UserRequest
+from transbridge.ui.foundation.accessibility import contrast_ratio
 from transbridge.ui.foundation.model import ThemeScheme
+from transbridge.ui.foundation.qt_palette import qcolor
 from transbridge.ui.tools.smart_assistant.message_bubble import MessageBubble
 from transbridge.ui.tools.smart_assistant.quick_actions import QuickActionsChips
 from transbridge.ui.tools.smart_assistant.request_progress_view import RequestProgressCard
+from transbridge.ui.tools.smart_assistant.submission_scope import SubmissionScope
 from transbridge.ui.tools.smart_assistant.theme_support import SmartAssistantTheme
 
 pytest_plugins = ["tests.ui.tools.smart_assistant.test_request_lifecycle_panel"]
@@ -327,3 +330,38 @@ def test_empty_quick_actions_follow_theme_round_trip(environment):
             assert chat._presentation.quick._overflow.palette() == reference._overflow.palette()
         finally:
             reference.deleteLater()
+
+
+def test_request_details_paint_current_scope_after_hidden_theme_switch(environment):
+    chat, view = environment.panel.chat, environment.binding.view
+    request = replace(_request(), goal="很长的任务目标" * 100 + "末尾")
+    view.display((request,))
+    scope = SubmissionScope("MMMM 当前提交范围", "当前提交范围全文")
+    view.set_scopes({request.request_id: scope})
+    environment.panel.show()
+    theme = SmartAssistantTheme()
+    for rev, scheme in enumerate((ThemeScheme.LIGHT, ThemeScheme.DARK, ThemeScheme.LIGHT), 1):
+        chat._presentation._set_details_visible(False)
+        snapshot = _snapshot(scheme, rev)
+        theme.update(snapshot)
+        chat.apply_theme(theme)
+        chat._presentation.show_details()
+        QApplication.processEvents()
+        assert view.items.currentRow() == 0 and request.goal in view.items.item(0).toolTip()
+        assert view.scope_view.summary.text() == scope.summary
+        surface = qcolor(snapshot.tokens.semantic.surface)
+        assert view.scope_view.palette().window().color() == surface
+        summary = view.scope_view.summary
+        image = view.scope_view.grab().toImage()
+        rect = summary.geometry()
+        scale = image.devicePixelRatio()
+        pixels = image.copy(
+            round(rect.x() * scale), round(rect.y() * scale), round(rect.width() * scale), round(rect.height() * scale)
+        )
+        background = pixels.pixelColor(pixels.width() - 2, 1)
+        assert background.name() == surface.name()
+        assert any(
+            contrast_ratio(pixels.pixelColor(x, y).name(), background.name()) >= 4.5
+            for x in range(min(65, pixels.width()))
+            for y in range(pixels.height())
+        )

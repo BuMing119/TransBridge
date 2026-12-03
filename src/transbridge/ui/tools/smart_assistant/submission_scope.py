@@ -8,6 +8,9 @@ from pathlib import Path
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QDialog, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget
 
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.ui.foundation.components.review import style_readonly_field
+
 from .theme_support import BUTTON_STRUCTURE_STYLE, QUIET_BUTTON_STYLE
 
 
@@ -109,9 +112,10 @@ class SubmissionScopeView(QWidget):
         dialog.resize(560, 380)
         layout = QVBoxLayout(dialog)
         content = QPlainTextEdit(self._scope.details)
-        content.setReadOnly(True)
+        style_readonly_field(content)
         layout.addWidget(content)
         close = QPushButton("关闭")
+        ComponentStyle.apply_static(close, ComponentKind.BUTTON)
         close.clicked.connect(dialog.close)
         layout.addWidget(close)
         dialog.show()

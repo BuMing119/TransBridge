@@ -2,7 +2,11 @@
 """Small request progress projection with explicit user control intents."""
 
 from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QListWidget, QMenu, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu, QPushButton, QVBoxLayout, QWidget
+
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
+from transbridge.ui.foundation.components.review import style_review_list
+from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
 
 from .request_progress_view import request_status
 from .submission_scope import SubmissionScopeView
@@ -24,7 +28,7 @@ class RequestListView(QWidget):
     locate = pyqtSignal(object)
     review = pyqtSignal(str, bool)
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, theme=None):
         super().__init__(parent)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -33,11 +37,13 @@ class RequestListView(QWidget):
         title = QLabel("当前会话的任务")
         layout.addWidget(title)
         self.items = QListWidget()
+        style_review_list(self.items)
         self.items.setAccessibleName("任务目标、阶段与结果")
         self.items.setMaximumHeight(110)
         layout.addWidget(self.items)
         self._work_widgets = [title, self.items]
-        actions = QHBoxLayout()
+        actions = FilterFlowLayout()
+        actions.setSpacing(6)
         self.controls = {}
         for title, command in (
             ("继续", "resume"),
@@ -83,10 +89,13 @@ class RequestListView(QWidget):
         self.undo_button = QPushButton("撤销上述范围的修改")
         self.undo_button.clicked.connect(self.undo_round.emit)
         layout.addWidget(self.undo_button)
+        for button in self.findChildren(QPushButton):
+            ComponentStyle.apply_static(button, ComponentKind.BUTTON)
+        ComponentStyle.apply_state(self.undo_button, SemanticState.ERROR)
         self.show_undo("", available=False)
         self._requests = []
         self.scopes = {}
-        self.scope_view = SubmissionScopeView(SmartAssistantTheme())
+        self.scope_view = SubmissionScopeView(theme or SmartAssistantTheme())
         layout.addWidget(self.scope_view)
         self.timeline_request.setEnabled(False)
         self.items.currentRowChanged.connect(lambda row: self.timeline_request.setEnabled(row >= 0))
@@ -115,16 +124,7 @@ class RequestListView(QWidget):
             widget.setVisible(bool(self._requests))
         self.items.clear()
         for request in self._requests:
-            dependency_failures = sum(
-                any(reason.startswith("dependency_failed:") for reason in item.waiting_reasons)
-                for item in request.items
-            )
-            detail = f" · {dependency_failures}项未执行：前置事项失败" if dependency_failures else ""
-            if request.request_id in self.context_waits:
-                detail += "\n上下文准备暂停：" + self.context_waits[request.request_id].get(
-                    "message", "请重试上下文准备。"
-                )
-            self.items.addItem(f"{request.goal}\n{task_summary(request, self._tasks)}{detail}")
+            self._update_item(QListWidgetItem(self.items), request)
         if self._requests:
             selected = next((i for i, r in enumerate(self._requests) if r.request_id == selected_id), 0)
             self.items.setCurrentRow(selected)
@@ -134,12 +134,19 @@ class RequestListView(QWidget):
     def set_tasks(self, tasks):
         self._tasks = tuple(tasks)
         for index, request in enumerate(self._requests):
-            text = f"{request.goal}\n{task_summary(request, tasks)}"
-            if request.request_id in self.context_waits:
-                text += "\n上下文准备暂停：" + self.context_waits[request.request_id].get(
-                    "message", "请重试上下文准备。"
-                )
-            self.items.item(index).setText(text)
+            self._update_item(self.items.item(index), request)
+
+    def _update_item(self, item, request):
+        dependency_failures = sum(
+            any(reason.startswith("dependency_failed:") for reason in task.waiting_reasons) for task in request.items
+        )
+        text = f"{request.goal}\n{task_summary(request, self._tasks)}"
+        if dependency_failures:
+            text += f" · {dependency_failures}项未执行：前置事项失败"
+        if request.request_id in self.context_waits:
+            text += "\n上下文准备暂停：" + self.context_waits[request.request_id].get("message", "请重试上下文准备。")
+        item.setText(text)
+        item.setToolTip(text)
 
     def _selected(self):
         index = self.items.currentRow()

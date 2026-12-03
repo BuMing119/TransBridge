@@ -1,7 +1,8 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Present unresolved input choices without confusing schema errors with target ambiguity."""
 
-from PyQt6.QtWidgets import QInputDialog, QMessageBox
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QInputDialog, QMessageBox, QTextEdit
 
 from transbridge.application.assistant_requests.models import RequestError
 from transbridge.application.assistant_requests.routing_recovery import (
@@ -9,6 +10,8 @@ from transbridge.application.assistant_requests.routing_recovery import (
     resolve_routing_input,
     unresolved_directives,
 )
+from transbridge.ui.foundation.components import ComponentStyle, SemanticState
+from transbridge.ui.foundation.components.review import style_dialog_buttons, style_readonly_field
 
 from .session_execution_access import ensure_execution, execution_allowed
 
@@ -57,16 +60,26 @@ class RoutingRecoveryBinding:
         batch, receipt, kind = pending[labels.index(selected)]
         dialog = QMessageBox(binding.facade)
         dialog.setWindowTitle("要求尚未接纳")
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
         dialog.setText(
             "尚不能确定这条补充针对哪个任务。可以选择目标任务，或重新规划、放弃这条要求。"
             if kind == "target"
             else "模型的处理方案未通过验证。可以只为这条要求重新规划，或放弃它；已接纳的其他要求不会重放。"
         )
-        dialog.setDetailedText(receipt.diagnostic)
+        details_text = f"所选要求\n{selected}"
+        if receipt.diagnostic:
+            details_text += f"\n\n诊断\n{receipt.diagnostic}"
+        dialog.setDetailedText(details_text)
+        details = dialog.findChild(QTextEdit)
+        if details is not None:
+            style_readonly_field(details)
         target = dialog.addButton("选择目标任务", QMessageBox.ButtonRole.ActionRole) if kind == "target" else None
         replan = dialog.addButton("重新规划", QMessageBox.ButtonRole.AcceptRole)
         discard = dialog.addButton("放弃这条要求", QMessageBox.ButtonRole.DestructiveRole)
         dialog.addButton(QMessageBox.StandardButton.Cancel)
+        style_dialog_buttons(dialog)
+        ComponentStyle.apply_state(target if target is not None else replan, SemanticState.PRIMARY)
+        ComponentStyle.apply_state(discard, SemanticState.ERROR)
         dialog.exec()
         if binding.context != context or binding._closed or not execution_allowed(binding.facade):
             return

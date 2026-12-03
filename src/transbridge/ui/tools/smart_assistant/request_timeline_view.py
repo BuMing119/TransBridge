@@ -9,7 +9,19 @@ import logging
 from threading import Lock
 
 from PyQt6.QtCore import QCoreApplication, QObject, Qt, pyqtSignal, pyqtSlot
-from PyQt6.QtWidgets import QDialog, QHBoxLayout, QLabel, QListWidget, QPlainTextEdit, QPushButton, QVBoxLayout
+from PyQt6.QtWidgets import (
+    QDialog,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QPlainTextEdit,
+    QPushButton,
+    QVBoxLayout,
+)
+
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.ui.foundation.components.review import style_readonly_field, style_review_list
 
 logger = logging.getLogger(__name__)
 
@@ -152,14 +164,17 @@ class RequestTimelineView(QDialog):
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         self.events = QListWidget()
+        style_review_list(self.events)
         self.events.setAccessibleName("已保存的生命周期事件")
         self.events.currentRowChanged.connect(self._select)
         layout.addWidget(self.events)
         self.diagnostics = QPushButton("显示所选事件诊断详情")
         self.diagnostics.setCheckable(True)
+        self.diagnostics.setEnabled(False)
         layout.addWidget(self.diagnostics)
         self.details = QPlainTextEdit()
-        self.details.setReadOnly(True)
+        style_readonly_field(self.details)
+        self.details.setAccessibleName("所选事件的诊断详情")
         self.details.hide()
         self.diagnostics.toggled.connect(self.details.setVisible)
         layout.addWidget(self.details)
@@ -168,6 +183,8 @@ class RequestTimelineView(QDialog):
         self.more.clicked.connect(self.load_next)
         actions.addWidget(self.more)
         close = QPushButton("关闭")
+        for button in (self.diagnostics, self.more, close):
+            ComponentStyle.apply_static(button, ComponentKind.BUTTON)
         close.clicked.connect(self.close)
         actions.addWidget(close)
         layout.addLayout(actions)
@@ -203,7 +220,9 @@ class RequestTimelineView(QDialog):
             return
         self._events.extend(events)
         for event in events:
-            self.events.addItem(format_event(event))
+            label = format_event(event)
+            item = QListWidgetItem(label, self.events)
+            item.setToolTip(label)
         self._sequence = sequence
         self.more.setText("加载更多" if has_more else "刷新后续记录")
         self.more.setEnabled(True)
@@ -214,6 +233,7 @@ class RequestTimelineView(QDialog):
             self.events.setCurrentRow(0)
 
     def _select(self, row):
+        self.diagnostics.setEnabled(0 <= row < len(self._events))
         self.details.setPlainText(
             json.dumps(self._events[row], ensure_ascii=False, indent=2) if 0 <= row < len(self._events) else ""
         )

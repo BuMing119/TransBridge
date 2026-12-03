@@ -31,7 +31,7 @@ QUIET_BUTTON_STYLE = (
     "QPushButton:disabled { color: palette(mid); }"
 )
 CHIP_STRUCTURE_STYLE = (
-    "QPushButton { border: 1px solid palette(mid); border-radius: 12px; padding: 3px 10px; font-size: 11px; "
+    "QPushButton { border: 1px solid palette(mid); border-radius: 12px; padding: 3px 10px; "
     "background-color: palette(button); color: palette(button-text); }"
 )
 INPUT_STRUCTURE_STYLE = (

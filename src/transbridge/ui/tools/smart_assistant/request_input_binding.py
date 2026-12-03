@@ -9,6 +9,7 @@ from uuid import uuid4
 from PyQt6.QtWidgets import QPushButton
 
 from transbridge.application.assistant_requests.attachments import display_user_content
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
 
 from .message_bubble import MessageBubble
 from .session_execution_access import ensure_execution, execution_allowed
@@ -142,6 +143,8 @@ class RequestInputBinding:
             self._presented.add(id(failure))
             facade.add_system_message(f"输入未能接纳：{failure.error}。原文仍可恢复到输入框。")
             retry = QPushButton("重试提交")
+            ComponentStyle.apply_static(retry, ComponentKind.BUTTON)
+            ComponentStyle.apply_state(retry, SemanticState.PRIMARY)
             retry.setToolTip("使用原来的材料、技能和提交范围重试，不重复接纳同一条输入。")
             retry_generation = self.generation
 
@@ -154,6 +157,7 @@ class RequestInputBinding:
             retry.clicked.connect(resubmit)
             facade._message_list.add_widget(retry)
             button = QPushButton("恢复未发送内容")
+            ComponentStyle.apply_static(button, ComponentKind.BUTTON)
             button.setToolTip(failure.text)
             generation = self.generation
 

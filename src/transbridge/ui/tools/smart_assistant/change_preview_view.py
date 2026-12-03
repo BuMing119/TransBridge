@@ -4,6 +4,8 @@
 from PyQt6.QtCore import QAbstractTableModel, QModelIndex, Qt
 from PyQt6.QtWidgets import QAbstractItemView, QHeaderView, QPlainTextEdit, QTableView, QVBoxLayout, QWidget
 
+from transbridge.ui.foundation.components.review import style_readonly_field, wrap_review_table
+
 
 class ChangeTableModel(QAbstractTableModel):
     headers = ("词条", "原文", "修改前译文", "修改后译文", "说明")
@@ -54,11 +56,11 @@ class ChangeReviewView(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table.setWordWrap(False)
         self.full_text = QPlainTextEdit()
-        self.full_text.setReadOnly(True)
+        style_readonly_field(self.full_text)
         self.full_text.setAccessibleName("所选词条完整变更，可选择复制")
         self.full_text.setMaximumHeight(170)
         self.table.selectionModel().currentRowChanged.connect(self._show_row)
-        layout.addWidget(self.table, 1)
+        layout.addWidget(wrap_review_table(self.table, self), 1)
         layout.addWidget(self.full_text)
         if self.model.rows:
             self.table.selectRow(0)

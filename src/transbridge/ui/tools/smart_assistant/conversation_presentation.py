@@ -108,6 +108,7 @@ class ConversationPresentation(QObject):
         self.empty.apply_theme(theme)
         if self.progress is not None:
             self.progress.theme = theme
+            self.facade._request_binding.view.scope_view.apply_theme(theme)
 
     def refresh(self):
         if self._closed:

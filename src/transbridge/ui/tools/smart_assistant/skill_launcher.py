@@ -5,9 +5,9 @@ from PyQt6.QtCore import QEvent, QObject, Qt, pyqtSlot
 from PyQt6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QTextEdit, QVBoxLayout
 
 from transbridge.smart_assistant.skills import SkillExecutor, SkillRegistry
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, make_primary_button
 
 from .submission_scope import capture_display_context
-from .theme_support import BUTTON_STRUCTURE_STYLE, SmartAssistantTheme
 
 
 class SkillLaunchDialog(QDialog):
@@ -20,6 +20,7 @@ class SkillLaunchDialog(QDialog):
         self.resize(520, 390)
         layout = QVBoxLayout(self)
         self.scope_label = QLabel()
+        self.scope_label.setProperty("tbSecondary", True)
         self.scope_label.setTextFormat(Qt.TextFormat.PlainText)
         self.scope_label.setToolTip("切换会话会关闭此预览。")
         self.scope_label.setWordWrap(True)
@@ -27,31 +28,27 @@ class SkillLaunchDialog(QDialog):
         label = QLabel("本次要求（可以修改）")
         layout.addWidget(label)
         self.request = QTextEdit()
+        ComponentStyle.apply_static(self.request, ComponentKind.INPUT)
         self.request.setAccessibleName("技能的本次要求")
         self.request.setPlaceholderText("输入本次执行要求")
         self.request.setPlainText(spec.description)
         layout.addWidget(self.request, 1)
         self.notice = QLabel()
+        self.notice.setProperty("tbSecondary", True)
         self.notice.setWordWrap(True)
         self.notice.hide()
         layout.addWidget(self.notice)
         actions = QHBoxLayout()
         self.cancel_button = QPushButton("取消")
+        ComponentStyle.apply_static(self.cancel_button, ComponentKind.BUTTON)
         self.cancel_button.clicked.connect(self.reject)
-        self.run_button = QPushButton("启动技能")
+        self.run_button = make_primary_button("启动技能")
         self.run_button.clicked.connect(self._run)
         self.request.textChanged.connect(self._update_run)
         actions.addStretch(1)
-        for button in (self.cancel_button, self.run_button):
-            button.setStyleSheet(BUTTON_STRUCTURE_STYLE)
-            actions.addWidget(button)
+        actions.addWidget(self.cancel_button)
+        actions.addWidget(self.run_button)
         layout.addLayout(actions)
-        theme = theme or SmartAssistantTheme()
-        theme.apply_surface(self)
-        theme.apply_surface(self.request)
-        theme.apply_semantic(self.scope_label, "muted")
-        theme.apply_semantic(self.notice, "muted")
-        theme.apply_accent(self.run_button)
         self._update_run()
         self._refresh_scope()
 
@@ -98,7 +95,6 @@ class SkillLauncher(QObject):
             submit=lambda request: SkillExecutor(self._facade).execute(spec, user_request=request),
             scope=self._scope_summary,
             parent=self._facade,
-            theme=getattr(self._facade, "_theme", None),
         )
         self.dialog.finished.connect(self._finished)
         self.dialog.show()

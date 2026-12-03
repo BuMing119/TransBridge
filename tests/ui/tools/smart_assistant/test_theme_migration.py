@@ -3,12 +3,15 @@ from __future__ import annotations
 import inspect
 from pathlib import Path
 import re
+from types import SimpleNamespace
 
-from PyQt6.QtCore import QObject, pyqtSignal
+from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QPalette
-from PyQt6.QtWidgets import QApplication, QLabel, QSizePolicy, QWidget
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QLabel, QMenu, QSizePolicy, QWidget
 import pytest
 
+from transbridge.smart_assistant.skills import SkillRegistry
 from transbridge.ui.foundation.adapters import ThemeView
 from transbridge.ui.foundation.builtins import DEFAULT_THEME_ID, create_builtin_registry
 from transbridge.ui.foundation.model import ThemeScheme
@@ -212,6 +215,84 @@ def test_quick_actions_reduce_secondary_tools_at_narrow_width(qapp) -> None:
     chips.resize(500, 32)
     qapp.processEvents()
     assert all(button.isVisible() for button in chips._buttons)
+
+
+@pytest.mark.parametrize("point_size", [10, 14])
+def test_keyboard_focus_follows_a_long_quick_action_into_overflow(qapp, monkeypatch, point_size):
+    chips = QuickActionsChips()
+    chips.setStyleSheet(f"QWidget {{ font-size: {point_size}pt; }}")
+    chips.show()
+    chips.resize(1000, 60)
+    qapp.processEvents()
+    action = chips._buttons[1]
+    action.setFocus()
+    action.setText("质量检查含大量条件的名称" * 4)
+    chips.resize(260, 60)
+    qapp.processEvents()
+    try:
+        assert action.font().pointSizeF() == point_size
+        assert action.isHidden() and chips._overflow.hasFocus()
+        assert chips._overflow.geometry().right() < chips.width()
+        submitted = []
+        chips.action_clicked.connect(submitted.append)
+
+        def choose(menu, _position):
+            return next(item for item in menu.actions() if item.text() == action.text())
+
+        monkeypatch.setattr(QMenu, "exec", choose)
+        QTest.keyClick(chips._overflow, Qt.Key.Key_Space)
+        assert submitted == [chips._ACTIONS[1][1]]
+    finally:
+        chips.close()
+
+
+def test_skill_menu_uses_visible_keyboard_anchor_and_reuses_popup_windows(qapp, monkeypatch):
+    chips = QuickActionsChips()
+    chips.setStyleSheet("QWidget { font-size: 14pt; }")
+    chips.show()
+    opened = []
+    launched = []
+    chips.skill_triggered.connect(launched.append)
+    spec = SimpleNamespace(display_name="比较完整译文", description="比较候选译文", name="compare")
+    monkeypatch.setattr(SkillRegistry, "list_all", lambda: [spec])
+    native_exec = QMenu.exec
+
+    def choose_with_keyboard(menu, position):
+        labels = [action.text() for action in menu.actions()]
+        opened.append((menu, position, labels))
+        target = "技能" if "技能" in labels else spec.display_name
+
+        def press_enter():
+            menu.setActiveAction(menu.actions()[labels.index(target)])
+            QTest.keyClick(menu, Qt.Key.Key_Return)
+
+        QTimer.singleShot(0, press_enter)
+        return native_exec(menu, position)
+
+    monkeypatch.setattr(QMenu, "exec", choose_with_keyboard)
+    try:
+        for width in (1000, 200, 200):
+            chips.resize(width, 60)
+            chips.activateWindow()
+            qapp.processEvents()
+            overflowing = width == 200
+            assert chips._skill_btn.isHidden() == overflowing
+            anchor = chips._overflow if overflowing else chips._skill_btn
+            anchor.setFocus()
+            assert anchor.hasFocus()
+            position = anchor.mapToGlobal(anchor.rect().bottomLeft())
+            before = len(opened)
+            QTest.keyClick(anchor, Qt.Key.Key_Space)
+            qapp.processEvents()
+            menus = opened[before:]
+            assert len(menus) == (2 if overflowing else 1)
+            assert all(location == position for _, location, _ in menus)
+            assert menus[-1][2] == [spec.display_name]
+            assert chips.focusWidget() is anchor
+        assert launched == [spec.name] * 3
+        assert len(set(chips.findChildren(QMenu))) == len({menu for menu, _, _ in opened}) == 2
+    finally:
+        chips.close()
 
 
 def test_smart_assistant_source_has_no_raw_visual_colours() -> None:

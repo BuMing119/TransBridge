@@ -1,7 +1,7 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, Qt, pyqtSignal
 from PyQt6.QtWidgets import QHBoxLayout, QLayout, QMenu, QPushButton, QSizePolicy, QWidget
 
 from transbridge.ui.foundation.tabler_icons import tabler_icon
@@ -26,7 +26,6 @@ class QuickActionsChips(QWidget):
         super().__init__(parent)
         self._theme = theme or SmartAssistantTheme()
         self._buttons: list[QPushButton] = []
-        self.setMaximumHeight(32)
         self.setMinimumWidth(0)
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.setAccessibleName("快捷操作")
@@ -59,25 +58,52 @@ class QuickActionsChips(QWidget):
         self._overflow.clicked.connect(self._show_overflow)
         layout.addWidget(self._overflow)
         self._overflow.hide()
+        self._overflow_menu = QMenu(self)
+        self._skill_menu = QMenu(self)
         layout.addStretch()
         self.apply_theme(self._theme)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        width = event.size().width()
-        visible_count = 5 if width >= 430 else 3 if width >= 340 else 2 if width >= 240 else 1
+        self._fit_buttons(event.size().width())
+
+    def event(self, event):
+        result = super().event(event)
+        if event.type() == QEvent.Type.LayoutRequest and hasattr(self, "_overflow"):
+            self._fit_buttons(self.width())
+        return result
+
+    def _fit_buttons(self, width):
+        spacing = self.layout().spacing()
+        widths = [button.sizeHint().width() for button in self._buttons]
+        visible_count = len(widths)
+        if sum(widths) + spacing * (len(widths) - 1) > width:
+            remaining = width - self._overflow.sizeHint().width()
+            visible_count = 0
+            for button_width in widths:
+                remaining -= button_width + spacing
+                if remaining < 0:
+                    break
+                visible_count += 1
         for index, button in enumerate(self._buttons):
+            if button.hasFocus() and index >= visible_count:
+                self._overflow.show()
+                self._overflow.setFocus(Qt.FocusReason.OtherFocusReason)
             button.setVisible(index < visible_count)
         self._overflow.setVisible(visible_count < len(self._buttons))
 
     def _show_overflow(self) -> None:
-        menu = QMenu(self)
-        for button in self._buttons:
+        menu = self._overflow_menu
+        menu.clear()
+        for index, button in enumerate(self._buttons):
             if button.isHidden():
-                action = menu.addAction(button.text(), button.click)
+                action = menu.addAction(button.text())
+                action.setData(index)
                 action.setEnabled(button.isEnabled())
                 action.setToolTip(button.toolTip())
-        menu.exec(self._overflow.mapToGlobal(self._overflow.rect().bottomLeft()))
+        chosen = menu.exec(self._overflow.mapToGlobal(self._overflow.rect().bottomLeft()))
+        if chosen is not None:
+            self._buttons[chosen.data()].click()
 
     def apply_theme(self, theme: SmartAssistantTheme) -> None:
         self._theme = theme
@@ -90,15 +116,19 @@ class QuickActionsChips(QWidget):
         from transbridge.smart_assistant.skills import SkillRegistry
 
         skills = SkillRegistry.list_all()
-        menu = QMenu(self)
+        menu = self._skill_menu
+        menu.clear()
         if not skills:
             menu.addAction("暂无可用技能").setEnabled(False)
         else:
             for spec in skills:
                 action = menu.addAction(spec.display_name)
                 action.setToolTip(spec.description)
-                action.triggered.connect(lambda _checked, value=spec: self.skill_triggered.emit(value.name))
-        menu.exec(self._skill_btn.mapToGlobal(self._skill_btn.rect().bottomLeft()))
+                action.setData(spec.name)
+        anchor = self._overflow if self._skill_btn.isHidden() else self._skill_btn
+        chosen = menu.exec(anchor.mapToGlobal(anchor.rect().bottomLeft()))
+        if chosen is not None:
+            self.skill_triggered.emit(chosen.data())
 
     def set_context(self, *, project_available: bool, selected_count: int) -> None:
         for index, (_label, prompt, _icon) in enumerate(self._ACTIONS):

@@ -8,10 +8,14 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QListWidget,
+    QListWidgetItem,
     QPlainTextEdit,
     QPushButton,
     QVBoxLayout,
 )
+
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
+from transbridge.ui.foundation.components.review import style_dialog_buttons, style_readonly_field, style_review_list
 
 
 class AttachmentDialog(QDialog):
@@ -25,11 +29,12 @@ class AttachmentDialog(QDialog):
         notice.setWordWrap(True)
         layout.addWidget(notice)
         self.files = QListWidget()
+        style_review_list(self.files)
         self.files.setAccessibleName("当前附件列表")
         self.files.setMaximumHeight(110)
         layout.addWidget(self.files)
         self.preview = QPlainTextEdit()
-        self.preview.setReadOnly(True)
+        style_readonly_field(self.preview)
         self.preview.setAccessibleName("附件完整提取文本")
         layout.addWidget(self.preview, 1)
         row = QHBoxLayout()
@@ -40,12 +45,18 @@ class AttachmentDialog(QDialog):
         clear = QPushButton("清空附件")
         clear.setToolTip("移除当前文件并取消接收正在提取的文件；已发送历史仍保留")
         clear.clicked.connect(binding.clear)
+        for button in (add, self.remove, clear):
+            ComponentStyle.apply_static(button, ComponentKind.BUTTON)
+        ComponentStyle.apply_state(add, SemanticState.PRIMARY)
+        ComponentStyle.apply_state(self.remove, SemanticState.ERROR)
+        ComponentStyle.apply_state(clear, SemanticState.ERROR)
         row.addWidget(add)
         row.addWidget(self.remove)
         row.addWidget(clear)
         row.addStretch()
         layout.addLayout(row)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
+        style_dialog_buttons(buttons)
         buttons.rejected.connect(self.close)
         layout.addWidget(buttons)
         self.files.currentTextChanged.connect(self._preview)
@@ -54,7 +65,9 @@ class AttachmentDialog(QDialog):
     def refresh(self):
         selected = self.files.currentItem().text() if self.files.currentItem() else ""
         self.files.clear()
-        self.files.addItems(list(self.binding.documents))
+        for name in self.binding.documents:
+            item = QListWidgetItem(name, self.files)
+            item.setToolTip(name)
         matches = self.files.findItems(selected, Qt.MatchFlag.MatchExactly)
         if matches:
             self.files.setCurrentItem(matches[0])

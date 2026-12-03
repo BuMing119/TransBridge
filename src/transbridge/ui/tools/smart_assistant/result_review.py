@@ -11,6 +11,9 @@ from PyQt6.QtWidgets import QCheckBox, QComboBox, QDialog, QHBoxLayout, QLabel, 
 
 from transbridge.application.assistant_requests.result_review import read_request_review
 from transbridge.converter.translation_entry import STAGE_LABELS
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
+from transbridge.ui.foundation.components.elided_combo_box import ElidedComboBox
+from transbridge.ui.foundation.components.review import style_readonly_field
 
 from .change_preview_view import ChangeReviewView
 from .operation_preview import operation_name
@@ -67,7 +70,7 @@ class RequestReviewDialog(QDialog):
         self.changes = ChangeReviewView(rows)
         layout.addWidget(self.changes, 1)
         self.outcomes = QPlainTextEdit()
-        self.outcomes.setReadOnly(True)
+        style_readonly_field(self.outcomes)
         self.outcomes.setMaximumHeight(160)
         self.outcomes.setAccessibleName("已保存的操作结果")
         layout.addWidget(self.outcomes)
@@ -82,8 +85,15 @@ class RequestReviewDialog(QDialog):
         self.locate.clicked.connect(lambda: locate(self._selected_ids()))
         layout.addWidget(self.locate)
         files = QHBoxLayout()
-        self.files = QComboBox()
-        self.files.addItems(review.exported_files)
+        self.files = ElidedComboBox()
+        self.files.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.files.setMinimumContentsLength(8)
+        ComponentStyle.apply_static(self.files, ComponentKind.INPUT)
+        for path in review.exported_files:
+            self.files.addItem(path)
+            self.files.setItemData(self.files.count() - 1, path, Qt.ItemDataRole.ToolTipRole)
+        self.files.currentTextChanged.connect(self.files.setToolTip)
+        self.files.setToolTip(self.files.currentText())
         self.files.setVisible(bool(review.exported_files))
         self.open_folder = QPushButton("打开导出位置")
         self.open_folder.setVisible(bool(review.exported_files) and open_directory is not None)
@@ -98,7 +108,11 @@ class RequestReviewDialog(QDialog):
         self.undo = QPushButton("撤销这次输入产生的修改")
         self.undo.setVisible(review.undo_available and undo is not None)
         self.undo.clicked.connect(lambda: undo())
+        for button in (self.locate, self.open_folder, self.undo):
+            ComponentStyle.apply_static(button, ComponentKind.BUTTON)
+        ComponentStyle.apply_state(self.undo, SemanticState.ERROR)
         layout.addWidget(self.undo)
+        self.changes.table.selectionModel().selectionChanged.connect(self._sync_locate)
         self.filter.toggled.connect(self._filter)
         self._filter(failures_only)
 
@@ -121,6 +135,9 @@ class RequestReviewDialog(QDialog):
             if only_failures
             else text or "没有保存操作结果明细。"
         )
+        self._sync_locate()
+
+    def _sync_locate(self):
         self.locate.setEnabled(bool(self._selected_ids()))
 
 

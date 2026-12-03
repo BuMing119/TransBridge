@@ -32,6 +32,9 @@ def test_full_preview_is_readable_and_json_is_secondary():
     dialog = card._preview._dialog
     table = dialog.findChild(ChangeReviewView)
     assert table.model.rowCount() == 1
+    assert table.table.parentWidget().objectName() == "tbTableSurface"
+    assert not table.table.showGrid() and table.table.verticalHeader().isHidden()
+    assert table.full_text.property("tbReadOnlyField")
     assert "New text" in table.full_text.toPlainText()
     dialog.close()
     card.close()
@@ -72,11 +75,14 @@ def test_result_dialog_has_only_evidenced_navigation_and_failure_targets():
     assert not dialog.open_folder.isVisible() and dialog.undo.isHidden()
     dialog.locate.click()
     assert calls[-1] == ("a",)
+    dialog.changes.table.clearSelection()
+    assert not dialog.locate.isEnabled()
     dialog.filter.setChecked(True)
     assert dialog.changes.isHidden()
     dialog.locate.click()
     assert calls[-1] == ("b",)
     assert "not found" in dialog.outcomes.toPlainText()
+    assert dialog.outcomes.property("tbReadOnlyField") and dialog.files.property("tbComponentKind") == "input"
     dialog.close()
 
 

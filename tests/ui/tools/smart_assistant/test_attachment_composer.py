@@ -53,6 +53,8 @@ def test_preview_remove_clear_and_session_isolation(environment, tmp_path):
     chat._upload_binding.open_manager()
     preview = chat._upload_binding._dialog
     assert preview.preview.toPlainText() == "Full original text"
+    assert preview.files.item(0).toolTip() == "reference.txt"
+    assert preview.preview.property("tbReadOnlyField") and preview.remove.property("tbSemanticState") == "error"
     assert "每次发送会使用当前附件快照；移除仅影响后续发送，未发送附件退出后不恢复。" in {
         label.text() for label in preview.findChildren(QLabel)
     }

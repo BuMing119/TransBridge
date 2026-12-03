@@ -64,6 +64,7 @@ def test_failed_admission_preserves_new_draft_and_current_execution_state(enviro
         for widget in chat._message_list._owned_widgets
         if isinstance(widget, QPushButton) and widget.text() == "恢复未发送内容"
     )
+    assert restore.property("tbComponentKind") == "button" and restore.toolTip() == "original input"
     restore.click()
     assert chat._input.toPlainText() == "new draft\noriginal input"
     assert not binding.inputs.failures[original]
@@ -123,6 +124,7 @@ def test_retry_unsaved_input_keeps_identity_material_and_skill(environment, monk
         for widget in chat._message_list._owned_widgets
         if isinstance(widget, QPushButton) and widget.text() == "重试提交"
     )
+    assert retry.property("tbSemanticState") == "primary"
     retry.click()
     _idle(binding)
     assert chat._input.toPlainText() == "unrelated new draft"

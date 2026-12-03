@@ -2,12 +2,17 @@
 
 from types import SimpleNamespace
 
+from PyQt6.QtGui import QPalette, QTextCursor
 from PyQt6.QtWidgets import QApplication, QLabel, QWidget
 import pytest
 
 from tests.ui.tools.smart_assistant.test_request_lifecycle_panel import _requests, _until
+from transbridge.config.ui_preferences import DEFAULT_THEME_ID, ThemeMode
 from transbridge.smart_assistant.skills import SkillRegistry
 from transbridge.smart_assistant.skills.skill_loader import SkillSpec
+from transbridge.ui.foundation.accessibility import contrast_ratio
+from transbridge.ui.foundation.builtins import create_builtin_registry
+from transbridge.ui.foundation.theme_service import ThemePreference, ThemeService
 from transbridge.ui.tools.smart_assistant.input_view import ChatInputActions
 from transbridge.ui.tools.smart_assistant.quick_actions import QuickActionsChips
 
@@ -89,6 +94,52 @@ def test_skill_without_description_waits_for_an_editable_request(qapp, monkeypat
     finally:
         actions.close_skill_preview()
         chat.close()
+
+
+def test_open_skill_request_preserves_its_draft_and_painted_contrast_across_theme_switches(qapp, monkeypatch):
+    previous_palette = QPalette(qapp.palette())
+    preferences = SimpleNamespace(
+        load=lambda: SimpleNamespace(theme_mode=ThemeMode.LIGHT, theme_id=DEFAULT_THEME_ID, diagnostics=())
+    )
+    service = ThemeService(qapp, create_builtin_registry(), preferences)
+    service.start()
+    chat, actions = _actions(monkeypatch)
+    try:
+        actions.select_skill("review")
+        dialog = actions._skill_launcher.dialog
+        editor = dialog.request
+        draft = "MMMM check the glossary\n保留我正在编辑的要求"
+        editor.setPlainText(draft)
+        cursor = editor.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        cursor.movePosition(QTextCursor.MoveOperation.Left, QTextCursor.MoveMode.KeepAnchor, 2)
+        editor.setTextCursor(cursor)
+        editor.setFocus()
+        for mode in (ThemeMode.LIGHT, ThemeMode.DARK, ThemeMode.LIGHT):
+            snapshot = service.set_preference(ThemePreference(mode), persist=False).snapshot
+            qapp.processEvents()
+            assert actions._skill_launcher.dialog is dialog and dialog.isVisible()
+            assert editor.hasFocus() and editor.toPlainText() == draft
+            actual_cursor = editor.textCursor()
+            assert (actual_cursor.anchor(), actual_cursor.position()) == (cursor.anchor(), cursor.position())
+            pixels = editor.viewport().grab().toImage()
+            background = pixels.pixelColor(pixels.width() // 2, pixels.height() // 2)
+            assert background == snapshot.palette.base().color()
+            assert editor.viewport().palette().text().color() == snapshot.palette.text().color()
+            # Sample only the first line so the selection and caret cannot count as visible text.
+            scale = pixels.devicePixelRatio()
+            text_width = round((editor.fontMetrics().horizontalAdvance("MMMM") + 12) * scale)
+            line_height = round((editor.fontMetrics().height() + 6) * scale)
+            assert any(
+                contrast_ratio(pixels.pixelColor(x, y).name(), background.name()) >= 4.5
+                for y in range(line_height)
+                for x in range(text_width)
+            )
+    finally:
+        actions.close_skill_preview()
+        chat.close()
+        service.close()
+        qapp.setPalette(previous_palette)
 
 
 def test_cancel_or_session_close_never_sends_and_rejected_launch_preserves_edit(qapp, monkeypatch):

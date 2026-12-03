@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from PyQt6 import sip
-from PyQt6.QtWidgets import QMessageBox
+from PyQt6.QtWidgets import QInputDialog, QMessageBox, QTextEdit, QWidget
 import pytest
 
 from tests.ui.tools.smart_assistant.test_confirmation_lifecycle import _view
@@ -190,6 +190,32 @@ def test_routing_recovery_blocks_stale_dialogs_and_queued_mutations(monkeypatch)
     with pytest.raises(RequestError, match="工程已切换"):
         case.jobs[-1][0]()
     work.assert_not_called()
+
+
+def test_unaccepted_input_details_keep_complete_source_and_diagnostic_without_mutation(monkeypatch):
+    case = _management()
+    parent = QWidget()
+    _access(parent, ready=True)
+    case.binding.facade = parent
+    binding = RoutingRecoveryBinding(case.binding)
+    text = "原要求\n" + "长文本" * 800 + "<选区尾部>"
+    receipt = SimpleNamespace(local_id="input", diagnostic="原始诊断 <error>")
+    route = "transbridge.ui.tools.smart_assistant.routing_recovery_binding"
+    monkeypatch.setattr(f"{route}.unresolved_directives", lambda _: [(object(), receipt, "replan")])
+    monkeypatch.setattr(f"{route}.directive_source", lambda *_: (None, text))
+    monkeypatch.setattr(QInputDialog, "getItem", lambda _p, _t, _l, items, **_: (items[0], True))
+
+    def inspect(box):
+        field = box.findChild(QTextEdit)
+        assert field.property("tbReadOnlyField") and field.isReadOnly()
+        assert text in field.toPlainText() and receipt.diagnostic in field.toPlainText()
+        assert next(b for b in box.buttons() if "放弃" in b.text()).property("tbSemanticState") == "error"
+        box.button(QMessageBox.StandardButton.Cancel).click()
+
+    monkeypatch.setattr(QMessageBox, "exec", inspect)
+    binding._choose({}, case.binding.context)
+    assert case.jobs == []
+    parent.close()
 
 
 @pytest.mark.parametrize("kind", ["tool", "batch", "plan"])
