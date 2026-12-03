@@ -41,7 +41,7 @@ class ToolWindows:
         self._history_search_windows: dict[int, object] = {}
         self._next_history_search_window_id = 1
 
-    def load_current_user(self, *, on_verified=None) -> None:
+    def load_current_user(self, *, on_verified=None, on_verification_finished=None) -> None:
         context = self._host.context
         config = context.config
         snapshot = config.copy_for_execution()
@@ -82,6 +82,8 @@ class ToolWindows:
         worker = ApiWorker(_fetch_current_user, snapshot, route_http_errors=False)
         worker.result.connect(done)
         worker.error.connect(failed)
+        if on_verification_finished is not None:
+            worker.finished.connect(on_verification_finished)
         worker.start()
         self._host.workers.append(worker)
 
@@ -93,10 +95,14 @@ class ToolWindows:
 
         self.show_ui_settings("paratranz")
 
-    def show_ui_settings(self, initial_section: str = "appearance", *, on_verified=None) -> None:
+    def show_ui_settings(
+        self, initial_section: str = "appearance", *, on_verified=None, on_verification_finished=None
+    ) -> None:
         foundation = getattr(self._host, "ui_foundation", None)
         if foundation is None:
             self._host.show_message("通用设置当前不可用，请稍后重试。")
+            if on_verification_finished is not None:
+                on_verification_finished()
             return
         from transbridge.config.llm import LLMConfig
         from transbridge.ui.settings_dialog import SettingsDialog
@@ -136,6 +142,8 @@ class ToolWindows:
         )
         result = dialog.exec()
         if (destination := getattr(dialog, "storage_destination", None)) is not None:
+            if on_verification_finished is not None:
+                on_verification_finished()
             reason = self._storage_migration_blocker()
             if reason:
                 self._host.show_message(reason)
@@ -147,9 +155,12 @@ class ToolWindows:
             self.refresh_open_dictionary()
         if context is not None and context.config.token:
             if on_verified is not None and result == QDialog.DialogCode.Accepted and context.config is saved_connection:
-                self.load_current_user(on_verified=on_verified)
-            elif not context.current_user:
+                self.load_current_user(on_verified=on_verified, on_verification_finished=on_verification_finished)
+                return
+            if not context.current_user:
                 self.load_current_user()
+        if on_verification_finished is not None:
+            on_verification_finished()
 
     def _storage_migration_blocker(self) -> str:
         from transbridge.application.tasks import TASKS_MANAGE_PERMISSION, OwnerRef

@@ -55,19 +55,30 @@ class ParaTranzAuthNotice(QObject):
         if context is not self._context or self._editing:
             return
         self._login_attempt = attempt = object()
+        self._page.set_project_recovery_pending(on_verified is not None)
+
+        def finished():
+            if self._login_attempt is attempt and not sip.isdeleted(self):
+                self._login_attempt = None
+                self._page.set_project_recovery_pending(False)
 
         def verified(config, user):
             if self._login_attempt is not attempt or sip.isdeleted(self):
                 return
-            self._login_attempt = None
             self._verified_at = monotonic_ns()
             self._failure = None
             self._render(context)
-            if on_verified is not None:
-                on_verified(config, user)
+            try:
+                if on_verified is not None:
+                    on_verified(config, user)
+            finally:
+                finished()
 
         self._editing = True
         try:
-            self._tools.show_ui_settings("paratranz", on_verified=verified)
+            self._tools.show_ui_settings("paratranz", on_verified=verified, on_verification_finished=finished)
+        except Exception:
+            finished()
+            raise
         finally:
             self._editing = False

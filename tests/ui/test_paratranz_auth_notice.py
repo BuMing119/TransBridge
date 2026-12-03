@@ -180,7 +180,7 @@ def test_export_failure_releases_buttons_and_only_offers_login_for_401(app, monk
         page.close()
 
 
-@pytest.mark.parametrize("outcome", ["cancel", "stale", "invalid", "verified"])
+@pytest.mark.parametrize("outcome", ["cancel", "stale", "invalid", "network-error", "verified"])
 def test_relogin_requires_saved_settings_and_matching_verified_user(app, monkeypatch, outcome):
     user = {"id": 7}
     context = _Context()
@@ -212,15 +212,48 @@ def test_relogin_requires_saved_settings_and_matching_verified_user(app, monkeyp
 
     monkeypatch.setattr("transbridge.ui.settings_dialog.SettingsDialog", Settings)
     verified = Mock()
-    windows.show_ui_settings("paratranz", on_verified=verified)
+    finished = Mock()
+    windows.show_ui_settings("paratranz", on_verified=verified, on_verification_finished=finished)
     verified.assert_not_called()
     if outcome == "cancel":
         assert not host.workers
+        finished.assert_called_once_with()
         return
+    finished.assert_not_called()
     if outcome == "stale":
         context.config.token = "changed"
-    host.workers[0].result.emit({} if outcome == "invalid" else user)
+    if outcome == "network-error":
+        host.workers[0].error.emit("offline")
+    else:
+        host.workers[0].result.emit({} if outcome == "invalid" else user)
+    host.workers[0].finished.emit()
+    finished.assert_called_once_with()
     if outcome == "verified":
         verified.assert_called_once_with(context.config, user)
     else:
         verified.assert_not_called()
+
+
+def test_stale_login_completion_does_not_resume_a_newer_project_recovery(app):
+    host = QMainWindow()
+    context = host.context = _Context()
+    tools, page = Mock(), Mock()
+    notice = ParaTranzAuthNotice(host, tools, host.statusBar(), page)
+    first, second = Mock(), Mock()
+    try:
+        notice._relogin(context, first)
+        old = tools.show_ui_settings.call_args.kwargs
+        notice._relogin(context, second)
+        latest = tools.show_ui_settings.call_args.kwargs
+        page.set_project_recovery_pending.reset_mock()
+        old["on_verified"](context.config, {"id": 1})
+        old["on_verification_finished"]()
+        first.assert_not_called()
+        page.set_project_recovery_pending.assert_not_called()
+        latest["on_verification_finished"]()
+        page.set_project_recovery_pending.assert_called_once_with(False)
+        latest["on_verified"](context.config, {"id": 1})
+        second.assert_not_called()
+    finally:
+        host.deleteLater()
+        app.processEvents()
