@@ -16,7 +16,6 @@ from PyQt6.QtCore import Qt, QThread, pyqtSignal
 from PyQt6.QtWidgets import (
     QDialog,
     QFileDialog,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QMessageBox,
@@ -24,6 +23,7 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QTextEdit,
     QVBoxLayout,
+    QWidget,
 )
 
 from transbridge.config.language_profiles import discover_language_profiles
@@ -94,8 +94,11 @@ class FomodPanel(QDialog):
         self._form_scroll = build_archive_form(self, discover_language_profiles())
         layout.addWidget(self._form_scroll, 1)
 
-        self._result_group = QGroupBox("执行结果")
+        self._result_group = QWidget(self)
         results = QVBoxLayout(self._result_group)
+        results.setContentsMargins(0, 0, 0, 0)
+        self._result_title = QLabel("执行结果", self._result_group)
+        results.addWidget(self._result_title)
         self._result_text = QTextEdit()
         self._result_text.setReadOnly(True)
         self._result_text.setMinimumHeight(64)
@@ -155,7 +158,7 @@ class FomodPanel(QDialog):
 
     def _inputs_changed(self):
         if self._execution_status not in {"idle", "waiting", "running"} and self._plan_dialog is None:
-            self._result_group.setTitle("上次执行结果")
+            self._result_title.setText("上次执行结果")
             self._execution_status = "idle"
         keep_count, strip_count = (
             len({item.strip().lower().lstrip(".") for item in editor.text().split(",") if item.strip()})
@@ -320,7 +323,7 @@ class FomodPanel(QDialog):
 
     def _show_plan_status(self, status, text):
         self._execution_status = status
-        self._result_group.setTitle("执行结果")
+        self._result_title.setText("执行结果")
         self._result_group.show()
         self._progress.setVisible(status == "running")
         self._result_text.setPlainText(text)

@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
+    QListWidgetItem,
     QMessageBox,
     QPushButton,
     QSplitter,
@@ -35,6 +36,7 @@ from transbridge.application.history_search import (
 )
 from transbridge.application.tasks import JobEventType, JobState, OwnerRef, TaskEventFilter
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.ui.foundation.components.review import style_review_list, wrap_review_table
 from transbridge.ui.windows_taskbar import clear_window_app_user_model_id, set_window_app_user_model_id
 
 
@@ -146,14 +148,12 @@ class HistorySearchWindow(QDialog):
         root.addLayout(controls)
 
         splitter = QSplitter(Qt.Orientation.Vertical, self)
-        self.results = QTableWidget(0, 6, splitter)
-        ComponentStyle.apply_static(self.results, ComponentKind.TABLE)
+        splitter.setProperty("tbReviewSplitter", True)
+        self.results = QTableWidget(0, 6)
         self.results.setHorizontalHeaderLabels(("来源 ID", "类型", "原文", "译文", "范围", "状态"))
         self.results.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.results.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.results.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.results.setAlternatingRowColors(True)
-        self.results.verticalHeader().setVisible(False)
         header = self.results.horizontalHeader()
         header.setStretchLastSection(False)
         header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
@@ -164,14 +164,14 @@ class HistorySearchWindow(QDialog):
         header.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
         self.results.itemSelectionChanged.connect(self._show_sources)
         self.results.itemDoubleClicked.connect(lambda _item: self.copy_translation())
-        splitter.addWidget(self.results)
+        splitter.addWidget(wrap_review_table(self.results))
 
         detail = QWidget(splitter)
         detail_layout = QVBoxLayout(detail)
         detail_layout.setContentsMargins(0, 6, 0, 0)
         detail_layout.addWidget(QLabel("来源详情", detail))
         self.sources = QListWidget(detail)
-        self.sources.setProperty("tbTaskList", True)
+        style_review_list(self.sources)
         detail_layout.addWidget(self.sources)
         splitter.addWidget(detail)
         splitter.setSizes((520, 170))
@@ -274,6 +274,7 @@ class HistorySearchWindow(QDialog):
             )
             for column, value in enumerate(values):
                 item = QTableWidgetItem(value)
+                item.setToolTip(value)
                 if column == 0:
                     item.setData(Qt.ItemDataRole.UserRole, hit)
                 self.results.setItem(row, column, item)
@@ -304,7 +305,8 @@ class HistorySearchWindow(QDialog):
             details = "；".join(f"{key}={value}" for key, value in source.details)
             identity = source.project_id or source.dictionary_id or source.plugin_id or source.source_id
             text = f"{identity}｜{source.label}"
-            self.sources.addItem(text if not details else f"{text}｜{details}")
+            item = QListWidgetItem(text if not details else f"{text}｜{details}", self.sources)
+            item.setToolTip(item.text())
 
     def _selected_hit(self) -> HistorySearchHit | None:
         row = self.results.currentRow()

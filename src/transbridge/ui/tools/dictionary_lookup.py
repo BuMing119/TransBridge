@@ -10,6 +10,8 @@ from PyQt6.QtCore import pyqtSlot
 from PyQt6.QtWidgets import QDialog, QHBoxLayout, QLabel, QLineEdit, QVBoxLayout
 
 from transbridge.application.projects.dictionary_apply import dictionary_library
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.ui.foundation.components.review import wrap_table_surface
 from transbridge.ui.tools.dictionary_results import DictionaryResultsTable
 from transbridge.ui.tools.terminology.async_row_filter import AsyncRowFilter
 from transbridge.ui.tools.terminology.row_search import RowMatches, SearchDocument
@@ -45,6 +47,7 @@ class DictionaryLookupDialog(QDialog):
         layout = QVBoxLayout(self)
         query = QHBoxLayout()
         self._search = QLineEdit()
+        ComponentStyle.apply_static(self._search, ComponentKind.INPUT)
         self._search.setClearButtonEnabled(True)
         self._search.setPlaceholderText("搜索原文或译文")
         self._search.setAccessibleName(self._search.placeholderText())
@@ -53,7 +56,7 @@ class DictionaryLookupDialog(QDialog):
         query.addWidget(self._count)
         layout.addLayout(query)
         self._table = DictionaryResultsTable(self)
-        layout.addWidget(self._table, 1)
+        layout.addWidget(wrap_table_surface(self._table, self), 1)
         self._search.textChanged.connect(self._filter.set_query)
         self._filter.matches_changed.connect(self._show_matches)
         self._filter.status_changed.connect(self._search_status)

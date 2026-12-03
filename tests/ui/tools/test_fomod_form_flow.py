@@ -4,12 +4,13 @@ from pathlib import Path
 import sys
 
 from PyQt6.QtCore import QPoint, pyqtSignal
-from PyQt6.QtGui import QFont
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QDialog
+from PyQt6.QtWidgets import QDialog, QGroupBox
 import pytest
 
-from tests.ui.responsive_layout_support import settle_layout, themed_layout_app as themed_layout_app
+from tests.ui.responsive_layout_support import apply_layout_font, settle_layout, themed_layout_app as themed_layout_app
+from tests.ui.tools.smart_assistant.test_theme_migration import _snapshot
+from transbridge.ui.foundation.model import ThemeScheme
 from transbridge.ui.tools.fomod.fomod_panel import FomodPanel
 
 
@@ -41,6 +42,8 @@ def panel(layout_app):
 
 
 def test_first_step_exposes_common_inputs_and_explains_disabled_action(panel):
+    assert all(group.property("tbTaskPanel") for group in panel.findChildren(QGroupBox))
+    assert panel._advanced_body.property("tbComponentKind") == "card"
     assert panel._new_edit.isVisible() and panel._old_edit.isVisible() and panel._out_edit.isVisible()
     assert panel._advanced_body.isHidden()
     assert panel._result_group.isHidden()
@@ -88,7 +91,7 @@ def test_keyboard_path_entry_handles_incomplete_drive_and_preserves_manual_outpu
 
 def test_collapsing_advanced_rules_keeps_them_in_the_reviewed_plan(panel):
     panel._advanced_toggle.click()
-    assert panel._advanced_body.isVisible() and not panel._advanced_body.title()
+    assert panel._advanced_body.isVisible() and panel._advanced_body.accessibleName() == "高级过滤规则"
     panel._keep_ext_edit.setText("dds, wav")
     panel._strip_ext_edit.setText("wav")
     before = panel._collect_rules()
@@ -115,14 +118,15 @@ def test_collapsing_advanced_rules_keeps_them_in_the_reviewed_plan(panel):
 
 
 @pytest.mark.parametrize("font_size", [9, 14])
-@pytest.mark.parametrize("size", [(600, 560), (720, 580)])
+@pytest.mark.parametrize("size", [(500, 480), (600, 560), (720, 580)])
 def test_advanced_rules_and_results_do_not_push_actions_outside_window(panel, layout_app, font_size, size):
-    panel.setFont(QFont("Microsoft YaHei", font_size))
+    apply_layout_font(panel, _snapshot(ThemeScheme.LIGHT, 1), font_size)
     panel.resize(*size)
     for expanded in (False, True, False):
         panel._advanced_toggle.setChecked(expanded)
         panel._on_failed("归档无法读取，请重新选择输入文件。")
         settle_layout(layout_app)
+        assert panel._new_edit.font().pointSizeF() == font_size
         assert (panel.width(), panel.height()) == size
         assert panel._form_scroll.horizontalScrollBar().maximum() == 0
         for button in (panel._run_btn, panel._close_btn):
@@ -141,7 +145,7 @@ def test_editing_after_failure_marks_existing_result_as_previous_attempt(panel):
     assert "归档损坏" in panel._result_text.toPlainText()
     assert panel._ready_hint.isVisible() and "构建未完成" in panel._ready_hint.text()
     panel._new_edit.setText("D:/fixtures/replacement.zip")
-    assert panel._result_group.title() == "上次执行结果"
+    assert panel._result_title.text() == "上次执行结果"
     assert "归档损坏" in panel._result_text.toPlainText()
     assert panel._run_btn.isEnabled()
     assert panel._ready_hint.isHidden() and not panel._ready_hint.text()

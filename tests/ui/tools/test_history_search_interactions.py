@@ -51,6 +51,24 @@ def test_enter_in_search_submits_one_query_without_triggering_index_refresh(layo
         window.close()
 
 
+def test_results_keep_full_values_when_the_neutral_table_elides_long_text(layout_app):
+    window, _tasks = _window(layout_app)
+    try:
+        translation = "<全文>\n" + "相同前缀" * 100 + "可复制的末尾"
+        hit = _hit(translation)
+        window._accept_query(window._generation, HistorySearchPage((hit,), 1))
+        assert window.results.parentWidget().objectName() == "tbTableSurface"
+        assert not window.results.showGrid() and not window.results.alternatingRowColors()
+        assert window.results.verticalHeader().isHidden()
+        assert window.results.item(0, 2).toolTip() == hit.original
+        assert window.results.item(0, 3).toolTip() == translation
+        assert window.sources.item(0).toolTip() == window.sources.item(0).text()
+        window.copy_translation()
+        assert layout_app.clipboard().text() == translation
+    finally:
+        window.close()
+
+
 @pytest.mark.parametrize("changed", ["keyword", "scope", "kind"])
 def test_changed_or_failed_query_cannot_copy_old_rows_and_retry_restores_selection(layout_app, changed):
     window, _tasks = _window(layout_app)

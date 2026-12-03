@@ -20,7 +20,7 @@ from PyQt6.QtWidgets import (
 
 from transbridge.fileops import DEFAULT_PRESET, PRESETS
 from transbridge.ui.foundation.accessibility import configure_accessible_widget
-from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, ThemedCard
 
 
 def _form(group):
@@ -62,12 +62,14 @@ def build_archive_form(panel, profiles) -> QScrollArea:
     body.setContentsMargins(0, 0, 8, 0)
 
     inputs = QGroupBox("1  选择安装包")
+    inputs.setProperty("tbTaskPanel", True)
     form = _form(inputs)
     panel._new_edit = _path_row(form, "新版安装包", ".7z / .zip / .rar", "新版 FOMOD 归档", panel._pick_new)
     panel._old_edit = _path_row(form, "旧版译包（可选）", "用于复用已有译文", "旧版中文 FOMOD 归档", panel._pick_old)
     body.addWidget(inputs)
 
     output = QGroupBox("2  设置翻译与输出")
+    output.setProperty("tbTaskPanel", True)
     form = _form(output)
     panel._lang_combo = QComboBox()
     for profile in profiles:
@@ -100,7 +102,8 @@ def build_archive_form(panel, profiles) -> QScrollArea:
     panel._filter_summary.setAccessibleName("当前打包过滤规则")
     body.addWidget(panel._filter_summary)
 
-    panel._advanced_body = QGroupBox()
+    panel._advanced_body = ThemedCard()
+    panel._advanced_body.setAccessibleName("高级过滤规则")
     form = _form(panel._advanced_body)
     panel._preset_combo = QComboBox()
     panel._preset_combo.addItems(list(PRESETS))
