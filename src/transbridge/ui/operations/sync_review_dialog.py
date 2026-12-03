@@ -23,7 +23,8 @@ from PyQt6.QtWidgets import (
 )
 
 from transbridge.ui.foundation.accessibility import configure_accessible_widget
-from transbridge.ui.foundation.components import configure_dialog
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, configure_dialog
+from transbridge.ui.foundation.components.review import style_dialog_buttons, wrap_review_table
 
 from .sync_review_detail import SyncReviewDetail
 from .sync_review_direction import DOWNLOAD_REVIEW
@@ -63,6 +64,7 @@ class SyncReviewDialog(QDialog):
         notice.setWordWrap(True)
         root.addWidget(notice)
         body = QSplitter(Qt.Orientation.Horizontal, self)
+        body.setProperty("tbReviewSplitter", True)
         sidebar = QWidget(body)
         sidebar.setMinimumWidth(220)
         navigation = QVBoxLayout(sidebar)
@@ -71,19 +73,23 @@ class SyncReviewDialog(QDialog):
         self._summary = QLabel(sidebar)
         navigation.addWidget(self._summary)
         self._search = QLineEdit(sidebar)
+        ComponentStyle.apply_static(self._search, ComponentKind.INPUT)
         self._search.setPlaceholderText("搜索原文、译文或补充说明")
         configure_accessible_widget(self._search, name="搜索需要确认的翻译")
         navigation.addWidget(self._search)
         self._state_filter = QComboBox(sidebar)
+        ComponentStyle.apply_static(self._state_filter, ComponentKind.INPUT)
         for label, value in (("全部翻译", ""), ("还没决定", "pending"), ("已选择", "decided")):
             self._state_filter.addItem(label, value)
         configure_accessible_widget(self._state_filter, name="按是否已选择筛选")
         navigation.addWidget(self._state_filter)
         more = QPushButton("按问题筛选", sidebar)
+        ComponentStyle.apply_static(more, ComponentKind.BUTTON)
         more.setCheckable(True)
         more.setAutoDefault(False)
         navigation.addWidget(more, 0, Qt.AlignmentFlag.AlignLeft)
         self._reason_filter = QComboBox(sidebar)
+        ComponentStyle.apply_static(self._reason_filter, ComponentKind.INPUT)
         self._reason_filter.addItem("所有问题", "")
         self._reason_filter.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self._reason_filter.setMinimumContentsLength(12)
@@ -97,9 +103,7 @@ class SyncReviewDialog(QDialog):
         self._table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self._table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         self._table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self._table.setShowGrid(False)
         self._table.setWordWrap(False)
-        self._table.verticalHeader().hide()
         self._table.horizontalHeader().hide()
         self._table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
@@ -109,8 +113,9 @@ class SyncReviewDialog(QDialog):
         self._table.installEventFilter(self._table.itemDelegate())
         self._table.verticalHeader().setDefaultSectionSize(self.fontMetrics().height() * 3 + 28)
         configure_accessible_widget(self._table, name="需要确认的翻译", description="按住 Ctrl 可选择多条，一起跳过")
-        navigation.addWidget(self._table, 1)
+        navigation.addWidget(wrap_review_table(self._table, sidebar), 1)
         self._select_all = QPushButton("全选当前列表", sidebar)
+        ComponentStyle.apply_static(self._select_all, ComponentKind.BUTTON)
         self._select_all.setAutoDefault(False)
         navigation.addWidget(self._select_all)
         detail_scroll = QScrollArea(body)
@@ -140,6 +145,7 @@ class SyncReviewDialog(QDialog):
         cancel.setAutoDefault(False)
         cancel.setDefault(False)
         apply = self._buttons.button(QDialogButtonBox.StandardButton.Apply)
+        style_dialog_buttons(self._buttons, primary=QDialogButtonBox.StandardButton.Apply)
         apply.setText("确认选择并保存" if submit_on_accept else f"完成选择，返回{self._direction.verb}")
         apply.setAutoDefault(False)
         self._buttons.rejected.connect(self.reject)

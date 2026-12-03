@@ -6,6 +6,7 @@ from PyQt6.QtWidgets import QDialogButtonBox, QPlainTextEdit, QProgressBar, QToo
 
 from transbridge.ui.foundation.accessibility import update_accessible_state
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
+from transbridge.ui.foundation.components.review import style_readonly_field
 
 from .execution_result import execution_receipt
 from .plan_dialog import OperationPlanDialog
@@ -29,11 +30,12 @@ class ExecutionPlanDialog(OperationPlanDialog):
         self._checks.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self._checks_scroll.setFixedHeight(180)
         self._details_button = QToolButton(self)
+        ComponentStyle.apply_static(self._details_button, ComponentKind.BUTTON)
         self._details_button.setText("查看条目与技术详情")
         self._details_button.setCheckable(True)
         self._details_button.setAccessibleName("展开或收起条目与技术详情")
         self._details = QPlainTextEdit(self)
-        self._details.setReadOnly(True)
+        style_readonly_field(self._details)
         self._details.setFixedHeight(160)
         self._details.setAccessibleName("条目与技术详情")
         self._details_button.toggled.connect(self._details.setVisible)

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QEvent, Qt
+from PyQt6.QtGui import QTextOption
 from PyQt6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -17,7 +18,8 @@ from PyQt6.QtWidgets import (
 
 from transbridge.converter.translation_entry import STAGE_LABELS
 from transbridge.ui.foundation.accessibility import configure_accessible_widget
-from transbridge.ui.foundation.components import ThemedCard, make_primary_button
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, ThemedCard, make_primary_button
+from transbridge.ui.foundation.components.review import style_readonly_field
 
 from .sync_review_direction import SyncReviewDirection
 from .sync_review_view import SyncReviewRow
@@ -47,22 +49,22 @@ class TranslationComparisonCard(ThemedCard):
         layout.addWidget(_label(title, self, heading=True))
         self.source = QVBoxLayout()
         layout.addLayout(self.source)
-        self.original = self._field("原文", 70)
-        self.translation = self._field("译文", 92)
+        self.original = self._field("原文", 2)
+        self.translation = self._field("译文", 3)
         self.stage = _label("", self)
         layout.addWidget(self.stage)
-        self.context = self._field(context_title, 65)
-        layout.addStretch(1)
+        self.context = self._field(context_title, 2)
 
-    def _field(self, title: str, height: int) -> QPlainTextEdit:
+    def _field(self, title: str, lines: int) -> QPlainTextEdit:
         self.layout().addWidget(_label(title, self))
         field = QPlainTextEdit(self)
-        field.setReadOnly(True)
+        style_readonly_field(field)
+        field.setWordWrapMode(QTextOption.WrapMode.WordWrap)
         field.setMinimumWidth(0)
-        field.setFixedHeight(height)
-        field.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        field.setMinimumHeight(field.fontMetrics().lineSpacing() * lines + 16)
+        field.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         configure_accessible_widget(field, name=title)
-        self.layout().addWidget(field)
+        self.layout().addWidget(field, lines)
         return field
 
     def set_content(
@@ -102,6 +104,7 @@ class SyncReviewDetail(QWidget):
             "ParaTranz 上的内容", self.comparison, context_title="补充说明（云端提供）"
         )
         self.candidates = QComboBox(self.remote)
+        ComponentStyle.apply_static(self.candidates, ComponentKind.INPUT)
         self.candidates.setMinimumWidth(0)
         self.candidates.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.candidates.setMinimumContentsLength(8)
@@ -120,6 +123,8 @@ class SyncReviewDetail(QWidget):
         self.use_remote = make_primary_button(direction.candidate_action, self)
         self.keep = QPushButton(direction.keep_label, self)
         self.next = QPushButton("下一条未决定 →", self)
+        for button in (self.keep, self.next):
+            ComponentStyle.apply_static(button, ComponentKind.BUTTON)
         for button in (self.use_remote, self.keep, self.next):
             button.setAutoDefault(False)
             actions.addWidget(button)
@@ -128,16 +133,18 @@ class SyncReviewDetail(QWidget):
         status = QHBoxLayout()
         self.choice = _label("", self)
         self.undo = QPushButton("撤销选择", self)
+        ComponentStyle.apply_static(self.undo, ComponentKind.BUTTON)
         self.undo.setAutoDefault(False)
         status.addWidget(self.choice, 1)
         status.addWidget(self.undo)
         root.addLayout(status)
         self.details_toggle = QPushButton("查看记录信息", self)
+        ComponentStyle.apply_static(self.details_toggle, ComponentKind.BUTTON)
         self.details_toggle.setCheckable(True)
         self.details_toggle.setAutoDefault(False)
         root.addWidget(self.details_toggle, 0, Qt.AlignmentFlag.AlignLeft)
         self.details = QPlainTextEdit(self)
-        self.details.setReadOnly(True)
+        style_readonly_field(self.details)
         self.details.setMaximumHeight(85)
         self.details.hide()
         self.details_toggle.toggled.connect(self.details.setVisible)
@@ -185,8 +192,8 @@ class SyncReviewDetail(QWidget):
             )
             self.local.set_content(row.original, row.translation, row.context, row.stage)
             for index, candidate in enumerate(row.candidates, start=1):
-                scene = " ".join(candidate.context.split())[:45]
-                text = " ".join((candidate.translation or candidate.original or "空内容").split())[:60]
+                scene = " ".join(candidate.context.split())
+                text = " ".join((candidate.translation or candidate.original or "空内容").split())
                 stage = STAGE_LABELS.get(candidate.stage, str(candidate.stage))
                 label = (
                     f"{index}. 相同译文 ×{candidate.source_count:,} · {stage}"
@@ -196,7 +203,8 @@ class SyncReviewDetail(QWidget):
                 if not candidate.selectable:
                     label += "（仅供查看）"
                 self.candidates.addItem(label, candidate.candidate_id)
-                self.candidates.setItemData(index, candidate.label, Qt.ItemDataRole.ToolTipRole)
+                parts = (candidate.label, candidate.context, candidate.translation or candidate.original)
+                self.candidates.setItemData(index, "\n".join(filter(None, parts)), Qt.ItemDataRole.ToolTipRole)
             if not row.candidates:
                 self.candidates.setItemText(0, "没有可选内容")
             existing = self.candidates.findData(decision)

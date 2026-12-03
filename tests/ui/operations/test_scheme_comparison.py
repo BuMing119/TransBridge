@@ -2,6 +2,7 @@ from dataclasses import replace
 import time
 
 from openpyxl import load_workbook
+from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QFileDialog, QPushButton
 import pytest
@@ -73,6 +74,27 @@ def test_workbook_has_linkable_rows_long_text_and_formula_protection(tmp_path, f
         write_terminology_export(path, report, cancellation=token)
     assert path.read_bytes() == before
     assert not list(tmp_path.glob(".difference.xlsx.*"))
+
+
+def test_comparison_preserves_multiline_translations_in_selected_details_and_tooltip(tmp_path, feature, qapp):
+    report, _, _ = _report(tmp_path, feature, 1)
+    value = "长译文" * 150 + "\n<末行>"
+    row = replace(report.items[0], translations=(value, "乙"))
+    dialog = SchemeComparisonDialog()
+    try:
+        dialog.set_report(replace(report, items=(row,)))
+        index = dialog.table.model().index(0, 4)
+        assert index.data() == value.replace("\n", " ")
+        assert index.data(Qt.ItemDataRole.ToolTipRole) == value
+        assert value in dialog.details.toPlainText() and dialog.details.isReadOnly()
+        assert dialog.table.parentWidget().objectName() == "tbTableSurface"
+        assert dialog.table.verticalHeader().isHidden() and not dialog.table.showGrid()
+        assert dialog.export_button.property("tbSemanticState") == "primary"
+        dialog.table.clearSelection()
+        assert not dialog.details.toPlainText()
+        assert dialog.export_button.isEnabled()
+    finally:
+        dialog.close()
 
 
 def _wait(predicate):

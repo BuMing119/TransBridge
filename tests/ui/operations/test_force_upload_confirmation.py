@@ -21,6 +21,7 @@ def _answer(action, observed, subject):
             box.defaultButton() == box.button(QMessageBox.StandardButton.Cancel),
             box.escapeButton() == box.button(QMessageBox.StandardButton.Cancel),
             subject._worker,
+            box.button(QMessageBox.StandardButton.Yes).property("tbSemanticState"),
         ))
         if action == "escape":
             QTest.keyClick(box, Qt.Key.Key_Escape)
@@ -67,10 +68,11 @@ def test_force_upload_confirms_at_execution_for_all_layouts_and_scopes(qapp, wor
             assert subject._worker is None
             assert subject._upload_button.isEnabled() == (action != "confirm")
         assert len(observed) == (1 if action == "confirm" else 2)
-        for title, text, default_cancel, escape_cancel, worker in observed:
+        for title, text, default_cancel, escape_cancel, worker, confirm_state in observed:
             assert title == "确认强制更新译文"
             assert "人工译文" in text and "只上传本地非空且不同的译文" in text and "纯空白译文会跳过" in text
             assert default_cancel and escape_cancel and worker is None
+            assert confirm_state == "error"
     finally:
         subject.close()
 

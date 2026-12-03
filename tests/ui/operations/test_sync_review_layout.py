@@ -3,7 +3,7 @@
 from dataclasses import replace
 from types import SimpleNamespace
 
-from PyQt6.QtCore import QPoint
+from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtWidgets import QDialogButtonBox, QLabel, QScrollArea
 import pytest
 
@@ -26,7 +26,8 @@ def test_small_window_keeps_footer_reachable_and_long_text_scrollable(layout_app
     assert result.snapshot is not None
     candidate = SyncReviewCandidate("cloud", "x" * 3000, "原文很长\n" * 200, "译文很长\n" * 200, "场景\n" * 200)
     row = SyncReviewRow("local", "key" * 1000, candidate.original, candidate.translation, candidate.context, "原文不同")
-    subject = SyncReviewDialog((replace(row, candidates=(candidate,)),))
+    other = replace(candidate, candidate_id="other", translation=candidate.translation + "<仅末尾不同>")
+    subject = SyncReviewDialog((replace(row, candidates=(candidate, other)),))
     apply_layout_font(subject, result.snapshot, point_size)
     subject.resize(900, 620)
     subject.show()
@@ -37,11 +38,18 @@ def test_small_window_keeps_footer_reachable_and_long_text_scrollable(layout_app
         assert subject.size().height() <= 620
         assert subject._table.rowHeight(0) >= subject._table.fontMetrics().height() * 3 + 28
         finish = subject._buttons.button(QDialogButtonBox.StandardButton.Apply)
+        assert finish.property("tbSemanticState") == "primary"
         origin = finish.mapTo(subject, QPoint(0, 0))
         assert subject.rect().contains(origin)
         assert subject.rect().contains(origin + QPoint(finish.width() - 1, finish.height() - 1))
         assert subject._detail.remote.translation.verticalScrollBar().maximum() > 0
         local, remote = subject._detail.local, subject._detail.remote
+        selector = subject._detail.candidates
+        selector.setCurrentIndex(2)
+        assert selector.itemText(2).endswith("<仅末尾不同>")
+        assert selector.itemData(2, Qt.ItemDataRole.ToolTipRole).endswith(other.translation)
+        assert remote.translation.toPlainText() == other.translation
+        assert remote.translation.property("tbReadOnlyField") is True
         local_labels = {label.text() for label in local.findChildren(QLabel)}
         assert "工程中的译文" in local_labels
         assert "当前工程中的翻译" not in local_labels

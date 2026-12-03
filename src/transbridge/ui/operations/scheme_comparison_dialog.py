@@ -15,7 +15,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
-from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, configure_dialog, make_primary_button
+from transbridge.ui.foundation.components.review import style_readonly_field, wrap_review_table
 
 
 class ComparisonModel(QAbstractTableModel):
@@ -42,7 +43,7 @@ class ComparisonModel(QAbstractTableModel):
             return None
         row = self.report.items[index.row()]
         value = (row.source, row.entry_key, row.original, row.current, *row.translations, row.notes)[index.column()]
-        return value if role == Qt.ItemDataRole.ToolTipRole else value[:240].replace("\n", " ")
+        return value if role == Qt.ItemDataRole.ToolTipRole else value.replace("\n", " ")
 
     def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
         if role == Qt.ItemDataRole.DisplayRole and orientation == Qt.Orientation.Horizontal:
@@ -55,6 +56,7 @@ class SchemeComparisonDialog(QDialog):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        configure_dialog(self)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle("术语方案 · 译文差异")
         available = self.screen().availableGeometry()
@@ -66,21 +68,25 @@ class SchemeComparisonDialog(QDialog):
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
         splitter = QSplitter(Qt.Orientation.Vertical, self)
-        self.table = QTableView(splitter)
+        splitter.setProperty("tbReviewSplitter", True)
+        self.table = QTableView()
+        self.table.setAccessibleName("所选术语方案的译文差异")
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setWordWrap(False)
-        self.table.verticalHeader().setDefaultSectionSize(40)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        splitter.addWidget(wrap_review_table(self.table, splitter))
+        self.table.verticalHeader().setDefaultSectionSize(max(40, self.table.fontMetrics().height() + 10))
         self.details = QPlainTextEdit(splitter)
-        self.details.setReadOnly(True)
+        style_readonly_field(self.details)
+        self.details.setAccessibleName("所选词条的完整原文、当前译文与各方案译文")
         self.details.setPlaceholderText("选择词条，查看完整原文和各方案译文。")
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 2)
         layout.addWidget(splitter, 1)
         footer = QHBoxLayout()
-        self.export_button = QPushButton("导出 Excel 工作簿…", self)
+        self.export_button = make_primary_button("导出 Excel 工作簿…", self)
         self.export_button.setEnabled(False)
         self.export_button.clicked.connect(self.export_requested)
         footer.addWidget(self.export_button)
@@ -89,9 +95,7 @@ class SchemeComparisonDialog(QDialog):
         close.clicked.connect(self.close)
         footer.addWidget(close)
         layout.addLayout(footer)
-        ComponentStyle.apply_static(self.table, ComponentKind.TABLE)
-        for button in (close, self.export_button):
-            ComponentStyle.apply_static(button, ComponentKind.BUTTON)
+        ComponentStyle.apply_static(close, ComponentKind.BUTTON)
 
     def set_report(self, report):
         self.report = report
@@ -99,7 +103,7 @@ class SchemeComparisonDialog(QDialog):
             f"比较 {report.total_count} 条，发现 {len(report.items)} 条译文差异；{report.warning_count} 条含转换提示。"
         )
         self.table.setModel(ComparisonModel(report, self.table))
-        self.table.selectionModel().currentRowChanged.connect(self._selected)
+        self.table.selectionModel().selectionChanged.connect(self._selected)
         for column in range(self.table.model().columnCount()):
             self.table.setColumnWidth(column, 230 if column >= 2 else 150)
         self.export_button.setEnabled(True)
@@ -108,10 +112,12 @@ class SchemeComparisonDialog(QDialog):
         else:
             self.details.setPlainText("所选方案的词条译文相同，没有差异。仍可导出工作簿查看方案版本及比较统计。")
 
-    def _selected(self, index, _previous=None):
-        if not index.isValid():
+    def _selected(self, *_args):
+        rows = self.table.selectionModel().selectedRows()
+        if not rows:
+            self.details.clear()
             return
-        row = self.report.items[index.row()]
+        row = self.report.items[rows[0].row()]
         parts = [f"来源：{row.source}\n词条：{row.entry_key}", f"原文\n{row.original}", f"当前译文\n{row.current}"]
         parts.extend(
             f"{profile.name}（r{profile.revision}）\n{text}"

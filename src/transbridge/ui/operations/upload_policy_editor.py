@@ -27,7 +27,8 @@ from transbridge.application.upload_policy import (
     UploadPolicy,
 )
 from transbridge.paratranz.project_policy import default_upload_policy
-from transbridge.ui.foundation.components import configure_dialog
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, configure_dialog
+from transbridge.ui.foundation.components.review import style_dialog_buttons, style_review_list
 
 _ROLE_NAMES = {
     ProjectRole.OWNER: "所有者",
@@ -52,6 +53,7 @@ _OPERATIONS = {
 class MemberButton(QPushButton):
     def __init__(self, title, selectors, members, parent):
         super().__init__(parent)
+        ComponentStyle.apply_static(self, ComponentKind.BUTTON)
         self.title, self.selectors, self.members = title, selectors, members
         self.setAccessibleName(title)
         self.clicked.connect(self._choose)
@@ -72,6 +74,7 @@ class MemberButton(QPushButton):
         dialog.setWindowTitle(self.title)
         layout = QVBoxLayout(dialog)
         choices = QListWidget(dialog)
+        style_review_list(choices)
         layout.addWidget(choices)
         labels = [("项目成员", "all", self.selectors.project_member)]
         labels.extend((name, role, role in self.selectors.roles) for role, name in _ROLE_NAMES.items())
@@ -81,10 +84,12 @@ class MemberButton(QPushButton):
         labels.extend((f"{name} ({uid})", uid, uid in self.selectors.user_ids) for uid, name in members.items())
         for label, value, checked in labels:
             item = QListWidgetItem(label, choices)
+            item.setToolTip(label)
             item.setData(Qt.ItemDataRole.UserRole, value)
             item.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, dialog)
         buttons.button(QDialogButtonBox.StandardButton.Ok).setText("确定")
+        style_dialog_buttons(buttons, primary=QDialogButtonBox.StandardButton.Ok)
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
         buttons.accepted.connect(dialog.accept)
         buttons.rejected.connect(dialog.reject)
@@ -114,6 +119,7 @@ class UploadPolicyEditor(QDialog):
         form = QFormLayout()
         root.addLayout(form)
         self.layout_choice = QComboBox(self)
+        ComponentStyle.apply_static(self.layout_choice, ComponentKind.INPUT)
         for value, name in (
             (UploadLayout.USER_CHOICE, "成员自行选择"),
             (UploadLayout.FLAT, "普通上传"),
@@ -142,6 +148,7 @@ class UploadPolicyEditor(QDialog):
                 grid.addWidget(widget, row, col)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel, self)
         buttons.button(QDialogButtonBox.StandardButton.Save).setText("保存到 ParaTranz")
+        style_dialog_buttons(buttons, primary=QDialogButtonBox.StandardButton.Save)
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)

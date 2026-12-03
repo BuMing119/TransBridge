@@ -3,13 +3,16 @@ from __future__ import annotations
 from dataclasses import replace
 from types import SimpleNamespace
 
-from PyQt6.QtCore import QRect
-from PyQt6.QtWidgets import QMessageBox
+from PyQt6.QtCore import QRect, Qt
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QFrame, QGroupBox, QMessageBox, QScrollArea
 import pytest
 
-from tests.ui.responsive_layout_support import settle_layout, themed_layout_app as themed_layout_app
+from tests.ui.responsive_layout_support import apply_layout_font, settle_layout, themed_layout_app as themed_layout_app
+from tests.ui.tools.smart_assistant.test_theme_migration import _snapshot
 from transbridge.application.contracts import DomainError, ErrorCategory, OperationResult
 from transbridge.application.tasks import JobState
+from transbridge.ui.foundation.model import ThemeScheme
 from transbridge.ui.operations.plan_view import (
     EditableControl,
     EditableFieldState,
@@ -145,6 +148,10 @@ def test_write_geometry_stays_stable_through_overwrite_and_execution(dialog, lay
     dialog._details_button.click()
     assert_stable()
     assert dialog._details.isVisible()
+    assert dialog._details_button.property("tbComponentKind") == "button"
+    assert dialog._details.property("tbReadOnlyField") is True
+    assert dialog._details.property("tbComponentKind") == "input"
+    assert dialog._details.isReadOnly()
     if failed:
         assert dialog._details.verticalScrollBar().maximum() > 0
     dialog._details_button.click()
@@ -168,6 +175,14 @@ def test_write_options_scroll_at_minimum_width_across_format_and_scheme_changes(
     plan = replace(dialog._plan, revision=2, editable_fields=fields)
     dialog.render_plan(plan)
     settle_layout(layout_app)
+    assert dialog._fields_group.property("tbTaskPanel") is True
+    assert not dialog._fields_group.findChildren(QGroupBox)
+    checks_scroll = next(
+        scroll
+        for scroll in dialog._fields_group.findChildren(QScrollArea)
+        if scroll.isAncestorOf(dialog._field_edits[scheme.field_id])
+    )
+    assert checks_scroll.frameShape() == QFrame.Shape.NoFrame
     assert _window_geometry(dialog) == geometry
     assert dialog._options_scroll.verticalScrollBar().maximum() > 0
     assert not dialog._field_edits["scheme_directory"].isVisible()
@@ -202,3 +217,33 @@ def test_write_preflight_error_scrolls_and_keeps_the_footer_in_place(dialog, lay
     assert dialog._checks.isVisible()
     assert dialog._checks_scroll.verticalScrollBar().maximum() > 0
     assert dialog._checks_scroll.horizontalScrollBar().maximum() > 0
+
+
+def test_large_text_scheme_multiselect_reaches_the_preflight_request(dialog, layout_app):
+    choices = tuple(
+        EditableFieldState(PREFIX + key, "游戏人物与地点的中文译名方案" + key, "false", control=EditableControl.BOOLEAN)
+        for key in ("A", "B")
+    )
+    fields = (*choices, EditableFieldState("scheme_directory", "多方案输出目录", _LONG_PATH))
+    dialog.render_plan(replace(dialog._plan, editable_fields=(*dialog._plan.editable_fields, *fields)))
+    apply_layout_font(dialog, _snapshot(ThemeScheme.DARK, 1), 14)
+    dialog.resize(720, 480)
+    settle_layout(layout_app)
+    assert (dialog.width(), dialog.height()) == (720, 480)
+    bounds = _window_geometry(dialog)
+    for scheme in choices:
+        editor = dialog._field_edits[scheme.field_id]
+        assert editor.font().pointSizeF() == 14
+        dialog._options_scroll.ensureWidgetVisible(editor)
+        editor.setFocus()
+        QTest.keyClick(editor, Qt.Key.Key_Space)
+        assert editor.isChecked()
+    assert dialog._field_edits["scheme_directory"].isVisible()
+    requests = []
+    dialog.preflight_requested.connect(lambda _session, fields: requests.append(dict(fields)))
+    dialog._confirm_button.click()
+    assert len(requests) == 1
+    assert all(requests[0][choice.field_id] == "true" for choice in choices)
+    assert requests[0]["scheme_directory"] == _LONG_PATH
+    settle_layout(layout_app)
+    assert _window_geometry(dialog) == bounds

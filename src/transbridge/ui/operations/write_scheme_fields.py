@@ -4,7 +4,6 @@
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QFileDialog,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -23,9 +22,12 @@ def configure_scheme_fields(dialog):
     choices = [editor for key, editor in dialog._field_edits.items() if key.startswith(PREFIX)]
     if not choices:
         return
-    group = QGroupBox("术语方案（可多选）", dialog)
+    group = QWidget(dialog)
+    group.setAccessibleName("术语方案（可多选）")
     group.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
     layout = QVBoxLayout(group)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.addWidget(QLabel(group.accessibleName(), group))
     hint = QLabel("默认使用当前方案；多选时按方案分目录导出，原译文不变。", group)
     hint.setWordWrap(True)
     hint.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
@@ -42,6 +44,7 @@ def configure_scheme_fields(dialog):
             label.deleteLater()
         checks.addWidget(editor)
     scroll = QScrollArea(group)
+    scroll.setFrameShape(QScrollArea.Shape.NoFrame)
     scroll.setWidgetResizable(True)
     scroll.setWidget(content)
     scroll.setFixedHeight(min(150, max(65, len(choices) * (group.fontMetrics().height() + 12) + 12)))

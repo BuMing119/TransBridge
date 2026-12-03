@@ -28,12 +28,14 @@ from transbridge.ui.foundation.components import (
     WrappingLabel,
     configure_dialog,
 )
+from transbridge.ui.foundation.components.review import style_readonly_field, style_review_list
 from transbridge.ui.workers import ApiWorker
 
 from .batch_download_view import DownloadPreview, DownloadReceipt, DownloadSourceOption
 from .categorized_upload_progress import LatestProgress
 from .download_run import run_download
 from .sync_review_dialog import SyncReviewDialog
+from .upload_preview_state import checked_source_ids, set_list_checked
 
 
 class BatchDownloadDialog(QDialog):
@@ -105,10 +107,12 @@ class BatchDownloadDialog(QDialog):
             sources_header.addWidget(button)
         root.addLayout(sources_header)
         self._source_list = QListWidget(self)
+        style_review_list(self._source_list)
         self._source_list.setAccessibleName("选择下载更新的插件")
         self._source_list.itemChanged.connect(self._invalidate)
         root.addWidget(self._source_list, 1)
         self._policy = QComboBox(self)
+        ComponentStyle.apply_static(self._policy, ComponentKind.INPUT)
         self._policy.addItem("遇到本轮新编辑时保留当前译文", "keep_current")
         self._policy.addItem("遇到本轮新编辑时采用下载成果", "prefer_incoming")
         self._policy.addItem("遇到本轮新编辑时暂缓处理", "defer")
@@ -122,12 +126,13 @@ class BatchDownloadDialog(QDialog):
         ComponentStyle.apply_static(self._status, ComponentKind.NOTIFICATION)
         root.addWidget(self._status)
         self._details = QPlainTextEdit(self)
-        self._details.setReadOnly(True)
+        style_readonly_field(self._details)
         self._details.setAccessibleName("逐插件下载结果")
         self._details.setMaximumHeight(170)
         self._details.hide()
         root.addWidget(self._details)
         self._progress = QProgressBar(self)
+        ComponentStyle.apply_static(self._progress, ComponentKind.PROGRESS)
         self._progress.hide()
         root.addWidget(self._progress)
         auxiliary = QHBoxLayout()
@@ -160,11 +165,7 @@ class BatchDownloadDialog(QDialog):
         root.addLayout(footer)
 
     def selection(self) -> tuple[str, ...]:
-        return tuple(
-            self._source_list.item(index).data(Qt.ItemDataRole.UserRole)
-            for index in range(self._source_list.count())
-            if self._source_list.item(index).checkState() == Qt.CheckState.Checked
-        )
+        return checked_source_ids(self._source_list)
 
     def _load_sources(self) -> None:
         if self._worker is None:
@@ -178,6 +179,7 @@ class BatchDownloadDialog(QDialog):
             self._source_list.clear()
             for source in sources:
                 item = QListWidgetItem(f"{source.label}  ·  {source.count:,} 条", self._source_list)
+                item.setToolTip(item.text())
                 item.setData(Qt.ItemDataRole.UserRole, source.source_id)
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 checked = source.selected if previous is None else source.source_id in previous
@@ -202,11 +204,7 @@ class BatchDownloadDialog(QDialog):
     def _set_all_sources(self, checked: bool) -> None:
         if self._worker is not None:
             return
-        with QSignalBlocker(self._source_list):
-            for index in range(self._source_list.count()):
-                self._source_list.item(index).setCheckState(
-                    Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
-                )
+        set_list_checked(self._source_list, checked)
         self._invalidate()
 
     def _request_primary(self) -> None:

@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import QDialog, QLabel, QMessageBox, QProgressBar, QVBoxLay
 
 from transbridge.application.upload_policy import ProjectRole
 from transbridge.paratranz.project_policy import default_upload_policy
-from transbridge.ui.foundation.components import configure_dialog
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, configure_dialog
 from transbridge.ui.workers import ApiWorker
 
 from .upload_policy_editor import UploadPolicyEditor
@@ -22,6 +22,7 @@ class PolicyRequest(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(QLabel("正在保存到 ParaTranz…" if options else "正在读取项目上传规则…"))
         progress = QProgressBar(self)
+        ComponentStyle.apply_static(progress, ComponentKind.PROGRESS)
         progress.setRange(0, 0)
         layout.addWidget(progress)
         self.access = None

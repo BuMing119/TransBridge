@@ -135,6 +135,14 @@ class UploadPreviewState:
         return ""
 
 
+def checked_source_ids(widget: QListWidget) -> tuple[str, ...]:
+    return tuple(
+        widget.item(index).data(Qt.ItemDataRole.UserRole)
+        for index in range(widget.count())
+        if widget.item(index).checkState() == Qt.CheckState.Checked
+    )
+
+
 def set_list_checked(widget: QListWidget, checked: bool) -> None:
     state = Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
     with QSignalBlocker(widget):

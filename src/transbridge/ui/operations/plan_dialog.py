@@ -26,6 +26,7 @@ from transbridge.ui.foundation.components import (
     SemanticState,
     configure_dialog,
 )
+from transbridge.ui.foundation.components.review import style_dialog_buttons
 
 from .plan_view import EditableControl, OperationPlanViewState
 from .preflight_view import OperationPreflightResult, PreflightCheckStatus
@@ -60,6 +61,7 @@ class OperationPlanDialog(QDialog):
         configure_accessible_widget(self._summary, name="操作计划摘要")
         ComponentStyle.apply_static(self._summary, ComponentKind.NOTIFICATION)
         self._summary_scroll = QScrollArea(self)
+        self._summary_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         self._summary_scroll.setWidgetResizable(True)
         self._summary_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._summary_scroll.setMinimumHeight(90)
@@ -68,7 +70,9 @@ class OperationPlanDialog(QDialog):
         configure_accessible_widget(self._summary_scroll, name="操作计划摘要详情")
         layout.addWidget(self._summary_scroll)
         self._fields_group = QGroupBox("计划选项")
+        self._fields_group.setProperty("tbTaskPanel", True)
         self._fields = QFormLayout(self._fields_group)
+        self._fields.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         layout.addWidget(self._fields_group)
         self._checks = QLabel("尚未预检")
         self._checks.setTextFormat(Qt.TextFormat.PlainText)
@@ -77,6 +81,7 @@ class OperationPlanDialog(QDialog):
         ComponentStyle.apply_static(self._checks, ComponentKind.NOTIFICATION)
         ComponentStyle.apply_state(self._checks, SemanticState.INFO)
         self._checks_scroll = QScrollArea(self)
+        self._checks_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
         self._checks_scroll.setWidgetResizable(True)
         self._checks_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._checks_scroll.setFixedHeight(120)
@@ -97,6 +102,7 @@ class OperationPlanDialog(QDialog):
         footer.addWidget(self._confirm_button)
         footer.addStretch(1)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Cancel)
+        style_dialog_buttons(buttons)
         buttons.rejected.connect(self.reject)
         footer.addWidget(buttons)
         layout.addLayout(footer)

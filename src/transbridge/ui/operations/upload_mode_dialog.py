@@ -13,7 +13,8 @@ from PyQt6.QtWidgets import (
 )
 
 from transbridge.application.upload_policy import ProjectRole
-from transbridge.ui.foundation.components import configure_dialog
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, configure_dialog
+from transbridge.ui.foundation.components.review import style_dialog_buttons
 
 
 def apply_operation_access(combo, access):
@@ -41,6 +42,7 @@ def confirm_force_upload(parent, mode: str) -> bool:
     dialog.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel)
     dialog.button(QMessageBox.StandardButton.Yes).setText("仍要强制上传")
     dialog.button(QMessageBox.StandardButton.Cancel).setText("取消")
+    style_dialog_buttons(dialog, danger=QMessageBox.StandardButton.Yes)
     dialog.setDefaultButton(QMessageBox.StandardButton.Cancel)
     dialog.setEscapeButton(QMessageBox.StandardButton.Cancel)
     confirmed = dialog.exec() == QMessageBox.StandardButton.Yes
@@ -69,12 +71,14 @@ class UploadModeDialog(QDialog):
             self._apply_layout()
             if access.role == ProjectRole.OWNER and edit is not None:
                 settings = QPushButton("编辑项目政策", self)
+                ComponentStyle.apply_static(settings, ComponentKind.BUTTON)
                 settings.clicked.connect(self._edit_policy)
                 layout.addWidget(settings)
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel, self)
         buttons.button(QDialogButtonBox.StandardButton.Ok).setText("下一步")
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
+        style_dialog_buttons(buttons, primary=QDialogButtonBox.StandardButton.Ok)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)

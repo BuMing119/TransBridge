@@ -36,12 +36,14 @@ from transbridge.ui.foundation.components import (
     WrappingLabel,
     configure_dialog,
 )
+from transbridge.ui.foundation.components.review import style_review_list, wrap_review_table
 from transbridge.ui.operations.categorized_upload_progress import LatestProgress
 from transbridge.ui.operations.upload_mode_dialog import apply_operation_access, confirm_force_upload
 from transbridge.ui.operations.upload_preview_state import (
     PHASE_STATUSES,
     UPLOAD_MODES,
     UploadPreviewState,
+    checked_source_ids,
     populate_file_tree,
     set_list_checked,
     set_tree_checked,
@@ -120,6 +122,7 @@ class CategorizedUploadDialog(QDialog):
         source_label = "工程中的插件" if self._batch or self._load_catalog else "当前插件"
         self._source_actions = self._add_selection_header(root, source_label, "插件", self._set_all_sources)
         self._source_list = QListWidget(self)
+        style_review_list(self._source_list)
         self._source_list.setAccessibleName("选择本次上传的插件")
         self._source_list.setMaximumHeight(130)
         self._source_list.itemChanged.connect(self._preview_changed if self._load_catalog else self._sources_changed)
@@ -142,10 +145,11 @@ class CategorizedUploadDialog(QDialog):
         self._files.setColumnWidth(1, 88)
         self._files.setAccessibleName("选择本次上传的文件")
         self._files.itemChanged.connect(self._files_changed)
-        root.addWidget(self._files, 1)
+        root.addWidget(wrap_review_table(self._files, self._setup), 1)
         self._summary = WrappingLabel("尚未读取文件", self)
         root.addWidget(self._summary)
         self._mode = QComboBox(self)
+        ComponentStyle.apply_static(self._mode, ComponentKind.INPUT)
         for label, value in UPLOAD_MODES:
             self._mode.addItem(label, value)
         self._mode.setAccessibleName("文件上传内容与覆盖策略")
@@ -216,11 +220,7 @@ class CategorizedUploadDialog(QDialog):
         return select_all, select_none
 
     def _selected_source_ids(self) -> tuple[str, ...]:
-        return tuple(
-            self._source_list.item(index).data(Qt.ItemDataRole.UserRole)
-            for index in range(self._source_list.count())
-            if self._source_list.item(index).checkState() == Qt.CheckState.Checked
-        )
+        return checked_source_ids(self._source_list)
 
     def selection(self) -> Selection:
         files = tuple(
@@ -249,6 +249,7 @@ class CategorizedUploadDialog(QDialog):
             self._source_list.clear()
             for source in sources:
                 item = QListWidgetItem(source.label, self._source_list)
+                item.setToolTip(source.label)
                 item.setData(Qt.ItemDataRole.UserRole, source.source_id)
                 item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                 item.setCheckState(Qt.CheckState.Checked if source.selected else Qt.CheckState.Unchecked)
