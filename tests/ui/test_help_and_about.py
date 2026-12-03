@@ -207,6 +207,11 @@ def test_about_dialog_actions_legal_viewer_and_palette_switch() -> None:
         tabs = dialog._legal_dialog.findChild(QTabWidget)
         assert tabs is not None
         assert tabs.count() == 2
+        for index in range(tabs.count()):
+            editor = tabs.widget(index)
+            assert editor.property("tbReadOnlyField") is True and editor.isReadOnly()
+            editor.selectAll()
+            assert editor.textCursor().hasSelection()
         dialog._legal_dialog.close()
 
         before = dialog.palette().color(QPalette.ColorRole.Window)

@@ -182,7 +182,9 @@ def test_terminal_result_routes_from_task_center_through_real_action_and_receipt
     panel._open_result.click()
     dialogs = desktop.composition._task_navigation._dialogs
     assert len(dialogs) == 1
-    text = dialogs[0].findChild(QPlainTextEdit).toPlainText()
+    editor = dialogs[0].findChild(QPlainTextEdit)
+    assert editor.isReadOnly() and editor.property("tbReadOnlyField") is True
+    text = editor.toPlainText()
     assert ref.run_id in text and "Output directory is read-only" in text and "WRITE_DENIED" in text
     assert len(desktop.runtime.tasks.list(desktop.actor)) == 1
 

@@ -96,7 +96,7 @@ def test_v2_ui_snapshots_and_archive_roundtrip_without_legacy_setters(qapp, tmp_
     qapp.processEvents()
     monkeypatch.setattr(QInputDialog, "getText", lambda *_args: ("UI快照", True))
     monkeypatch.setattr(QInputDialog, "getItem", lambda _parent, _title, _label, items, *_args: (items[-1], True))
-    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(QMessageBox, "exec", lambda _box: QMessageBox.StandardButton.Yes)
     monkeypatch.setattr(QMessageBox, "information", lambda *_args: None)
     coordinator = ProjectTransferCoordinator(host)
     coordinator.save_snapshot()
@@ -177,6 +177,8 @@ def test_project_picker_hides_normal_status_and_displays_catalog_feedback(qapp, 
             diagnostics = (Diagnostic("CATALOG_PARTIAL", "部分工程暂不可用"),) if state == "diagnostic" else ()
             picker._populate(ProjectCatalogSnapshot((project,), diagnostics))
             assert picker.projects.count() == 1
+            assert picker.projects.property("tbTaskList")
+            assert picker.projects.item(0).toolTip() == f"{project.name}\n{project.path}"
             if diagnostics:
                 assert picker._status.text() == diagnostics[0].message
             else:

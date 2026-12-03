@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from PyQt6.QtWidgets import QCheckBox, QComboBox, QFormLayout, QLabel, QLineEdit, QSpinBox
 
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+
 from .page_common import SettingsPage, apply_if_present, password_editor
 
 
@@ -13,6 +15,7 @@ class AdvancedSettingsPage(SettingsPage):
         super().__init__(parent)
         self._config = config
         form = QFormLayout(self)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         note = QLabel("这些选项会影响自动化写操作和 MCP 暴露面。仅在了解其影响时修改。", self)
         note.setWordWrap(True)
         form.addRow(note)
@@ -29,12 +32,14 @@ class AdvancedSettingsPage(SettingsPage):
         self.write_confirm = _check("写操作需要确认", getattr(config, "guardrails_write_require_confirm", False), self)
         form.addRow(self.write_confirm)
         self.max_input_spin = QSpinBox(self)
+        ComponentStyle.apply_static(self.max_input_spin, ComponentKind.INPUT)
         self.max_input_spin.setRange(1, 100_000_000)
         self.max_input_spin.setValue(int(getattr(config, "guardrails_max_input_size", 102400) or 102400))
         form.addRow("最大输入大小", self.max_input_spin)
         self.mcp_enabled = _check("启用 MCP 服务", getattr(config, "mcp_enabled", False), self)
         form.addRow(self.mcp_enabled)
         self.transport_combo = QComboBox(self)
+        ComponentStyle.apply_static(self.transport_combo, ComponentKind.INPUT)
         self.transport_combo.addItem("stdio", "stdio")
         self.transport_combo.addItem("HTTP", "http")
         self.transport_combo.setCurrentIndex(
@@ -42,8 +47,10 @@ class AdvancedSettingsPage(SettingsPage):
         )
         form.addRow("MCP 传输", self.transport_combo)
         self.whitelist_edit = QLineEdit(str(getattr(config, "mcp_admin_tool_whitelist", "") or ""), self)
+        ComponentStyle.apply_static(self.whitelist_edit, ComponentKind.INPUT)
         form.addRow("管理工具白名单", self.whitelist_edit)
         self.policy_combo = QComboBox(self)
+        ComponentStyle.apply_static(self.policy_combo, ComponentKind.INPUT)
         for label, value in (("拒绝", "deny"), ("需要确认", "confirm"), ("允许", "allow")):
             self.policy_combo.addItem(label, value)
         self.policy_combo.setCurrentIndex(

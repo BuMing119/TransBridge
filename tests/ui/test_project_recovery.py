@@ -23,6 +23,7 @@ from transbridge.persistence.v2 import (
     VariantSnapshot,
 )
 from transbridge.ui.coordinators.project_coordinator import ProjectCoordinator
+from transbridge.ui.dialogue.models import STAGE_ROLE
 from transbridge.ui.project_recovery import ProjectRecoveryDialog
 
 _APP = QApplication.instance() or QApplication([])
@@ -52,13 +53,21 @@ def test_recovery_table_is_read_only_and_copies_exact_saved_state():
     assert model.rowCount() == 2
     assert not model.flags(model.index(0, 2)) & Qt.ItemFlag.ItemIsEditable
     assert model.data(model.index(0, 2)) == "<script>文本</script>"
+    assert model.index(0, 3).data() == "已审核"
+    assert [model.index(0, column).data(STAGE_ROLE) for column in range(model.columnCount())] == [5] * 5
+    assert dialog.table.parentWidget().objectName() == "tbTableSurface"
+    assert dialog.table.verticalHeader().isHidden() and not dialog.table.showGrid()
     assert not dialog.copy_button.isEnabled()
 
     dialog.table.selectRow(0)
     assert dialog.copy_button.isEnabled()
+    assert dialog.details.isReadOnly()
+    assert dialog.details.toPlainText() == "<script>文本</script>"
     dialog.copy_button.click()
 
     assert json.loads(QApplication.clipboard().text()) == [recovery.variant.entries[0].to_dict()]
+    dialog.table.clearSelection()
+    assert dialog.details.toPlainText() == "" and not dialog.copy_button.isEnabled()
     dialog.close()
 
 

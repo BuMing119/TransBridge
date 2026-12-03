@@ -6,6 +6,8 @@ from pathlib import PureWindowsPath
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QHeaderView, QLabel, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget
 
+from transbridge.ui.foundation.components.review import wrap_review_table
+
 
 class SourceUpdatePreview(QWidget):
     def __init__(self, parent=None) -> None:
@@ -20,9 +22,8 @@ class SourceUpdatePreview(QWidget):
         self.differences.setAccessibleName("逐来源的更新差异")
         self.differences.setHeaderLabels(("工程来源与路径", "更新影响"))
         self.differences.setTextElideMode(Qt.TextElideMode.ElideMiddle)
-        self.differences.setAlternatingRowColors(True)
         self.differences.header().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        layout.addWidget(self.differences, 1)
+        layout.addWidget(wrap_review_table(self.differences, self), 1)
         note = QLabel(
             "匹配的译文会保留。原文变化或无法核验的已有译文需要复核。\n"
             "更新前会备份全部翻译版本，移除条目的译文可从备份找回。",

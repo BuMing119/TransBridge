@@ -111,7 +111,9 @@ def test_return_button_stays_enabled_while_other_windows_are_disabled(qapp):
         guard.suspend()
         assert not host.isEnabled()
         assert progress._dialog.isEnabled()
-        progress._dialog.findChild(QPushButton).click()
+        button = progress._dialog.findChild(QPushButton)
+        assert button.property("tbSemanticState") == "primary"
+        button.click()
         assert cancelled == [True]
     finally:
         guard.resume()

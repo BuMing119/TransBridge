@@ -63,6 +63,20 @@ def nav_divider_color(palette: QPalette) -> QColor:
     return blend_colors(base, mid, weight)
 
 
+class _NavigationPaint:
+    def __init__(self, palette: QPalette, enabled: bool) -> None:
+        group = QPalette.ColorGroup.Active if enabled else QPalette.ColorGroup.Disabled
+        self.text = palette.color(group, QPalette.ColorRole.Text)
+        self.muted = palette.color(group, QPalette.ColorRole.Shadow)
+        self.accent = palette.color(group, QPalette.ColorRole.Link)
+        self.focus_pen = QPen(self.accent, 1.5)
+        self.hover = neutral_hover_color(palette)
+        self.press = neutral_press_color(palette)
+        self.selected = selected_fill_color(palette)
+        self.selected_hover = selected_hover_color(palette)
+        self.selected_press = selected_press_color(palette)
+
+
 class NavigationDivider(QFrame):
     """Subtle horizontal separator between primary navigation and utilities."""
 
@@ -71,14 +85,22 @@ class NavigationDivider(QFrame):
         self.setObjectName("tbNavigationDivider")
         self.setFixedHeight(17)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self._pen: QPen | None = None
+
+    def changeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.EnabledChange, QEvent.Type.ActivationChange):
+            self._pen = None
 
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt override
         del event
+        if self._pen is None:
+            self._pen = QPen(nav_divider_color(self.palette()), 1)
         painter = QPainter(self)
         y = self.height() // 2
         left = 6
         right = max(left, self.width() - 6)
-        painter.setPen(QPen(nav_divider_color(self.palette()), 1))
+        painter.setPen(self._pen)
         painter.drawLine(left, y, right, y)
         painter.end()
 
@@ -89,6 +111,7 @@ class NavigationButton(QToolButton):
     def __init__(self, parent: QWidget | None = None, *, utility: bool = False) -> None:
         super().__init__(parent)
         self._utility = utility
+        self._paint: _NavigationPaint | None = None
         self._icon_id: str | None = None
         self._idle_pixmap = QPixmap()
         self._hover_pixmap = QPixmap()
@@ -178,6 +201,9 @@ class NavigationButton(QToolButton):
         super().changeEvent(event)
         if not hasattr(self, "_hover"):
             return
+        if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.EnabledChange, QEvent.Type.ActivationChange):
+            # Qt can emit several palette changes while applying one stylesheet.
+            self._paint = None
         if event.type() == QEvent.Type.EnabledChange and not self.isEnabled():
             self._transition(self._hover, 0.0)
             self._transition(self._press, 0.0)
@@ -210,21 +236,20 @@ class NavigationButton(QToolButton):
         hover = float(self._hover.currentValue())
         press = float(self._press.currentValue())
         active = 0.0 if self._utility else float(self._active.currentValue())
-        palette = self.palette()
-        group = QPalette.ColorGroup.Active if self.isEnabled() else QPalette.ColorGroup.Disabled
-        text_primary = palette.color(group, QPalette.ColorRole.Text)
-        muted = palette.color(group, QPalette.ColorRole.Shadow)
-        accent = palette.color(group, QPalette.ColorRole.Link)
+        if self._paint is None:
+            self._paint = _NavigationPaint(self.palette(), self.isEnabled())
+        colors = self._paint
+        accent = colors.accent
         radius = NAV_UTILITY_RADIUS if self._utility else NAV_PRIMARY_RADIUS
 
         painter = QPainter(self)
         painter.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
 
         bounds = QRectF(self.rect())
-        neutral_bg = blend_colors(neutral_hover_color(palette), neutral_press_color(palette), press)
-        sel_bg = blend_colors(selected_fill_color(palette), selected_hover_color(palette), hover)
+        neutral_bg = blend_colors(colors.hover, colors.press, press)
+        sel_bg = blend_colors(colors.selected, colors.selected_hover, hover)
         if press > 0.0:
-            sel_bg = blend_colors(sel_bg, selected_press_color(palette), press)
+            sel_bg = blend_colors(sel_bg, colors.selected_press, press)
         painter.setPen(Qt.PenStyle.NoPen)
         for color, opacity in ((neutral_bg, max(hover, press)), (sel_bg, active)):
             if opacity > 0.0:
@@ -234,21 +259,21 @@ class NavigationButton(QToolButton):
 
         if self.hasFocus() and self.isEnabled():
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setPen(QPen(accent, 1.5))
+            painter.setPen(colors.focus_pen)
             painter.drawRoundedRect(bounds.adjusted(1.0, 1.0, -1.0, -1.0), radius, radius)
 
         if not self._utility and active > 0.01:
             pill_h = NAV_INDICATOR_HEIGHT * (0.35 + 0.65 * active)
             pill_y = (self.height() - pill_h) / 2.0
-            pill_color = QColor(accent)
-            pill_color.setAlphaF(active)
-            painter.setBrush(pill_color)
+            painter.setOpacity(active)
+            painter.setBrush(accent)
             painter.setPen(Qt.PenStyle.NoPen)
             painter.drawRoundedRect(
                 QRectF(0.0, pill_y, NAV_INDICATOR_WIDTH, pill_h),
                 NAV_INDICATOR_RADIUS,
                 NAV_INDICATOR_RADIUS,
             )
+            painter.setOpacity(1.0)
 
         icon_rect = QRectF(NAV_ICON_LEFT, (self.height() - NAV_ICON_SIZE) / 2.0, NAV_ICON_SIZE, NAV_ICON_SIZE)
         if not self._idle_pixmap.isNull():
@@ -274,9 +299,9 @@ class NavigationButton(QToolButton):
         font.setWeight(QFont.Weight.DemiBold if (not self._utility and self.isChecked()) else QFont.Weight.Normal)
         painter.setFont(font)
         if self._utility:
-            foreground = blend_colors(muted, text_primary, max(hover, press)) if self.isEnabled() else text_primary
+            foreground = blend_colors(colors.muted, colors.text, max(hover, press)) if self.isEnabled() else colors.text
         else:
-            foreground = blend_colors(text_primary, accent, active) if self.isEnabled() else text_primary
+            foreground = blend_colors(colors.text, accent, active) if self.isEnabled() else colors.text
         painter.setPen(foreground)
         text_rect = QRectF(
             NAV_TEXT_LEFT,

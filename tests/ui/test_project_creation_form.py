@@ -25,6 +25,11 @@ def test_add_remove_sources_preserves_edited_project_fields_and_deduplicates(cre
     form.add_sources.click()
     assert len(coordinator.state.source_paths) == 2
     assert form.source_list.count() == 2
+    assert form.source_list.property("tbTaskList") is True
+    assert form.source_list.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+    assert [item.toolTip() for item in (form.source_list.item(0), form.source_list.item(1))] == list(
+        coordinator.state.source_paths
+    )
     assert coordinator.state.project_name == "My project"
     assert coordinator.state.default_variant_name == "Chinese"
     form.source_list.item(0).setSelected(True)

@@ -12,7 +12,6 @@ from PyQt6.QtWidgets import (
     QApplication,
     QComboBox,
     QFrame,
-    QHBoxLayout,
     QPlainTextEdit,
     QPushButton,
     QVBoxLayout,
@@ -20,6 +19,9 @@ from PyQt6.QtWidgets import (
 )
 
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, ElidedLabel, SemanticState
+from transbridge.ui.foundation.components.elided_combo_box import ElidedComboBox
+from transbridge.ui.foundation.components.review import style_readonly_field
+from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
 
 
 @dataclass
@@ -47,14 +49,15 @@ class MessageToast(QFrame):
         self._label = ElidedLabel(parent=self)
         self._label.setAccessibleName("应用通知内容")
         layout.addWidget(self._label)
-        self.history = QComboBox(self)
+        self.history = ElidedComboBox(self)
+        ComponentStyle.apply_static(self.history, ComponentKind.INPUT)
         self.history.setAccessibleName("最近未关闭的错误（最多 20 条）")
         self.history.setMinimumContentsLength(12)
         self.history.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.history.currentIndexChanged.connect(self._select_failure)
         layout.addWidget(self.history)
         self.actions = QWidget(self)
-        row = QHBoxLayout(self.actions)
+        row = FilterFlowLayout(self.actions)
         row.setContentsMargins(0, 0, 0, 0)
         self.details_button = QPushButton("展开详情", self.actions)
         self.details_button.setCheckable(True)
@@ -66,13 +69,15 @@ class MessageToast(QFrame):
         self.retry_button = QPushButton("重试", self.actions)
         self.retry_button.clicked.connect(self._retry)
         row.addWidget(self.retry_button)
-        row.addStretch()
         self.close_button = QPushButton("关闭此条", self.actions)
         self.close_button.clicked.connect(self._dismiss)
         row.addWidget(self.close_button)
+        for button in (self.details_button, self.copy_button, self.retry_button, self.close_button):
+            ComponentStyle.apply_static(button, ComponentKind.BUTTON)
+        ComponentStyle.apply_state(self.retry_button, SemanticState.PRIMARY)
         layout.addWidget(self.actions)
         self.details = QPlainTextEdit(self)
-        self.details.setReadOnly(True)
+        style_readonly_field(self.details)
         self.details.setAccessibleName("完整错误详情")
         self.details.setFixedHeight(160)
         layout.addWidget(self.details)
@@ -98,7 +103,7 @@ class MessageToast(QFrame):
         self.history.clear()
         for index, failure in enumerate(self._failures, 1):
             summary = (failure.message.splitlines() or ["操作失败"])[0]
-            self.history.addItem(f"{index}. {summary[:60]}")
+            self.history.addItem(f"{index}. {summary}")
             self.history.setItemData(index - 1, failure.message, Qt.ItemDataRole.ToolTipRole)
         self.history.setCurrentIndex(selected)
         self.history.blockSignals(False)
@@ -117,6 +122,7 @@ class MessageToast(QFrame):
         self.details.setPlainText(message)
         self.actions.setVisible(failure is not None)
         self.history.setVisible(len(self._failures) > 1)
+        self.history.setToolTip(message)
         self.retry_button.setVisible(failure is not None and failure.retry is not None)
         if failure is not None:
             self.retry_button.setText(failure.retry_label)

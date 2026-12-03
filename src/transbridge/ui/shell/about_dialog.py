@@ -25,6 +25,7 @@ from PyQt6.QtWidgets import (
 from transbridge import __version__
 from transbridge.ui.foundation.accessibility import configure_accessible_widget, update_accessible_state
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, configure_dialog, make_primary_button
+from transbridge.ui.foundation.components.review import style_readonly_field
 
 from .about_info import (
     APP_NAME,
@@ -80,7 +81,7 @@ class _LegalDocumentsDialog(QDialog):
         ComponentStyle.apply_static(tabs, ComponentKind.TABS)
         for label, kind in (("声明与致谢 (NOTICE)", "notice"), ("开源协议 (LICENSE)", "license")):
             editor = QPlainTextEdit(self)
-            editor.setReadOnly(True)
+            style_readonly_field(editor)
             editor.setPlainText(read_legal_document(kind))
             editor.setAccessibleName(label)
             tabs.addTab(editor, label)

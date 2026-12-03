@@ -5,6 +5,7 @@ from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QComboBox, QFormLayout, QLabel, QWidget
 
 from transbridge.config.text_encoding import TEXT_ENCODINGS, TEXT_LANGUAGES, TextEncodings, fallback_encoding
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 
 
 class TextEncodingFields(QWidget):
@@ -29,6 +30,7 @@ class TextEncodingFields(QWidget):
 
     def _add_combo(self, layout, label, selected, choices=TEXT_ENCODINGS):
         combo = QComboBox(self)
+        ComponentStyle.apply_static(combo, ComponentKind.INPUT)
         combo.setAccessibleName(label)
         combo.setMinimumContentsLength(12)
         combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)

@@ -19,8 +19,18 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from transbridge.converter.translation_entry import STAGE_LABELS
 from transbridge.persistence.project_recovery import ProjectRecoverySnapshot
-from transbridge.ui.foundation.components import configure_dialog
+from transbridge.ui.dialogue.models import STAGE_ROLE
+from transbridge.ui.dialogue.table_delegate import ContextTableStageDelegate
+from transbridge.ui.foundation.components import (
+    ComponentKind,
+    ComponentStyle,
+    ElidedLabel,
+    SemanticState,
+    configure_dialog,
+)
+from transbridge.ui.foundation.components.review import style_readonly_field, wrap_review_table
 
 
 class _SavedEntriesModel(QAbstractTableModel):
@@ -39,14 +49,18 @@ class _SavedEntriesModel(QAbstractTableModel):
         return 0 if parent.isValid() else len(self.headers)
 
     def data(self, index, role=Qt.ItemDataRole.DisplayRole):
-        if not index.isValid() or role not in {Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole}:
+        if not index.isValid():
             return None
         entry = self.entries[index.row()]
+        if role == STAGE_ROLE:
+            return entry.stage.value
+        if role not in {Qt.ItemDataRole.DisplayRole, Qt.ItemDataRole.ToolTipRole}:
+            return None
         return (
             entry.entry_key.namespace.value,
             entry.entry_key.local_key,
             entry.translation,
-            str(entry.stage.value),
+            STAGE_LABELS[entry.stage.value],
             ", ".join(entry.labels),
         )[index.column()]
 
@@ -67,6 +81,11 @@ class ProjectRecoveryDialog(QDialog):
         self.setAccessibleName("工程已保存译文恢复视图")
         self.resize(960, 600)
         layout = QVBoxLayout(self)
+        scope = f"{recovery.name} · 版本 {recovery.variant.ref.identity.value} · {recovery.project_path}"
+        project = ElidedLabel(scope, self)
+        project.setTextFormat(Qt.TextFormat.PlainText)
+        project.setToolTip(scope)
+        layout.addWidget(project)
         notice = QLabel(
             "工程保存的来源内容缺失、损坏或无法与版本对应。这里仍可查看和复制已保存的译文。\n"
             "需要原文或插件模板时，可选择文件补充来源；原始参考路径是否存在不会阻止完整工程使用。",
@@ -76,7 +95,7 @@ class ProjectRecoveryDialog(QDialog):
         notice.setWordWrap(True)
         layout.addWidget(notice)
         failures = QPlainTextEdit(self)
-        failures.setReadOnly(True)
+        style_readonly_field(failures)
         failures.setAccessibleName("来源恢复诊断")
         failures.setPlainText(
             "\n".join(
@@ -90,13 +109,20 @@ class ProjectRecoveryDialog(QDialog):
         self.table = QTableView(self)
         self.table.setAccessibleName("已保存译文，只读")
         self.table.setModel(self.entries_model)
+        self.table.setItemDelegate(ContextTableStageDelegate(self.table, field_badge_column=None))
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setWordWrap(False)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        self.table.verticalHeader().setDefaultSectionSize(28)
-        layout.addWidget(self.table, 1)
-        count = QLabel(f"版本 {recovery.variant.ref.identity.value} · 已保存 {len(recovery.variant.entries)} 条", self)
+        layout.addWidget(wrap_review_table(self.table, self), 1)
+        self.details = QPlainTextEdit(self)
+        style_readonly_field(self.details)
+        self.details.setAccessibleName("选中条目的完整已保存译文")
+        self.details.setPlaceholderText("选择一条已保存译文，查看完整内容。")
+        self.details.setMaximumHeight(120)
+        layout.addWidget(self.details)
+        count = QLabel(f"已保存 {len(recovery.variant.entries)} 条", self)
         count.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(count)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, parent=self)
@@ -104,19 +130,33 @@ class ProjectRecoveryDialog(QDialog):
         self.copy_button = buttons.addButton("复制选中条目 JSON", QDialogButtonBox.ButtonRole.ActionRole)
         self.copy_button.setEnabled(False)
         self.copy_button.clicked.connect(self.copy_selected)
-        self.table.selectionModel().selectionChanged.connect(
-            lambda: self.copy_button.setEnabled(self.table.selectionModel().hasSelection())
-        )
+        self.table.selectionModel().selectionChanged.connect(self._selection_changed)
         retry = buttons.addButton("重新检查来源", QDialogButtonBox.ButtonRole.AcceptRole)
         self.update_source_button = buttons.addButton("更新源文件…", QDialogButtonBox.ButtonRole.ActionRole)
         self.update_source_button.setAutoDefault(False)
         self.update_source_button.clicked.connect(self.source_update_requested.emit)
         retry.setAutoDefault(False)
+        for button in buttons.buttons():
+            ComponentStyle.apply_static(button, ComponentKind.BUTTON)
+        ComponentStyle.apply_state(retry, SemanticState.PRIMARY)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
         self.copy_shortcut = QShortcut(QKeySequence.StandardKey.Copy, self.table)
         self.copy_shortcut.activated.connect(self.copy_selected)
+
+    def _selection_changed(self) -> None:
+        rows = self.table.selectionModel().selectedRows()
+        self.copy_button.setEnabled(bool(rows))
+        if len(rows) == 1:
+            entry = self.entries_model.entries[rows[0].row()]
+            self.details.setPlaceholderText("这条记录的已保存译文为空。")
+            self.details.setPlainText(entry.translation)
+        else:
+            self.details.clear()
+            self.details.setPlaceholderText(
+                f"已选 {len(rows)} 条，可复制全部选中条目。" if rows else "选择一条已保存译文，查看完整内容。"
+            )
 
     def copy_selected(self) -> None:
         rows = sorted(index.row() for index in self.table.selectionModel().selectedRows())

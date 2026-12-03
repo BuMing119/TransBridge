@@ -216,6 +216,7 @@ def _sync_default_action(dialog: object) -> None:
 def _appearance_page(dialog: object) -> QWidget:
     scroll = QScrollArea(dialog)
     scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    scroll.setFrameShape(QScrollArea.Shape.NoFrame)
     dialog._scroll = scroll
     scroll.setWidgetResizable(True)
     configure_accessible_widget(
@@ -228,7 +229,9 @@ def _appearance_page(dialog: object) -> QWidget:
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(10)
     appearance = QGroupBox(dialog._tr("外观"), content)
+    appearance.setProperty("tbTaskPanel", True)
     form = QFormLayout(appearance)
+    form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
     dialog._mode_combo = QComboBox(appearance)
     configure_accessible_widget(
         dialog._mode_combo,

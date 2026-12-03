@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
 
 from transbridge.application.projects import ProjectCatalogQuery, ProjectCatalogSnapshot
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState, configure_dialog
+from transbridge.ui.foundation.components.review import literal_tooltip, style_review_list
 from transbridge.ui.foundation.tabler_icons import tabler_icon
 from transbridge.ui.project_package_dialogs import choose_project_package
 from transbridge.ui.workers import ApiWorker
@@ -42,6 +43,7 @@ class ProjectPickerDialog(QDialog):
         self._status.setWordWrap(True)
         layout.addWidget(self._status)
         self.projects = QListWidget(self)
+        style_review_list(self.projects)
         self.projects.setAccessibleName("本地工程")
         layout.addWidget(self.projects, 1)
         footer = QHBoxLayout()
@@ -91,7 +93,7 @@ class ProjectPickerDialog(QDialog):
             item = QListWidgetItem(folder, name)
             item.setSizeHint(QSize(0, self.projects.fontMetrics().height() + 14))
             item.setData(Qt.ItemDataRole.UserRole, project.path)
-            item.setToolTip(project.path)
+            item.setToolTip(literal_tooltip(f"{name}\n{project.path}"))
             if not project.available:
                 item.setFlags(item.flags() & ~(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable))
             self.projects.addItem(item)

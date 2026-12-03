@@ -101,6 +101,8 @@ def test_project_languages_bind_codecs_without_a_reread_action(qapp):
     assert notice.isHidden() and notice.text() == ""
     compact_height = fields.layout().sizeHint().height()
     assert not settings._next.isEnabled()
+    assert settings._next.property("tbSemanticState") == "primary"
+    assert all(combo.property("tbComponentKind") == "input" for combo in fields.findChildren(QComboBox))
     settings.fields.source_combo.setCurrentIndex(settings.fields.source_combo.findData("russian"))
     assert settings.fields.value() == TextEncodings("utf-8", "cp936", "russian", "chinese")
     assert notice.isVisible() and "1251" in notice.text()

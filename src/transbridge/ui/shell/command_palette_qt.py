@@ -24,6 +24,7 @@ from transbridge.ui.foundation.components import (
     SemanticState,
     configure_dialog,
 )
+from transbridge.ui.foundation.components.review import style_review_list
 from transbridge.ui.shell.command_palette import (
     CommandPaletteController,
     CommandSearchSnapshot,
@@ -49,7 +50,7 @@ class CommandPaletteDialog(QDialog):
         ComponentStyle.apply_static(self._search, ComponentKind.INPUT)
         self._results = QListWidget(self)
         self._results.setAccessibleName("命令搜索结果")
-        ComponentStyle.apply_static(self._results, ComponentKind.TABLE)
+        style_review_list(self._results)
         self._reason = QLabel(self)
         self._reason.setWordWrap(True)
         self._reason.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -95,13 +96,13 @@ class CommandPaletteDialog(QDialog):
             suffix = f" — {result.disabled_reason}" if result.disabled_reason else ""
             item = QListWidgetItem(f"{result.label}{suffix}", self._results)
             item.setData(Qt.ItemDataRole.UserRole, result.result_id)
-            if result.disabled_reason:
-                item.setToolTip(result.disabled_reason)
+            item.setStatusTip(result.disabled_reason or "")
+            item.setToolTip(item.text())
         if self._results.count():
             self._results.setCurrentRow(0)
 
     def _on_current_changed(self, current: QListWidgetItem | None, _previous: QListWidgetItem | None) -> None:
-        reason = current.toolTip() if current is not None else ""
+        reason = current.statusTip() if current is not None else ""
         self._reason.setText(reason)
         update_accessible_state(self._reason, reason or "当前命令可用")
         ComponentStyle.apply_state(self._reason, SemanticState.WARNING if reason else SemanticState.INFO)

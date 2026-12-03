@@ -20,10 +20,14 @@ def test_settings_require_confirmation_for_final_directory(tmp_path, monkeypatch
     page = dialog._settings_pages[SettingsSection.STORAGE]
     assert dialog.current_section is SettingsSection.STORAGE
     assert not page.move.isEnabled()
+    assert page.move.property("tbSemanticState") == "primary"
+    assert page.choose.property("tbComponentKind") == "button"
     monkeypatch.setattr(storage_page.QFileDialog, "getExistingDirectory", lambda *_: str(tmp_path / "custom"))
     page.choose.click()
     expected = tmp_path / "custom" / "TransBridge"
     assert page.preview.text() == str(expected)
+    assert page.preview.isReadOnly() and page.preview.property("tbReadOnlyField")
+    assert page.preview.toolTip() == str(expected)
     assert not expected.exists()
     assert dialog.storage_destination is None
     monkeypatch.setattr(QMessageBox, "question", lambda *_: answer)

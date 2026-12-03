@@ -21,7 +21,14 @@ from PyQt6.QtWidgets import (
 )
 
 from transbridge.application.io import FormatId
-from transbridge.ui.foundation.components import configure_dialog, make_primary_button
+from transbridge.ui.foundation.components import (
+    ComponentKind,
+    ComponentStyle,
+    WrappingLabel,
+    configure_dialog,
+    make_primary_button,
+)
+from transbridge.ui.foundation.components.review import wrap_review_table
 from transbridge.ui.source_update_preview import SourceUpdatePreview
 from transbridge.ui.source_update_selection import SourceUpdateSelection
 
@@ -52,9 +59,7 @@ class SourceUpdateDialog(QDialog):
         self._preview = None
         self.selection = SourceUpdateSelection(sources)
         layout = QVBoxLayout(self)
-        project = QLabel(f"工程：{project_name}", self)
-        project.setTextFormat(Qt.TextFormat.PlainText)
-        project.setWordWrap(True)
+        project = WrappingLabel(f"工程：{project_name}", self)
         layout.addWidget(project)
         self.pages = QStackedWidget(self)
         layout.addWidget(self.pages, 1)
@@ -80,6 +85,8 @@ class SourceUpdateDialog(QDialog):
         for button in (self.back_button, self.cancel_button, self.primary_button):
             button.setAutoDefault(False)
             footer.addWidget(button)
+        for button in (self.back_button, self.cancel_button):
+            ComponentStyle.apply_static(button, ComponentKind.BUTTON)
         self.back_button.clicked.connect(self._go_back)
         self.cancel_button.clicked.connect(self.reject)
         self.primary_button.clicked.connect(self._continue)
@@ -94,9 +101,11 @@ class SourceUpdateDialog(QDialog):
         toolbar = QHBoxLayout()
         toolbar.addStretch()
         directory = QPushButton("选择文件夹…", page)
+        ComponentStyle.apply_static(directory, ComponentKind.BUTTON)
         directory.clicked.connect(self._choose_directory)
         toolbar.addWidget(directory)
         self.files_button = QPushButton("选择多个文件…", page)
+        ComponentStyle.apply_static(self.files_button, ComponentKind.BUTTON)
         self.files_button.clicked.connect(self._choose_files)
         toolbar.addWidget(self.files_button)
         layout.addLayout(toolbar)
@@ -105,8 +114,6 @@ class SourceUpdateDialog(QDialog):
         self.table.setHorizontalHeaderLabels(("工程来源", "新版文件", "匹配状态", "操作"))
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.verticalHeader().hide()
-        self.table.setAlternatingRowColors(True)
         self.table.setTextElideMode(Qt.TextElideMode.ElideMiddle)
         header = self.table.horizontalHeader()
         for column in (0, 1):
@@ -124,14 +131,16 @@ class SourceUpdateDialog(QDialog):
             choose = QPushButton(actions)
             choose.clicked.connect(lambda _checked=False, row=index: self._row_menu(row))
             skip = QPushButton("跳过本项", actions)
+            for button in (choose, skip):
+                ComponentStyle.apply_static(button, ComponentKind.BUTTON)
             skip.setAccessibleName(f"跳过 {source.label}")
             skip.clicked.connect(lambda _checked=False, key=source.source_id: self._skip(key))
             action_layout.addWidget(choose)
             action_layout.addWidget(skip)
             self.table.setCellWidget(index, 3, actions)
             self._row_buttons.append((choose, skip))
+        layout.addWidget(wrap_review_table(self.table, page), 1)
         self.table.verticalHeader().setDefaultSectionSize(max(52, 2 * self.fontMetrics().height() + 14))
-        layout.addWidget(self.table, 1)
         self.counts = QLabel(page)
         layout.addWidget(self.counts)
         return page
@@ -186,7 +195,7 @@ class SourceUpdateDialog(QDialog):
                 replacement.setToolTip(row.replacement)
             else:
                 replacement.setText(f"发现 {len(row.candidates)} 个同名文件" if row.candidates else "—")
-                replacement.setToolTip("")
+                replacement.setToolTip("\n".join(row.candidates))
             status = (
                 "已跳过" if row.skipped else "已配对" if row.replacement else "待选择" if row.candidates else "未配对"
             )
@@ -222,9 +231,11 @@ class SourceUpdateDialog(QDialog):
         row = self._rows[index]
         button, _ = self._row_buttons[index]
         menu = QMenu(button)
+        menu.setToolTipsVisible(True)
         for path in row.candidates:
             action = menu.addAction(path)
             action.setText(path.replace("&", "&&"))
+            action.setToolTip(path)
             action.triggered.connect(lambda _checked=False, selected=path: self._assign(row.source.source_id, selected))
         if row.candidates:
             menu.addSeparator()
@@ -275,5 +286,5 @@ def _path_text(path: str, label: str = "") -> str:
 
 def _path_item(path: str, label: str) -> QTableWidgetItem:
     item = QTableWidgetItem(_path_text(path, label))
-    item.setToolTip(path)
+    item.setToolTip(path or label)
     return item

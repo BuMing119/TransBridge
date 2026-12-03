@@ -42,10 +42,13 @@ def _cell(model, row, column):
 def test_missing_list_counts_and_known_inputs_are_collapsed(dialog):
     assert dialog.model.rowCount() == 2
     assert _cell(dialog.model, 0, 0) == "Weapons.esp"
+    assert dialog.model.index(0, 0).data(Qt.ItemDataRole.ToolTipRole).endswith("D:/lost/Weapons.esp")
+    assert dialog.table.parentWidget().objectName() == "tbTableSurface" and not dialog.table.showGrid()
     assert _cell(dialog.model, 0, 1) == 128
     assert "缺少写回模板" in _cell(dialog.model, 0, 3)
     assert dialog.known_model.rowCount() == 1
     assert not dialog.known_table.isVisible()
+    assert not dialog.known_table.parentWidget().isVisible()
     assert "1 / 3" in dialog.progress.format()
     assert not dialog.review_button.isEnabled()
     dialog.known_toggle.click()
@@ -81,6 +84,7 @@ def test_partial_scope_requires_explicit_skip_and_review_before_continuing(dialo
     assert "跳过 2 个输入、470 条译文" in dialog.scope_summary.text()
     assert _cell(dialog.scope_model, 1, 2) == "本次跳过"
     assert "译文仍保留" in _cell(dialog.scope_model, 1, 3)
+    assert dialog.scope_model.index(1, 0).data(Qt.ItemDataRole.ToolTipRole).endswith("D:/lost/Weapons.esp")
     dialog.confirm_button.click()
     dialog.confirm_button.click()
     assert scopes == [("ready",)]
@@ -120,6 +124,10 @@ def test_multiple_candidates_require_explicit_choice_and_emit_full_path(dialog):
     dialog.candidate_button.click()
     assert requests == [("quests", paths[1])]
     assert not dialog._needs[2].ready
+    dialog.table.clearSelection()
+    assert not dialog.source_button.isEnabled() and not dialog.candidate_button.isEnabled()
+    dialog.candidate_button.click()
+    assert requests == [("quests", paths[1])]
 
 
 def test_single_candidate_requires_supplement_button(dialog):

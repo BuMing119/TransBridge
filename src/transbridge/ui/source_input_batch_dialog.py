@@ -29,6 +29,8 @@ from transbridge.ui.foundation.components import (
     configure_dialog,
     make_primary_button,
 )
+from transbridge.ui.foundation.components.elided_combo_box import ElidedComboBox
+from transbridge.ui.foundation.components.review import wrap_review_table
 
 
 class _NeedsModel(QAbstractTableModel):
@@ -68,6 +70,8 @@ class _NeedsModel(QAbstractTableModel):
         if self.review:
             status = ("将写回" if self.requirement == "写回模板" else "将处理") if need.ready else "本次跳过"
             detail = "已保存译文保留在工程中。" if need.ready else "不纳入本次操作；译文仍保留在工程中。"
+        if role == Qt.ItemDataRole.ToolTipRole and index.column() == 0 and need.reference_path:
+            return f"{need.label}\n{need.reference_path}"
         return (need.label, need.entry_count, status, detail)[index.column()]
 
     def replace(self, needs):
@@ -84,13 +88,11 @@ def _table(model, parent, name):
     table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
     table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
     table.setWordWrap(False)
-    table.verticalHeader().hide()
     table.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
     table.setColumnWidth(0, 190)
     table.setColumnWidth(1, 85)
     table.setColumnWidth(2, 85)
     table.horizontalHeader().setStretchLastSection(True)
-    ComponentStyle.apply_static(table, ComponentKind.TABLE)
     return table
 
 
@@ -146,6 +148,7 @@ class SourceInputBatchDialog(QDialog):
         self.feedback.setAccessibleName("输入准备反馈")
         layout.addWidget(self.feedback)
         self.cancel_button = QPushButton("稍后处理", self)
+        ComponentStyle.apply_static(self.cancel_button, ComponentKind.BUTTON)
         self.cancel_button.clicked.connect(self.reject)
         footer = QHBoxLayout()
         footer.addStretch()
@@ -158,12 +161,14 @@ class SourceInputBatchDialog(QDialog):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
         self.progress = QProgressBar(page)
+        ComponentStyle.apply_static(self.progress, ComponentKind.PROGRESS)
         self.progress.setAccessibleName("本次操作输入准备进度")
         layout.addWidget(self.progress)
         toolbar = QHBoxLayout()
         self.files_button = make_primary_button("选择多个文件…", page)
         self.files_button.clicked.connect(self.files_requested.emit)
         self.directory_button = QPushButton("从文件夹查找…", page)
+        ComponentStyle.apply_static(self.directory_button, ComponentKind.BUTTON)
         self.directory_button.clicked.connect(self.directory_requested.emit)
         toolbar.addWidget(self.files_button)
         toolbar.addWidget(self.directory_button)
@@ -172,23 +177,27 @@ class SourceInputBatchDialog(QDialog):
         self.model = _NeedsModel(self)
         self.model.requirement = self._requirement
         self.table = _table(self.model, page, "本次需要补充的输入清单")
-        self.table.selectionModel().currentRowChanged.connect(self._selection_changed)
-        layout.addWidget(self.table, 1)
+        self.table.selectionModel().selectionChanged.connect(self._selection_changed)
+        layout.addWidget(wrap_review_table(self.table, page), 1)
         choices = QHBoxLayout()
         self.source_button = QPushButton("为选中项选择文件…", page)
+        ComponentStyle.apply_static(self.source_button, ComponentKind.BUTTON)
         self.source_button.clicked.connect(self._request_source)
         choices.addWidget(self.source_button)
-        self.candidate_selector = QComboBox(page)
+        self.candidate_selector = ElidedComboBox(page)
+        ComponentStyle.apply_static(self.candidate_selector, ComponentKind.INPUT)
         self.candidate_selector.setMinimumWidth(0)
         self.candidate_selector.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.candidate_selector.setAccessibleName("选中输入的候选完整路径")
         self.candidate_selector.currentIndexChanged.connect(self._candidate_changed)
         choices.addWidget(self.candidate_selector, 1)
         self.candidate_button = QPushButton("使用所选文件补充", page)
+        ComponentStyle.apply_static(self.candidate_button, ComponentKind.BUTTON)
         self.candidate_button.clicked.connect(self._request_candidate)
         choices.addWidget(self.candidate_button)
         layout.addLayout(choices)
         self.known_toggle = QToolButton(page)
+        ComponentStyle.apply_static(self.known_toggle, ComponentKind.BUTTON)
         self.known_toggle.setCheckable(True)
         self.known_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.known_toggle.setArrowType(Qt.ArrowType.RightArrow)
@@ -196,9 +205,10 @@ class SourceInputBatchDialog(QDialog):
         layout.addWidget(self.known_toggle)
         self.known_model = _NeedsModel(self)
         self.known_table = _table(self.known_model, page, "原本已有可用输入的项目")
-        self.known_table.setMaximumHeight(150)
-        self.known_table.hide()
-        layout.addWidget(self.known_table)
+        self._known_surface = wrap_review_table(self.known_table, page)
+        self._known_surface.setMaximumHeight(150)
+        self._known_surface.hide()
+        layout.addWidget(self._known_surface)
         self.skip_checkbox = QCheckBox("找不到的输入本次先跳过；其余译文仍保留在工程中。", page)
         self.skip_checkbox.setVisible(self._allow_partial)
         self.skip_checkbox.toggled.connect(self._refresh)
@@ -220,13 +230,14 @@ class SourceInputBatchDialog(QDialog):
         self.scope_model.review = True
         self.scope_model.requirement = self._requirement
         self.scope_table = _table(self.scope_model, page, "确认将处理和跳过的输入范围")
-        layout.addWidget(self.scope_table, 1)
+        layout.addWidget(wrap_review_table(self.scope_table, page), 1)
         preservation = QLabel("所有已保存译文继续保留；跳过的输入可以以后补充，再执行操作。", page)
         preservation.setWordWrap(True)
         layout.addWidget(preservation)
         actions = QHBoxLayout()
         actions.addStretch()
         self.back_button = QPushButton("返回调整", page)
+        ComponentStyle.apply_static(self.back_button, ComponentKind.BUTTON)
         self.back_button.clicked.connect(self._back)
         actions.addWidget(self.back_button)
         self.confirm_button = make_primary_button("确认范围并继续", page)
@@ -236,8 +247,8 @@ class SourceInputBatchDialog(QDialog):
         self.pages.addWidget(page)
 
     def _selected_need(self):
-        current = self.table.currentIndex()
-        return self.model.needs[current.row()] if current.isValid() else None
+        rows = self.table.selectionModel().selectedRows()
+        return self.model.needs[rows[0].row()] if rows else None
 
     def _can_continue(self):
         ready = sum(need.ready for need in self._needs)
@@ -260,7 +271,7 @@ class SourceInputBatchDialog(QDialog):
         count = len(self.known_model.needs)
         self.known_toggle.setText(f"另有 {count} 个输入原本已准备好，无需补充")
         self.known_toggle.setVisible(bool(count))
-        self.known_table.setVisible(bool(count) and self.known_toggle.isChecked())
+        self._known_surface.setVisible(bool(count) and self.known_toggle.isChecked())
         if self.model.needs:
             row = next((i for i, need in enumerate(self.model.needs) if need.key == selected_key), 0)
             self.table.setCurrentIndex(self.model.index(row, 0))
@@ -301,7 +312,7 @@ class SourceInputBatchDialog(QDialog):
 
     def _toggle_known(self, checked):
         self.known_toggle.setArrowType(Qt.ArrowType.DownArrow if checked else Qt.ArrowType.RightArrow)
-        self.known_table.setVisible(checked and bool(self.known_model.needs))
+        self._known_surface.setVisible(checked and bool(self.known_model.needs))
 
     def _review_scope(self):
         if self._busy or not self._can_continue():

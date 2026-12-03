@@ -8,6 +8,7 @@ from tests.integration.gui import test_project_paged_workbench as workbench
 from tests.plugin_fixtures import write_plugin
 from transbridge.persistence.project_store import historical_restore
 from transbridge.persistence.project_store.repository import ProjectStore
+from transbridge.ui.coordinators import project_transfer_coordinator
 from transbridge.ui.coordinators.project_transfer_coordinator import ProjectTransferCoordinator
 from transbridge.ui.main_window import MainWindow
 
@@ -102,7 +103,9 @@ def test_cross_source_restore_refresh_retry_keeps_late_draft_without_another_bac
 
         monkeypatch.setattr(services.current_project_opener, "prepare_identity", fail_first_refresh)
         monkeypatch.setattr(QInputDialog, "getItem", lambda _parent, _title, _label, items, *_args: (items[0], True))
-        monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Yes)
+        monkeypatch.setattr(
+            project_transfer_coordinator, "_confirm_snapshot", lambda _host, _snapshot, *, restore: restore
+        )
         monkeypatch.setattr(QMessageBox, "warning", lambda *args: pytest.fail(str(args[2])))
         ProjectTransferCoordinator(host).load_snapshot()
 

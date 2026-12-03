@@ -6,6 +6,8 @@ from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import QApplication, QMainWindow, QWidget
 import pytest
 
@@ -68,6 +70,28 @@ def test_recent_failures_are_bounded_and_each_can_be_recovered(notifications):
     assert toast.history.count() == 19
     assert toast.details.toPlainText() == "失败 3"
     assert not toast._timer.isActive()
+
+
+def test_narrow_error_history_keeps_full_first_line_and_wraps_visible_actions(notifications):
+    toast = notifications._message_toast
+    font = QFont(toast.font())
+    font.setPointSize(14)
+    toast.setFont(font)
+    notifications._window.resize(360, 480)
+    first_line = "重复的错误" * 45 + "独特的末尾"
+    first = first_line + "\n具体诊断"
+    notifications.show_message(first, error=True, retry=lambda: None, retry_label="重新选择来源文件")
+    notifications.show_message("其他错误", error=True)
+    toast.history.setCurrentIndex(0)
+    QApplication.processEvents()
+    assert toast.history.currentText() == f"1. {first_line}"
+    assert toast.history.toolTip() == toast.history.currentData(Qt.ItemDataRole.ToolTipRole) == first
+    assert toast.details.property("tbReadOnlyField") is True
+    buttons = (toast.details_button, toast.copy_button, toast.retry_button, toast.close_button)
+    assert all(button.property("tbComponentKind") == "button" for button in buttons)
+    assert toast.retry_button.property("tbSemanticState") == "primary"
+    assert buttons[-1].y() > buttons[0].y()
+    assert all(toast.actions.rect().contains(button.geometry()) for button in buttons)
 
 
 def test_recovery_exception_remains_inspectable(notifications, caplog):

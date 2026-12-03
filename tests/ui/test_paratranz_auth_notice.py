@@ -87,6 +87,7 @@ def test_current_401_shows_one_user_initiated_login_action_and_ignores_late_resu
         worker.run()
         tools.show_ui_settings.assert_not_called()
         assert not notice.button.isHidden() and not host.statusBar().isHidden()
+        assert notice.button.property("tbSemanticState") == "primary"
         assert failed.call_count == 2 and not len(local)
         page.has_relogin_action.return_value = True
         get_http_error_bus().inline_auth_changed.emit(context)

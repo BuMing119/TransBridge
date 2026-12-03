@@ -235,6 +235,8 @@ def test_qt_palette_emits_one_request_and_closes_its_controller() -> None:
     dialog.intent_requested.connect(requests.append)
     dialog.open_palette("关于")
     item = dialog._results.item(0)
+    assert dialog._results.property("tbTaskList") is True
+    assert item.toolTip() == item.text() and not dialog._reason.text()
 
     dialog._results.itemActivated.emit(item)
     QApplication.processEvents()
@@ -243,6 +245,25 @@ def test_qt_palette_emits_one_request_and_closes_its_controller() -> None:
     assert requests[0].intent_id is IntentId.HELP_ABOUT
     assert not controller.is_open
     dialog.close()
+
+
+def test_qt_palette_keeps_blocked_reason_separate_from_full_command_tooltip():
+    reason = "该项目未准备好，" * 24 + "请先选择来源"
+    controller = CommandPaletteController(
+        CommandPaletteModel(lambda: _availability(disabled={IntentId.TRANSLATION_AI: reason}))
+    )
+    dialog = CommandPaletteDialog(controller)
+    dialog.open_palette("AI")
+    try:
+        QApplication.processEvents()
+        item = dialog._results.item(0)
+        assert reason in item.toolTip() and item.toolTip().startswith("AI 翻译")
+        assert dialog._reason.text() == reason
+        dialog._results.itemActivated.emit(item)
+        assert controller.is_open and dialog._reason.text() == reason
+        assert dialog._reason.hasFocus()
+    finally:
+        dialog.close()
 
 
 def test_qt_views_have_accessible_search_help_and_explicit_close_lifecycle() -> None:

@@ -3,8 +3,8 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QFont
+from PyQt6.QtCore import QEvent, Qt, pyqtSignal
+from PyQt6.QtGui import QFont, QPalette
 from PyQt6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
@@ -25,7 +25,30 @@ from transbridge.ui.foundation.components import (
     ThemedCard,
     configure_dialog,
 )
-from transbridge.ui.foundation.tabler_icons import tabler_icon
+from transbridge.ui.foundation.tabler_icons import tabler_pixmap
+
+
+class _ProjectIcon(QLabel):
+    _refresh_events = (QEvent.Type.PaletteChange, getattr(QEvent.Type, "DevicePixelRatioChange", None))
+
+    def __init__(self, parent, icon_id, size, role) -> None:
+        super().__init__(parent)
+        self._icon_id = icon_id
+        self._icon_size = size
+        self._color_role = role
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._refresh_icon()
+
+    def _refresh_icon(self) -> None:
+        color = self.palette().color(self._color_role)
+        self.setPixmap(tabler_pixmap(self._icon_id, self._icon_size, color, dpr=self.devicePixelRatioF()))
+
+    def event(self, event: QEvent) -> bool:
+        handled = super().event(event)
+        if event.type() in self._refresh_events and hasattr(self, "_icon_id"):
+            self._refresh_icon()
+        return handled
 
 
 class _OpenModeButton(QPushButton):
@@ -45,11 +68,8 @@ class _OpenModeButton(QPushButton):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(18, 12, 16, 12)
         layout.setSpacing(14)
-        icon = QLabel(self)
-        icon.setPixmap(tabler_icon(icon, icon_id, 26, semantic="accent").pixmap(QSize(26, 26)))
+        icon = _ProjectIcon(self, icon_id, 26, QPalette.ColorRole.Link)
         icon.setFixedSize(38, 38)
-        icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        icon.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         layout.addWidget(icon)
 
         title_label = QLabel(title, self)
@@ -60,11 +80,8 @@ class _OpenModeButton(QPushButton):
         title_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         layout.addWidget(title_label, 1, Qt.AlignmentFlag.AlignVCenter)
 
-        arrow = QLabel(self)
-        arrow.setPixmap(tabler_icon(arrow, "chevron-right", 20).pixmap(QSize(20, 20)))
+        arrow = _ProjectIcon(self, "chevron-right", 20, QPalette.ColorRole.Text)
         arrow.setFixedSize(28, 28)
-        arrow.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        arrow.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         layout.addWidget(arrow)
 
 
@@ -80,7 +97,6 @@ class ProjectOpenChoiceDialog(QDialog):
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setModal(True)
         self.setWindowTitle("打开工程")
-        self.setMinimumWidth(560)
         self._project_path = project_path
         configure_accessible_widget(
             self,
@@ -103,17 +119,17 @@ class ProjectOpenChoiceDialog(QDialog):
         project_layout = QHBoxLayout(project_card)
         project_layout.setContentsMargins(16, 12, 16, 12)
         project_layout.setSpacing(12)
-        project_icon = QLabel(project_card)
-        project_icon.setPixmap(tabler_icon(project_icon, "folder", 26, semantic="accent").pixmap(QSize(26, 26)))
+        project_icon = _ProjectIcon(project_card, "folder", 26, QPalette.ColorRole.Link)
         project_icon.setFixedSize(34, 34)
-        project_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         project_layout.addWidget(project_icon)
         project_text = QVBoxLayout()
         project_text.setContentsMargins(0, 0, 0, 0)
         project_text.setSpacing(2)
         name_label = ElidedLabel(project_name, project_card)
+        name_label.setToolTip(project_name)
         ComponentStyle.apply_static(name_label, ComponentKind.LABEL)
         path_label = ElidedLabel(project_path, project_card)
+        path_label.setToolTip(project_path)
         path_label.setProperty("tbSecondaryText", True)
         ComponentStyle.apply_static(path_label, ComponentKind.LABEL, ComponentDensity.COMPACT)
         project_text.addWidget(name_label)
@@ -145,6 +161,7 @@ class ProjectOpenChoiceDialog(QDialog):
         ComponentStyle.apply_static(cancel, ComponentKind.BUTTON)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+        self.resize(560, self.sizeHint().height())
         self.current_window_button.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _open_current_window(self) -> None:

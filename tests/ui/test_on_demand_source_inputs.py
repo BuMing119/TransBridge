@@ -97,8 +97,13 @@ def test_ai_original_requirement_uses_selected_entries_not_other_unknown_rows():
 
 def test_correspondence_preview_uses_one_selector_for_large_inputs(shared_plugin_window):
     old = EntryKey(SourceNamespace("legacy:v1"), "old")
+    long_original = "长原文" * 100 + "\n<end>"
     choices = tuple(
-        SourceSupplementChoice(EntryKey(SourceNamespace("new"), str(index)), str(index), f"Original {index}")
+        SourceSupplementChoice(
+            EntryKey(SourceNamespace("new"), str(index)),
+            str(index),
+            long_original if index == 4999 else f"Original {index}",
+        )
         for index in range(5000)
     )
     preview = SourceSupplementPreview(
@@ -122,7 +127,19 @@ def test_correspondence_preview_uses_one_selector_for_large_inputs(shared_plugin
         )
         dialog.selector.setCurrentIndex(5000)
         assert dialog.mappings() == {old: choices[-1].key}
+        assert dialog.details.isReadOnly()
+        assert dialog.table.parentWidget().objectName() == "tbTableSurface" and not dialog.table.showGrid()
+        assert long_original in dialog.details.toPlainText()
+        assert "Saved translation" in dialog.details.toPlainText()
+        assert long_original in dialog.selector.currentText() and long_original in dialog.selector.toolTip()
+        assert "对应 1 条，暂不对应 0 条" in dialog.scope.text()
         dialog.selector.setCurrentIndex(0)
+        assert dialog.mappings() == {old: None}
+        assert long_original not in dialog.details.toPlainText()
+        assert "对应 0 条，暂不对应 1 条" in dialog.scope.text()
+        dialog.table.clearSelection()
+        assert not dialog.selector.isEnabled() and not dialog.details.toPlainText()
+        dialog.selector.setCurrentIndex(5000)
         assert dialog.mappings() == {old: None}
     finally:
         dialog.close()

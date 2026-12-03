@@ -16,6 +16,7 @@ from transbridge.infra.llm_request_config import (
     TRANSLATION_OUTPUT_TOKENS,
     resolve_anthropic_endpoint,
 )
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 
 from .page_common import SettingsPage, apply_if_present, password_editor
 
@@ -31,6 +32,7 @@ class AiServicePage(SettingsPage):
         form.addRow(note)
 
         self.provider_combo = QComboBox(self)
+        ComponentStyle.apply_static(self.provider_combo, ComponentKind.INPUT)
         self.provider_combo.addItem("OpenAI 兼容", "openai_compatible")
         self.provider_combo.addItem("Anthropic", "anthropic")
         index = self.provider_combo.findData(str(getattr(config, "provider", "openai_compatible")))
@@ -38,6 +40,7 @@ class AiServicePage(SettingsPage):
         form.addRow("供应商", self.provider_combo)
 
         self.model_edit = QLineEdit(str(getattr(config, "model", "") or ""), self)
+        ComponentStyle.apply_static(self.model_edit, ComponentKind.INPUT)
         self.model_edit.setPlaceholderText("如 gpt-4o / deepseek-chat")
         form.addRow("默认模型", self.model_edit)
 
@@ -47,6 +50,7 @@ class AiServicePage(SettingsPage):
         form.addRow("API Key", self.api_key_edit)
 
         self.base_url_edit = QLineEdit(str(getattr(config, "base_url", "") or ""), self)
+        ComponentStyle.apply_static(self.base_url_edit, ComponentKind.INPUT)
         self._refresh_endpoint_placeholder()
         form.addRow("Base URL", self.base_url_edit)
 
@@ -76,6 +80,7 @@ class AiServicePage(SettingsPage):
         self.context_capacity_note.setWordWrap(True)
         form.addRow(self.context_capacity_note)
         self.context_auto_button = QPushButton("使用自动容量", self)
+        ComponentStyle.apply_static(self.context_auto_button, ComponentKind.BUTTON)
         self.context_auto_button.clicked.connect(lambda: self.context_window_spin.setValue(0))
         form.addRow(self.context_auto_button)
         self.context_window_spin.valueChanged.connect(self._refresh_context_capacity)
@@ -95,11 +100,13 @@ class AiServicePage(SettingsPage):
         self.prompt_cache_check.setToolTip("可关闭以对比缓存诊断；实际是否命中取决于供应商与模型，并以返回的用量为准。")
         form.addRow("助手缓存诊断", self.prompt_cache_check)
         self.temperature_spin = QDoubleSpinBox(self)
+        ComponentStyle.apply_static(self.temperature_spin, ComponentKind.INPUT)
         self.temperature_spin.setRange(0.0, 2.0)
         self.temperature_spin.setSingleStep(0.1)
         self.temperature_spin.setValue(float(getattr(config, "temperature", 0.0) or 0.0))
         form.addRow("Temperature", self.temperature_spin)
         self.test_button = QPushButton("测试 AI 连接", self)
+        ComponentStyle.apply_static(self.test_button, ComponentKind.BUTTON)
         form.addRow(self.test_button)
         self.test_status = QLabel("", self)
         self.test_status.setWordWrap(True)
@@ -167,6 +174,7 @@ class AiServicePage(SettingsPage):
 
 def _spin(minimum: int, maximum: int, value: int, parent) -> QSpinBox:
     widget = QSpinBox(parent)
+    ComponentStyle.apply_static(widget, ComponentKind.INPUT)
     widget.setRange(minimum, maximum)
     widget.setValue(max(minimum, min(maximum, value)))
     return widget

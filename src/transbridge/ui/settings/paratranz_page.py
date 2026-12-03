@@ -24,6 +24,7 @@ class ParaTranzSettingsPage(SettingsPage):
         super().__init__(parent)
         self._draft = draft
         form = QFormLayout(self)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         status = "凭据已配置" if token_configured else "尚未配置凭据"
         if token_read_only:
             status += "（凭据由环境变量提供）"
@@ -37,8 +38,10 @@ class ParaTranzSettingsPage(SettingsPage):
         self.token_edit = password_editor(token_configured, read_only=token_read_only, parent=self)
         form.addRow("API Token", self.token_edit)
         self.base_url_edit = QLineEdit(draft.base_url, self)
+        ComponentStyle.apply_static(self.base_url_edit, ComponentKind.INPUT)
         form.addRow("Base URL", self.base_url_edit)
         self.timeout_spin = QSpinBox(self)
+        ComponentStyle.apply_static(self.timeout_spin, ComponentKind.INPUT)
         self.timeout_spin.setRange(5, 300)
         self.timeout_spin.setValue(max(5, min(300, draft.timeout)))
         self.timeout_spin.setSuffix(" 秒")

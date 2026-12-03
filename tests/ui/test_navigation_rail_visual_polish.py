@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from types import SimpleNamespace
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -16,6 +17,7 @@ from transbridge.config.ui_preferences import DEFAULT_THEME_ID, ThemeMode
 from transbridge.ui.foundation.adapters import ThemeView
 from transbridge.ui.foundation.builtins import create_builtin_registry
 from transbridge.ui.foundation.theme_service import ThemeService
+from transbridge.ui.shell import navigation_button
 from transbridge.ui.shell.navigation_button import (
     NAV_ICON_LEFT,
     NAV_PRIMARY_HEIGHT,
@@ -197,11 +199,47 @@ def test_utility_navigation_button_hover_animates_without_layout_shift(themed_ra
 def test_page_activation_blends_from_the_rail_surface(themed_rail) -> None:
     rail, palette = themed_rail
     button = rail._paratranz_button
+    button_palette = button.palette()
+    accent = button_palette.color(QPalette.ColorRole.Link)
+    accent.setAlphaF(0.5)
+    button_palette.setColor(QPalette.ColorRole.Link, accent)
+    button.setPalette(button_palette)
     rail.set_current_page(1)
     button._active.setCurrentTime(button._active.duration() // 5)
     progress = button._active.currentValue()
     assert 0.0 < progress < 1.0
-    expected = blend_colors(palette.color(QPalette.ColorRole.Base), selected_fill_color(palette), progress)
+    expected = blend_colors(palette.color(QPalette.ColorRole.Base), selected_fill_color(button_palette), progress)
     bounds = button.geometry()
-    actual = _pixel_at(rail.grab().toImage(), bounds.right() - 6, bounds.center().y())
+    image = rail.grab().toImage()
+    actual = _pixel_at(image, bounds.right() - 6, bounds.center().y())
     assert _close_color(actual, expected, tolerance=2)
+    indicator = _pixel_at(image, bounds.left() + 1, bounds.center().y())
+    assert _close_color(indicator, blend_colors(expected, accent, progress * accent.alphaF()), tolerance=2)
+
+
+def test_palette_changes_mid_animation_and_reuses_fixed_pens_on_following_frames(themed_rail):
+    rail, _palette = themed_rail
+    button = rail._paratranz_button
+    rail.set_current_page(1)
+    button._active.setCurrentTime(60)
+    button.setFocus()
+    before = button.grab().toImage()
+    changed = button.palette()
+    changed.setColor(QPalette.ColorRole.Highlight, QColor("magenta"))
+    changed.setColor(QPalette.ColorRole.Link, QColor("cyan"))
+    button.setPalette(changed)
+    assert 0 < button._active.currentValue() < 1
+    assert before != button.grab().toImage()
+    assert button._paint.focus_pen.color() == changed.link().color()
+    divider = rail.findChild(NavigationDivider)
+    divider.grab()
+
+    with (
+        patch.object(navigation_button, "QPen", wraps=navigation_button.QPen) as build_pen,
+        patch.object(navigation_button, "neutral_hover_color", wraps=neutral_hover_color) as build_hover,
+    ):
+        button._active.setCurrentTime(90)
+        assert button.grab().toImage() != before
+        assert not divider.grab().isNull()
+        build_pen.assert_not_called()
+        build_hover.assert_not_called()

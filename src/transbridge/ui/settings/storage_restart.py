@@ -8,6 +8,7 @@ from PyQt6.QtCore import QProcess, Qt, QThread, QTimer, pyqtSignal
 from PyQt6.QtWidgets import QDialog, QLabel, QMessageBox, QProgressBar, QVBoxLayout
 
 from transbridge.config.storage_migration import migrate_storage
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 from transbridge.ui.shell.project_window_launcher import project_window_command
 
 
@@ -48,6 +49,7 @@ class _MigrationDialog(QDialog):
         status.setWordWrap(True)
         layout.addWidget(status)
         progress = QProgressBar(self)
+        ComponentStyle.apply_static(progress, ComponentKind.PROGRESS)
         progress.setRange(0, 0)
         layout.addWidget(progress)
         self.worker = _MigrationWorker(destination, self)

@@ -9,6 +9,8 @@ from transbridge.application.contracts import JobRef, OperationOutcome
 from transbridge.application.tasks import JobState, OwnerRef, TaskCenterAction, TaskNavigationIntent
 from transbridge.application.tasks.models import TaskAccessError
 from transbridge.application.translation.task_history import TaskHistoryStore
+from transbridge.ui.foundation.components import configure_dialog
+from transbridge.ui.foundation.components.review import style_dialog_buttons, style_readonly_field
 from transbridge.ui.operations.execution_result import execution_receipt
 from transbridge.ui.windowing import show_and_activate
 
@@ -172,15 +174,17 @@ class DesktopTaskNavigation:
             )
             text += "\n\n" + (receipt.details if diagnostics_only else receipt.text + "\n\n" + receipt.details)
         dialog = QDialog(self._host)
+        configure_dialog(dialog)
         dialog.setWindowTitle("任务诊断" if diagnostics_only else "任务结果")
         dialog.resize(760, 480)
         layout = QVBoxLayout(dialog)
         content = QPlainTextEdit(dialog)
-        content.setReadOnly(True)
+        style_readonly_field(content)
         content.setPlainText(text)
         content.setAccessibleName(dialog.windowTitle())
         layout.addWidget(content)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Close, dialog)
+        style_dialog_buttons(buttons)
         buttons.rejected.connect(dialog.close)
         layout.addWidget(buttons)
         self._dialogs.append(dialog)

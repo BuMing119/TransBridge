@@ -5,8 +5,8 @@ from time import monotonic_ns
 
 from PyQt6 import sip
 from PyQt6.QtCore import QObject
-from PyQt6.QtWidgets import QPushButton
 
+from transbridge.ui.foundation.components import make_primary_button
 from transbridge.ui.workers import get_http_error_bus
 
 
@@ -21,7 +21,7 @@ class ParaTranzAuthNotice(QObject):
         self._verified_at = 0
         self._editing = False
         self._login_attempt = None
-        self.button = QPushButton("ParaTranz 登录已失效 · 重新登录", status_bar)
+        self.button = make_primary_button("ParaTranz 登录已失效 · 重新登录", status_bar)
         status_bar.addPermanentWidget(self.button)
         self.button.hide()
         self.button.clicked.connect(self._open_current)

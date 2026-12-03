@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import QCheckBox, QComboBox, QFormLayout, QLabel, QSpinBox,
 
 from transbridge.application.translation.ai_execution_profile import apply_profile_settings, ensure_workflow_profiles
 from transbridge.config.language_profiles import discover_language_profiles
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 
 from .page_common import SettingsPage, apply_if_present
 
@@ -45,18 +46,22 @@ class AiDefaultsPage(SettingsPage):
         root.addWidget(note)
         form_host = QWidget(self)
         form = QFormLayout(form_host)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.preset_combo = QComboBox(form_host)
+        ComponentStyle.apply_static(self.preset_combo, ComponentKind.INPUT)
         for value, label in _PRESETS:
             self.preset_combo.addItem(label, value)
         self.preset_combo.currentIndexChanged.connect(self._switch_preset)
         form.addRow("默认方案", self.preset_combo)
         self.target_lang_combo = QComboBox(form_host)
+        ComponentStyle.apply_static(self.target_lang_combo, ComponentKind.INPUT)
         for profile in discover_language_profiles():
             self.target_lang_combo.addItem(f"{profile.display_name} ({profile.locale})", profile.locale)
         current_locale = str(getattr(config, "target_lang", "zh_CN"))
         self.target_lang_combo.setCurrentIndex(max(0, self.target_lang_combo.findData(current_locale)))
         form.addRow("默认目标语言", self.target_lang_combo)
         self.strategy_combo = QComboBox(form_host)
+        ComponentStyle.apply_static(self.strategy_combo, ComponentKind.INPUT)
         self.strategy_combo.addItem("校对", "proofread")
         self.strategy_combo.addItem("严格（独立多阶段）", "strict")
         form.addRow("质量处理策略", self.strategy_combo)
@@ -66,20 +71,24 @@ class AiDefaultsPage(SettingsPage):
             self.bool_controls[field] = control
             form.addRow(control)
         self.scope_combo = QComboBox(form_host)
+        ComponentStyle.apply_static(self.scope_combo, ComponentKind.INPUT)
         for label, value in (("全部", "all"), ("仅通过检测", "passed"), ("仅有问题", "has_issues")):
             self.scope_combo.addItem(label, value)
         form.addRow("润色范围", self.scope_combo)
         self.level_combo = QComboBox(form_host)
+        ComponentStyle.apply_static(self.level_combo, ComponentKind.INPUT)
         for label, value in (("轻度", "light"), ("适中", "moderate"), ("增强", "aggressive")):
             self.level_combo.addItem(label, value)
         form.addRow("润色强度", self.level_combo)
         self.batch_controls: dict[str, QSpinBox] = {}
         for field, label in _BATCH_FIELDS:
             control = QSpinBox(form_host)
+            ComponentStyle.apply_static(control, ComponentKind.INPUT)
             control.setRange(1, 10_000)
             self.batch_controls[field] = control
             form.addRow(label, control)
         self.order_combo = QComboBox(form_host)
+        ComponentStyle.apply_static(self.order_combo, ComponentKind.INPUT)
         self.order_combo.addItem("串行", "serial")
         self.order_combo.addItem("并行", "parallel")
         self.order_combo.setCurrentIndex(

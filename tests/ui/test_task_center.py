@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QDockWidget, QMainWindow, QWidget
 import pytest
 
@@ -12,6 +13,7 @@ from transbridge.application.contracts import JobRef
 from transbridge.application.tasks import (
     JobCapabilities,
     JobSpec,
+    JobState,
     OwnerRef,
     RuntimeTaskProjection,
     TaskActionAvailability,
@@ -20,6 +22,7 @@ from transbridge.application.tasks import (
     TaskCenterItem,
     TaskNavigationIntent,
     TaskRuntime,
+    activity_from_snapshot,
 )
 from transbridge.bootstrap.runtime import UseCaseRegistry
 from transbridge.ui.shell import intent_composition as intent_composition_module
@@ -66,6 +69,11 @@ def test_task_center_tracks_runtime_events_and_only_enables_real_actions(qapp):
         permissions=frozenset({"gui"}),
     )
     panel = TaskCenterPanel()
+    panel.resize(420, 340)
+    panel.show()
+    qapp.processEvents()
+    assert panel._selection_actions.isHidden()
+    assert panel._tabs.property("tbComponentKind") == "tabs"
     assert panel.accessibleName() == "任务活动中心"
     assert all(button.accessibleName() for button in (panel._pause, panel._resume, panel._cancel))
     controller = TaskCenterController(runtime, context, panel)
@@ -86,6 +94,11 @@ def test_task_center_tracks_runtime_events_and_only_enables_real_actions(qapp):
 
     assert panel._current.count() == 1
     panel._current.setCurrentRow(0)
+    panel._current.clearSelection()
+    assert panel._current.currentRow() == 0 and panel._selection_actions.isHidden()
+    assert "请选择任务" in panel._reason.text()
+    panel._current.setCurrentRow(0)
+    assert panel._pause.isVisible() and panel._cancel.isVisible() and panel._resume.isHidden()
     assert panel._pause.isEnabled()
     assert panel._cancel.isEnabled()
     assert not panel._resume.isEnabled()
@@ -104,11 +117,14 @@ def test_task_center_tracks_runtime_events_and_only_enables_real_actions(qapp):
     assert panel._cancel.isEnabled()
     assert not panel._resume.isEnabled()
 
-    panel._pause.click()
+    panel._pause.setFocus()
+    QTest.keyClick(panel._pause, Qt.Key.Key_Space)
     qapp.processEvents()
     assert not panel._pause.isEnabled()
     assert panel._resume.isEnabled()
+    assert panel._resume.isVisible() and panel._pause.isHidden() and panel._current.hasFocus()
     controller.close()
+    panel.close()
 
 
 def test_task_center_and_assistant_use_the_same_revision_checked_controls(qapp):
@@ -146,6 +162,41 @@ def test_task_center_and_assistant_use_the_same_revision_checked_controls(qapp):
     finally:
         controller.close()
         TaskManager.reset()
+        panel.close()
+
+
+def test_current_task_cancel_only_and_busy_transitions_keep_the_selected_scope(qapp):
+    tasks = TaskRuntime(id_generator=_Ids(), clock=_Clock())
+    owner = OwnerRef("tester", "gui")
+    title = "本地化工作任务" * 36 + "最终批次"
+    ref = tasks.submit(JobSpec("translate", "project:one", "fingerprint", title), owner).ref
+    running = activity_from_snapshot(tasks.start(ref, owner))
+    panel = TaskCenterPanel()
+    panel.setStyleSheet("QWidget { font-size: 14pt; }")
+    panel.resize(420, 340)
+    panel.show()
+    calls = []
+    panel.cancel_requested.connect(lambda *args: calls.append(args))
+    try:
+        panel.render_activity(replace(running, available_actions=TaskActionAvailability(cancel=True)))
+        panel._current.setCurrentRow(0)
+        qapp.processEvents()
+        item = panel._current.item(0)
+        assert (
+            title in item.toolTip() and panel._current.visualItemRect(item).width() == panel._current.viewport().width()
+        )
+        assert panel._cancel.text() == "取消" and title in panel._cancel.accessibleDescription()
+        assert panel._cancel.accessibleName() == "停止所选任务"
+        panel._cancel.setFocus()
+        QTest.keyClick(panel._cancel, Qt.Key.Key_Space)
+        assert calls == [(running.run_id, running.revision)]
+        panel.render_activity(replace(running, state=JobState.CANCELLING, available_actions=TaskActionAvailability()))
+        assert panel._selection_actions.isHidden() and panel._current.hasFocus()
+        assert panel._cancel.accessibleName() == "停止所选任务"
+        assert panel._current.selectedItems() == [item] and "正在停止" in item.text()
+        panel._cancel.click()
+        assert len(calls) == 1
+    finally:
         panel.close()
 
 
@@ -215,8 +266,11 @@ def test_task_center_renders_and_routes_only_catalog_available_actions(qapp) -> 
     assert all(button.isEnabled() for button in (panel._retry, panel._open_result, panel._open_log))
     assert panel._reason.isHidden()
     reason = "输出文件不存在，请重新执行任务。"
-    panel.render_history((replace(actions.history[0], reason_message=reason),))
-    panel._history.setCurrentRow(0)
+    updated = replace(actions.history[0], reason_message=reason, display_name="历史翻译任务" * 100)
+    panel.render_history((updated,))
+    assert panel._history.selectedItems() == [panel._history.item(0)]
+    assert updated.display_name in panel._history.item(0).toolTip()
+    assert reason in panel._history.item(0).toolTip()
     assert panel._reason.text() == reason
     assert not panel._reason.isHidden()
 
@@ -232,6 +286,10 @@ def test_task_center_renders_and_routes_only_catalog_available_actions(qapp) -> 
     panel._recover.click()
     qapp.processEvents()
     assert actions.executed[-1] == ("checkpoint-one", TaskCenterAction.RECOVER)
+    panel.render_recovery((
+        replace(actions.recovery[0], available_actions=TaskActionAvailability(), reason_message=reason),
+    ))
+    assert panel._selection_actions.isHidden() and panel._reason.text() == reason
     controller.close()
 
 

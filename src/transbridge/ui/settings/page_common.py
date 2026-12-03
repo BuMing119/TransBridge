@@ -7,6 +7,9 @@ from collections.abc import Callable
 
 from PyQt6.QtWidgets import QFormLayout, QLabel, QLineEdit, QWidget
 
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.ui.foundation.components.review import style_readonly_field
+
 
 class SettingsPage(QWidget):
     """Minimal page contract consumed by the settings composition root."""
@@ -34,13 +37,13 @@ def password_editor(
     editor = QLineEdit(parent)
     editor.setEchoMode(QLineEdit.EchoMode.Password)
     if read_only:
+        style_readonly_field(editor)
         editor.setEnabled(False)
         editor.setProperty("environmentCredential", True)
         editor.setPlaceholderText("由环境变量提供（只读）")
-    elif configured:
-        editor.setPlaceholderText("已配置；留空保持不变")
     else:
-        editor.setPlaceholderText("未配置")
+        ComponentStyle.apply_static(editor, ComponentKind.INPUT)
+        editor.setPlaceholderText("已配置；留空保持不变" if configured else "未配置")
     return editor
 
 

@@ -4,6 +4,7 @@
 from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QLabel, QVBoxLayout
 
 from transbridge.ui.foundation.components import configure_dialog
+from transbridge.ui.foundation.components.review import style_dialog_buttons
 from transbridge.ui.text_encoding_fields import TextEncodingFields
 
 
@@ -30,6 +31,7 @@ class ProjectTextEncodingDialog(QDialog):
         self._next = self._buttons.button(QDialogButtonBox.StandardButton.Save)
         self._next.setText("保存")
         self._buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("取消")
+        style_dialog_buttons(self._buttons, primary=QDialogButtonBox.StandardButton.Save)
         self._buttons.accepted.connect(self.accept)
         self._buttons.rejected.connect(self.reject)
         layout.addWidget(self._buttons)

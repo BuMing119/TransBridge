@@ -116,6 +116,10 @@ def test_preview_explains_all_variant_and_unverified_impact():
     assert "无法核验 6" in preview.summary.text()
     row = preview.differences.topLevelItem(0)
     assert row.isExpanded()
+    assert preview.differences.parentWidget().objectName() == "tbTableSurface"
+    assert not preview.differences.alternatingRowColors()
+    assert row.child(0).toolTip(1) == "old.esp" and row.child(1).toolTip(1) == "new.esp"
+    assert dialog.table.parentWidget().objectName() == "tbTableSurface" and not dialog.table.showGrid()
     assert row.child(1).text(1) == "new.esp"
     assert "顺序变化 7" in row.child(2).text(1)
     assert dialog.primary_button.text() == "更新 1 个来源"

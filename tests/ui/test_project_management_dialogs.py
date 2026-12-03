@@ -95,7 +95,9 @@ def test_version_list_dispatches_existing_commands_and_refreshes_on_projection(a
         assert dialog._versions.count() == 2
         assert dialog._versions.currentItem().text() == "初版（当前）"
         assert not dialog._activate.isEnabled()
+        assert dialog._activate.isHidden()
         dialog._versions.setCurrentRow(1)
+        assert not dialog._activate.isHidden()
         dialog._activate.click()
         dialog._create.click()
         dialog._copy.click()
@@ -174,6 +176,11 @@ def test_history_read_failure_and_busy_rejection_allow_a_retry(app):
         transfer.complete((ProjectSnapshotInfo("id", "备份", 1),))
         dialog._snapshots.setCurrentRow(0)
         assert dialog._restore.isEnabled()
+        assert not dialog._selection_actions.isHidden()
+        dialog._snapshots.clearSelection()
+        assert dialog._selection_actions.isHidden() and not dialog._delete.isEnabled()
+        dialog._apply(transfer.remove_snapshot)
+        assert not transfer.pending
     finally:
         dialog.close()
 

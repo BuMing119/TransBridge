@@ -6,6 +6,8 @@ from __future__ import annotations
 from PyQt6.QtWidgets import QAbstractItemView, QFormLayout, QLineEdit, QListWidget, QListWidgetItem, QSpinBox
 
 from transbridge.config.translation_preferences import apply_term_preferences, ordered_term_sources
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.ui.foundation.components.review import style_review_list
 
 from .page_common import SettingsPage, apply_if_present
 
@@ -23,28 +25,37 @@ class TerminologySettingsPage(SettingsPage):
         super().__init__(parent)
         self._config = config
         form = QFormLayout(self)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         self.priority_list = QListWidget(self)
+        style_review_list(self.priority_list)
         self.priority_list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         labels = dict(_SOURCES)
         priorities = list(getattr(config, "term_priority", ()) or ())
         for key in ordered_term_sources(priorities):
             item = QListWidgetItem(labels[key])
+            item.setToolTip(item.text())
             item.setData(256, key)
             self.priority_list.addItem(item)
         form.addRow("来源优先级", self.priority_list)
         self.json_edit = QLineEdit(str(getattr(config, "local_json_path", "") or ""), self)
+        ComponentStyle.apply_static(self.json_edit, ComponentKind.INPUT)
         form.addRow("本地 JSON", self.json_edit)
         self.csv_edit = QLineEdit(str(getattr(config, "local_csv_path", "") or ""), self)
+        ComponentStyle.apply_static(self.csv_edit, ComponentKind.INPUT)
         form.addRow("本地 CSV", self.csv_edit)
         self.excel_edit = QLineEdit(str(getattr(config, "local_excel_path", "") or ""), self)
+        ComponentStyle.apply_static(self.excel_edit, ComponentKind.INPUT)
         form.addRow("本地 Excel", self.excel_edit)
         self.original_col_edit = QLineEdit(str(getattr(config, "excel_original_col", "A") or "A"), self)
+        ComponentStyle.apply_static(self.original_col_edit, ComponentKind.INPUT)
         self.original_col_edit.setMaximumWidth(80)
         form.addRow("Excel 原文列", self.original_col_edit)
         self.translation_col_edit = QLineEdit(str(getattr(config, "excel_translation_col", "B") or "B"), self)
+        ComponentStyle.apply_static(self.translation_col_edit, ComponentKind.INPUT)
         self.translation_col_edit.setMaximumWidth(80)
         form.addRow("Excel 译文列", self.translation_col_edit)
         self.max_terms_spin = QSpinBox(self)
+        ComponentStyle.apply_static(self.max_terms_spin, ComponentKind.INPUT)
         self.max_terms_spin.setRange(1, 10_000)
         self.max_terms_spin.setValue(int(getattr(config, "max_terms_per_batch", 50) or 50))
         form.addRow("每批术语上限", self.max_terms_spin)

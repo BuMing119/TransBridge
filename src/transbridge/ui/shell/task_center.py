@@ -3,11 +3,10 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QObject, Qt, pyqtSignal
+from PyQt6.QtCore import QObject, QSignalBlocker, Qt, pyqtSignal
 from PyQt6.QtGui import QShowEvent
 from PyQt6.QtWidgets import (
-    QHBoxLayout,
-    QLabel,
+    QApplication,
     QListWidget,
     QListWidgetItem,
     QPushButton,
@@ -19,6 +18,7 @@ from PyQt6.QtWidgets import (
 from transbridge.application.contracts import JobRef
 from transbridge.application.tasks import (
     OwnerRef,
+    TaskActionAvailability,
     TaskCenterAction,
     TaskCenterActions,
     TaskCenterItem,
@@ -29,8 +29,10 @@ from transbridge.application.tasks import (
     TaskRuntime,
 )
 from transbridge.ui.foundation.accessibility import configure_accessible_widget, update_accessible_state
-from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState, WrappingLabel
+from transbridge.ui.foundation.components.review import style_review_list
 from transbridge.ui.presentation.task_projection import TaskProjectionBinding
+from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
 
 
 class TaskCenterPanel(QWidget):
@@ -48,6 +50,7 @@ class TaskCenterPanel(QWidget):
         self._initial_focus_set = False
         root = QVBoxLayout(self)
         self._tabs = QTabWidget()
+        ComponentStyle.apply_static(self._tabs, ComponentKind.TABS)
         self._tabs.setAccessibleName("任务分类")
         self._current = QListWidget()
         self._current.setAccessibleName("当前任务")
@@ -56,25 +59,26 @@ class TaskCenterPanel(QWidget):
         self._recovery = QListWidget()
         self._recovery.setAccessibleName("可恢复任务")
         for task_list in (self._current, self._history, self._recovery):
-            ComponentStyle.apply_static(task_list, ComponentKind.TABLE)
+            style_review_list(task_list)
         self._tabs.addTab(self._current, "当前")
         self._tabs.addTab(self._history, "历史")
         self._tabs.addTab(self._recovery, "恢复")
         root.addWidget(self._tabs)
         self._feature_recovery = QPushButton("查看任务成果与恢复记录…")
+        ComponentStyle.apply_static(self._feature_recovery, ComponentKind.BUTTON)
         self._feature_recovery.setToolTip("查看已保存的任务成果，或继续当前版本支持恢复的任务。")
         self._feature_recovery.setAccessibleName("查看任务成果与恢复记录")
         self._feature_recovery.hide()
         self._feature_recovery.clicked.connect(self.feature_recovery_requested)
         root.addWidget(self._feature_recovery)
-        self._reason = QLabel("请选择任务。")
-        self._reason.setWordWrap(True)
+        self._reason = WrappingLabel("请选择任务。")
         self._reason.setAccessibleName("任务操作与恢复说明")
         self._reason.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         ComponentStyle.apply_static(self._reason, ComponentKind.NOTIFICATION)
         ComponentStyle.apply_state(self._reason, SemanticState.INFO)
         root.addWidget(self._reason)
-        actions = QHBoxLayout()
+        self._selection_actions = QWidget()
+        actions = FilterFlowLayout(self._selection_actions)
         self._pause = QPushButton("暂停")
         self._resume = QPushButton("继续")
         self._cancel = QPushButton("停止")
@@ -94,10 +98,9 @@ class TaskCenterPanel(QWidget):
             button.setEnabled(False)
             actions.addWidget(button)
         ComponentStyle.apply_state(self._cancel, SemanticState.WARNING)
-        root.addLayout(actions)
-        self._current.currentItemChanged.connect(lambda *_: self._update_actions())
-        self._history.currentItemChanged.connect(lambda *_: self._update_actions())
-        self._recovery.currentItemChanged.connect(lambda *_: self._update_actions())
+        root.addWidget(self._selection_actions)
+        for task_list in (self._current, self._history, self._recovery):
+            task_list.itemSelectionChanged.connect(self._update_actions)
         self._tabs.currentChanged.connect(lambda *_: self._update_actions())
         self._pause.clicked.connect(lambda: self._emit_selected(self.pause_requested))
         self._resume.clicked.connect(lambda: self._emit_selected(self.resume_requested))
@@ -106,6 +109,7 @@ class TaskCenterPanel(QWidget):
         self._retry.clicked.connect(lambda: self._emit_action(TaskCenterAction.RETRY))
         self._open_result.clicked.connect(lambda: self._emit_action(TaskCenterAction.OPEN_RESULT))
         self._open_log.clicked.connect(lambda: self._emit_action(TaskCenterAction.OPEN_LOG))
+        self._update_actions()
 
     def set_feature_recovery_available(self, available: bool) -> None:
         self._feature_recovery.setVisible(available)
@@ -136,26 +140,28 @@ class TaskCenterPanel(QWidget):
         if state.state.value == "completed" and dict(state.progress).get("operation_outcome") == "partial":
             label = "部分完成"
         item.setText(f"{state.display_context.title}  ·  {label}")
-        item.setToolTip(f"Run ID: {state.run_id}")
+        item.setToolTip(f"{item.text()}\nRun ID: {state.run_id}")
         self._update_actions()
 
     def render_history(self, records) -> None:
+        records = tuple(records)
         self._history_items = {record.run_id: record for record in records}
-        self._history.clear()
-        for record in records:
-            item = QListWidgetItem(f"{record.display_name}  ·  {record.state_label}")
-            item.setData(Qt.ItemDataRole.UserRole, record)
-            item.setToolTip(f"Run ID: {record.run_id}")
-            self._history.addItem(item)
-        self._update_actions()
+        self._render_records(self._history, records)
 
     def render_recovery(self, records) -> None:
-        self._recovery.clear()
-        for record in records:
-            item = QListWidgetItem(f"{record.display_name}  ·  {record.state_label}")
-            item.setData(Qt.ItemDataRole.UserRole, record)
-            item.setToolTip(record.reason_message)
-            self._recovery.addItem(item)
+        self._render_records(self._recovery, records)
+
+    def _render_records(self, task_list, records) -> None:
+        selected = task_list.selectedItems()
+        selected_key = selected[0].data(Qt.ItemDataRole.UserRole).key if selected else None
+        with QSignalBlocker(task_list):
+            task_list.clear()
+            for record in records:
+                item = QListWidgetItem(f"{record.display_name}  ·  {record.state_label}", task_list)
+                item.setData(Qt.ItemDataRole.UserRole, record)
+                item.setToolTip(f"{item.text()}\nRun ID: {record.run_id}\n{record.reason_message or ''}".rstrip())
+                if record.key == selected_key:
+                    task_list.setCurrentItem(item)
         self._update_actions()
 
     def show_error(self, message: str) -> None:
@@ -165,71 +171,75 @@ class TaskCenterPanel(QWidget):
         self._reason.setProperty("tbStatusId", "error")
         ComponentStyle.apply_state(self._reason, SemanticState.ERROR)
 
-    def _update_actions(self) -> None:
+    def _selected_state(self):
         selected_list = self._tabs.currentWidget()
-        item = selected_list.currentItem()
-        if item is None:
-            state = None
-        elif selected_list is self._current:
-            state = self._states.get(item.data(Qt.ItemDataRole.UserRole))
-            if state is not None and state.is_terminal:
-                state = self._history_items.get(state.run_id, state)
-        else:
-            state = item.data(Qt.ItemDataRole.UserRole)
-        available = None if state is None else state.available_actions
-        current_selected = selected_list is self._current
-        self._pause.setEnabled(bool(current_selected and available and available.pause))
-        self._resume.setEnabled(bool(current_selected and available and available.resume))
-        self._cancel.setEnabled(bool(current_selected and available and (available.stop or available.cancel)))
-        self._recover.setEnabled(bool(available and available.recover))
-        self._retry.setEnabled(bool(available and available.retry))
-        self._retry.setText(
-            "重新准备…" if isinstance(state, TaskCenterItem) and state.retry_requires_preparation else "重试"
+        selected = selected_list.selectedItems()
+        if not selected:
+            return None
+        value = selected[0].data(Qt.ItemDataRole.UserRole)
+        if selected_list is not self._current:
+            return value
+        state = self._states.get(value)
+        if state is not None and state.is_terminal:
+            return self._history_items.get(state.run_id, state)
+        return state
+
+    def _update_actions(self) -> None:
+        state = self._selected_state()
+        focus = QApplication.focusWidget()
+        available = state.available_actions if state is not None else TaskActionAvailability()
+        current_selected = self._tabs.currentWidget() is self._current
+        record = isinstance(state, TaskCenterItem)
+        actions = (
+            (self._pause, current_selected and available.pause),
+            (self._resume, current_selected and available.resume),
+            (self._cancel, current_selected and (available.stop or available.cancel)),
+            (self._recover, record and available.recover),
+            (self._retry, record and available.retry),
+            (self._open_result, record and available.open_result),
+            (self._open_log, record and available.open_log),
         )
-        self._open_result.setEnabled(bool(available and available.open_result))
-        self._open_log.setEnabled(bool(available and available.open_log))
-        for button in self._action_buttons():
+        self._retry.setText("重新准备…" if record and state.retry_requires_preparation else "重试")
+        stop_label = "取消" if available.cancel and not available.stop else "停止"
+        self._cancel.setText(stop_label)
+        has_action = any(enabled for _, enabled in actions)
+        for button, enabled in actions:
+            button.setEnabled(enabled)
+            button.setVisible(enabled)
             button.setToolTip("")
             button.setAccessibleDescription("")
+        self._selection_actions.setVisible(has_action)
+        explanation = "" if has_action else "此任务当前没有可用操作。"
         if state is None:
+            status_id = "empty"
             explanation = "请选择任务。"
-            self._reason.setText(explanation)
-            update_accessible_state(self._reason, explanation)
             for button in self._action_buttons():
                 button.setAccessibleDescription(explanation)
         elif isinstance(state, TaskCenterItem):
-            explanation = state.reason_message or ""
-            self._reason.setText(explanation)
-            self._reason.setAccessibleDescription(explanation)
-            self._reason.setProperty("tbStatusId", state.source)
-            ComponentStyle.apply_state(self._reason, SemanticState.INFO)
+            status_id = state.source
+            explanation = state.reason_message or explanation
         else:
             title = state.display_context.title
-            recovery = "停止后保留已完成结果。"
-            explanation = ""
-            self._reason.setText(explanation)
-            self._reason.setAccessibleDescription(explanation)
-            self._reason.setProperty("tbStatusId", state.state.value)
-            ComponentStyle.apply_state(self._reason, SemanticState.INFO)
-            self._cancel.setToolTip(f"停止“{title}”。{recovery}")
+            status_id = state.state.value
+            stop_detail = f"{stop_label}“{title}”。"
+            if available.stop:
+                stop_detail += "停止后保留已完成结果。"
+            self._cancel.setToolTip(stop_detail)
             self._cancel.setAccessibleDescription(self._cancel.toolTip())
             self._pause.setAccessibleDescription(f"暂停：{title}")
             self._resume.setAccessibleDescription(f"继续：{title}")
+        self._reason.setText(explanation)
+        self._reason.setAccessibleDescription(explanation)
+        self._reason.setProperty("tbStatusId", status_id)
+        if self._reason.property("tbSemanticState") != SemanticState.INFO.value:
+            ComponentStyle.apply_state(self._reason, SemanticState.INFO)
         self._reason.setVisible(bool(explanation))
+        if focus in self._action_buttons() and not focus.isEnabled():
+            self._tabs.currentWidget().setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _emit_action(self, action: TaskCenterAction) -> None:
-        selected_list = self._tabs.currentWidget()
-        item = selected_list.currentItem()
-        if item is None:
-            return
-        state = (
-            self._states.get(item.data(Qt.ItemDataRole.UserRole))
-            if selected_list is self._current
-            else item.data(Qt.ItemDataRole.UserRole)
-        )
-        if selected_list is self._current and state is not None and state.is_terminal:
-            state = self._history_items.get(state.run_id, state)
-        if state is not None:
+        state = self._selected_state()
+        if isinstance(state, TaskCenterItem):
             self.action_requested.emit(state, action)
 
     def _action_buttons(self) -> tuple[QPushButton, ...]:
@@ -246,11 +256,8 @@ class TaskCenterPanel(QWidget):
     def _emit_selected(self, signal) -> None:
         if self._tabs.currentWidget() is not self._current:
             return
-        item = self._current.currentItem()
-        if item is None:
-            return
-        state = self._states.get(item.data(Qt.ItemDataRole.UserRole))
-        if state is not None:
+        state = self._selected_state()
+        if state is not None and not isinstance(state, TaskCenterItem):
             signal.emit(state.run_id, state.revision)
 
     @staticmethod

@@ -11,6 +11,8 @@ from transbridge.config.storage_location import (
     default_progress_path,
     selected_storage_root,
 )
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, make_primary_button
+from transbridge.ui.foundation.components.review import style_readonly_field
 
 
 class StorageSettingsPage(QWidget):
@@ -32,6 +34,7 @@ class StorageSettingsPage(QWidget):
             layout.addStretch()
             return
         paths = QFormLayout()
+        paths.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         if self._current is None:
             paths.addRow("当前项目与设置", self._path_label(str(default_data_path())))
             paths.addRow("当前翻译进度", self._path_label(str(default_progress_path())))
@@ -41,9 +44,10 @@ class StorageSettingsPage(QWidget):
         paths.addRow("新位置", self.preview)
         layout.addLayout(paths)
         self.choose = QPushButton("更改位置…", self)
+        ComponentStyle.apply_static(self.choose, ComponentKind.BUTTON)
         self.choose.clicked.connect(self._select)
         layout.addWidget(self.choose, alignment=Qt.AlignmentFlag.AlignLeft)
-        self.move = QPushButton("迁移并重启", self)
+        self.move = make_primary_button("迁移并重启", self)
         self.move.setAutoDefault(False)
         self.move.setEnabled(False)
         self.move.clicked.connect(self._confirm)
@@ -52,7 +56,8 @@ class StorageSettingsPage(QWidget):
 
     def _path_label(self, text):
         field = QLineEdit(text, self)
-        field.setReadOnly(True)
+        style_readonly_field(field)
+        field.setToolTip(text)
         field.setCursorPosition(0)
         return field
 

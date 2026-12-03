@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
-from PyQt6.QtWidgets import QDialog, QLabel, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QDialog, QLabel, QVBoxLayout, QWidget
+
+from transbridge.ui.foundation.components import configure_dialog, make_primary_button
 
 
 class CloseProgress:
@@ -17,13 +19,14 @@ class CloseProgress:
             return
         # Parentless: disabling the workbench/main window must not disable return.
         dialog = self._dialog = QDialog()
+        configure_dialog(dialog)
         dialog.setProperty("tbCloseProgress", True)
         dialog.setWindowTitle("正在关闭")
         layout = QVBoxLayout(dialog)
         note = QLabel("正在保存内容并等待后台任务安全结束。你可以返回工作台，稍后再退出。", dialog)
         note.setWordWrap(True)
         layout.addWidget(note)
-        button = QPushButton("返回工作台", dialog)
+        button = make_primary_button("返回工作台", dialog)
         button.setAccessibleName("取消退出并返回工作台")
         layout.addWidget(button)
         button.clicked.connect(self._cancel)

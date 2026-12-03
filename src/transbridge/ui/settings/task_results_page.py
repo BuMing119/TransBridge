@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import QComboBox, QFormLayout, QLabel, QWidget
 
 from transbridge.application.translation.result_merge import ResultConflictPolicy
 from transbridge.config.task_results import TaskResultPreferences
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 
 
 class TaskResultsSettingsPage(QWidget):
@@ -15,6 +16,7 @@ class TaskResultsSettingsPage(QWidget):
         self._repository = repository
         self._loaded = None
         layout = QFormLayout(self)
+        layout.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         note = QLabel("仅用于之后新任务中的同词条冲突；原文变化或删除的词条会保留待处理。", self)
         note.setWordWrap(True)
         layout.addRow(note)
@@ -36,6 +38,7 @@ class TaskResultsSettingsPage(QWidget):
 
     def _combo(self, label: str) -> QComboBox:
         combo = QComboBox(self)
+        ComponentStyle.apply_static(combo, ComponentKind.INPUT)
         combo.setAccessibleName(label)
         for text, policy in (
             ("保留工作台内容", ResultConflictPolicy.KEEP_CURRENT),

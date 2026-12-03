@@ -6,10 +6,37 @@ from __future__ import annotations
 from dataclasses import replace
 from uuid import uuid4
 
-from PyQt6.QtCore import QObject, pyqtSignal
+from PyQt6.QtCore import QObject, Qt, pyqtSignal
 from PyQt6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox
 
+from transbridge.ui.foundation.components.review import style_dialog_buttons
 from transbridge.ui.project_package_dialogs import ImportedProjectDialog, choose_project_package
+
+
+def _confirm_snapshot(parent, snapshot, *, restore: bool) -> bool:
+    box = QMessageBox(parent)
+    box.setTextFormat(Qt.TextFormat.PlainText)
+    box.setWindowTitle("确认恢复" if restore else "确认删除历史还原点")
+    box.setIcon(QMessageBox.Icon.Question if restore else QMessageBox.Icon.Warning)
+    box.setText(
+        f"恢复“{snapshot.name}”会替换当前版本内容。若还原点包含旧来源，工程版本会同步恢复来源修订。\n"
+        "系统会保留恢复前的还原点。是否继续？"
+        if restore
+        else f"将永久删除“{snapshot.name}”。此操作不可撤销，是否继续？"
+    )
+    box.setInformativeText(f"修订 {snapshot.revision} · {snapshot.identity}")
+    buttons = QMessageBox.StandardButton
+    box.setStandardButtons(buttons.Yes | buttons.No)
+    box.button(buttons.Yes).setText("恢复所选还原点" if restore else "永久删除还原点")
+    box.button(buttons.No).setText("取消")
+    style_dialog_buttons(box, danger=buttons.Yes)
+    if not restore:
+        box.setDefaultButton(buttons.No)
+    box.setEscapeButton(buttons.No)
+    try:
+        return box.exec() == buttons.Yes
+    finally:
+        box.deleteLater()
 
 
 class ProjectTransferCoordinator(QObject):
@@ -99,7 +126,7 @@ class ProjectTransferCoordinator(QObject):
             if not snapshots:
                 QMessageBox.information(self._host, "无历史还原点", "当前版本尚无历史还原点。")
                 return
-            items = [f"{item.name}（修订 {item.revision} · {item.identity[:8]}）" for item in snapshots]
+            items = [f"{item.name}（修订 {item.revision} · {item.identity}）" for item in snapshots]
             choice, ok = QInputDialog.getItem(self._host, title, "选择还原点:", items, 0, False)
             if ok:
                 apply(snapshots[items.index(choice)], scope)
@@ -110,14 +137,7 @@ class ProjectTransferCoordinator(QObject):
         if not self._check_snapshot_scope(scope):
             return False
         context = self._context()
-        answer = QMessageBox.question(
-            self._host,
-            "确认恢复",
-            f"恢复“{snapshot.name}”会替换当前版本内容。若还原点包含旧来源，工程版本会同步恢复来源修订。\n"
-            "系统会保留恢复前的还原点。是否继续？",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        )
-        if answer != QMessageBox.StandardButton.Yes or not self._check_snapshot_scope(scope):
+        if not _confirm_snapshot(self._host, snapshot, restore=True) or not self._check_snapshot_scope(scope):
             return False
         return self._restore_snapshot(
             self._service("project_snapshots"), snapshot.identity, context, on_finished=on_finished
@@ -166,14 +186,7 @@ class ProjectTransferCoordinator(QObject):
             return False
         context = self._context()
         service = self._service("project_snapshots")
-        answer = QMessageBox.warning(
-            self._host,
-            "确认删除历史还原点",
-            f"将永久删除“{snapshot.name}”。此操作不可撤销，是否继续？",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if answer != QMessageBox.StandardButton.Yes or not self._check_snapshot_scope(scope):
+        if not _confirm_snapshot(self._host, snapshot, restore=False) or not self._check_snapshot_scope(scope):
             return False
         return self._host.start_foreground_task(
             lambda: service.delete(snapshot.identity, context),

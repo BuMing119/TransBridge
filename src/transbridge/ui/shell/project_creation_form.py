@@ -34,6 +34,7 @@ from transbridge.ui.foundation.components import (
     SemanticState,
     make_primary_button,
 )
+from transbridge.ui.foundation.components.review import style_review_list
 from transbridge.ui.foundation.tabler_icons import tabler_icon
 from transbridge.ui.operations.export_format_combo import ExportFormatComboBox
 from transbridge.ui.workbench.file_source_formats import (
@@ -159,7 +160,8 @@ class ProjectCreationForm(QWidget):
         self.source_list = QListWidget()
         self.source_list.setAccessibleName("已选择的来源文件")
         self.source_list.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.source_list.setFixedHeight(100)
+        style_review_list(self.source_list)
+        self.source_list.setMinimumHeight(100)
         self.source_list.itemSelectionChanged.connect(self._sync_remove)
         fields.addWidget(self.source_list)
 
