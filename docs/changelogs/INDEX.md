@@ -1,5 +1,13 @@
 # 变更日志索引
 
+- 2026-12-03 [修复词条草稿撤销、筛选分页和重新登录后的查询恢复](paratranz-panel-ui-polish/story-01-to-03/2026-12-03-006-string-editing-paging-and-relogin.md)。
+
+- 2026-12-03 [修复词条分页跳转、默认切换我参与的项目并统一词条详情弹窗](paratranz-panel-ui-polish/story-01-to-03/2026-12-03-005-auto-open-bound-project-and-string-detail-polish.md)。
+
+- 2026-12-03 [将 ParaTranz 管理面板全面对齐工作台 UI 与交互范式](paratranz-panel-ui-polish/story-01-to-03/2026-12-03-004-paratranz-workbench-ui-alignment.md)。
+
+- 2026-12-03 [修复 ParaTranz 面板空态卡片裁切、项目列表对比度及侧栏布局](paratranz-panel-ui-polish/story-01-to-03/2026-12-03-003-empty-state-and-project-list-polish.md)。
+
 - 2026-12-03 [修正阅读顺序测试中助手首次填写译文的状态预期](paratranz-categorized-upload/story-28/2026-12-03-006-assistant-edit-stage-after-sort.md)。
 
 - 2026-12-03 [修复词条编辑器字段徽章的文字重影](unplanned/workbench-ui-polish/2026-12-03-008-entry-editor-field-badge-paint.md)。
