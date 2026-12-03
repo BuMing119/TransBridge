@@ -172,7 +172,6 @@ def test_query_keeps_the_existing_api_filter_and_paging_contract(view, monkeypat
     widget._file_combo.setCurrentIndex(1)
     widget._stage_combo.setCurrentIndex(widget._stage_combo.findData(1))
     widget._page_spin.setValue(3)
-    widget._page_size_combo.setCurrentIndex(widget._page_size_combo.findData(100))
     requests = []
 
     def list_strings(project_id, **options):
@@ -188,9 +187,81 @@ def test_query_keeps_the_existing_api_filter_and_paging_contract(view, monkeypat
     widget._query_btn.click()
     worker = widget._workers[-1]
     worker.result.emit(worker.call())
-    assert requests == [(7, {"page": 3, "page_size": 100, "file": 10, "stage": 1})]
+    assert requests == [(7, {"page": 3, "page_size": 50, "file": 10, "stage": 1})]
     assert widget._table.rowCount() == 1
     assert "3" in widget._query_status.text()
+
+
+@pytest.mark.parametrize("filter_name", ["file", "stage"])
+def test_filter_changes_reset_page_and_allow_a_new_explicit_jump(view, filter_name):
+    _context, widget, _notices = view
+    _loaded(widget)
+    widget._page_spin.setValue(9)
+    widget.load_strings()
+    widget._workers[-1].result.emit({"results": _ROWS, "pageCount": 12, "rowCount": 560})
+    combo = widget._file_combo if filter_name == "file" else widget._stage_combo
+    combo.setCurrentIndex(1)
+    assert not widget._prev_btn.isEnabled() and not widget._next_btn.isEnabled()
+    widget._query_btn.click()
+    assert widget._active_query["page"] == 1
+    widget._workers[-1].result.emit({"results": _ROWS, "pageCount": 1, "rowCount": 12})
+    assert widget._page_spin.maximum() == 1
+    combo.setCurrentIndex(0)
+    widget._page_spin.setFocus()
+    widget._page_spin.selectAll()
+    QTest.keyClicks(widget._page_spin, "7")
+    QTest.keyClick(widget._page_spin, Qt.Key.Key_Return)
+    assert widget._active_query["page"] == 7
+    widget._workers[-1].result.emit({"results": _ROWS, "pageCount": 12, "rowCount": 560})
+    assert widget._page_spin.value() == widget._loaded_query["page"] == 7
+    assert widget._query_status.text() == "第 7 / 12 页 · 共 560 条"
+    assert widget._prev_btn.isEnabled() and widget._next_btn.isEnabled()
+
+
+@pytest.mark.parametrize(("pages", "total", "expected_requests"), [(2, 60, [9, 2]), (0, 0, [9])])
+def test_server_page_count_shrink_reconciles_loaded_page(view, monkeypatch, pages, total, expected_requests):
+    _context, widget, _notices = view
+    _loaded(widget)
+    requested = []
+
+    def list_strings(_project_id, *, page, **_kwargs):
+        requested.append(page)
+        return {"results": _ROWS if page <= pages else [], "page": page, "pageCount": pages, "rowCount": total}
+
+    monkeypatch.setattr(
+        strings_tab,
+        "ParatranzStringsAPI",
+        lambda **_kwargs: SimpleNamespace(list_strings=list_strings, close=lambda: None),
+    )
+    widget._page_spin.setValue(9)
+    widget._query_btn.click()
+    worker = widget._workers[-1]
+    worker.result.emit(worker.call())
+    assert requested == expected_requests
+    expected_page = max(1, pages)
+    assert widget._loaded_query["page"] == widget._page_spin.value() == widget._page_spin.maximum() == expected_page
+    assert widget._prev_btn.isEnabled() == (pages > 1)
+    assert not widget._next_btn.isEnabled()
+    assert widget._table.rowCount() == (len(_ROWS) if total else 0)
+    assert str(expected_page) in widget._query_status.text()
+
+
+def test_pending_page_results_preserve_edited_filter_and_file_refresh(view):
+    _context, widget, _notices = view
+    files, initial_query = widget._workers
+    widget.filter_by_file(10, "First.json")
+    one_file_query = widget._workers[-1]
+    widget._file_combo.setCurrentIndex(0)
+    widget._page_spin.setValue(7)
+    one_file_query.result.emit({"results": _ROWS, "pageCount": 1, "rowCount": 12})
+    assert widget._loaded_query["file_id"] == 10
+    assert widget._page_spin.value() == 7
+    widget._query_btn.click()
+    initial_query.result.emit({"results": [], "pageCount": 1, "rowCount": 2})
+    assert widget._loaded_query is None
+    files.result.emit(_FILES)
+    assert widget._page_spin.value() == 7
+    assert widget._active_query["file_id"] is None and widget._active_query["page"] == 7
 
 
 def test_details_use_the_loaded_query_when_pending_filter_controls_change(view, monkeypatch, layout_app):

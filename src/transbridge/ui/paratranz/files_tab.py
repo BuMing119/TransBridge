@@ -30,11 +30,13 @@ from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
 from ..workers import ApiWorker, ParaTranzOperation
 from ._delete_confirmation import confirm_cloud_removal
 from ._ui_primitives import (
+    ParaTranzSelectionBar,
     format_paratranz_timestamp,
     right_align_item,
     style_paratranz_button,
     style_paratranz_card_group,
     style_paratranz_table,
+    wrap_paratranz_table_surface,
 )
 
 
@@ -63,9 +65,10 @@ class FilesTab(QWidget):
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(8)
 
-        # 工具栏（宽屏单行、窄屏自动流式换行，保持 Tab 顺序）
+        # 工具栏（默认仅保留刷新与上传新文件；选中项操作由选择条承担）
         toolbar = FilterFlowLayout()
         toolbar.setSpacing(6)
         self._refresh_btn = QPushButton("刷新")
@@ -88,14 +91,7 @@ class FilesTab(QWidget):
         style_paratranz_button(self._delete_btn, SemanticState.ERROR)
         self._delete_btn.clicked.connect(self._delete_file)
 
-        for button in (
-            self._refresh_btn,
-            self._upload_btn,
-            self._reupload_btn,
-            self._import_btn,
-            self._download_btn,
-            self._delete_btn,
-        ):
+        for button in (self._refresh_btn, self._upload_btn):
             toolbar.addWidget(button)
         layout.addLayout(toolbar)
 
@@ -126,7 +122,15 @@ class FilesTab(QWidget):
         self._table.setToolTip("双击文件可在词条页按该文件筛选")
         self._table.itemSelectionChanged.connect(self._on_selection_changed)
         self._table.itemDoubleClicked.connect(self._on_double_clicked)
-        splitter.addWidget(self._table)
+
+        self._selection_bar = ParaTranzSelectionBar(
+            self,
+            actions=(self._reupload_btn, self._import_btn, self._download_btn, self._delete_btn),
+            on_clear=self._table.clearSelection,
+            accessible_name="已选文件操作",
+        )
+        layout.addWidget(self._selection_bar)
+        splitter.addWidget(wrap_paratranz_table_surface(self._table, self))
 
         # 下半：文件详情
         self._detail_box = style_paratranz_card_group(QGroupBox("文件详情 · 选择文件查看详情"))
@@ -281,6 +285,7 @@ class FilesTab(QWidget):
     def _on_selection_changed(self):
         f = self._selected_file()
         self._update_buttons(f is not None)
+        self._selection_bar.update_selection(1 if f is not None else 0, label="已选 1 个文件")
         if f:
             self._detail_box.setTitle("文件详情")
             self._det_id.setText(str(f.get("id", "—")))

@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QRect, QSize, Qt
-from PyQt6.QtGui import QFont, QPalette
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPalette, QPen
 from PyQt6.QtWidgets import QApplication, QStyle, QStyledItemDelegate
 
 SUBTITLE_ROLE = Qt.ItemDataRole.UserRole + 1
@@ -13,6 +13,12 @@ SYNC_TARGET_ROLE = Qt.ItemDataRole.UserRole + 2
 
 class ProjectItemDelegate(QStyledItemDelegate):
     """Render project name, optional sync-target badge, and language/member subtitle."""
+
+    @staticmethod
+    def _subtitle_font(base_font: QFont) -> QFont:
+        sub_font = QFont(base_font)
+        sub_font.setPointSizeF(max(9.0, base_font.pointSizeF() - 1.0))
+        return sub_font
 
     def paint(self, painter, option, index) -> None:
         display_option = option.__class__(option)
@@ -23,61 +29,80 @@ class ProjectItemDelegate(QStyledItemDelegate):
         painter.save()
         selected = bool(option.state & QStyle.StateFlag.State_Selected)
         palette = option.palette
-        rect = option.rect.adjusted(8, 4, -8, -4)
+        rect = option.rect.adjusted(10, 7, -10, -7)
         name = str(index.data(Qt.ItemDataRole.DisplayRole) or "")
         subtitle = str(index.data(SUBTITLE_ROLE) or "")
         is_sync_target = bool(index.data(SYNC_TARGET_ROLE))
 
-        top_height = max(option.fontMetrics.height(), rect.height() * 11 // 20)
-        badge_rect = QRect()
-        title_right = rect.right()
-        sub_font = QFont(option.font)
-        sub_font.setPointSizeF(max(8.0, option.font.pointSizeF() - 1.5))
+        if selected:
+            painter.setRenderHint(painter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(palette.color(QPalette.ColorRole.Link))
+            accent = QRect(option.rect.left() + 2, option.rect.top() + 8, 3, max(0, option.rect.height() - 16))
+            painter.drawRoundedRect(accent, 1.5, 1.5)
 
-        if is_sync_target:
-            badge_text = "同步目标"
-            painter.setFont(sub_font)
-            badge_fm = painter.fontMetrics()
-            badge_w = badge_fm.horizontalAdvance(badge_text) + 12
-            badge_h = min(top_height, badge_fm.height() + 4)
-            badge_y = rect.y() + max(0, (top_height - badge_h) // 2)
-            badge_rect = QRect(rect.right() - badge_w + 1, badge_y, badge_w, badge_h)
-            title_right = badge_rect.left() - 6
-
-        title_rect = QRect(rect.x(), rect.y(), max(0, title_right - rect.x() + 1), top_height)
         title_font = QFont(option.font)
         if selected or is_sync_target:
             title_font.setWeight(QFont.Weight.DemiBold)
+        title_fm = QFontMetrics(title_font)
+        top_height = max(title_fm.height(), rect.height() * 11 // 20)
+        title_rect = QRect(rect.x(), rect.y(), max(0, rect.width()), top_height)
+
         painter.setFont(title_font)
-        painter.setPen(palette.color(QPalette.ColorRole.HighlightedText if selected else QPalette.ColorRole.Text))
+        painter.setPen(palette.color(QPalette.ColorRole.Link if selected else QPalette.ColorRole.Text))
         painter.drawText(
             title_rect,
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            painter.fontMetrics().elidedText(name, Qt.TextElideMode.ElideRight, title_rect.width()),
+            title_fm.elidedText(name, Qt.TextElideMode.ElideRight, title_rect.width()),
         )
+
+        sub_font = self._subtitle_font(option.font)
+        sub_fm = QFontMetrics(sub_font)
+        sub_y = rect.y() + top_height + 2
+        sub_height = max(0, rect.bottom() - sub_y + 1)
+        badge_rect = QRect()
+        sub_right = rect.right()
+
+        if is_sync_target and sub_height > 0:
+            badge_text = "同步目标"
+            badge_w = sub_fm.horizontalAdvance(badge_text) + 12
+            badge_h = min(sub_height, sub_fm.height() + 4)
+            badge_y = sub_y + max(0, (sub_height - badge_h) // 2)
+            badge_rect = QRect(rect.right() - badge_w + 1, badge_y, badge_w, badge_h)
+            sub_right = badge_rect.left() - 6
+
+        if subtitle and sub_height > 0:
+            sub_rect = QRect(rect.x(), sub_y, max(0, sub_right - rect.x() + 1), sub_height)
+            painter.setFont(sub_font)
+            painter.setPen(palette.color(QPalette.ColorRole.Shadow))
+            painter.drawText(
+                sub_rect,
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+                sub_fm.elidedText(subtitle, Qt.TextElideMode.ElideRight, sub_rect.width()),
+            )
 
         if is_sync_target and badge_rect.isValid():
             painter.setRenderHint(painter.RenderHint.Antialiasing)
             painter.setPen(palette.color(QPalette.ColorRole.Link))
             painter.setBrush(palette.brush(QPalette.ColorRole.Light))
-            painter.drawRoundedRect(badge_rect, 6, 6)
+            painter.drawRoundedRect(badge_rect, 5, 5)
             painter.setFont(sub_font)
             painter.drawText(badge_rect, Qt.AlignmentFlag.AlignCenter, "同步目标")
 
-        if subtitle:
-            sub_rect = QRect(rect.x(), rect.y() + top_height, rect.width(), max(0, rect.height() - top_height))
-            painter.setFont(sub_font)
-            painter.setPen(palette.color(QPalette.ColorRole.HighlightedText if selected else QPalette.ColorRole.Shadow))
-            painter.drawText(
-                sub_rect,
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-                painter.fontMetrics().elidedText(subtitle, Qt.TextElideMode.ElideRight, sub_rect.width()),
+        if not selected:
+            divider = QColor(palette.color(QPalette.ColorRole.Mid))
+            divider.setAlpha(90)
+            painter.setPen(QPen(divider, 1))
+            painter.drawLine(
+                option.rect.left() + 10, option.rect.bottom(), option.rect.right() - 10, option.rect.bottom()
             )
         painter.restore()
 
     def sizeHint(self, option, index) -> QSize:
-        height = max(40, option.fontMetrics.height() * 2 + 12)
-        return QSize(0, height)
+        sub_font = self._subtitle_font(option.font)
+        title_h = option.fontMetrics.height()
+        sub_h = QFontMetrics(sub_font).height()
+        return QSize(0, max(54, title_h + sub_h + 22))
 
 
 __all__ = ["ProjectItemDelegate", "SUBTITLE_ROLE", "SYNC_TARGET_ROLE"]

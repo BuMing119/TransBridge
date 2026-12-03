@@ -86,6 +86,38 @@ def test_filter_that_keeps_current_row_preserves_unsaved_text(dialog):
     assert dialog._trans_edit.toPlainText() == "unsaved local text"
 
 
+def test_use_original_can_be_undone_to_the_unsaved_draft(dialog):
+    editor = dialog._trans_edit
+    editor.selectAll()
+    QTest.keyClicks(editor, "local draft")
+    dialog._use_orig_btn.click()
+    assert editor.toPlainText() == "Text 1"
+    QTest.keyClick(editor, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert editor.toPlainText() == "local draft"
+
+
+def test_filter_that_keeps_current_row_preserves_draft_stage_badge(dialog):
+    dialog._strings[0]["user"] = {"id": 1}
+    dialog._stage_edit.setCurrentIndex(dialog._stage_edit.findData(9))
+    dialog._filter_toggle.click()
+    dialog._modifier_group.button(1).click()
+    assert dialog._nav_list.count() == 1
+    assert dialog._det_key.text() == "key-1"
+    assert dialog._stage_edit.currentData() == 9
+    assert dialog._stage_badge.text() == dialog._stage_edit.currentText()
+    assert dialog._stage_badge.property("tbSemanticState") == "error"
+
+
+def test_copy_key_preserves_surrounding_whitespace(dialog, monkeypatch):
+    key = "  book.title  "
+    dialog._strings[1]["key"] = key
+    dialog._next_btn.click()
+    copied = []
+    monkeypatch.setattr(module.QApplication, "clipboard", lambda: SimpleNamespace(setText=copied.append))
+    dialog._copy_key_btn.click()
+    assert copied == [key]
+
+
 def test_failed_page_restores_retry_buttons_and_retains_current_record(dialog):
     dialog._next_page_btn.click()
     assert not dialog._next_page_btn.isEnabled()

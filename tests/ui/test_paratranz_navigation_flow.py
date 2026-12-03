@@ -161,16 +161,24 @@ def test_project_and_token_empty_states_hide_stale_pages_and_offer_next_step(qap
     context, widget = root
     assert widget._content.currentWidget() is widget._empty
     assert "通用设置 → ParaTranz" in widget._empty_message.text()
-    assert not widget._choose_project.isVisible()
+    assert not hasattr(widget, "_choose_project")
+    assert widget._project_panel._tab_bar.currentIndex() == 1
     assert not widget._navigation.groups.isEnabled()
 
     context.config.token = "fixture-only"
     context.config_changed.emit(context.config)
     qapp.processEvents()
-    assert widget._choose_project.isVisible()
-    QTest.mouseClick(widget._choose_project, Qt.MouseButton.LeftButton)
-    assert widget._project_panel._list.hasFocus()
     assert "同步目标" in widget._empty_message.text()
+
+    widget._project_panel.project_chosen.connect(context.select)
+    widget._project_panel._on_projects_loaded([{"id": 9, "name": "Other"}, {"id": 7, "name": "Bound"}])
+    qapp.processEvents()
+    assert widget._content.currentWidget() is widget._empty
+    widget._project_panel._bound_project_id = lambda: 7
+    widget._project_panel._on_projects_loaded([{"id": 9, "name": "Other"}, {"id": 7, "name": "Bound"}])
+    qapp.processEvents()
+    assert context.current_project["id"] == 7
+    assert widget._content.currentWidget() is widget._tabs
 
     context.select({"id": 7, "name": "A long cloud project " * 20})
     widget._tabs.setCurrentIndex(2)
@@ -389,8 +397,15 @@ def test_narrow_root_keeps_group_controls_and_empty_state_inside_content(qapp, r
             qapp.processEvents()
             assert widget.width() == 900
             navigation = widget._navigation
-            assert navigation.width() >= navigation.minimumSizeHint().width()
-            assert widget.rect().contains(navigation.mapTo(widget, navigation.rect().bottomRight()))
+            assert navigation.isHidden() is (project is None)
+            if not navigation.isHidden():
+                assert navigation.width() >= navigation.minimumSizeHint().width()
+                assert widget.rect().contains(navigation.mapTo(widget, navigation.rect().bottomRight()))
+            else:
+                assert widget._empty_card.rect().contains(widget._empty_message.geometry())
+                assert widget._empty_message.height() >= widget._empty_message.heightForWidth(
+                    widget._empty_message.width()
+                )
             assert widget.rect().contains(widget._content.mapTo(widget, widget._content.rect().bottomRight()))
     finally:
         widget.setStyleSheet("")

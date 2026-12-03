@@ -60,6 +60,7 @@ class OverviewTab(QWidget):
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
 
         # 顶部 Hero 摘要卡片

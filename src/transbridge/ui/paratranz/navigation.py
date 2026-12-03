@@ -2,7 +2,7 @@
 """Task groups backed by the original, stable ParaTranz page indices."""
 
 from PyQt6.QtCore import QSignalBlocker, Qt, pyqtSignal
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QTabBar, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QTabBar, QVBoxLayout
 
 from transbridge.ui.foundation.components import ElidedLabel
 
@@ -14,13 +14,14 @@ PAGE_GROUPS = (
 )
 
 
-class ParaTranzNavigation(QWidget):
+class ParaTranzNavigation(QFrame):
     page_requested = pyqtSignal(int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.setProperty("tbParaTranzHeaderCard", True)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(14, 10, 14, 10)
         layout.setSpacing(6)
         header = QHBoxLayout()
         header.setContentsMargins(0, 0, 0, 0)

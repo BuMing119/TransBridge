@@ -5,39 +5,27 @@ StringDetailDialog：词条详情/编辑对话框。
 """
 
 from PyQt6.QtCore import QEvent, QSignalBlocker, Qt, pyqtSignal
-from PyQt6.QtGui import QCloseEvent
+from PyQt6.QtGui import QCloseEvent, QTextCursor
 from PyQt6.QtWidgets import (
-    QButtonGroup,
-    QCheckBox,
-    QComboBox,
+    QApplication,
     QDialog,
-    QFormLayout,
-    QFrame,
-    QGridLayout,
     QHBoxLayout,
-    QLabel,
-    QListWidget,
     QListWidgetItem,
     QMessageBox,
-    QPushButton,
-    QRadioButton,
     QSplitter,
-    QTextEdit,
-    QVBoxLayout,
-    QWidget,
 )
 
 from transbridge.paratranz.api.paratranz_strings_api import ParatranzStringsAPI
 from transbridge.ui.foundation.adapters import DomainBrushes, ThemeSubscription, ThemeView
-from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 from transbridge.ui.foundation.theme_service import ThemeSnapshot
 
 from ..workers import ApiWorker
-from ._strings_common import _KEY_ROLE, _STAGE_LABELS, _extract_list
+from ._strings_common import _KEY_ROLE, _STAGE_LABELS, STAGE_ROLE, _extract_list
+from .string_detail_panels import apply_detail_stage_badge, build_edit_panel, build_nav_panel
 from .string_dialog_lifecycle import StringDialogLifecycle
 from .string_dialogs import _SyncTranslationDialog
 from .string_edit_session import StringEditSession
-from .string_navigation import NavItemDelegate, filtered_indices, sync_candidates
+from .string_navigation import filtered_indices, sync_candidates
 
 
 class StringDetailDialog(QDialog):
@@ -91,165 +79,17 @@ class StringDetailDialog(QDialog):
 
     def _init_ui(self):
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 8, 8, 8)
+        layout.setContentsMargins(10, 10, 10, 10)
 
         splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setProperty("tbParaTranzSplitter", True)
+        splitter.setHandleWidth(5)
         splitter.setChildrenCollapsible(False)
 
-        splitter.addWidget(self._build_nav_panel())
-        splitter.addWidget(self._build_edit_panel())
-        splitter.setSizes([240, 720])
+        splitter.addWidget(build_nav_panel(self))
+        splitter.addWidget(build_edit_panel(self))
+        splitter.setSizes([250, 720])
         layout.addWidget(splitter)
-
-    def _build_nav_panel(self) -> QWidget:
-        nav_widget = QWidget()
-        nav_widget.setMinimumWidth(180)
-        nav_layout = QVBoxLayout(nav_widget)
-        nav_layout.setContentsMargins(0, 0, 4, 0)
-        nav_layout.setSpacing(2)
-
-        # ── 折叠筛选面板 ──
-        self._filter_toggle = QPushButton("展开筛选")
-        self._filter_toggle.setCheckable(True)
-        self._filter_toggle.toggled.connect(self._on_filter_toggle)
-        nav_layout.addWidget(self._filter_toggle)
-
-        self._filter_panel = self._build_filter_panel()
-        self._filter_panel.setVisible(False)
-        nav_layout.addWidget(self._filter_panel)
-
-        # ── 导航列表 ──
-        self._nav_list = QListWidget()
-        self._nav_delegate = NavItemDelegate(self._nav_list, domain_brushes=self._domain_brushes)
-        self._nav_list.setItemDelegate(self._nav_delegate)
-        self._nav_list.setAccessibleName("词条导航")
-        ComponentStyle.apply_static(self._nav_list, ComponentKind.TABLE)
-        self._nav_list.currentRowChanged.connect(self._on_nav_row_changed)
-        nav_layout.addWidget(self._nav_list, stretch=1)
-
-        # ── 翻页控件 ──
-        page_row = QHBoxLayout()
-        self._prev_page_btn = QPushButton("上一页")
-        self._prev_page_btn.clicked.connect(self._load_prev_page)
-        self._page_lbl = QLabel()
-        self._page_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._page_lbl.setWordWrap(True)
-        self._next_page_btn = QPushButton("下一页")
-        self._next_page_btn.clicked.connect(self._load_next_page)
-        nav_layout.addWidget(self._page_lbl)
-        page_row.addWidget(self._prev_page_btn)
-        page_row.addStretch()
-        page_row.addWidget(self._next_page_btn)
-        nav_layout.addLayout(page_row)
-
-        return nav_widget
-
-    def _build_filter_panel(self) -> QFrame:
-        panel = QFrame()
-        panel.setFrameShape(QFrame.Shape.StyledPanel)
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(6, 4, 6, 4)
-        layout.setSpacing(4)
-
-        # 翻译状态（多选，不互斥）
-        layout.addWidget(QLabel("翻译状态："))
-        self._stage_checks: dict[int, QCheckBox] = {}
-        stages = [
-            (0, "未翻译"),
-            (1, "已翻译"),
-            (2, "有疑问"),
-            (3, "已检查"),
-            (5, "已审核"),
-            (9, "已锁定"),
-            (-1, "已隐藏"),
-        ]
-        stage_grid = QGridLayout()
-        for i, (val, name) in enumerate(stages):
-            cb = QCheckBox(name)
-            cb.setToolTip(name)
-            cb.stateChanged.connect(lambda _: self._on_filter_changed())
-            self._stage_checks[val] = cb
-            stage_grid.addWidget(cb, i // 2, i % 2)
-        layout.addLayout(stage_grid)
-
-        # 分隔线
-        sep = QFrame()
-        sep.setFrameShape(QFrame.Shape.HLine)
-        sep.setFrameShadow(QFrame.Shadow.Sunken)
-        layout.addWidget(sep)
-
-        # 修改者（单选，互斥）
-        layout.addWidget(QLabel("修改者："))
-        self._modifier_group = QButtonGroup(panel)
-        self._modifier_group.setExclusive(True)
-        mod_row = QVBoxLayout()
-        for id_, label in [(0, "全部"), (1, "最后由我修改"), (2, "最后由他人修改")]:
-            rb = QRadioButton(label)
-            rb.setToolTip(label)
-            self._modifier_group.addButton(rb, id_)
-            if id_ == 0:
-                rb.setChecked(True)
-            mod_row.addWidget(rb)
-        mod_row.addStretch()
-        self._modifier_group.buttonClicked.connect(lambda _: self._apply_nav_filter())
-        layout.addLayout(mod_row)
-
-        # 清除筛选
-        clear_btn = QPushButton("清除筛选")
-        clear_btn.clicked.connect(self._clear_filter)
-        layout.addWidget(clear_btn)
-
-        return panel
-
-    def _build_edit_panel(self) -> QWidget:
-        right = QWidget()
-        right.setMinimumWidth(400)
-        right_layout = QVBoxLayout(right)
-
-        form = QFormLayout()
-        self._det_key = QLabel()
-        self._det_key.setWordWrap(True)
-
-        self._det_orig = QTextEdit()
-        self._det_orig.setReadOnly(True)
-        self._det_orig.setMinimumHeight(60)
-        self._det_orig.setMaximumHeight(150)
-
-        self._det_ctx = QLabel()
-        self._det_ctx.setWordWrap(True)
-        form.addRow("键名:", self._det_key)
-        form.addRow("原文:", self._det_orig)
-        form.addRow("上下文:", self._det_ctx)
-
-        self._trans_edit = QTextEdit()
-        self._trans_edit.setPlaceholderText("译文（可编辑）")
-        self._trans_edit.setMinimumHeight(80)
-        form.addRow("译文:", self._trans_edit)
-
-        self._stage_edit = QComboBox()
-        for val, name in _STAGE_LABELS.items():
-            if val != -2:
-                self._stage_edit.addItem(name, val)
-        form.addRow("状态:", self._stage_edit)
-
-        right_layout.addLayout(form)
-        right_layout.addStretch()
-
-        btn_row = QHBoxLayout()
-        self._prev_btn = QPushButton("上一条")
-        self._prev_btn.clicked.connect(self._go_prev)
-        self._next_btn = QPushButton("下一条")
-        self._next_btn.clicked.connect(self._go_next)
-        self._save_btn = QPushButton("保存")
-        self._save_btn.setFixedWidth(80)
-        self._save_btn.clicked.connect(self._save)
-        btn_row.addWidget(self._prev_btn)
-        btn_row.addWidget(self._next_btn)
-        btn_row.addStretch()
-        btn_row.addWidget(self._save_btn)
-        right_layout.addLayout(btn_row)
-
-        return right
 
     def _apply_theme(self, snapshot: ThemeSnapshot) -> None:
         self._domain_brushes = DomainBrushes(snapshot)
@@ -322,10 +162,13 @@ class StringDetailDialog(QDialog):
             self._nav_list.clear()
             for fidx in self._filtered_indices:
                 s = self._strings[fidx]
+                stage = s.get("stage", 0)
                 item = QListWidgetItem(s.get("original") or "（无原文）")
                 item.setData(_KEY_ROLE, s.get("key", ""))
+                item.setData(STAGE_ROLE, stage)
                 orig_preview = (s.get("original") or "")[:200]
-                item.setToolTip(f"键名：{s.get('key', '')}\n原文：{orig_preview}")
+                stage_text = _STAGE_LABELS.get(stage, str(stage))
+                item.setToolTip(f"键名：{s.get('key', '')}\n状态：{stage_text}\n原文：{orig_preview}")
                 self._nav_list.addItem(item)
 
         # 页码标签
@@ -358,25 +201,63 @@ class StringDetailDialog(QDialog):
             row = self._filtered_indices.index(str_idx) if str_idx in self._filtered_indices else -1
             self._nav_list.setCurrentRow(row)
         self._editor.bind(s)
-        s = s or {}
-        self._det_key.setText(s.get("key", "—"))
-        self._det_orig.setPlainText(s.get("original", "（无匹配词条）"))
-        self._det_ctx.setText(s.get("context") or "—")
+        valid = s is not None
+        payload = s or {}
+        self._det_key.setText(payload.get("key", "—") if valid else "—")
+        self._det_orig.setPlainText(payload.get("original", "") if valid else "（无匹配词条）")
+        self._det_ctx.setText(payload.get("context") or "—" if valid else "—")
+        self._on_stage_edit_changed()
+        self._update_char_count()
         self._update_controls()
 
     def _update_controls(self):
         idle = not self._busy
         valid = self._current_idx in self._filtered_indices
         pos = self._filtered_indices.index(self._current_idx) if valid else -1
+        has_orig = valid and bool(self._det_orig.toPlainText())
         self._nav_list.setEnabled(idle)
         self._filter_panel.setEnabled(idle)
         self._trans_edit.setEnabled(idle and valid)
         self._stage_edit.setEnabled(idle and valid)
         self._save_btn.setEnabled(idle and valid)
+        self._copy_key_btn.setEnabled(valid)
+        self._copy_orig_btn.setEnabled(has_orig)
+        self._use_orig_btn.setEnabled(idle and has_orig)
         self._prev_btn.setEnabled(idle and pos > 0)
         self._next_btn.setEnabled(idle and valid and pos < len(self._filtered_indices) - 1)
         self._prev_page_btn.setEnabled(idle and self._page > 1)
         self._next_page_btn.setEnabled(idle and len(self._strings) >= self._page_size)
+
+    def _copy_key(self) -> None:
+        if key := self._det_key.text():
+            QApplication.clipboard().setText(key)
+
+    def _copy_original(self) -> None:
+        if text := self._det_orig.toPlainText():
+            QApplication.clipboard().setText(text)
+
+    def _use_original(self) -> None:
+        if self._busy or self._current_idx not in self._filtered_indices:
+            return
+        cursor = self._trans_edit.textCursor()
+        cursor.select(QTextCursor.SelectionType.Document)
+        cursor.insertText(self._det_orig.toPlainText())
+        self._trans_edit.setTextCursor(cursor)
+        self._trans_edit.setFocus()
+
+    def _update_char_count(self) -> None:
+        orig_len = len(self._det_orig.toPlainText()) if self._current_idx in self._filtered_indices else 0
+        trans_len = len(self._trans_edit.toPlainText())
+        self._char_count_label.setText(f"{orig_len} → {trans_len} 字")
+
+    def _on_stage_edit_changed(self) -> None:
+        if self._current_idx not in self._filtered_indices:
+            apply_detail_stage_badge(self._stage_badge, None)
+            return
+        stage = self._stage_edit.currentData()
+        if self._stage_edit.currentIndex() < 0:
+            stage = self._strings[self._current_idx].get("stage", 0)
+        apply_detail_stage_badge(self._stage_badge, stage)
 
     def _go_prev(self):
         try:

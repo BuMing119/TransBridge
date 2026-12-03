@@ -32,6 +32,7 @@ from ._ui_primitives import (
     style_paratranz_card_group,
     style_paratranz_input,
     style_paratranz_table,
+    wrap_paratranz_table_surface,
 )
 
 
@@ -67,6 +68,7 @@ class ContributionTab(QWidget):
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
 
         # 筛选栏
         from PyQt6.QtWidgets import QDateEdit
@@ -147,7 +149,7 @@ class ContributionTab(QWidget):
         )
         self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._table.itemSelectionChanged.connect(self._update_summary)
-        layout.addWidget(self._table, stretch=1)
+        layout.addWidget(wrap_paratranz_table_surface(self._table, self), stretch=1)
 
         # 汇总面板
         summary_box = style_paratranz_card_group(QGroupBox("汇总（当前筛选数据）"))

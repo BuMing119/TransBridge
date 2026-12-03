@@ -23,7 +23,14 @@ from transbridge.ui.foundation.components import SemanticState
 
 from ..workers import ApiWorker, ParaTranzOperation
 from ._delete_confirmation import confirm_cloud_removal
-from ._ui_primitives import right_align_item, style_paratranz_button, style_paratranz_input, style_paratranz_table
+from ._ui_primitives import (
+    ParaTranzSelectionBar,
+    right_align_item,
+    style_paratranz_button,
+    style_paratranz_input,
+    style_paratranz_table,
+    wrap_paratranz_table_surface,
+)
 
 _PERM_LABELS = {1: "翻译者", 2: "校对者", 3: "管理员", 4: "所有者"}
 
@@ -53,6 +60,8 @@ class MembersTab(QWidget):
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
 
         toolbar = QHBoxLayout()
         self._refresh_btn = QPushButton("刷新")
@@ -66,7 +75,7 @@ class MembersTab(QWidget):
         style_paratranz_button(self._remove_btn, SemanticState.ERROR)
         self._remove_btn.clicked.connect(self._remove_member)
         self._remove_btn.setEnabled(False)
-        for btn in (self._refresh_btn, self._add_btn, self._remove_btn):
+        for btn in (self._refresh_btn, self._add_btn):
             toolbar.addWidget(btn)
         toolbar.addStretch()
         layout.addLayout(toolbar)
@@ -81,10 +90,16 @@ class MembersTab(QWidget):
         self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self._table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
-        self._table.itemSelectionChanged.connect(
-            lambda: self._remove_btn.setEnabled(bool(self._table.selectedItems()) and self._ctx.is_admin())
+        self._table.itemSelectionChanged.connect(self._on_selection_changed)
+
+        self._selection_bar = ParaTranzSelectionBar(
+            self,
+            actions=(self._remove_btn,),
+            on_clear=self._table.clearSelection,
+            accessible_name="已选成员操作",
         )
-        layout.addWidget(self._table, stretch=1)
+        layout.addWidget(self._selection_bar)
+        layout.addWidget(wrap_paratranz_table_surface(self._table, self), stretch=1)
 
     def _on_project_changed(self, project):
         self._gen += 1
@@ -122,10 +137,15 @@ class MembersTab(QWidget):
         w.start()
         self._workers.append(w)
 
+    def _on_selection_changed(self):
+        has_selection = bool(self._table.selectedItems())
+        self._remove_btn.setEnabled(has_selection and self._ctx.is_admin())
+        self._selection_bar.update_selection(1 if has_selection else 0, label="已选 1 名成员")
+
     def _refresh_permissions(self):
         allowed = bool(self._project_id) and self._ctx.is_admin()
         self._add_btn.setEnabled(allowed)
-        self._remove_btn.setEnabled(allowed and bool(self._table.selectedItems()))
+        self._on_selection_changed()
 
     def _fill_table(self, members: list):
         self._table.setRowCount(len(members))
@@ -145,6 +165,7 @@ class MembersTab(QWidget):
                 item = right_align_item(val) if col in (3, 4, 5) else QTableWidgetItem(val)
                 item.setData(Qt.ItemDataRole.UserRole, m)
                 self._table.setItem(row, col, item)
+        self._on_selection_changed()
 
     def _selected_member(self) -> dict | None:
         rows = self._table.selectedItems()

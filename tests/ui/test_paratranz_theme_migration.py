@@ -6,8 +6,8 @@ from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QObject, pyqtSignal
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtCore import QObject, Qt, pyqtSignal
+from PyQt6.QtWidgets import QApplication, QStyleOptionViewItem
 import pytest
 
 from transbridge.ui.foundation.adapters import DomainBrushes
@@ -99,17 +99,18 @@ def test_stage_brush_refresh_preserves_rows_selection_and_payload_identity(qapp)
     tab._table.selectRow(0)
     item_ids = tuple(id(tab._table.item(0, column)) for column in range(tab._table.columnCount()))
     payload = records[0]
-    before = tab._table.item(0, 3).foreground().color()
+    option = QStyleOptionViewItem()
+    before_bg = tab._delegate.stage_palette_for(option).stages[2].row_background
 
     tab.apply_domain_brushes(dark)
 
     assert tuple(id(tab._table.item(0, column)) for column in range(tab._table.columnCount())) == item_ids
     assert tab._strings[0] is payload is records[0]
     assert tab._table.item(0, 0).isSelected()
-    assert tab._table.item(0, 3).foreground().color() != before
-    assert "有疑问" in tab._table.item(0, 3).text()
-    assert "状态：" in tab._table.item(0, 3).toolTip()
-    assert "状态同时显示为文字" in tab._table.accessibleDescription()
+    assert tab._delegate.stage_palette_for(option).stages[2].row_background != before_bg
+    assert "状态：有疑问" in tab._table.item(0, 0).toolTip()
+    assert "有疑问" in tab._table.item(0, 0).data(Qt.ItemDataRole.AccessibleDescriptionRole)
+    assert "文字" in tab._table.accessibleDescription()
     tab.close()
 
 

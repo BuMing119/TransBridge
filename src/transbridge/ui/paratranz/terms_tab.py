@@ -27,7 +27,13 @@ from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
 
 from ..workers import ApiWorker, ParaTranzOperation
 from ._delete_confirmation import confirm_cloud_removal
-from ._ui_primitives import style_paratranz_button, style_paratranz_input, style_paratranz_table
+from ._ui_primitives import (
+    ParaTranzSelectionBar,
+    style_paratranz_button,
+    style_paratranz_input,
+    style_paratranz_table,
+    wrap_paratranz_table_surface,
+)
 from .term_dialogs import TermFormDialog, TermHistoryDialog
 
 
@@ -61,8 +67,10 @@ class TermsTab(QWidget):
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
 
-        # 工具栏（流式布局；保留 刷新 -> 添加术语 的 Tab 顺序）
+        # 工具栏（默认保留 刷新 -> 添加术语 -> 搜索框；选中项操作由选择条承担）
         toolbar = FilterFlowLayout()
         toolbar.setSpacing(6)
         self._refresh_btn = QPushButton("刷新")
@@ -84,7 +92,7 @@ class TermsTab(QWidget):
         style_paratranz_button(self._history_btn)
         self._history_btn.clicked.connect(self._view_history)
         self._history_btn.setEnabled(False)
-        for btn in (self._refresh_btn, self._add_btn, self._edit_btn, self._del_btn, self._history_btn):
+        for btn in (self._refresh_btn, self._add_btn):
             toolbar.addWidget(btn)
         self._search_input = QLineEdit()
         self._search_input.setPlaceholderText("搜索术语…")
@@ -111,7 +119,15 @@ class TermsTab(QWidget):
         self._table.setToolTip("双击术语可快速编辑")
         self._table.itemSelectionChanged.connect(self._on_selection_changed)
         self._table.itemDoubleClicked.connect(lambda _item: self._edit_term())
-        layout.addWidget(self._table, stretch=1)
+
+        self._selection_bar = ParaTranzSelectionBar(
+            self,
+            actions=(self._edit_btn, self._history_btn, self._del_btn),
+            on_clear=self._table.clearSelection,
+            accessible_name="已选术语操作",
+        )
+        layout.addWidget(self._selection_bar)
+        layout.addWidget(wrap_paratranz_table_surface(self._table, self), stretch=1)
 
         # 翻页栏（左侧固定锚定上下页+页码标签，右侧提供页码跳转）
         page_bar = QHBoxLayout()
@@ -248,6 +264,7 @@ class TermsTab(QWidget):
         self._jump_btn.setEnabled(can_jump)
 
     def _jump_to_page(self):
+        self._page_spin.interpretText()
         target = self._page_spin.value()
         if target != self._page and self._project_id:
             self._page = target
@@ -282,6 +299,7 @@ class TermsTab(QWidget):
         self._del_btn.setEnabled(term is not None)
         self._history_btn.setEnabled(tid is not None and self._history_request is None)
         self._history_btn.setText("查看历史" if self._history_request is None else "加载中…")
+        self._selection_bar.update_selection(1 if term is not None else 0, label="已选 1 条术语")
 
     def _add_term(self):
         pid, context_gen = self._project_id, self._context_gen

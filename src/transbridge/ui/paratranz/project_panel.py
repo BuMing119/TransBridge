@@ -131,6 +131,7 @@ class ProjectListPanel(QWidget):
         super().__init__(parent)
         self._ctx = ctx
         self._all_projects: list[dict] = []
+        self._project_recovery_pending = False
         self._load_pending = bool(ctx.config.token)
         self._load_status: str | None = None if self._load_pending else "未配置 Token"
         self._load_cancellation: ParaTranzCatalogCancellation | None = None
@@ -149,8 +150,8 @@ class ProjectListPanel(QWidget):
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(4, 4, 4, 4)
-        layout.setSpacing(6)
+        layout.setContentsMargins(6, 6, 8, 8)
+        layout.setSpacing(8)
 
         # 视图切换
         self._tab_bar = QTabBar()
@@ -159,6 +160,7 @@ class ProjectListPanel(QWidget):
         self._tab_bar.setExpanding(True)
         self._tab_bar.addTab("全部项目")
         self._tab_bar.addTab("我参与的")
+        self._tab_bar.setCurrentIndex(1)
         self._tab_bar.currentChanged.connect(self._request_project_list)
         layout.addWidget(self._tab_bar)
 
@@ -174,15 +176,14 @@ class ProjectListPanel(QWidget):
         # 工具栏
         toolbar = QHBoxLayout()
         toolbar.setSpacing(6)
-        refresh_btn = QPushButton("刷新")
-        style_paratranz_button(refresh_btn)
-        refresh_btn.clicked.connect(self.load_projects)
-        new_btn = QPushButton("新建")
-        style_paratranz_button(new_btn, SemanticState.PRIMARY)
-        new_btn.clicked.connect(self._create_project)
-        toolbar.addWidget(refresh_btn)
-        toolbar.addStretch()
-        toolbar.addWidget(new_btn)
+        self._refresh_btn = QPushButton("刷新")
+        style_paratranz_button(self._refresh_btn)
+        self._refresh_btn.clicked.connect(self.load_projects)
+        self._new_btn = QPushButton("新建")
+        style_paratranz_button(self._new_btn, SemanticState.PRIMARY)
+        self._new_btn.clicked.connect(self._create_project)
+        toolbar.addWidget(self._refresh_btn, 1)
+        toolbar.addWidget(self._new_btn, 1)
         layout.addLayout(toolbar)
 
         # 项目列表
@@ -196,6 +197,7 @@ class ProjectListPanel(QWidget):
         layout.addWidget(self._list, stretch=1)
 
         self._bind_btn = QPushButton("设为同步目标")
+        self._bind_btn.setProperty("tbParaTranzBindBtn", True)
         style_paratranz_button(self._bind_btn)
         self._bind_btn.setEnabled(False)
         self._bind_btn.setAccessibleName("设为当前工程同步目标")
@@ -293,7 +295,19 @@ class ProjectListPanel(QWidget):
         self._load_status = None
         if is_mine:
             self._ctx.mine_project_ids = {p["id"] for p in projects if p.get("id") is not None}
+        self._restore_project_selection()
+
+    def _restore_project_selection(self) -> None:
         self._apply_filter()
+        if not self._project_recovery_pending and self._ctx.current_project is None and not self._search.text().strip():
+            self.scroll_to_bound_project(select=True)
+
+    def set_project_recovery_pending(self, pending: bool) -> None:
+        if self._project_recovery_pending == pending:
+            return
+        self._project_recovery_pending = pending
+        if not pending:
+            self._restore_project_selection()
 
     def _bound_project_id(self) -> int | None:
         return safe_bound_project_id(self._ctx)
@@ -307,6 +321,16 @@ class ProjectListPanel(QWidget):
             project = item.data(Qt.ItemDataRole.UserRole) or {}
             item.setData(SYNC_TARGET_ROLE, bound_id is not None and project.get("id") == bound_id)
         self._list.viewport().update()
+
+    def scroll_to_bound_project(self, *, select: bool = False) -> None:
+        """Reveal the visible sync target, optionally opening it as the current project."""
+        for row in range(self._list.count()):
+            item = self._list.item(row)
+            if item is not None and bool(item.data(SYNC_TARGET_ROLE)):
+                if select:
+                    self._list.setCurrentItem(item)
+                self._list.scrollToItem(item)
+                return
 
     def _apply_filter(self):
         keyword = self._search.text().strip().lower()

@@ -9,13 +9,12 @@ from copy import copy
 from threading import Event
 
 from PyQt6 import sip
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QSignalBlocker, Qt
 from PyQt6.QtWidgets import (
     QComboBox,
     QHBoxLayout,
     QLabel,
     QMessageBox,
-    QPushButton,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -27,24 +26,35 @@ from transbridge.paratranz.api.paratranz_files_api import ParatranzFilesAPI
 from transbridge.paratranz.api.paratranz_strings_api import ParatranzStringsAPI
 from transbridge.ui.foundation.adapters import DomainBrushes, ThemeView
 from transbridge.ui.foundation.components import SemanticState
-from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
 
 from ..workers import ApiWorker, ParaTranzOperation, ParaTranzRequestConnection, get_http_error_bus
 from ._delete_confirmation import confirm_cloud_removal
-from ._strings_common import _STAGE_LABELS, _extract_list, apply_stage_brush, populate_strings_table
+from ._strings_common import (
+    _STAGE_LABELS,
+    COL_FILE,
+    apply_stage_brush,
+    configure_strings_table,
+    extract_strings_page,
+    format_strings_page_status,
+    populate_strings_table,
+)
 from ._ui_primitives import (
+    ParaTranzSelectionBar,
     StringsPagerBar,
-    style_paratranz_button,
+    make_paratranz_button,
     style_paratranz_input,
-    style_paratranz_table,
+    wrap_paratranz_table_surface,
 )
 from .string_detail_dialog import StringDetailDialog
 from .string_dialogs import _CreateStringDialog
+from .string_page_query import read_strings_page
 from .string_query_feedback import StringQueryFeedback
 from .string_stage_actions import StringStageActions
 
 
 class StringsTab(QWidget):
+    _PAGE_SIZE = 50
+
     def __init__(
         self,
         ctx,
@@ -69,6 +79,7 @@ class StringsTab(QWidget):
         self._file_cancel = Event()
         self._retry_files = False
         self._query_cancel = Event()
+        self._user_column_overrides: dict[int, bool] = {}
         self._stage_actions = StringStageActions(self)
         self._init_ui()
         ctx.project_selected.connect(self._on_project_changed)
@@ -76,6 +87,8 @@ class StringsTab(QWidget):
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
 
         # 筛选栏
         filter_row = QHBoxLayout()
@@ -95,65 +108,57 @@ class StringsTab(QWidget):
         style_paratranz_input(self._stage_combo)
         filter_row.addWidget(self._stage_combo)
 
-        self._query_btn = QPushButton("查询")
-        style_paratranz_button(self._query_btn, SemanticState.PRIMARY)
-        self._query_btn.setEnabled(False)
-        self._query_btn.clicked.connect(self.load_strings)
+        self._query_btn = make_paratranz_button("查询", self.load_strings, state=SemanticState.PRIMARY, enabled=False)
         filter_row.addWidget(self._query_btn)
         layout.addLayout(filter_row)
 
-        # 工具栏
-        toolbar = FilterFlowLayout()
-        toolbar.setSpacing(6)
-        self._create_btn = QPushButton("创建词条")
-        style_paratranz_button(self._create_btn)
-        self._create_btn.clicked.connect(self._create_string)
-        self._create_btn.setEnabled(False)
-        self._batch_stage_btn = QPushButton("批量设置状态")
-        style_paratranz_button(self._batch_stage_btn)
-        self._batch_stage_btn.clicked.connect(self._batch_set_stage)
-        self._batch_del_btn = QPushButton("批量删除")
-        self._batch_del_btn.setAccessibleName("批量删除所选词条")
-        style_paratranz_button(self._batch_del_btn, SemanticState.ERROR)
-        self._batch_del_btn.clicked.connect(self._batch_delete)
-        toolbar.addWidget(self._create_btn)
-        for btn in (self._batch_stage_btn, self._batch_del_btn):
-            btn.setEnabled(False)
-            toolbar.addWidget(btn)
-        layout.addLayout(toolbar)
+        # 操作与状态栏（默认精简为创建词条 + 查询状态；批量操作移入选择条）
+        action_row = QHBoxLayout()
+        action_row.setSpacing(8)
+        self._create_btn = make_paratranz_button("创建词条", self._create_string, enabled=False)
+        action_row.addWidget(self._create_btn)
         self._feedback = StringQueryFeedback(self)
         self._query_status = self._feedback.status
-        layout.addWidget(self._feedback)
+        self._query_status.setProperty("tbParaTranzMuted", True)
+        action_row.addWidget(self._feedback, 1)
+        layout.addLayout(action_row)
+
+        self._batch_stage_btn = make_paratranz_button("批量设置状态", self._batch_set_stage, enabled=False)
+        self._batch_del_btn = make_paratranz_button(
+            "批量删除", self._batch_delete, state=SemanticState.ERROR, enabled=False, accessible_name="批量删除所选词条"
+        )
 
         # 词条列表
-        self._table = QTableWidget(0, 7)
-        self._table.setHorizontalHeaderLabels(["键名", "原文", "译文", "状态", "所属文件", "操作者", "更新时间"])
-        style_paratranz_table(
+        self._table = QTableWidget(0, 6)
+        self._delegate = configure_strings_table(
             self._table,
-            fixed_widths={0: 135, 3: 76, 4: 130, 5: 80, 6: 108},
-            stretch_columns=(1, 2),
+            domain_brushes=self._domain_brushes,
+            user_column_overrides=self._user_column_overrides,
         )
-        self._table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self._table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self._table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
-        self._table.setAccessibleName("ParaTranz 词条列表")
-        self._table.setToolTip("双击词条可查看详情/编辑")
-        self._table.setAccessibleDescription("词条状态同时显示为文字；双击所选行可查看或编辑详情。")
         self._table.itemSelectionChanged.connect(self._on_selection_changed)
         self._table.itemDoubleClicked.connect(self._on_double_clicked)
-        layout.addWidget(self._table, stretch=1)
+
+        self._selection_bar = ParaTranzSelectionBar(
+            self,
+            actions=(self._batch_stage_btn, self._batch_del_btn),
+            on_clear=self._table.clearSelection,
+            accessible_name="已选词条批量操作",
+        )
+        layout.addWidget(self._selection_bar)
+        layout.addWidget(wrap_paratranz_table_surface(self._table, self), stretch=1)
 
         # 底部统一分页栏
         self._pager = StringsPagerBar(
             self,
             on_prev=lambda: self._change_page(-1),
             on_next=lambda: self._change_page(1),
+            on_jump=self.load_strings,
         )
-        self._prev_btn = self._pager.prev_btn
-        self._next_btn = self._pager.next_btn
-        self._page_spin = self._pager.page_spin
-        self._page_size_combo = self._pager.page_size_combo
+        self._prev_btn, self._next_btn = self._pager.prev_btn, self._pager.next_btn
+        self._page_spin, self._jump_btn = self._pager.page_spin, self._pager.jump_btn
         layout.addWidget(self._pager)
+        self._file_combo.currentIndexChanged.connect(self._pager.reset_page)
+        self._stage_combo.currentIndexChanged.connect(self._pager.reset_page)
 
     def _on_project_changed(self, project):
         self._query_cancel.set()
@@ -169,19 +174,21 @@ class StringsTab(QWidget):
         self._loaded_query = None
         self._active_query = None
         self._table.setRowCount(0)
+        self._on_selection_changed()
+        self._sync_file_column_visibility()
         self._file_combo.clear()
         self._file_combo.addItem("全部文件", None)
-        self._page_spin.setValue(1)
+        self._pager.reset_page()
         if self._restored_query and project:
             query, filename = self._restored_query
             self._restored_query = None
-            self._page_spin.setValue(query["page"])
-            self._page_size_combo.setCurrentIndex(self._page_size_combo.findData(query["page_size"]))
             self._stage_combo.setCurrentIndex(
                 self._stage_combo.findData(-2 if query["stage"] is None else query["stage"])
             )
             if query["file_id"] is not None:
                 self._select_file(query["file_id"], filename)
+            self._page_spin.setMaximum(max(self._page_spin.maximum(), query["page"]))
+            self._page_spin.setValue(query["page"])
         self._query_btn.setEnabled(bool(self._project_id))
         self._update_paging_buttons(row_count=0)
         self._query_status.setText("选择项目查看词条")
@@ -212,12 +219,13 @@ class StringsTab(QWidget):
             self._file_combo.setToolTip("")
             selected_id, selected_name = self._file_combo.currentData(), self._file_combo.currentText()
             self._files = files
-            self._file_combo.clear()
-            self._file_combo.addItem("全部文件", None)
-            for f in files:
-                self._file_combo.addItem(f.get("name", str(f.get("id"))), f.get("id"))
-            if selected_id is not None:
-                self._select_file(selected_id, selected_name)
+            with QSignalBlocker(self._file_combo):
+                self._file_combo.clear()
+                self._file_combo.addItem("全部文件", None)
+                for f in files:
+                    self._file_combo.addItem(f.get("name", str(f.get("id"))), f.get("id"))
+                if selected_id is not None:
+                    self._select_file(selected_id, selected_name)
 
         def _on_error(error):
             if sip.isdeleted(self) or self._files_gen != gen or not scope.matches(self._ctx.config):
@@ -281,7 +289,7 @@ class StringsTab(QWidget):
             "file_id": self._file_combo.currentData(),
             "stage": stage if stage != -2 else None,
             "page": self._page_spin.value(),
-            "page_size": self._page_size_combo.currentData(),
+            "page_size": self._PAGE_SIZE,
         }
 
     def load_strings(self):
@@ -302,6 +310,7 @@ class StringsTab(QWidget):
         self._strings = []
         self._loaded_query = None
         self._table.setRowCount(0)
+        self._on_selection_changed()
         self._update_paging_buttons(row_count=0)
         self._query_status.setText(f"正在加载第 {query['page']} 页…")
 
@@ -318,23 +327,13 @@ class StringsTab(QWidget):
                     retry_wait=retry_wait,
                 )
             ) as api:
-                return _extract_list(
-                    api.list_strings(
-                        pid,
-                        page=query["page"],
-                        page_size=query["page_size"],
-                        file=query["file_id"],
-                        stage=query["stage"],
-                        cancellation=CancellationToken(cancel),
-                    )
-                )
+                return read_strings_page(api, pid, query, CancellationToken(cancel))
 
         def _on_done(strings):
             if sip.isdeleted(self) or self._strings_gen != gen or not scope.matches(self._ctx.config):
                 return
             self._feedback.cancel.hide()
-            self._loaded_query = query
-            self._on_strings_loaded(strings)
+            self._on_strings_loaded(strings, query)
 
         def _on_error(error):
             if sip.isdeleted(self) or self._strings_gen != gen or not scope.matches(self._ctx.config):
@@ -367,34 +366,49 @@ class StringsTab(QWidget):
         query = self._loaded_query or self._active_query
         if not self._project_id or query is None:
             return
-        self._page_spin.setValue(query["page"] + offset)
+        self._page_spin.setValue(max(1, query["page"] + offset))
         self.load_strings()
 
-    def _update_paging_buttons(self, *, row_count: int | None) -> None:
-        has_project = bool(self._project_id)
+    def _update_paging_buttons(self, *, row_count: int | None, total_pages: int | None = None) -> None:
         query = self._loaded_query or self._active_query or self._query_options()
         self._pager.update_state(
-            has_project=has_project, page=query["page"], page_size=query["page_size"], row_count=row_count
+            has_project=bool(self._project_id),
+            page=query["page"],
+            page_size=query["page_size"],
+            row_count=row_count,
+            total_pages=total_pages,
         )
 
-    def _on_strings_loaded(self, strings: list):
+    def _on_strings_loaded(self, data, query=None):
+        strings, total_pages, total_rows = extract_strings_page(data)
         self._strings = strings
-        if self._loaded_query is None:
-            self._loaded_query = self._query_options()
-        page = self._loaded_query["page"]
-        self._update_paging_buttons(row_count=len(strings))
+        draft = self._query_options()
+        query = query or self._loaded_query or draft
+        page = data.get("page", query["page"]) if isinstance(data, dict) else query["page"]
+        self._loaded_query = self._active_query = {**query, "page": page}
+        if query["file_id"] == draft["file_id"] and query["stage"] == draft["stage"]:
+            self._update_paging_buttons(row_count=len(strings), total_pages=total_pages)
+            if draft["page"] == query["page"]:
+                self._page_spin.setValue(page)
         if self._feedback.login.isHidden():
-            self._query_status.setText(
-                f"第 {page} 页 · 共 {len(strings)} 条" if strings else f"第 {page} 页没有匹配的词条"
-            )
+            self._query_status.setText(format_strings_page_status(page, len(strings), total_pages, total_rows))
         populate_strings_table(self._table, strings, self._domain_brushes)
+        self._sync_file_column_visibility()
+        self._on_selection_changed()
+
+    def _sync_file_column_visibility(self) -> None:
+        if COL_FILE in self._user_column_overrides:
+            return
+        file_id = self._loaded_query.get("file_id") if self._loaded_query else None
+        self._table.setColumnHidden(COL_FILE, file_id is not None)
 
     def apply_domain_brushes(self, domain_brushes: DomainBrushes) -> None:
         """Refresh only visual roles; row items, selection and loaded strings stay intact."""
 
         self._domain_brushes = domain_brushes
+        self._delegate.set_domain_brushes(domain_brushes)
         for row in range(self._table.rowCount()):
-            item = self._table.item(row, 3)
+            item = self._table.item(row, 0)
             payload = None if item is None else item.data(Qt.ItemDataRole.UserRole)
             stage = payload.get("stage", 0) if isinstance(payload, dict) else 0
             apply_stage_brush(self._table, row, stage, self._domain_brushes)
@@ -405,6 +419,7 @@ class StringsTab(QWidget):
         is_admin = self._ctx.is_admin()
         self._batch_stage_btn.setEnabled(self._stage_actions.available())
         self._batch_del_btn.setEnabled(len(rows) >= 1 and is_admin)
+        self._selection_bar.update_selection(len(rows), label=f"已选 {len(rows)} 条词条")
 
     def _refresh_permissions(self):
         self._create_btn.setEnabled(bool(self._project_id) and self._ctx.is_admin())
@@ -433,31 +448,26 @@ class StringsTab(QWidget):
     def _batch_set_stage(self):
         self._stage_actions.run()
 
+    def _run_write_op(self, pid: int | None, op, *, error_title: str) -> None:
+        config = self._ctx.config
+        w = ApiWorker(ParaTranzOperation(config, lambda: op(ParatranzStringsAPI(token=config.token, config=config))))
+        w.result.connect(lambda _: self.load_strings() if self._project_id == pid else None)
+        w.error.connect(lambda e: QMessageBox.critical(self, error_title, e) if self._project_id == pid else None)
+        w.start()
+        self._workers.append(w)
+
     def _batch_delete(self):
         pid = self._project_id
         rows = list({i.row() for i in self._table.selectedItems()})
         ids = [self._table.item(r, 0).data(Qt.ItemDataRole.UserRole).get("id") for r in rows]
-        reply = confirm_cloud_removal(
-            self,
-            f"确定要删除选中的 {len(ids)} 条词条吗？",
-            action_text="删除词条",
-        )
-        if reply != QMessageBox.StandardButton.Yes:
+        if confirm_cloud_removal(self, f"确定要删除选中的 {len(ids)} 条词条吗？", action_text="删除词条") != (
+            QMessageBox.StandardButton.Yes
+        ):
             return
         if pid != self._project_id:
             self._query_status.setText("项目已切换，未删除此前选择的词条。请重新选择词条。")
             return
-        config = self._ctx.config
-
-        def _delete():
-            api = ParatranzStringsAPI(token=config.token, config=config)
-            return api.batch_strings(pid, "delete", ids)
-
-        w = ApiWorker(ParaTranzOperation(config, _delete))
-        w.result.connect(lambda _: self.load_strings() if self._project_id == pid else None)
-        w.error.connect(lambda e: QMessageBox.critical(self, "删除失败", e) if self._project_id == pid else None)
-        w.start()
-        self._workers.append(w)
+        self._run_write_op(pid, lambda api: api.batch_strings(pid, "delete", ids), error_title="删除失败")
 
     def _create_string(self):
         pid = self._project_id
@@ -468,14 +478,4 @@ class StringsTab(QWidget):
             self._query_status.setText("项目已切换，未在当前项目创建词条。请重新填写。")
             return
         data = dlg.get_data()
-        config = self._ctx.config
-
-        def _create():
-            api = ParatranzStringsAPI(token=config.token, config=config)
-            return api.create_string(pid, data)
-
-        w = ApiWorker(ParaTranzOperation(config, _create))
-        w.result.connect(lambda _: self.load_strings() if self._project_id == pid else None)
-        w.error.connect(lambda e: QMessageBox.critical(self, "创建失败", e) if self._project_id == pid else None)
-        w.start()
-        self._workers.append(w)
+        self._run_write_op(pid, lambda api: api.create_string(pid, data), error_title="创建失败")

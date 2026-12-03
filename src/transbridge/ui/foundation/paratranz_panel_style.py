@@ -17,6 +17,17 @@ def compile_paratranz_panel_style(snapshot: ThemeSnapshot) -> str:
     radius_large = round(primitive.radii.lg)
     control_height = round(primitive.sizes.control_height)
     return f"""
+QFrame[tbParaTranzHeaderCard="true"] {{
+    color: palette(text);
+    background: palette(base);
+    border: 1px solid palette(mid);
+    border-radius: {radius_large}px;
+}}
+QTabWidget[tbParaTranzContentHost="true"],
+QTabWidget[tbParaTranzContentHost="true"]::pane {{
+    border: 0;
+    background: transparent;
+}}
 QGroupBox[tbParaTranzCard="true"],
 QFrame[tbParaTranzCard="true"] {{
     color: palette(text);
@@ -73,7 +84,7 @@ QTabBar[tbParaTranzNav="primary"]::tab {{
     background: transparent;
     border: 0;
     border-bottom: 2px solid transparent;
-    padding: 6px 12px;
+    padding: 5px 10px;
     margin-right: 4px;
 }}
 QTabBar[tbParaTranzNav="primary"]::tab:hover {{
@@ -87,28 +98,57 @@ QTabBar[tbParaTranzNav="primary"]::tab:selected {{
 QTabBar[tbParaTranzNav="primary"]::tab:disabled {{
     color: palette(shadow);
 }}
+QTabBar[tbParaTranzNav="primary"]::tab:selected:disabled {{
+    color: palette(shadow);
+    border-bottom-color: transparent;
+    font-weight: 400;
+}}
 
-QTabBar[tbParaTranzNav="secondary"],
+QTabBar[tbParaTranzNav="secondary"] {{
+    background: transparent;
+    border: 0;
+}}
+QTabBar[tbParaTranzNav="secondary"]::tab {{
+    color: palette(shadow);
+    background: palette(alternate-base);
+    border: 1px solid palette(mid);
+    border-radius: 10px;
+    padding: 3px 10px;
+    margin-right: 6px;
+}}
+QTabBar[tbParaTranzNav="secondary"]::tab:hover {{
+    color: palette(text);
+    background: palette(light);
+}}
+QTabBar[tbParaTranzNav="secondary"]::tab:selected {{
+    color: palette(link);
+    background: palette(light);
+    border-color: palette(link);
+    font-weight: 600;
+}}
+QTabBar[tbParaTranzNav="secondary"]::tab:disabled {{
+    color: palette(shadow);
+    background: transparent;
+    border-color: palette(mid);
+}}
+
 QTabBar[tbParaTranzSegmented="true"] {{
     background: palette(midlight);
     border: 1px solid palette(mid);
     border-radius: {radius}px;
 }}
-QTabBar[tbParaTranzNav="secondary"]::tab,
 QTabBar[tbParaTranzSegmented="true"]::tab {{
     color: palette(shadow);
     background: transparent;
     border: 1px solid transparent;
     border-radius: {max(4, radius - 2)}px;
-    padding: 4px 8px;
+    padding: 6px 8px;
     margin: 2px;
 }}
-QTabBar[tbParaTranzNav="secondary"]::tab:hover,
 QTabBar[tbParaTranzSegmented="true"]::tab:hover {{
     color: palette(text);
     background: palette(light);
 }}
-QTabBar[tbParaTranzNav="secondary"]::tab:selected,
 QTabBar[tbParaTranzSegmented="true"]::tab:selected {{
     color: palette(link);
     background: palette(base);
@@ -147,7 +187,8 @@ QListWidget[tbParaTranzList="true"] {{
 }}
 QListWidget[tbParaTranzList="true"]::item {{
     border-radius: {radius}px;
-    padding: 4px 6px;
+    padding: 0px;
+    margin: 1px 0px;
 }}
 QListWidget[tbParaTranzList="true"]::item:hover {{
     background: palette(light);
@@ -155,6 +196,45 @@ QListWidget[tbParaTranzList="true"]::item:hover {{
 QListWidget[tbParaTranzList="true"]::item:selected {{
     color: palette(text);
     background: palette(light);
+}}
+
+QListWidget[tbParaTranzNavList="true"] {{
+    color: palette(text);
+    background: palette(base);
+    border: 1px solid palette(mid);
+    border-radius: {radius_large}px;
+    padding: 4px;
+    outline: 0;
+}}
+QListWidget[tbParaTranzNavList="true"]::item {{
+    border-radius: {radius}px;
+    padding: 0px;
+    margin: 1px 0px;
+}}
+QListWidget[tbParaTranzNavList="true"]::item:hover {{
+    background: palette(light);
+}}
+QListWidget[tbParaTranzNavList="true"]::item:selected {{
+    color: palette(highlighted-text);
+    background: palette(highlight);
+}}
+
+QPushButton[tbParaTranzBindBtn="true"]:disabled {{
+    color: palette(shadow);
+    background: palette(midlight);
+    border-color: palette(mid);
+}}
+
+QSplitter[tbParaTranzSplitter="true"]::handle {{
+    background: transparent;
+}}
+QSplitter[tbParaTranzSplitter="true"]::handle:horizontal {{
+    border-left: 1px solid palette(mid);
+    margin: 6px 2px;
+}}
+QSplitter[tbParaTranzSplitter="true"]::handle:vertical {{
+    border-top: 1px solid palette(mid);
+    margin: 2px 6px;
 }}
 
 QTextEdit[tbComponentKind="input"],

@@ -8,17 +8,50 @@ from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QObject, Qt, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, Qt, QTimer, pyqtSignal
+from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QDialog, QTableWidget
+from PyQt6.QtWidgets import QApplication, QDialog, QFrame, QLabel, QMenu, QStyleOptionViewItem, QTableWidget
 import pytest
 
+from transbridge.config.ui_preferences import DEFAULT_THEME_ID, ThemeMode
+from transbridge.converter.translation_entry import (
+    STAGE_CHECKED,
+    STAGE_HIDDEN,
+    STAGE_LOCKED,
+    STAGE_QUESTIONABLE,
+    STAGE_REVIEWED,
+    STAGE_TRANSLATED,
+)
+from transbridge.ui.foundation.adapters import DomainBrushes
+from transbridge.ui.foundation.builtins import create_builtin_registry
 from transbridge.ui.foundation.components.translation_progress_legend import TranslationProgressLegend
-from transbridge.ui.paratranz import export_tab, history_tab, issues_tab, overview_tab, strings_tab, terms_tab
+from transbridge.ui.foundation.theme_service import ThemePreference, ThemeService
+from transbridge.ui.paratranz import (
+    export_tab,
+    files_tab,
+    history_tab,
+    issues_tab,
+    members_tab,
+    overview_tab,
+    string_detail_dialog,
+    strings_tab,
+    terms_tab,
+)
+from transbridge.ui.paratranz._strings_common import (
+    COL_FILE,
+    COL_KEY,
+    COL_ORIGINAL,
+    COL_TRANSLATION,
+    COL_UPDATED,
+    COL_USER,
+    EMPTY_TRANSLATION_ROLE,
+)
 from transbridge.ui.paratranz.navigation import ParaTranzNavigation
 from transbridge.ui.paratranz.project_item_delegate import SUBTITLE_ROLE, SYNC_TARGET_ROLE, ProjectItemDelegate
 from transbridge.ui.paratranz.project_panel import ProjectListPanel
 from transbridge.ui.paratranz.widget import ParaTranzWidget
+from transbridge.ui.workbench.stage_row_palette import stage_palette_for_scheme
 
 
 @pytest.fixture(scope="module")
@@ -62,6 +95,10 @@ class _Context(QObject):
     @staticmethod
     def is_member():
         return True
+
+    @staticmethod
+    def paratranz_member_permission():
+        return 3
 
     @staticmethod
     def update_paratranz_members(_pid, _members):
@@ -113,7 +150,7 @@ def test_stage1_tables_hide_row_numbers_and_apply_unified_chrome(qapp, patch_wor
         assert len(tables) >= 7
         for table in tables:
             assert table.property("tbComponentKind") == "table"
-            assert table.alternatingRowColors()
+            assert not table.alternatingRowColors()
             assert table.verticalHeader().isHidden()
     finally:
         root.close()
@@ -237,6 +274,26 @@ def test_stage2_navigation_sync_badge_and_strings_bottom_paging(qapp, patch_work
         tab._page_spin.setValue(8)
         tab._query_btn.click()
         assert tab._active_query["page"] == 8
+
+        assert not hasattr(tab._pager, "page_size_combo")
+        assert not any("每页" in label.text() for label in tab._pager.findChildren(QLabel))
+
+        # Typing page number + Return or clicking 跳转 executes page navigation.
+        tab._page_spin.setFocus()
+        tab._page_spin.selectAll()
+        QTest.keyClicks(tab._page_spin, "9")
+        QTest.keyClick(tab._page_spin, Qt.Key.Key_Return)
+        qapp.processEvents()
+        assert tab._active_query["page"] == 9
+        tab._workers[-1].result.emit({"results": rows, "pageCount": 12, "rowCount": 560})
+        assert tab._query_status.text() == "第 9 / 12 页 · 共 560 条"
+        assert tab._page_spin.maximum() == 12
+
+        tab._page_spin.setValue(12)
+        QTest.mouseClick(tab._jump_btn, Qt.MouseButton.LeftButton)
+        assert tab._active_query["page"] == 12
+        tab._workers[-1].result.emit({"results": rows, "pageCount": 12, "rowCount": 560})
+        assert not tab._next_btn.isEnabled()
     finally:
         tab.close()
         tab.deleteLater()
@@ -408,4 +465,367 @@ def test_stage3_files_double_click_navigates_to_strings_filtered_by_file(qapp, p
     finally:
         root.close()
         root.deleteLater()
+        qapp.processEvents()
+
+
+def test_empty_state_card_does_not_clip_and_navigation_hides_without_project(qapp, patch_workers):
+    original_style, original_palette = qapp.styleSheet(), QPalette(qapp.palette())
+    preferences = SimpleNamespace(
+        load=lambda: SimpleNamespace(theme_mode=ThemeMode.LIGHT, theme_id=DEFAULT_THEME_ID, diagnostics=())
+    )
+    service = ThemeService(qapp, create_builtin_registry(), preferences)
+    service.start()
+    ctx = _Context()
+    root = ParaTranzWidget(ctx)
+    try:
+        root.resize(1100, 720)
+        root.show()
+        qapp.processEvents()
+
+        assert root._navigation.isHidden()
+        assert root._empty_title.isVisible()
+        assert root._empty_message.isVisible()
+        assert root._empty_card.rect().contains(root._empty_message.geometry())
+        assert root._empty_message.height() >= root._empty_message.heightForWidth(root._empty_message.width())
+
+        ctx.select({"id": 7, "name": "Demo"})
+        qapp.processEvents()
+        assert not root._navigation.isHidden()
+
+        service.set_preference(ThemePreference(ThemeMode.DARK, DEFAULT_THEME_ID), persist=False)
+        ctx.select(None)
+        qapp.processEvents()
+        assert root._navigation.isHidden()
+        assert root._empty_card.rect().contains(root._empty_message.geometry())
+        assert root._empty_message.height() >= root._empty_message.heightForWidth(root._empty_message.width())
+    finally:
+        root.close()
+        root.deleteLater()
+        service.close()
+        qapp.setStyleSheet(original_style)
+        qapp.setPalette(original_palette)
+        qapp.processEvents()
+
+
+def test_project_list_delegate_height_selected_contrast_and_equal_toolbar(qapp, patch_workers):
+    original_style, original_palette = qapp.styleSheet(), QPalette(qapp.palette())
+    preferences = SimpleNamespace(
+        load=lambda: SimpleNamespace(theme_mode=ThemeMode.LIGHT, theme_id=DEFAULT_THEME_ID, diagnostics=())
+    )
+    service = ThemeService(qapp, create_builtin_registry(), preferences)
+    started = service.start()
+    assert started.snapshot is not None
+    ctx = _Context(bound_project_id=2)
+    panel = ProjectListPanel(ctx)
+    try:
+        panel.resize(240, 560)
+        panel.show()
+        panel._on_projects_loaded([
+            {"id": 1, "name": "上古卷轴5模组测试项目", "source": "en", "dest": "zh-CN", "members": 3},
+            {"id": 2, "name": "Beta Long Project Name", "source": "en", "dest": "zh-CN", "members": 5},
+        ])
+        panel._list.setCurrentRow(0)
+        qapp.processEvents()
+
+        assert abs(panel._refresh_btn.width() - panel._new_btn.width()) <= 2
+        hint = panel._delegate.sizeHint(QStyleOptionViewItem(), panel._list.model().index(0, 0))
+        assert hint.height() >= 54
+
+        rect = panel._list.visualItemRect(panel._list.item(0))
+        img = panel._list.viewport().grab().toImage()
+        scale = img.devicePixelRatio()
+        accent_pixel = img.pixelColor(round((rect.left() + 3) * scale), round(rect.center().y() * scale))
+        assert accent_pixel == started.snapshot.palette.color(QPalette.ColorRole.Link)
+
+        # Ensure selected title does not draw pure white (#FFFFFF) over the light selection fill.
+        has_white_text = any(
+            img.pixelColor(x, y) == QColor("#FFFFFF")
+            for x in range(round((rect.left() + 10) * scale), round((rect.right() - 10) * scale))
+            for y in range(round((rect.top() + 8) * scale), round((rect.top() + 24) * scale))
+        )
+        assert not has_white_text
+    finally:
+        panel.close()
+        panel.deleteLater()
+        service.close()
+        qapp.setStyleSheet(original_style)
+        qapp.setPalette(original_palette)
+        qapp.processEvents()
+
+
+def test_paratranz_header_card_and_flat_tab_host(qapp, patch_workers):
+    ctx = _Context()
+    root = ParaTranzWidget(ctx)
+    try:
+        assert root._navigation.property("tbParaTranzHeaderCard") is True
+        assert root._tabs.property("tbParaTranzContentHost") is True
+        assert root._tabs.property("tbComponentKind") is None
+        for table in (
+            root._files._table,
+            root._strings._table,
+            root._terms._table,
+            root._members._table,
+            root._history._hist_table,
+            root._history._rev_table,
+            root._contribution._table,
+        ):
+            parent = table.parentWidget()
+            assert isinstance(parent, QFrame) and parent.objectName() == "tbTableSurface"
+    finally:
+        root.close()
+        root.deleteLater()
+        qapp.processEvents()
+
+
+def test_conditional_selection_bars_show_on_selection_and_clear(qapp, patch_workers):
+    ctx = _Context()
+    ctx.select({"id": 7, "name": "Demo", "uid": 7})
+
+    strings = strings_tab.StringsTab(ctx)
+    files = files_tab.FilesTab(ctx)
+    terms = terms_tab.TermsTab(ctx)
+    members = members_tab.MembersTab(ctx)
+    try:
+        for widget in (strings, files, terms, members):
+            widget.resize(860, 480)
+            widget.show()
+        strings._on_strings_loaded([{"id": 1, "key": "k1", "original": "Hi", "translation": "你好", "stage": 1}])
+        files._on_files_loaded([{"id": 10, "name": "a.json", "total": 5, "translated": 3}])
+        terms._on_loaded([{"id": 20, "term": "Dragon", "translation": "巨龙"}], 1)
+        members._fill_table([{"id": 30, "permission": 3, "user": {"nickname": "Tester", "username": "t"}}])
+        qapp.processEvents()
+
+        for widget in (strings, files, terms, members):
+            assert widget._selection_bar.isHidden()
+            widget._table.selectRow(0)
+            qapp.processEvents()
+            assert not widget._selection_bar.isHidden()
+            widget._selection_bar.clear_btn.click()
+            qapp.processEvents()
+            assert widget._selection_bar.isHidden()
+    finally:
+        for widget in (strings, files, terms, members):
+            widget.close()
+            widget.deleteLater()
+        qapp.processEvents()
+
+
+def test_strings_header_menu_releases_actions_after_selection_and_dismissal(qapp):
+    tab = strings_tab.StringsTab(_Context())
+    table = tab._table
+    header = table.horizontalHeader()
+    tab.show()
+    checked_on_open = []
+
+    def press_menu_key(key):
+        menu = qapp.activePopupWidget()
+        if isinstance(menu, QMenu):
+            file_action = menu.actions()[0]
+            checked_on_open.append(file_action.isChecked())
+            menu.setActiveAction(file_action)
+            QTest.keyClick(menu, key)
+
+    try:
+        for key in (Qt.Key.Key_Return, Qt.Key.Key_Escape):
+            QTimer.singleShot(0, lambda key=key: press_menu_key(key))
+            header.customContextMenuRequested.emit(header.rect().center())
+            qapp.processEvents()
+            qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+            assert table.isColumnHidden(COL_FILE)
+            assert tab._user_column_overrides == {COL_FILE: False}
+            assert not table.findChildren(QMenu)
+        assert checked_on_open == [True, False]
+    finally:
+        tab.close()
+        tab.deleteLater()
+
+
+def test_strings_tab_workbench_alignment_stage_colors_and_columns(qapp, patch_workers):
+    original_style, original_palette = qapp.styleSheet(), QPalette(qapp.palette())
+    preferences = SimpleNamespace(
+        load=lambda: SimpleNamespace(theme_mode=ThemeMode.LIGHT, theme_id=DEFAULT_THEME_ID, diagnostics=())
+    )
+    service = ThemeService(qapp, create_builtin_registry(), preferences)
+    started = service.start()
+    assert started.snapshot is not None
+    ctx = _Context()
+    long_original = "Original text " + ("alpha " * 25)
+    long_translation = "译文内容 " + ("测试 " * 35)
+    tab = strings_tab.StringsTab(ctx, domain_brushes=DomainBrushes(started.snapshot))
+    try:
+        tab.resize(900, 480)
+        tab.show()
+        ctx.select({"id": 7, "name": "Demo", "uid": 7})
+        tab._on_strings_loaded([
+            {
+                "id": 1,
+                "key": "k.trans",
+                "original": long_original,
+                "translation": long_translation,
+                "stage": STAGE_TRANSLATED,
+            },
+            {"id": 2, "key": "k.empty", "original": "Untranslated", "translation": "", "stage": 0},
+            {"id": 3, "key": "k.doubt", "original": "Doubt", "translation": "疑问", "stage": STAGE_QUESTIONABLE},
+            {"id": 4, "key": "k.check", "original": "Check", "translation": "检查", "stage": STAGE_CHECKED},
+            {"id": 5, "key": "k.rev", "original": "Review", "translation": "审核", "stage": STAGE_REVIEWED},
+            {"id": 6, "key": "k.lock", "original": "Lock", "translation": "锁定", "stage": STAGE_LOCKED},
+            {"id": 7, "key": "k.hide", "original": "Hide", "translation": "隐藏", "stage": STAGE_HIDDEN},
+        ])
+        qapp.processEvents()
+
+        headers = [tab._table.horizontalHeaderItem(c).text() for c in range(tab._table.columnCount())]
+        assert headers == ["键名", "原文", "译文", "所属文件", "操作者", "更新时间"]
+        assert tab._table.item(0, COL_ORIGINAL).text() == long_original
+        assert tab._table.item(0, COL_TRANSLATION).text() == long_translation
+        assert tab._table.item(1, COL_TRANSLATION).text() == "（无译文）"
+        assert tab._table.item(1, COL_TRANSLATION).data(EMPTY_TRANSLATION_ROLE) is True
+
+        # Single-file query auto-hides 所属文件 column unless manually overridden.
+        assert not tab._table.isColumnHidden(COL_FILE)
+        tab._loaded_query = {"file_id": 99, "stage": None, "page": 1, "page_size": 50}
+        tab._sync_file_column_visibility()
+        assert tab._table.isColumnHidden(COL_FILE)
+
+        # User override preserves visibility even on single-file query.
+        tab._user_column_overrides[COL_FILE] = True
+        tab._table.setColumnHidden(COL_FILE, False)
+        tab._sync_file_column_visibility()
+        assert not tab._table.isColumnHidden(COL_FILE)
+
+        # Verify Light-mode 7-stage row background & 3px left accent bar (including while selected).
+        light_palette = stage_palette_for_scheme(False)
+        img = tab._table.viewport().grab().toImage()
+        scale = img.devicePixelRatio()
+        rect_rev = tab._table.visualItemRect(tab._table.item(4, COL_KEY))
+        assert img.pixelColor(round((rect_rev.left() + 1) * scale), round(rect_rev.center().y() * scale)) == (
+            light_palette.stages[STAGE_REVIEWED].accent_bar
+        )
+        assert img.pixelColor(round((rect_rev.right() - 4) * scale), round(rect_rev.center().y() * scale)) == (
+            light_palette.stages[STAGE_REVIEWED].row_background
+        )
+
+        # Accent bar stays visible when row is selected.
+        tab._table.selectRow(5)
+        qapp.processEvents()
+        img_sel = tab._table.viewport().grab().toImage()
+        rect_lock = tab._table.visualItemRect(tab._table.item(5, COL_KEY))
+        assert img_sel.pixelColor(round((rect_lock.left() + 1) * scale), round(rect_lock.center().y() * scale)) == (
+            light_palette.stages[STAGE_LOCKED].accent_bar
+        )
+
+        # Dark-mode switch updates stage tint & accent bar via delegate.
+        dark_pref = service.set_preference(ThemePreference(ThemeMode.DARK, DEFAULT_THEME_ID), persist=False)
+        assert dark_pref.snapshot is not None
+        tab.apply_domain_brushes(DomainBrushes(dark_pref.snapshot))
+        qapp.processEvents()
+        dark_palette = stage_palette_for_scheme(True)
+        img_dark = tab._table.viewport().grab().toImage()
+        rect_trans = tab._table.visualItemRect(tab._table.item(0, COL_KEY))
+        assert img_dark.pixelColor(round((rect_trans.left() + 1) * scale), round(rect_trans.center().y() * scale)) == (
+            dark_palette.stages[STAGE_TRANSLATED].accent_bar
+        )
+        assert img_dark.pixelColor(round((rect_trans.right() - 4) * scale), round(rect_trans.center().y() * scale)) == (
+            dark_palette.stages[STAGE_TRANSLATED].row_background
+        )
+
+        # Verify column constants match table columns.
+        assert (COL_KEY, COL_ORIGINAL, COL_TRANSLATION, COL_FILE, COL_USER, COL_UPDATED) == (0, 1, 2, 3, 4, 5)
+    finally:
+        tab.close()
+        tab.deleteLater()
+        service.close()
+        qapp.setStyleSheet(original_style)
+        qapp.setPalette(original_palette)
+        qapp.processEvents()
+
+
+def test_project_panel_defaults_to_mine_and_auto_selects_bound_project(qapp, patch_workers):
+    ctx = _Context(bound_project_id=2)
+    panel = ProjectListPanel(ctx)
+    chosen = []
+    panel.project_chosen.connect(chosen.append)
+    try:
+        assert panel._tab_bar.currentIndex() == 1
+        panel._on_projects_loaded(
+            [
+                {"id": 1, "name": "Alpha"},
+                {"id": 2, "name": "Beta Sync"},
+            ],
+            is_mine=True,
+        )
+        assert ctx.current_project["id"] == 2
+        assert [p["id"] for p in chosen] == [2]
+
+        # When user already selected project 1, refreshing list must not override it.
+        panel._list.setCurrentRow(0)
+        assert ctx.current_project["id"] == 1
+        panel._on_projects_loaded([{"id": 1, "name": "Alpha"}, {"id": 2, "name": "Beta Sync"}], is_mine=True)
+        assert ctx.current_project["id"] == 1
+    finally:
+        panel.close()
+        panel.deleteLater()
+        qapp.processEvents()
+
+
+def test_string_detail_dialog_unified_controls_stage_badge_and_nav_delegate(qapp, patch_workers, monkeypatch):
+    monkeypatch.setattr(string_detail_dialog, "ApiWorker", _Worker)
+    original_style, original_palette = qapp.styleSheet(), QPalette(qapp.palette())
+    preferences = SimpleNamespace(
+        load=lambda: SimpleNamespace(theme_mode=ThemeMode.LIGHT, theme_id=DEFAULT_THEME_ID, diagnostics=())
+    )
+    service = ThemeService(qapp, create_builtin_registry(), preferences)
+    started = service.start()
+    assert started.snapshot is not None
+    ctx = _Context()
+    rows = [
+        {"id": 1, "key": "book.title", "original": "Hello\nWorld", "translation": "", "stage": STAGE_REVIEWED},
+        {"id": 2, "key": "book.body", "original": "Secret", "translation": "秘密", "stage": STAGE_HIDDEN},
+    ]
+    dlg = string_detail_dialog.StringDetailDialog(
+        rows,
+        0,
+        ctx,
+        7,
+        domain_brushes=DomainBrushes(started.snapshot),
+    )
+    try:
+        dlg.resize(900, 560)
+        dlg.show()
+        qapp.processEvents()
+
+        assert dlg._save_btn.property("tbComponentKind") == "button"
+        assert dlg._save_btn.property("tbSemanticState") == "primary"
+        assert dlg._det_orig.property("tbComponentKind") == "input"
+        assert dlg._trans_edit.property("tbComponentKind") == "input"
+        assert dlg._stage_edit.property("tbComponentKind") == "input"
+        assert dlg._nav_list.property("tbParaTranzNavList") is True
+        assert dlg._nav_list.horizontalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+
+        assert dlg._stage_badge.isVisible()
+        assert dlg._stage_badge.text() == "已审核"
+        assert dlg._stage_badge.property("tbSemanticState") == "success"
+        assert dlg._char_count_label.text() == "11 → 0 字"
+
+        dlg._use_orig_btn.click()
+        assert dlg._trans_edit.toPlainText() == "Hello\nWorld"
+        assert dlg._char_count_label.text() == "11 → 11 字"
+
+        dlg._stage_edit.setCurrentIndex(dlg._stage_edit.findData(STAGE_LOCKED))
+        assert dlg._stage_badge.text() == "已锁定"
+        assert dlg._stage_badge.property("tbSemanticState") == "error"
+
+        light_palette = stage_palette_for_scheme(False)
+        item_rect = dlg._nav_list.visualItemRect(dlg._nav_list.item(0))
+        img = dlg._nav_list.viewport().grab().toImage()
+        scale = img.devicePixelRatio()
+        assert img.pixelColor(round((item_rect.left() + 1) * scale), round(item_rect.center().y() * scale)) == (
+            light_palette.stages[STAGE_REVIEWED].accent_bar
+        )
+    finally:
+        dlg._editor._restore_saved_values()
+        dlg.close()
+        dlg.deleteLater()
+        service.close()
+        qapp.setStyleSheet(original_style)
+        qapp.setPalette(original_palette)
         qapp.processEvents()

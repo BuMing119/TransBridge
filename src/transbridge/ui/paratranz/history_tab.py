@@ -33,6 +33,7 @@ from ._ui_primitives import (
     style_paratranz_button,
     style_paratranz_input,
     style_paratranz_table,
+    wrap_paratranz_table_surface,
 )
 from .history_pager import HistoryPager
 
@@ -77,6 +78,7 @@ class HistoryTab(QWidget):
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
 
         self._tabs = QTabWidget()
         self._tabs.setProperty("tbParaTranzSubTabs", True)
@@ -87,6 +89,7 @@ class HistoryTab(QWidget):
     def _build_history_tab(self) -> QWidget:
         w = QWidget()
         layout = QVBoxLayout(w)
+        layout.setContentsMargins(0, 6, 0, 0)
 
         # 筛选栏（紧凑流式单行，窄屏自动换行）
         filters = FilterFlowLayout()
@@ -134,7 +137,7 @@ class HistoryTab(QWidget):
         self._hist_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._hist_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self._hist_table.itemDoubleClicked.connect(self._on_hist_row_double_clicked)
-        layout.addWidget(self._hist_table, stretch=1)
+        layout.addWidget(wrap_paratranz_table_surface(self._hist_table, w), stretch=1)
         self._hist_pager = HistoryPager(w)
         self._page_spin = self._hist_pager.page
         self._hist_pager.page_requested.connect(self._request_history_page)
@@ -146,6 +149,7 @@ class HistoryTab(QWidget):
     def _build_revision_tab(self) -> QWidget:
         w = QWidget()
         layout = QVBoxLayout(w)
+        layout.setContentsMargins(0, 6, 0, 0)
 
         rev_toolbar = QHBoxLayout()
         self._rev_refresh_btn = QPushButton("刷新")
@@ -164,7 +168,7 @@ class HistoryTab(QWidget):
         )
         self._rev_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self._rev_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        layout.addWidget(self._rev_table, stretch=1)
+        layout.addWidget(wrap_paratranz_table_surface(self._rev_table, w), stretch=1)
         self._rev_pager = HistoryPager(w)
         self._rev_pager.page_requested.connect(self._request_revision_page)
         layout.addWidget(self._rev_pager)

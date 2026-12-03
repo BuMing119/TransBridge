@@ -9,7 +9,7 @@ import logging
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QPainter
 from PyQt6.QtWidgets import (
-    QComboBox,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -55,6 +56,25 @@ def style_paratranz_button(
     return button
 
 
+def make_paratranz_button(
+    text: str,
+    on_click,
+    *,
+    state: SemanticState = SemanticState.DEFAULT,
+    enabled: bool = True,
+    accessible_name: str | None = None,
+) -> QPushButton:
+    """Create and wire a styled ParaTranz QPushButton with optional initial state."""
+
+    btn = QPushButton(text)
+    style_paratranz_button(btn, state)
+    if accessible_name:
+        btn.setAccessibleName(accessible_name)
+    btn.setEnabled(enabled)
+    btn.clicked.connect(on_click)
+    return btn
+
+
 def style_paratranz_input(widget: QWidget) -> QWidget:
     """Apply the standard input styling for line edits, combos, spin boxes, and text areas."""
 
@@ -78,7 +98,7 @@ def style_paratranz_table(
     """Apply unified table chrome, hide row numbers, and preserve stable column geometry."""
 
     ComponentStyle.apply_static(table, ComponentKind.TABLE)
-    table.setAlternatingRowColors(True)
+    table.setAlternatingRowColors(False)
     table.setShowGrid(False)
     vertical_header = table.verticalHeader()
     if vertical_header is not None:
@@ -86,6 +106,18 @@ def style_paratranz_table(
         vertical_header.setDefaultSectionSize(row_height)
     configure_stable_table_columns(table, fixed_widths=fixed_widths, stretch_columns=stretch_columns)
     return table
+
+
+def wrap_paratranz_table_surface(table: QTableWidget, parent: QWidget | None = None) -> QFrame:
+    """Wrap a ParaTranz table in the Workbench surface card frame."""
+
+    surface = QFrame(parent)
+    surface.setObjectName("tbTableSurface")
+    layout = QVBoxLayout(surface)
+    layout.setContentsMargins(1, 1, 1, 1)
+    layout.setSpacing(0)
+    layout.addWidget(table, stretch=1)
+    return surface
 
 
 def make_inline_filter_group(
@@ -177,14 +209,18 @@ class SegmentedOverviewProgressBar(QProgressBar):
 class StringsPagerBar(QWidget):
     """Unified bottom pagination bar shared by StringsTab."""
 
+    _UNKNOWN_PAGE_LIMIT = 9999
+
     def __init__(
         self,
         parent: QWidget,
         *,
         on_prev,
         on_next,
+        on_jump=None,
     ) -> None:
         super().__init__(parent)
+        self._on_jump = on_jump
         layout = FilterFlowLayout()
         layout.setSpacing(8)
         self.setLayout(layout)
@@ -196,10 +232,20 @@ class StringsPagerBar(QWidget):
         layout.addWidget(self.prev_btn)
 
         self.page_spin = QSpinBox(self)
-        self.page_spin.setRange(1, 9999)
+        self.page_spin.setRange(1, self._UNKNOWN_PAGE_LIMIT)
         self.page_spin.setMinimumWidth(64)
+        self.page_spin.setKeyboardTracking(False)
+        self.page_spin.setEnabled(False)
         style_paratranz_input(self.page_spin)
+        if (line_edit := self.page_spin.lineEdit()) is not None:
+            line_edit.returnPressed.connect(self._trigger_jump)
         layout.addWidget(make_inline_filter_group("页码", self.page_spin, self))
+
+        self.jump_btn = QPushButton("跳转", self)
+        style_paratranz_button(self.jump_btn)
+        self.jump_btn.setEnabled(False)
+        self.jump_btn.clicked.connect(self._trigger_jump)
+        layout.addWidget(self.jump_btn)
 
         self.next_btn = QPushButton("下一页", self)
         style_paratranz_button(self.next_btn)
@@ -207,27 +253,95 @@ class StringsPagerBar(QWidget):
         self.next_btn.clicked.connect(on_next)
         layout.addWidget(self.next_btn)
 
-        self.page_size_combo = QComboBox(self)
-        for sz in (50, 100, 200, 500):
-            self.page_size_combo.addItem(str(sz), sz)
-        style_paratranz_input(self.page_size_combo)
-        layout.addWidget(make_inline_filter_group("每页", self.page_size_combo, self))
+    def _trigger_jump(self) -> None:
+        self.page_spin.interpretText()
+        if self._on_jump is not None:
+            self._on_jump()
 
-    def update_state(self, *, has_project: bool, page: int, page_size: int, row_count: int | None) -> None:
+    def reset_page(self) -> None:
+        self.page_spin.setMaximum(self._UNKNOWN_PAGE_LIMIT)
+        self.page_spin.setValue(1)
+        self.prev_btn.setEnabled(False)
+        self.next_btn.setEnabled(False)
+
+    def update_state(
+        self,
+        *,
+        has_project: bool,
+        page: int,
+        page_size: int,
+        row_count: int | None,
+        total_pages: int | None = None,
+    ) -> None:
+        has_total = isinstance(total_pages, int) and not isinstance(total_pages, bool) and total_pages > 0
+        self.page_spin.setMaximum(total_pages if has_total else max(self._UNKNOWN_PAGE_LIMIT, page))
+        self.page_spin.setEnabled(has_project)
+        self.jump_btn.setEnabled(has_project)
         self.prev_btn.setEnabled(has_project and page > 1)
-        self.next_btn.setEnabled(has_project and row_count is not None and row_count >= page_size)
+        has_next = (page < total_pages) if has_total else (row_count is not None and row_count >= page_size)
+        self.next_btn.setEnabled(has_project and has_next)
+
+
+class ParaTranzSelectionBar(QFrame):
+    """Workbench-style contextual selection action bar shown only when rows are selected."""
+
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        *,
+        actions: Sequence[QPushButton] = (),
+        on_clear=None,
+        accessible_name: str = "已选项批量操作",
+    ) -> None:
+        super().__init__(parent)
+        self.setObjectName("tbSelectionActionsBar")
+        self.setAccessibleName(accessible_name)
+
+        layout = FilterFlowLayout()
+        layout.setContentsMargins(10, 4, 10, 4)
+        layout.setSpacing(6)
+        self.setLayout(layout)
+
+        self.count_label = QLabel("", self)
+        count_font = self.count_label.font()
+        count_font.setBold(True)
+        self.count_label.setFont(count_font)
+        self.count_label.setAccessibleName("当前已选数量")
+        layout.addWidget(self.count_label)
+
+        for action in actions:
+            action.setParent(self)
+            layout.addWidget(action)
+
+        self.clear_btn = QPushButton("取消选择", self)
+        style_paratranz_button(self.clear_btn)
+        if on_clear is not None:
+            self.clear_btn.clicked.connect(on_clear)
+        layout.addWidget(self.clear_btn)
+
+        self.hide()
+
+    def update_selection(self, count: int, *, label: str | None = None) -> None:
+        """Show the bar when items are selected and refresh its count text."""
+
+        safe_count = max(0, count)
+        self.count_label.setText(label or f"已选 {safe_count} 项")
+        self.setVisible(safe_count > 0)
 
 
 __all__ = [
+    "ParaTranzSelectionBar",
     "SegmentedOverviewProgressBar",
     "StringsPagerBar",
     "format_export_duration",
     "format_paratranz_timestamp",
     "make_inline_filter_group",
+    "make_paratranz_button",
     "right_align_item",
     "safe_bound_project_id",
     "style_paratranz_button",
     "style_paratranz_card_group",
     "style_paratranz_input",
     "style_paratranz_table",
+    "wrap_paratranz_table_surface",
 ]

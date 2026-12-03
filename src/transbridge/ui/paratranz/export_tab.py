@@ -52,6 +52,7 @@ class ExportTab(QWidget):
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
 
         # 最近导出信息
