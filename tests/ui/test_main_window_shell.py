@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import os
+import sys
 from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QEvent, QObject, QPoint, Qt, pyqtSignal
-from PyQt6.QtGui import QFocusEvent, QShortcut
+from PyQt6.QtCore import QEvent, QObject, QPoint, QPointF, Qt, pyqtSignal
+from PyQt6.QtGui import QFocusEvent, QMouseEvent, QShortcut
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMainWindow, QWidget
 import pytest
@@ -397,6 +398,50 @@ def test_progressive_menu_bar_reveals_existing_top_level_actions_in_place() -> N
     )
     assert bar.is_expanded
     window.close()
+
+
+def test_open_menu_tracks_pointer_and_keyboard_across_top_level_actions() -> None:
+    window = QMainWindow()
+    bar = ProgressiveMenuBar(window)
+    window.setMenuBar(bar)
+    handles = MenuBuilder(window, _callbacks([])).build()
+    popup_hints = Qt.WindowType.NoDropShadowWindowHint | Qt.WindowType.FramelessWindowHint
+    submenu_flags = handles.dictionary_settings.windowFlags()
+    bar.bind_existing_menus()
+    try:
+        window.resize(900, 500)
+        window.show()
+        bar.expand()
+        _APP.processEvents()
+        project, translation, sync = bar.menu_actions[:3]
+        if sys.platform == "win32":
+            for action in bar.menu_actions:
+                assert action.menu().windowFlags() & popup_hints == popup_hints
+                assert action.menu().testAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        assert handles.dictionary_settings.windowFlags() == submenu_flags
+        QTest.mouseClick(bar, Qt.MouseButton.LeftButton, pos=bar.actionGeometry(project).center())
+        for target in (translation, sync):
+            popup = QApplication.activePopupWidget()
+            assert popup is bar.activeAction().menu()
+            point = QPointF(bar.mapToGlobal(bar.actionGeometry(target).center()))
+            event = QMouseEvent(
+                QEvent.Type.MouseMove,
+                QPointF(popup.mapFromGlobal(point.toPoint())),
+                point,
+                Qt.MouseButton.NoButton,
+                Qt.MouseButton.NoButton,
+                Qt.KeyboardModifier.NoModifier,
+            )
+            QApplication.sendEvent(popup, event)
+            assert bar.activeAction() is target
+            assert QApplication.activePopupWidget() is target.menu()
+            assert not popup.isVisible()
+        QTest.keyClick(sync.menu(), Qt.Key.Key_Left)
+        assert QApplication.activePopupWidget() is translation.menu()
+        QTest.keyClick(translation.menu(), Qt.Key.Key_Escape)
+        assert QApplication.activePopupWidget() is None
+    finally:
+        window.close()
 
 
 def test_progressive_menu_bar_keeps_one_account_action_and_collapses_after_pointer_leaves(monkeypatch) -> None:

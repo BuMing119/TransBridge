@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+import sys
 
 from PyQt6.QtCore import QEvent, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction, QCursor, QEnterEvent, QFocusEvent, QMouseEvent
@@ -76,6 +77,13 @@ class ProgressiveMenuBar(QMenuBar):
             return
         self._menu_actions = actions
         for menu in _menus(actions):
+            if sys.platform == "win32" and menu.menuAction() in actions:
+                # Present the styled popup through a layered window on Windows.
+                # Set both hints before Qt creates the native window on first open.
+                menu.setWindowFlags(
+                    menu.windowFlags() | Qt.WindowType.FramelessWindowHint | Qt.WindowType.NoDropShadowWindowHint
+                )
+                menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
             menu.aboutToShow.connect(self._keep_expanded)
             menu.aboutToHide.connect(self._menu_hidden)
         self.collapse()
