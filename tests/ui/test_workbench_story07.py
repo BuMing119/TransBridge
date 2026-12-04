@@ -200,7 +200,7 @@ def test_label_management_is_separate_from_label_filter_and_advanced_is_progress
     assert view.manage_labels_button.parent() is view.filter_options
     view.set_content_visible(True)
     assert view.filter_options.isHidden()
-    assert view.clear_button.isHidden()
+    assert not view.clear_button.isHidden() and not view.clear_button.isEnabled()
     assert view.category_widget.isHidden()
     view.filter_button.setChecked(True)
     assert not view.filter_options.isHidden()

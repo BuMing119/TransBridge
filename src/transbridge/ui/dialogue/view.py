@@ -31,12 +31,14 @@ from transbridge.converter.translation_entry import (
 )
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
 from transbridge.ui.foundation.components.review import wrap_review_table
+from transbridge.ui.foundation.components.status_feedback import ReservedTextButton
 
 from .entry_table import EntryFieldsTable
 from .entry_text_fields import EntryTextFields
 from .models import DialogueTableModel, TopicTreeModel
 from .quest_picker import QuestPicker
 from .record_view import RecordFieldsView
+from .status_view import DialogueStatusView
 
 
 def _label(text: str, parent: QWidget) -> QLabel:
@@ -88,11 +90,9 @@ class DialogueEditorView(QWidget):
         self.copy_key_button.setEnabled(False)
         header.addWidget(self.copy_key_button)
         layout.addLayout(header)
-        self.context_reason = _label("", self)
-        layout.addWidget(self.context_reason)
-        self.message = _label("", self)
-        self.message.hide()
-        layout.addWidget(self.message)
+        self._status = DialogueStatusView(self)
+        self.context_reason = self._status.context_reason
+        self.message = self._status.message
         self.body = QWidget(self)
         body_layout = QVBoxLayout(self.body)
         body_layout.setContentsMargins(0, 0, 0, 0)
@@ -115,7 +115,7 @@ class DialogueEditorView(QWidget):
         self._context_tab_visible = True
         self._show_context_reason = False
         self._record_available = False
-        self._record_row_count = 0
+        self._record_sizes: list[int] | None = None
         self._last_browse_index = 1
         self._context_sizes = [270, 850]
         self._vertical_sizes = [420, 260]
@@ -192,7 +192,11 @@ class DialogueEditorView(QWidget):
         self.discard_button = self._button("放弃草稿", self.discard_requested.emit)
         self.apply_button = self._button("应用并返回", lambda: self.apply_requested.emit(False))
         self.apply_button.setToolTip("应用当前译文并返回工作台")
-        self.apply_next_button = self._button("应用并下一条", self.confirm_requested.emit)
+        self.apply_next_button = ReservedTextButton(
+            "应用并下一条", ("应用并下一条", "应用并返回", "保存译文", "审核并下一条", "审核并返回", "审核通过"), self
+        )
+        self.apply_next_button.clicked.connect(self.confirm_requested.emit)
+        ComponentStyle.apply_static(self.apply_next_button, ComponentKind.BUTTON)
         self.apply_next_button.setProperty("tbStageAction", "true")
         self.confirm_menu_button = self._build_confirm_menu_button()
         confirm_group = QHBoxLayout()
@@ -209,6 +213,7 @@ class DialogueEditorView(QWidget):
         horizontal.setChildrenCollapsible(False)
         body_layout.addWidget(vertical, 1)
         layout.addWidget(self.body, 1)
+        layout.addWidget(self._status)
         ComponentStyle.apply_static(self.quest_combo, ComponentKind.INPUT)
         self.quest_combo.record_chosen.connect(self.quest_selected.emit)
         self.tree.selectionModel().currentChanged.connect(self._tree_selected)
@@ -302,19 +307,21 @@ class DialogueEditorView(QWidget):
     def _update_char_count(self, translation_text: str) -> None:
         self.char_count_label.setText(f"{len(self._original_text)} → {len(translation_text)} 字")
 
-    def _snapshot_dialogue_sizes(self) -> None:
-        if self._last_browse_index == 1 and self.context_splitter.isVisible():
-            horizontal = self.context_splitter.sizes()
-            vertical = self.vertical_splitter.sizes()
-            if any(horizontal):
-                self._context_sizes = horizontal
+    def _snapshot_browse_sizes(self) -> None:
+        vertical = self.vertical_splitter.sizes()
+        if self._last_browse_index == 0:
+            if self._record_sizes is not None and any(vertical):
+                self._record_sizes = vertical
+        else:
             if any(vertical):
                 self._vertical_sizes = vertical
+            if self.context_splitter.isVisible() and any(horizontal := self.context_splitter.sizes()):
+                self._context_sizes = horizontal
 
     def _restore_dialogue_sizes(self) -> None:
         if self._context_sizes and any(self._context_sizes):
             self.context_splitter.setSizes(self._context_sizes)
-        if self._vertical_sizes and any(self._vertical_sizes):
+        if self.browsing_mode == "dialogue" and self._vertical_sizes and any(self._vertical_sizes):
             self.vertical_splitter.setSizes(self._vertical_sizes)
 
     def _tree_selected(self, current, _old) -> None:
@@ -324,16 +331,15 @@ class DialogueEditorView(QWidget):
     def show_quests(self, index, selected: int) -> None:
         self.quest_combo.set_dialogue_index(index, selected)
 
-    def show_message(self, message: str) -> None:
-        self.message.setText(message)
-        self.message.setVisible(bool(message))
+    def show_message(self, message: str, *, error: bool = False) -> None:
+        self._status.show_message(message, error=error)
 
     def set_context_available(
         self, available: bool, reason: str = "", *, show_reason: bool = False, tab_visible: bool | None = None
     ) -> None:
         restore_sizes = available and not self._context_available
         if self._context_available and not available:
-            self._snapshot_dialogue_sizes()
+            self._snapshot_browse_sizes()
         show_tab = available if tab_visible is None else tab_visible
         with QSignalBlocker(self.browse_tabs):
             self.browse_tabs.setTabVisible(1, show_tab)
@@ -343,7 +349,6 @@ class DialogueEditorView(QWidget):
         self.context_panel.setEnabled(available)
         self.context_panel.setToolTip(reason)
         self.context_panel.setAccessibleDescription(reason)
-        self.context_reason.setText(reason)
         self._refresh_browse_visibility()
         if restore_sizes:
             self._restore_dialogue_sizes()
@@ -357,6 +362,8 @@ class DialogueEditorView(QWidget):
         return "record" if self.browse_tabs.currentIndex() == 0 else "dialogue"
 
     def set_record_available(self, available: bool) -> None:
+        if self._record_available and not available and self._last_browse_index == 0:
+            self._snapshot_browse_sizes()
         self._record_available = available
         with QSignalBlocker(self.browse_tabs):
             self.browse_tabs.setTabVisible(0, available)
@@ -364,51 +371,51 @@ class DialogueEditorView(QWidget):
 
     def set_browse_mode(self, mode: str) -> None:
         index = 0 if mode == "record" else 1
-        if index != self._last_browse_index:
-            self._snapshot_dialogue_sizes()
         if self.browse_tabs.isTabVisible(index):
+            if index != self._last_browse_index:
+                self._snapshot_browse_sizes()
             with QSignalBlocker(self.browse_tabs):
                 self.browse_tabs.setCurrentIndex(index)
         self._refresh_browse_visibility()
-        if index == 1 and index != self._last_browse_index:
-            self._restore_dialogue_sizes()
-        self._last_browse_index = self.browse_tabs.currentIndex()
+        self._apply_browse_sizes(self.browse_tabs.currentIndex())
 
     def _refresh_browse_visibility(self) -> None:
         self.browse_tabs.setVisible(self._context_tab_visible or self._record_available)
         dialogue = self.browsing_mode == "dialogue" and self._context_tab_visible
-        self.context_reason.setVisible(
-            bool(self.context_reason.text()) and (self._show_context_reason or not self._record_available or dialogue)
+        reason = self.context_panel.accessibleDescription()
+        self._status.show_context_reason(
+            reason, bool(reason) and (self._show_context_reason or not self._record_available or dialogue)
         )
 
     def _browse_changed(self, index: int) -> None:
-        if index == 0 and self._last_browse_index == 1:
-            vertical = self.vertical_splitter.sizes()
-            if any(vertical):
-                self._vertical_sizes = vertical
+        if index != self._last_browse_index:
+            self._snapshot_browse_sizes()
         self._refresh_browse_visibility()
-        if index == 1 and self._last_browse_index == 0:
-            self._restore_dialogue_sizes()
-        self._last_browse_index = index
+        self._apply_browse_sizes(index)
         self.browse_mode_changed.emit(self.browsing_mode)
+
+    def _apply_browse_sizes(self, index: int) -> None:
+        if index != self._last_browse_index:
+            if index == 0 and (self.isVisible() or self._record_sizes is not None):
+                self._restore_record_sizes()
+            elif index == 1:
+                self._restore_dialogue_sizes()
+            self._last_browse_index = index
 
     def showEvent(self, event) -> None:  # noqa: N802 - Qt override
         super().showEvent(event)
-        if self.browsing_mode == "record" and self._record_row_count:
-            self.fit_record_height()
+        if self.browsing_mode == "record" and self._record_available and self._record_sizes is None:
+            self._restore_record_sizes()
 
     def show_record(self, entries, row: int, *, record_type="", editor_id="", form_id="") -> None:
-        self._record_row_count = len(entries)
         self.record_page.show_record(entries, row, record_type=record_type, editor_id=editor_id, form_id=form_id)
-        self.fit_record_height()
 
-    def fit_record_height(self) -> None:
-        if self.browsing_mode != "record" or self._record_row_count <= 0:
-            return
-        row_count = min(max(self._record_row_count, 1), 6)
-        total = sum(self.vertical_splitter.sizes()) or max(self.vertical_splitter.height(), 640)
-        upper = min(max(135, 108 + row_count * 34), min(280, max(135, total - 260)))
-        self.vertical_splitter.setSizes([upper, max(240, total - upper)])
+    def _restore_record_sizes(self) -> None:
+        if self._record_sizes is None:
+            total = sum(self.vertical_splitter.sizes())
+            upper = min(210, max(135, total - 260))
+            self._record_sizes = [upper, max(240, total - upper)]
+        self.vertical_splitter.setSizes(self._record_sizes)
 
     def show_quest(self, quest, topic_row: int) -> None:
         with QSignalBlocker(self.tree.selectionModel()):
@@ -434,8 +441,10 @@ class DialogueEditorView(QWidget):
         self.use_original_button.setEnabled(enabled and bool(self._original_text))
         self._entry_stage = STAGE_UNTRANSLATED if entry is None else entry.stage
         self._update_stage_badge(entry)
+        key = None if entry is None else entry.identity
+        if key != self._entry_key:
+            self.show_message("", error=True)
         with QSignalBlocker(self.translation):
-            key = None if entry is None else entry.identity
             # An index result may arrive while typing. Preserve cursor and undo
             # for the same draft, but never carry undo history into another entry.
             if self._entry_key != key or self.translation.toPlainText() != text:
@@ -482,6 +491,7 @@ class DialogueEditorView(QWidget):
         ComponentStyle.apply_state(self.apply_next_button, state)
         ComponentStyle.apply_state(self.confirm_menu_button, state)
         self.apply_next_button.setText(text)
+        self.apply_next_button.refresh_width()
         self.apply_next_button.setAccessibleName(text)
         self.apply_next_button.setToolTip(tip)
 

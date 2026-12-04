@@ -367,7 +367,8 @@ def test_draft_multi_selection_has_count_and_does_not_offer_bulk_translation_cho
     view.batch_requested.connect(lambda items, action: selected.append((items, action)))
     for index in (0, 2):
         view.table.selectionModel().select(model.index(index, 0), QItemSelectionModel.SelectionFlag.Select)
-    assert view.selection_label.text() == "本页已选 2 条"
+    assert view.selection_label.full_text == "本页已选 2 条"
+    assert view.selection_label.accessibleDescription() == "本页已选 2 条"
     assert not view.edit_button.isEnabled()
     view.confirm_button.click()
     assert selected == [((terms[0], terms[2]), "confirm")]

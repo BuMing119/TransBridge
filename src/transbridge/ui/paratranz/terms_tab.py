@@ -8,6 +8,7 @@ import math
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
+    QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
@@ -28,7 +29,7 @@ from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
 from ..workers import ApiWorker, ParaTranzOperation
 from ._delete_confirmation import confirm_cloud_removal
 from ._ui_primitives import (
-    ParaTranzSelectionBar,
+    ParaTranzFooterBar,
     make_inline_filter_group,
     style_paratranz_button,
     style_paratranz_input,
@@ -123,13 +124,9 @@ class TermsTab(QWidget):
         self._table.itemSelectionChanged.connect(self._on_selection_changed)
         self._table.itemDoubleClicked.connect(lambda _item: self._edit_term())
 
-        self._selection_bar = ParaTranzSelectionBar(
-            self,
-            actions=(self._edit_btn, self._history_btn, self._del_btn),
-            on_clear=self._table.clearSelection,
-            accessible_name="已选术语操作",
+        self._selection_bar = ParaTranzFooterBar(
+            self._table, (self._edit_btn, self._history_btn, self._del_btn), "已选术语操作"
         )
-        layout.addWidget(self._selection_bar)
         layout.addWidget(wrap_paratranz_table_surface(self._table, self), stretch=1)
 
         page_bar = FilterFlowLayout()
@@ -161,7 +158,10 @@ class TermsTab(QWidget):
         page_bar.addWidget(make_inline_filter_group("跳至", self._page_spin, self))
         page_bar.addWidget(self._jump_btn)
         page_bar.addWidget(self._page_label)
-        layout.addLayout(page_bar)
+        footer = QHBoxLayout()
+        footer.addLayout(page_bar, 3)
+        footer.addWidget(self._selection_bar.footer(self), 2)
+        layout.addLayout(footer)
 
     def _on_project_changed(self, project):
         self._gen += 1

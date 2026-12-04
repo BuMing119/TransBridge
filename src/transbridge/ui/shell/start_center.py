@@ -155,7 +155,7 @@ class StartCenterWidget(QWidget):
         self.choose_plugin_button = page.choose_plugin_button
         self._open_button = page._open_button
         self._empty_button = page._empty_button
-        self._status_label = page._status_label
+        self._status_label = page._projects_panel.open_status
         self._return_button = page._return_button
         self._recent_list = page._project_list
         self._project_list = page._project_list
@@ -165,8 +165,6 @@ class StartCenterWidget(QWidget):
         self._content = page._content
         self._task_panel = page._task_panel
         self._projects_panel = page._projects_panel
-        self._project_open_progress = page._projects_panel.progress_container
-        self._project_open_progress_bar = page._projects_panel.progress_bar
         return page
 
     def set_theme_switch_available(self, available: bool) -> None:
@@ -181,6 +179,9 @@ class StartCenterWidget(QWidget):
         """Show or clear start-center feedback for a current-window switch."""
 
         self._landing_page.set_project_opening(message)
+
+    def set_project_open_failure(self, message: str) -> None:
+        self._projects_panel.set_opening_failure(message)
 
     def _build_draft_page(self) -> QWidget:
         from .project_creation_form import ProjectCreationForm

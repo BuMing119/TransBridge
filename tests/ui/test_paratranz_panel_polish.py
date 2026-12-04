@@ -8,12 +8,13 @@ from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QEvent, QObject, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, QPoint, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QDialog, QFrame, QLabel, QMenu, QStyleOptionViewItem, QTableWidget
 import pytest
 
+from tests.ui.responsive_layout_support import settle_layout
 from transbridge.config.ui_preferences import DEFAULT_THEME_ID, ThemeMode
 from transbridge.converter.translation_entry import (
     STAGE_CHECKED,
@@ -608,6 +609,64 @@ def test_conditional_selection_bars_show_on_selection_and_clear(qapp, patch_work
             widget.close()
             widget.deleteLater()
         qapp.processEvents()
+
+
+@pytest.mark.parametrize("kind", ["strings", "files", "terms"])
+def test_selection_footer_keeps_table_toolbar_and_pager_anchored(kind, qapp, patch_workers, own_window):
+    ctx = _Context()
+    tab_type = {"strings": strings_tab.StringsTab, "files": files_tab.FilesTab, "terms": terms_tab.TermsTab}[kind]
+    tab = own_window(tab_type(ctx))
+    tab.setStyleSheet("QPushButton, QToolButton, QLabel { font-size: 14pt; }")
+    tab.resize(500, 600)
+    tab.show()
+    ctx.select({"id": 7, "name": "Demo"})
+    if kind == "strings":
+        rows = [{"id": i, "key": f"k{i}", "original": "Hi", "translation": "你好", "stage": 1} for i in range(50)]
+        tab._workers[-1].result.emit(rows)
+        toolbar = (tab._file_combo, tab._stage_combo, tab._query_btn)
+    elif kind == "files":
+        tab._workers[-1].result.emit([{"id": 10, "name": "a.json", "total": 5, "translated": 3}])
+        toolbar = (tab._refresh_btn, tab._upload_btn)
+    else:
+        rows = [{"id": 20, "term": "Dragon", "translation": "巨龙"}]
+        tab._workers[-1].result.emit({"data": rows, "rowCount": 100})
+        toolbar = (tab._refresh_btn, tab._search_input)
+    if kind != "files":
+        toolbar += (tab._prev_btn, tab._next_btn, tab._page_spin, tab._jump_btn)
+
+    def geometry():
+        settle_layout(qapp)
+        table = tab._table
+        header = table.horizontalHeader()
+        return (
+            header.mapTo(tab, QPoint()),
+            table.viewport().mapTo(tab, table.visualRect(table.model().index(0, 0)).topLeft()),
+            table.height(),
+            tuple((control.mapTo(tab, QPoint()), control.size()) for control in toolbar),
+        )
+
+    idle = geometry()
+    for _ in range(2):
+        tab._table.selectRow(0)
+        assert geometry() == idle
+        assert tab._selection_bar.isVisible()
+        assert tab._selection_bar.count_label.text().startswith("已选 1")
+        tab._selection_bar.clear_btn.click()
+        assert geometry() == idle
+        assert tab._selection_bar.isHidden()
+
+    if kind != "files":
+        tab._table.selectRow(0)
+        assert tab._next_btn.isVisible() and tab._next_btn.isEnabled()
+        QTest.mouseClick(tab._next_btn, Qt.MouseButton.LeftButton)
+        if kind == "strings":
+            assert tab._active_query["page"] == 2
+            tab._workers[-1].result.emit(rows[:5])
+        else:
+            assert tab._page == 2
+            tab._workers[-1].result.emit({"data": rows, "rowCount": 100})
+        assert geometry() == idle
+    tab.close()
 
 
 def test_strings_header_menu_releases_actions_after_selection_and_dismissal(qapp):

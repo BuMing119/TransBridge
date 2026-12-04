@@ -16,15 +16,15 @@ from PyQt6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMenu,
-    QProgressBar,
     QPushButton,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
-from transbridge.ui.foundation.accessibility import update_accessible_state
-from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
+from transbridge.ui.foundation.components.review import literal_tooltip
+from transbridge.ui.foundation.components.status_feedback import ReservedTextButton, open_text_details
 from transbridge.ui.foundation.tabler_icons import tabler_icon
 
 from .project_open_choice_dialog import ProjectOpenChoiceDialog
@@ -94,6 +94,15 @@ class StartCenterProjectsPanel(QWidget):
         self.count_badge.setObjectName("startProjectCount")
         self.count_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         heading.addWidget(self.count_badge)
+        self.open_status = ReservedTextButton("打开状态", ("打开状态", "打开中…", "恢复中…", "查看提示"), self)
+        self.open_status.setAccessibleName("工程打开与恢复状态")
+        ComponentStyle.apply_static(self.open_status, ComponentKind.BUTTON)
+        self.open_status.refresh_width()
+        self.open_status.clicked.connect(lambda: open_text_details(self, "工程打开与恢复状态", self._status_message))
+        heading.addWidget(self.open_status)
+        self._opening_message = self._opening_failure = self._recovery_message = self._status_message = ""
+        self._recovery_state = SemanticState.DEFAULT
+        self.open_status.setEnabled(False)
         heading.addStretch()
         self._header.addLayout(heading, 1)
         controls = QHBoxLayout()
@@ -114,23 +123,6 @@ class StartCenterProjectsPanel(QWidget):
         ComponentStyle.apply_static(self.browse_button, ComponentKind.BUTTON)
         controls.addWidget(self.browse_button)
         self._header.addLayout(controls)
-
-        self.progress_container = QWidget(self)
-        progress = QVBoxLayout(self.progress_container)
-        progress.setContentsMargins(0, 0, 0, 0)
-        self.progress_label = QLabel(self.progress_container)
-        self.progress_label.setWordWrap(True)
-        self.progress_label.setAccessibleName("工程打开进度")
-        progress.addWidget(self.progress_label)
-        self.progress_bar = QProgressBar(self.progress_container)
-        self.progress_bar.setRange(0, 0)
-        self.progress_bar.setTextVisible(False)
-        self.progress_bar.setAccessibleName("正在打开本地工程")
-        ComponentStyle.apply_static(self.progress_bar, ComponentKind.PROGRESS)
-        self.progress_bar.setFixedHeight(4)
-        progress.addWidget(self.progress_bar)
-        self.progress_container.hide()
-        layout.addWidget(self.progress_container)
 
         self.project_list = _ProjectList(self)
         self.project_list.setObjectName("startCenterProjectList")
@@ -230,10 +222,37 @@ class StartCenterProjectsPanel(QWidget):
         self.project_list.setEnabled(enabled)
 
     def set_opening(self, message: str | None) -> None:
-        self.progress_label.setText(message or "")
-        self.progress_container.setVisible(message is not None)
-        if message:
-            update_accessible_state(self.progress_label, message)
+        if message is not None:
+            self._opening_failure = ""
+        self._opening_message = "" if message is None else message or "正在打开本地工程…"
+        self._render_status()
+
+    def set_opening_failure(self, message: str) -> None:
+        self._opening_failure = message
+        self._render_status()
+
+    def set_recovery_status(self, message: str, semantic: SemanticState, status_id: str) -> None:
+        self._recovery_message = message
+        self._recovery_state = semantic
+        self.open_status.setProperty("tbStatusId", status_id)
+        self._render_status()
+
+    def _render_status(self) -> None:
+        self._status_message = "\n\n".join(
+            filter(None, (self._opening_message, self._opening_failure, self._recovery_message))
+        )
+        if self._opening_message:
+            caption = "打开中…"
+        elif self.open_status.property("tbStatusId") == "restoring-last":
+            caption = "恢复中…"
+        else:
+            caption = "查看提示" if self._status_message else "打开状态"
+        self.open_status.setText(caption)
+        self.open_status.setEnabled(bool(self._status_message))
+        self.open_status.setToolTip(literal_tooltip(self._status_message))
+        self.open_status.setAccessibleDescription(self._status_message)
+        semantic = SemanticState.ERROR if self._opening_failure else self._recovery_state
+        ComponentStyle.apply_state(self.open_status, SemanticState.INFO if self._opening_message else semantic)
 
     def _activate_project(self, item: QListWidgetItem) -> None:
         if not self.project_list.isEnabled() or not item.flags() & Qt.ItemFlag.ItemIsEnabled:

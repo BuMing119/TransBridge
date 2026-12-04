@@ -14,7 +14,14 @@ from transbridge.application.workbench_labels import label_catalog
 from transbridge.application.workbench_statistics import scope_statistics
 from transbridge.converter.translation_entry import STAGE_LABELS, TranslationEntry
 from transbridge.ui.foundation.adapters import ThemeView
-from transbridge.ui.foundation.components import ComponentDensity, ComponentKind, ComponentStyle, SemanticState
+from transbridge.ui.foundation.components import (
+    ComponentDensity,
+    ComponentKind,
+    ComponentStyle,
+    ElidedLabel,
+    SemanticState,
+)
+from transbridge.ui.foundation.components.review import literal_tooltip
 from transbridge.ui.workbench.filters_presenter import ALL_CATEGORIES, FilterState, entry_category
 
 from ._theme_support import readable_user_color
@@ -43,6 +50,7 @@ class FiltersView(QWidget):
         self._leading_widget = leading_widget
         self._theme_view = theme_view
         self._label_buttons: list[QPushButton] = []
+        self._label_names: dict[str, str] = {}
         self._build()
         if theme_view is not None:
             theme_view.subscribe(self, self._apply_theme)
@@ -72,18 +80,18 @@ class FiltersView(QWidget):
         ComponentStyle.apply_static(self.filter_button, ComponentKind.BUTTON, ComponentDensity.COMPACT)
         self.filter_button.toggled.connect(self._set_common_filters_visible)
         header.addWidget(self.filter_button)
-        self.clear_button = QPushButton("重置筛选")
+        self.filter_count = QLabel("0", self)
+        self.filter_count.setFixedWidth(24)
+        self.filter_count.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.filter_count.setAccessibleName("启用的筛选条件组数")
+        self.filter_count.setProperty("tbSecondary", "true")
+        header.addWidget(self.filter_count)
+        self.clear_button = QPushButton("重置")
         self.clear_button.setAccessibleName("清除全部搜索和筛选条件")
         ComponentStyle.apply_static(self.clear_button, ComponentKind.BUTTON, ComponentDensity.COMPACT)
         self.clear_button.clicked.connect(self.reset_filters)
         header.addWidget(self.clear_button)
         outer.addWidget(self.search_widget)
-        self.active_summary = QLabel(self)
-        self.active_summary.setTextFormat(Qt.TextFormat.PlainText)
-        self.active_summary.setWordWrap(True)
-        self.active_summary.setAccessibleName("当前启用的筛选条件")
-        outer.addWidget(self.active_summary)
-        self.active_summary.hide()
 
         self.filter_options = QWidget(self)
         self.filter_options.setAccessibleName("词条筛选选项")
@@ -104,7 +112,10 @@ class FiltersView(QWidget):
         ComponentStyle.apply_static(self.manage_labels_button, ComponentKind.BUTTON, ComponentDensity.COMPACT)
         self.manage_labels_button.clicked.connect(self._on_manage_labels)
         option_actions.addWidget(self.manage_labels_button)
-        option_actions.addStretch()
+        self.active_summary = ElidedLabel(parent=self.filter_options)
+        self.active_summary.setTextFormat(Qt.TextFormat.PlainText)
+        self.active_summary.setAccessibleName("当前启用的筛选条件")
+        option_actions.addWidget(self.active_summary, 1)
         options.addLayout(option_actions)
         self.category_widget, self.category_container = self._tag_row("分类：")
         options.addWidget(self.category_widget)
@@ -257,6 +268,7 @@ class FiltersView(QWidget):
         """Render source counts and return the same labeled-row total for the footer."""
         self._clear_layout(self.label_container)
         self._label_buttons.clear()
+        self._label_names = {key: info.get("name", key) for key, info in label_library.items()}
         if counts is None or labeled_count is None:
             stats = scope_statistics(entries, entry_labels)
             counts = stats.labels if counts is None else counts
@@ -382,7 +394,7 @@ class FiltersView(QWidget):
         if state.categories:
             parts.append("分类：" + "、".join(sorted(state.categories)))
         if state.labels:
-            parts.append(f"标签：{len(state.labels)} 项")
+            parts.append("标签：" + "、".join(sorted(self._label_names.get(key, key) for key in state.labels)))
         if state.focus_labeled:
             parts.append("仅有标签")
         for name, value in (
@@ -394,11 +406,17 @@ class FiltersView(QWidget):
             if value:
                 parts.append(f"{name}包含：{value}")
         summary = "；".join(parts)
-        self.active_summary.setText("已启用 · " + summary)
-        self.active_summary.setToolTip(summary)
-        self.active_summary.setVisible(self._content_visible and bool(parts))
-        self.clear_button.setEnabled(bool(parts))
-        self.clear_button.setVisible(self._content_visible and bool(parts))
+        self.active_summary.set_full_text(summary)
+        tooltip = literal_tooltip(summary)
+        self.active_summary.setToolTip(tooltip)
+        self.filter_button.setToolTip(tooltip)
+        self.filter_button.setAccessibleDescription(summary)
+        self.filter_count.setText(str(len(parts)))
+        self.filter_count.setToolTip(tooltip)
+        semantic = SemanticState.INFO if parts else SemanticState.DEFAULT
+        if self.filter_count.property("tbSemanticState") != semantic.value:
+            ComponentStyle.apply_state(self.filter_count, semantic)
+        self.clear_button.setEnabled(self._content_visible and bool(parts))
 
     def state(self) -> FilterState:
         return FilterState(

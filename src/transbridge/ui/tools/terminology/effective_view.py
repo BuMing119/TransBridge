@@ -2,9 +2,11 @@
 """Read-only view of the exact effective snapshot used by translation."""
 
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import QHBoxLayout, QHeaderView, QLabel, QPushButton, QTableView, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QHeaderView, QLabel, QPushButton, QTableView, QVBoxLayout, QWidget
 
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 from transbridge.ui.foundation.components.review import wrap_review_table
+from transbridge.ui.foundation.components.selection_footer import SelectionFooterBar
 
 from .pagination_bar import PaginationBar
 from .term_filters import TermFilterBar
@@ -50,18 +52,18 @@ class EffectiveTermsView(QWidget):
         empty_layout.addWidget(self.empty_action, 0, Qt.AlignmentFlag.AlignHCenter)
         empty_layout.addStretch(1)
         layout.addWidget(self.empty_panel, 1)
-        self.actions = QWidget(self)
-        row = QHBoxLayout(self.actions)
-        row.setContentsMargins(0, 0, 0, 0)
         self.edit_button = QPushButton("编辑基础术语…", self)
         self.edit_button.clicked.connect(lambda: self._edit(self.edit_requested))
         self.scheme_edit_button = QPushButton("编辑方案译名…", self)
         self.scheme_edit_button.clicked.connect(lambda: self._edit(self.scheme_edit_requested))
-        row.addWidget(self.edit_button)
-        row.addWidget(self.scheme_edit_button)
-        row.addStretch(1)
-        layout.addWidget(self.actions)
-        self.pagination = PaginationBar(model, self)
+        clear = QPushButton("取消选择")
+        buttons = (self.edit_button, self.scheme_edit_button)
+        for button in (*buttons, clear):
+            ComponentStyle.apply_static(button, ComponentKind.BUTTON)
+        clear.clicked.connect(self.table.clearSelection)
+        clear.clicked.connect(self.table.setFocus)
+        self.actions = SelectionFooterBar(buttons, clear, "已选生效术语操作", self)
+        self.pagination = PaginationBar(model, self, selection=self.actions)
         layout.addWidget(self.pagination)
         self.table.selectionModel().selectionChanged.connect(self._render)
         model.pagination_changed.connect(self._render)
@@ -102,9 +104,9 @@ class EffectiveTermsView(QWidget):
             message = "当前选择中没有可用术语。可切换译名方案，或点击上方“导入术语…”。"
         self.empty.setText(message)
         self.empty_action.hide()
-        self.actions.setVisible(bool(self.table.selectionModel().selectedRows()) and not empty)
-        self.scheme_edit_button.setVisible(self._has_profile)
-        self.edit_button.setVisible(not self._has_profile)
+        count = len(self.table.selectionModel().selectedRows()) if not empty else 0
+        action = self.scheme_edit_button if self._has_profile else self.edit_button
+        self.actions.set_selection(count, f"已选 {count} 条", actions=(action,))
 
     def _edit(self, signal):
         rows = self.table.selectionModel().selectedRows()

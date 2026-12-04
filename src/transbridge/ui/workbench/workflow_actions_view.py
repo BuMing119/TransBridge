@@ -146,6 +146,8 @@ class WorkflowActionsView(QWidget):
         status_layout.addWidget(self._action_reason, 1)
         if not separate_status:
             layout.addWidget(self.status_view, 1)
+        else:
+            self._selection_label.hide()
         self._buttons: dict[IntentId, QPushButton] = {}
         self._ai_button = QPushButton(self)
         self._ai_button.setText("AI 翻译")

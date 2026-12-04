@@ -23,6 +23,7 @@ from PyQt6.QtWidgets import (
 from transbridge.config.ui_preferences import ThemeMode
 from transbridge.ui.foundation.accessibility import configure_accessible_widget
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
+from transbridge.ui.foundation.components.status_feedback import StatusFeedback
 from transbridge.ui.foundation.preview import ThemePreviewWidget
 
 from .advanced_page import AdvancedSettingsPage
@@ -171,14 +172,13 @@ def build_settings_center(dialog: object, initial_section: SettingsSection) -> N
     root.addLayout(body, 1)
     dialog._section_list.currentRowChanged.connect(dialog._stack.setCurrentIndex)
 
-    dialog._feedback = QLabel(dialog)
-    dialog._feedback.setWordWrap(True)
-    dialog._feedback.setTextFormat(Qt.TextFormat.PlainText)
+    feedback = StatusFeedback(dialog._tr("设置结果"), dialog)
+    dialog._feedback = feedback.label
     configure_accessible_widget(dialog._feedback, name=dialog._tr("设置结果"), state_text=dialog._last_notice)
     ComponentStyle.apply_static(dialog._feedback, ComponentKind.NOTIFICATION)
     dialog._feedback.setText(dialog._last_notice)
     dialog._feedback.setVisible(bool(dialog._last_notice))
-    root.addWidget(dialog._feedback)
+    root.addWidget(feedback)
 
     dialog._buttons = QDialogButtonBox(dialog)
     dialog._apply_button = dialog._buttons.addButton(dialog._tr("应用"), QDialogButtonBox.ButtonRole.AcceptRole)

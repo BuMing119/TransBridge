@@ -39,7 +39,7 @@ from ._strings_common import (
     populate_strings_table,
 )
 from ._ui_primitives import (
-    ParaTranzSelectionBar,
+    ParaTranzFooterBar,
     StringsPagerBar,
     make_paratranz_button,
     style_paratranz_input,
@@ -138,13 +138,9 @@ class StringsTab(QWidget):
         self._table.itemSelectionChanged.connect(self._on_selection_changed)
         self._table.itemDoubleClicked.connect(self._on_double_clicked)
 
-        self._selection_bar = ParaTranzSelectionBar(
-            self,
-            actions=(self._batch_stage_btn, self._batch_del_btn),
-            on_clear=self._table.clearSelection,
-            accessible_name="已选词条批量操作",
+        self._selection_bar = ParaTranzFooterBar(
+            self._table, (self._batch_stage_btn, self._batch_del_btn), "已选词条批量操作"
         )
-        layout.addWidget(self._selection_bar)
         layout.addWidget(wrap_paratranz_table_surface(self._table, self), stretch=1)
 
         # 底部统一分页栏
@@ -156,7 +152,10 @@ class StringsTab(QWidget):
         )
         self._prev_btn, self._next_btn = self._pager.prev_btn, self._pager.next_btn
         self._page_spin, self._jump_btn = self._pager.page_spin, self._pager.jump_btn
-        layout.addWidget(self._pager)
+        footer = QHBoxLayout()
+        footer.addWidget(self._pager, 3)
+        footer.addWidget(self._selection_bar.footer(self), 2)
+        layout.addLayout(footer)
         self._file_combo.currentIndexChanged.connect(self._pager.reset_page)
         self._stage_combo.currentIndexChanged.connect(self._pager.reset_page)
 
@@ -332,7 +331,7 @@ class StringsTab(QWidget):
         def _on_done(strings):
             if sip.isdeleted(self) or self._strings_gen != gen or not scope.matches(self._ctx.config):
                 return
-            self._feedback.cancel.hide()
+            self._feedback.finish_wait()
             self._on_strings_loaded(strings, query)
 
         def _on_error(error):

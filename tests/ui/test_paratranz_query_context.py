@@ -156,11 +156,11 @@ def test_pending_and_failed_query_clears_old_rows_and_can_retry(view):
     assert not widget._batch_stage_btn.isEnabled()
     worker = widget._workers[-1]
     worker.exception.emit(RuntimeError("synthetic timeout"))
-    assert "synthetic timeout" in widget._query_status.text()
+    assert "synthetic timeout" in widget._query_status.message
     assert not notices
     widget._query_btn.click()
     worker.exception.emit(RuntimeError("late timeout"))
-    assert "late timeout" not in widget._query_status.text()
+    assert "late timeout" not in widget._query_status.message
     widget._workers[-1].result.emit([])
     assert widget._table.rowCount() == 0
     assert "2" in widget._query_status.text()

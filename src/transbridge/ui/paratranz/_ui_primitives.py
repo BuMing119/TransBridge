@@ -24,8 +24,15 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
+from transbridge.ui.foundation.components import (
+    ComponentDensity,
+    ComponentKind,
+    ComponentStyle,
+    ElidedLabel,
+    SemanticState,
+)
 from transbridge.ui.foundation.components.review import configure_elided_list, wrap_table_surface
+from transbridge.ui.foundation.components.selection_footer import SelectionFooter, SelectionFooterBar
 from transbridge.ui.shell.start_translation_progress import paint_stage_track, stage_description
 from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
 
@@ -298,6 +305,31 @@ class StringsPagerBar(QWidget):
         self.next_btn.setEnabled(has_project and has_next)
 
 
+class ParaTranzFooterBar(SelectionFooterBar):
+    """Selection actions in the stable footer used by files, strings, and terms."""
+
+    def __init__(self, table: QTableWidget, actions: Sequence[QPushButton], accessible_name: str):
+        self.clear_btn = QPushButton("取消选择")
+        super().__init__(actions, self.clear_btn, accessible_name, table)
+        for button in (*actions, self.clear_btn):
+            ComponentStyle.apply_static(button, ComponentKind.BUTTON, ComponentDensity.COMPACT)
+
+        def clear() -> None:
+            table.clearSelection()
+            table.setFocus()
+
+        self.clear_btn.clicked.connect(clear)
+
+    def footer(self, parent: QWidget) -> SelectionFooter:
+        idle = ElidedLabel("未选择", parent)
+        idle.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        idle.setProperty("tbSecondary", "true")
+        return SelectionFooter(idle, self, parent)
+
+    def update_selection(self, count: int, *, label: str) -> None:
+        self.set_selection(count, label)
+
+
 class ParaTranzSelectionBar(QFrame):
     """Workbench-style contextual selection action bar shown only when rows are selected."""
 
@@ -346,6 +378,7 @@ class ParaTranzSelectionBar(QFrame):
 
 
 __all__ = [
+    "ParaTranzFooterBar",
     "ParaTranzSelectionBar",
     "SegmentedOverviewProgressBar",
     "StringsPagerBar",

@@ -21,12 +21,14 @@ from PyQt6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
 from transbridge.ui.foundation.accessibility import configure_accessible_widget
 from transbridge.ui.foundation.components import ComponentStyle, ElidedLabel, SemanticState, WrappingLabel
+from transbridge.ui.foundation.components.status_feedback import StatusFeedback
 from transbridge.ui.foundation.components.translation_progress_legend import TranslationProgressLegend
 from transbridge.ui.foundation.tabler_icons import tabler_icon, tabler_pixmap
 
@@ -287,26 +289,31 @@ class FileDeskView(QWidget):
         progress_header.addWidget(self._progress_numbers, 1)
         progress_layout.addLayout(progress_header)
 
-        self._progress_error = WrappingLabel(parent=self._progress_box)
-        self._progress_error.setProperty("tbSecondary", True)
-        progress_layout.addWidget(self._progress_error)
-
         self._progress_bar = TranslationProgressBar()
         self._progress_bar.setObjectName("fileDeskProgress")
         self._progress_bar.setAccessibleName("翻译进度")
         self._progress_bar.setTextVisible(False)
         self._progress_bar.setFixedHeight(8)
+        policy = self._progress_bar.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self._progress_bar.setSizePolicy(policy)
         progress_layout.addWidget(self._progress_bar)
 
         self._progress_footer = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self._progress_footer.setSpacing(8)
+        self._progress_state = QStackedWidget(self._progress_box)
+        self._progress_state.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self._legend = TranslationProgressLegend(self._progress_box)
-        self._legend.setWordWrap(True)
-        self._progress_footer.addWidget(self._legend, 1)
+        self._legend.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self._progress_state.addWidget(self._legend)
+        self._progress_failure = StatusFeedback("翻译进度错误", self._progress_box)
+        self._progress_error = self._progress_failure.label
+        self._progress_state.addWidget(self._progress_failure)
         retry_progress = make_desk_button(
             "retry_progress", "重新统计", self._progress_box, self._buttons, self.requested.emit, link=True
         )
-        self._progress_footer.addWidget(retry_progress)
+        self._progress_failure.layout().addWidget(retry_progress)
+        self._progress_footer.addWidget(self._progress_state, 1)
         workbench_btn = make_desk_button(
             "open_workbench", "在工作台查看译文 →", self._progress_box, self._buttons, self.requested.emit, link=True
         )
@@ -489,24 +496,25 @@ class FileDeskView(QWidget):
     def _update_progress(self, state: FileDeskState, has_source: bool) -> None:
         total = max(0, state.total_count)
         translated = state.translated_count
-        show_progress = has_source and total > 0
-        unavailable = show_progress and bool(state.progress_error)
-        self._progress_box.setVisible(show_progress)
+        unavailable = has_source and bool(state.progress_error)
+        self._progress_box.setVisible(has_source)
+        retry_focused = self._buttons["retry_progress"].hasFocus()
         self._progress_error.setText(state.progress_error)
-        self._progress_error.setVisible(unavailable)
+        self._progress_state.setCurrentWidget(self._progress_failure if unavailable else self._legend)
         self._progress_bar.setVisible(not unavailable)
-        self._legend.setVisible(not unavailable)
-        self._buttons["retry_progress"].setVisible(unavailable)
-        if show_progress and translated is not None:
+        if retry_focused and not unavailable:
+            self._buttons["open_workbench"].setFocus()
+        if unavailable:
+            self._progress_numbers.set_full_text("翻译进度暂不可用")
+        elif total and translated is not None:
             percentage = 100 if translated >= total else min(99, round(translated * 100 / total))
             self._progress_numbers.set_full_text(f"{translated:,} / {total:,} 条已翻译 · {percentage}%")
             self._progress_bar.set_counts(total, translated, state.proofread_count, state.questionable_count)
-            self._legend.setToolTip(self._progress_bar.toolTip())
-        elif unavailable:
-            self._progress_numbers.set_full_text("翻译进度暂不可用")
-        elif show_progress:
-            self._progress_numbers.set_full_text("正在统计翻译进度…")
+        else:
+            self._progress_numbers.set_full_text("正在统计翻译进度…" if translated is None else "0 / 0 条")
             self._progress_bar.set_counts(total, 0, 0, 0)
+        if not unavailable:
+            self._legend.setToolTip(self._progress_bar.toolTip())
 
 
 __all__ = ["FileDeskSourceChoice", "FileDeskState", "FileDeskView"]

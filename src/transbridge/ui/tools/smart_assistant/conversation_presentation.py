@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QSc
 
 from transbridge.smart_assistant.service_readiness import read_service_availability
 from transbridge.ui.foundation.components import ElidedLabel
+from transbridge.ui.foundation.components.status_feedback import ReservedTextButton
 from transbridge.ui.foundation.tabler_icons import tabler_icon
 
 from .onboarding_view import OnboardingView
@@ -23,6 +24,8 @@ class ConversationPresentation(QObject):
         self.facade = facade
         self._closed = False
         self._request_count = 0
+        self._active_count = self._waiting_count = self._pending_count = 0
+        self._routing = False
         self.toolbar = QFrame(facade)
         self.toolbar.setObjectName("smartAssistantContext")
         self.toolbar.setStyleSheet(CONTEXT_STRUCTURE_STYLE)
@@ -45,16 +48,15 @@ class ConversationPresentation(QObject):
         self.quick.action_clicked.connect(facade.set_input)
         self.quick.skill_triggered.connect(facade._input_actions.select_skill)
         facade._msg_layout.insertWidget(0, self.empty)
-        self.notice = QPushButton()
-        self.notice.setStyleSheet(QUIET_BUTTON_STYLE)
-        self.notice.setAccessibleName("需要处理的输入")
-        self.notice.hide()
-        facade._main_layout.insertWidget(1, self.notice)
-        self.tasks_button = QPushButton()
+        self.tasks_button = ReservedTextButton("任务", ("任务", "待处理 99+", "进行中 99+", "待接纳 99+"))
         self.tasks_button.setCheckable(True)
         self.tasks_button.setAccessibleName("展开当前会话的任务")
         self.tasks_button.setToolTip("查看当前会话的全部任务、结果及执行过程")
         self.tasks_button.setStyleSheet(QUIET_BUTTON_STYLE)
+        self.tasks_button.refresh_width()
+        policy = self.tasks_button.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self.tasks_button.setSizePolicy(policy)
         self.tasks_button.hide()
         toolbar_layout.addWidget(self.tasks_button)
         self.menu_button = QPushButton()
@@ -74,8 +76,9 @@ class ConversationPresentation(QObject):
         self.dialog.setMinimumWidth(0)
         self.dialog.setMaximumHeight(220)
         self.dialog.hide()
-        facade._main_layout.insertWidget(2, self.dialog)
+        facade._main_layout.insertWidget(1, self.dialog)
         self.tasks_button.toggled.connect(self.dialog.setVisible)
+        self.tasks_button.toggled.connect(self._render_task_button)
         self.progress = None
         self._monitor = None
         binding = facade._request_binding
@@ -89,7 +92,6 @@ class ConversationPresentation(QObject):
             binding.view.review.connect(self.progress.review_result)
             binding.view.requests_changed.connect(self._requests_changed)
             self._requests_changed(binding.view._requests)
-            self.notice.clicked.connect(self.show_details)
         else:
             self.dialog.setWidget(QLabel("发送要求后，可以在这里查看任务进度和结果。"))
         facade._input_view.configure_actions(stop=self.stop, details=self.show_details)
@@ -101,7 +103,7 @@ class ConversationPresentation(QObject):
         self.refresh()
 
     def apply_theme(self, theme):
-        for widget in (self.toolbar, self.empty, self.notice, self.dialog, self.tasks_button, self.menu_button):
+        for widget in (self.toolbar, self.empty, self.dialog, self.tasks_button, self.menu_button):
             theme.apply_surface(widget)
         self.menu_button.setIcon(tabler_icon(self.menu_button, "dots", 18))
         theme.apply_semantic(self.context_label, "muted")
@@ -162,11 +164,8 @@ class ConversationPresentation(QObject):
         active = sum(r.status in {"open", "stopping"} for r in requests)
         waiting = sum(request_status(r) in {"等待确认", "执行结果待核对"} or r.status == "failed" for r in requests)
         self._request_count = len(requests)
-        self.tasks_button.setText(f"待处理 {waiting}" if waiting else f"进行中 {active}")
-        self.tasks_button.setVisible(bool(active or waiting))
-        self.tasks_button.setAccessibleDescription(
-            f"共 {len(requests)} 项任务，进行中 {active} 项，待处理 {waiting} 项"
-        )
+        self._active_count, self._waiting_count = active, waiting
+        self._render_task_button()
         if self._monitor is not None:
             self._tasks_changed(tuple(self._monitor._tasks.values()))
 
@@ -182,8 +181,25 @@ class ConversationPresentation(QObject):
         self.progress.set_tasks(tasks)
 
     def _pending(self, count, routing):
-        self.notice.setText(f"有 {count} 条要求尚未接纳 · 查看详情" if count else "有待处理的输入 · 查看详情")
-        self.notice.setVisible(bool(count or routing))
+        self._pending_count, self._routing = count, bool(routing)
+        self._render_task_button()
+
+    def _render_task_button(self):
+        if self._pending_count or self._routing:
+            title, count = "待接纳", self._pending_count
+        elif self._waiting_count:
+            title, count = "待处理", self._waiting_count
+        else:
+            title, count = "进行中", self._active_count
+        label = f"{title} {min(count, 99)}{'+' if count > 99 else ''}" if count else title
+        self.tasks_button.setText(label)
+        self.tasks_button.setVisible(bool(count or self._routing or self.tasks_button.isChecked()))
+        summary = (
+            f"共 {self._request_count} 项任务，进行中 {self._active_count} 项，"
+            f"待处理 {self._waiting_count} 项，待接纳 {self._pending_count} 条"
+        )
+        self.tasks_button.setToolTip(summary)
+        self.tasks_button.setAccessibleDescription(summary)
 
     def show_details(self):
         self._set_details_visible(True)
@@ -191,6 +207,7 @@ class ConversationPresentation(QObject):
     def _set_details_visible(self, visible):
         self.tasks_button.setChecked(visible)
         self.dialog.setVisible(visible)
+        self._render_task_button()
 
     def _show_menu(self):
         menu = QMenu(self.menu_button)

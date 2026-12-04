@@ -30,6 +30,7 @@ from transbridge.converter.translation_entry import (
     STAGE_TRANSLATED,
 )
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
+from transbridge.ui.foundation.components.status_feedback import StatusLabel, open_text_details
 
 from ._strings_common import _STAGE_LABELS
 from ._ui_primitives import make_paratranz_button, style_paratranz_button, style_paratranz_input
@@ -173,9 +174,7 @@ def build_edit_panel(dialog) -> QWidget:
 
     top_row = QHBoxLayout()
     top_row.setSpacing(8)
-    dialog._det_key = QLabel(header_card)
-    dialog._det_key.setTextFormat(Qt.TextFormat.PlainText)
-    dialog._det_key.setWordWrap(True)
+    dialog._det_key = StatusLabel(parent=header_card)
     dialog._det_key.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     mono = QFontDatabase.systemFont(QFontDatabase.SystemFont.FixedFont)
     if (size := dialog._det_key.font().pointSizeF()) > 0:
@@ -191,13 +190,21 @@ def build_edit_panel(dialog) -> QWidget:
 
     dialog._copy_key_btn = make_paratranz_button("复制 Key", dialog._copy_key, enabled=False)
     top_row.addWidget(dialog._copy_key_btn)
+
+    def show_metadata():
+        message = f"Key\n{dialog._det_key.message}\n\n上下文\n{dialog._det_ctx.message}"
+        open_text_details(dialog, "词条 Key 和上下文", message)
+
+    metadata = make_paratranz_button("详情…", show_metadata)
+    metadata.setAccessibleName("查看完整词条 Key 和上下文")
+    top_row.addWidget(metadata)
     header_layout.addLayout(top_row)
 
     ctx_row = QHBoxLayout()
     ctx_row.setSpacing(6)
     ctx_row.addWidget(_muted_label("上下文:", header_card))
-    dialog._det_ctx = _muted_label("—", header_card)
-    dialog._det_ctx.setWordWrap(True)
+    dialog._det_ctx = StatusLabel("—", header_card)
+    dialog._det_ctx.setProperty("tbParaTranzMuted", True)
     dialog._det_ctx.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     ctx_row.addWidget(dialog._det_ctx, 1)
     header_layout.addLayout(ctx_row)

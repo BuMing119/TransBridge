@@ -385,8 +385,7 @@ class WorkbenchProjectPaging(QObject):
     def refresh_terminology_projection(self):
         host = self.host
         preview = host._terminology_preview
-        host._terminology_status.setText(preview.message)
-        host._terminology_status.setVisible(bool(preview.message))
+        host._footer.set_terminology(preview.message)
         host._table.set_terminology_projection(
             preview.projection, profile_label=preview.profile_label, pending=preview.pending, error=preview.error
         )
@@ -485,11 +484,8 @@ class WorkbenchProjectPaging(QObject):
 
     def _error(self, error):
         self._error_key = self._read_key()
-        label = self.host._project_read_error
-        label.setText(f"无法加载当前工程的词条。若未自动恢复，请重新打开工程。\n{error}")
-        label.show()
+        self.host._footer.set_error(f"无法加载当前工程的词条。若未自动恢复，请重新打开工程。\n{error}")
 
     def _clear_error(self):
         self._error_key = None
-        self.host._project_read_error.clear()
-        self.host._project_read_error.hide()
+        self.host._footer.set_error("")

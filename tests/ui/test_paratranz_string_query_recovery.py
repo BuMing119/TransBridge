@@ -53,6 +53,7 @@ def _begin_relogin(ctx, tab):
     tab._workers[0].exception.emit(unauth)
     worker.exception.emit(unauth)
     assert tab.has_relogin_action() and tab._query_status.text() == "登录已失效"
+    assert str(unauth) in tab._query_status.message and tab._feedback._details.isEnabled()
     callbacks = []
     bus = get_http_error_bus()
 
@@ -188,7 +189,7 @@ def test_delay_is_inline_cancelable_and_retains_server_deadline(page, monkeypatc
     assert tab._feedback.cancel.isHidden() and "加载" in tab._query_status.text()
     opts["cooldown"].defer(60)
     opts["retry_wait"](60)
-    assert tab._feedback.cancel.isVisible() and "1 分钟" in tab._query_status.text()
+    assert tab._feedback.cancel.isVisible() and "1 分钟" in tab._query_status.message
     tab._feedback.cancel.click()
     assert cancellation.is_cancelled and "已取消" in tab._query_status.text()
     worker.result.emit(_ROWS)
@@ -200,7 +201,8 @@ def test_delay_is_inline_cancelable_and_retains_server_deadline(page, monkeypatc
     assert tab._feedback.cancel.isHidden()
     limited = ExternalServiceError(ExternalServiceCategory.RATE_LIMITED, "slow down", status=429, retry_after=120)
     tab._workers[-1].exception.emit(limited)
-    assert "可于" in tab._query_status.text() and tab._feedback.cancel.isHidden()
+    assert "可于" in tab._query_status.message and tab._feedback.cancel.isHidden()
+    assert str(limited) in tab._query_status.message
     ctx.config = SimpleNamespace(token="new", base_url=ctx.config.base_url, user_id=42)
     ctx.current_project = {"id": 8}
     tab._workers[-1].call()

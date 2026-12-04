@@ -424,7 +424,8 @@ def test_workbench_embeds_compact_paratranz_pill_progress_bar_and_collection_bad
         assert widget._project_configuration.isHidden()
         assert isinstance(widget._translation_progress, TranslationProgressBar)
         assert widget._translation_progress.height() == 4
-        assert widget._translation_progress_row.isHidden()
+        assert not widget._translation_progress_row.isHidden()
+        assert widget._translation_progress_label.full_text == "待统计"
         assert widget._collection_count_badge.isHidden()
 
         target = ResolvedParaTranzTarget(

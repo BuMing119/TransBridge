@@ -21,6 +21,7 @@ from PyQt6.QtWidgets import (
 )
 
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState, configure_dialog
+from transbridge.ui.foundation.components.status_feedback import StatusFeedback
 
 from ._parse_config_dialog import ParseConfig
 
@@ -108,11 +109,10 @@ class TranslationImportDialog(QDialog):
         self.replace_existing = QRadioButton("用导入的译文替换")
         layout.addWidget(self.keep_existing)
         layout.addWidget(self.replace_existing)
-        self.feedback = QLabel()
-        self.feedback.setTextFormat(Qt.TextFormat.PlainText)
-        self.feedback.setWordWrap(True)
+        feedback = StatusFeedback("译文导入检查结果", self)
+        self.feedback = feedback.label
         self.feedback.hide()
-        layout.addWidget(self.feedback)
+        layout.addWidget(feedback)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         self.import_button = buttons.button(QDialogButtonBox.StandardButton.Ok)
         self.import_button.setText("导入译文")

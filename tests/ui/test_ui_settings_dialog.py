@@ -127,17 +127,18 @@ def test_save_validation_feedback_stays_visible_on_every_settings_page(qapp, tmp
         assert dialog.isVisible() and not dialog.disposed
         assert dialog.current_section is section
         assert dialog._feedback.isVisible()
-        assert "Base URL" in dialog._feedback.text()
+        assert "Base URL" in dialog._feedback.message
         assert dialog._feedback.accessibleDescription() == dialog.last_notice
-        assert dialog.rect().contains(dialog._feedback.geometry())
+        feedback_slot = dialog._feedback.parentWidget()
+        assert dialog.rect().contains(feedback_slot.geometry())
         assert dialog.rect().contains(dialog._buttons.geometry())
-        assert dialog._feedback.geometry().bottom() < dialog._buttons.geometry().top()
+        assert feedback_slot.geometry().bottom() < dialog._buttons.geometry().top()
 
         dialog.select_section(SettingsSection.APPEARANCE)
         dialog._scroll.verticalScrollBar().setValue(dialog._scroll.verticalScrollBar().maximum())
         qapp.processEvents()
         assert dialog._feedback.isVisible()
-        assert dialog._feedback.parentWidget() is dialog
+        assert feedback_slot.parentWidget() is dialog
     finally:
         dialog.reject()
         service.close()
@@ -533,7 +534,7 @@ def test_credential_save_failure_never_closes_or_reveals_backend_details(
     assert not dialog.apply_draft()
     assert dialog.result() == 0
     assert dialog._feedback.isVisible()
-    assert dialog._feedback.text() == dialog.last_notice
+    assert dialog._feedback.message == dialog.last_notice
     assert "secret-canary" not in dialog.last_notice
     assert "C:/private" not in dialog.last_notice
     dialog.reject()

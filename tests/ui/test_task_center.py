@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QPoint, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QDockWidget, QMainWindow, QWidget
 import pytest
@@ -96,9 +96,10 @@ def test_task_center_tracks_runtime_events_and_only_enables_real_actions(qapp):
     panel._current.setCurrentRow(0)
     panel._current.clearSelection()
     assert panel._current.currentRow() == 0 and panel._selection_actions.isHidden()
-    assert "请选择任务" in panel._reason.text()
+    assert "请选择任务" in panel._reason.message
     panel._current.setCurrentRow(0)
     assert panel._pause.isVisible() and panel._cancel.isVisible() and panel._resume.isHidden()
+    assert panel._reason.message == "AI 翻译 · 运行中"
     assert panel._pause.isEnabled()
     assert panel._cancel.isEnabled()
     assert not panel._resume.isEnabled()
@@ -117,12 +118,18 @@ def test_task_center_tracks_runtime_events_and_only_enables_real_actions(qapp):
     assert panel._cancel.isEnabled()
     assert not panel._resume.isEnabled()
 
+    pause_slot = (panel._pause.mapTo(panel, QPoint()), panel._pause.size())
+    stop_slot = panel._cancel.geometry()
+    viewport = panel._current.viewport().geometry()
     panel._pause.setFocus()
     QTest.keyClick(panel._pause, Qt.Key.Key_Space)
     qapp.processEvents()
     assert not panel._pause.isEnabled()
     assert panel._resume.isEnabled()
     assert panel._resume.isVisible() and panel._pause.isHidden() and panel._current.hasFocus()
+    assert (panel._resume.mapTo(panel, QPoint()), panel._resume.size()) == pause_slot
+    assert panel._cancel.geometry() == stop_slot
+    assert panel._current.viewport().geometry() == viewport
     controller.close()
     panel.close()
 
@@ -264,14 +271,15 @@ def test_task_center_renders_and_routes_only_catalog_available_actions(qapp) -> 
     panel._history.setCurrentRow(0)
     assert not any(button.isEnabled() for button in (panel._pause, panel._resume, panel._cancel, panel._recover))
     assert all(button.isEnabled() for button in (panel._retry, panel._open_result, panel._open_log))
-    assert panel._reason.isHidden()
+    record = actions.history[0]
+    assert panel._reason.message == f"{record.display_name} · {record.state_label}"
     reason = "输出文件不存在，请重新执行任务。"
     updated = replace(actions.history[0], reason_message=reason, display_name="历史翻译任务" * 100)
     panel.render_history((updated,))
     assert panel._history.selectedItems() == [panel._history.item(0)]
     assert updated.display_name in panel._history.item(0).toolTip()
     assert reason in panel._history.item(0).toolTip()
-    assert panel._reason.text() == reason
+    assert panel._reason.message == reason
     assert not panel._reason.isHidden()
 
     panel._open_result.click()
@@ -289,7 +297,7 @@ def test_task_center_renders_and_routes_only_catalog_available_actions(qapp) -> 
     panel.render_recovery((
         replace(actions.recovery[0], available_actions=TaskActionAvailability(), reason_message=reason),
     ))
-    assert panel._selection_actions.isHidden() and panel._reason.text() == reason
+    assert panel._selection_actions.isHidden() and panel._reason.message == reason
     controller.close()
 
 

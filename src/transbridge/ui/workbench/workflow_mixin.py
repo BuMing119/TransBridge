@@ -42,9 +42,6 @@ class WorkflowPresentationMixin:
                 ai_enabled=bool(ai_state and ai_state.enabled),
                 edit_enabled=not self._table.terminology_profile_active,
             )
-            if self._workflow_actions.status_view.parent() is not self._workflow_actions:
-                has_reason = bool(self._workflow_actions._action_reason.full_text)
-                self._workflow_actions.status_view.setVisible(selected_count == 0 and has_reason)
 
     def _on_table_selection_changed(self, *_args) -> None:
         self._update_workflow_actions()

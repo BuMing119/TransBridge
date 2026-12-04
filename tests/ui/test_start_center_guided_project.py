@@ -307,7 +307,7 @@ def test_return_to_start_center_only_changes_shell_display_context() -> None:
     controller.show(user_requested=True)
 
     assert shown == [view]
-    assert "有未保存的修改" in view._status_label.text()
+    assert "有未保存的修改" in view._status_label.accessibleDescription()
     assert view._landing_page._project_title.full_text == "ActiveMod"
     view.close()
 
@@ -499,16 +499,14 @@ def test_start_center_project_dialog_can_launch_a_new_window_and_show_thin_openi
 
     assert launched == ["D:/other.json"]
     widget.set_project_opening("正在校验并加载本地工程…")
-    assert not widget._project_open_progress.isHidden()
-    assert widget._project_open_progress_bar.minimum() == 0
-    assert widget._project_open_progress_bar.maximum() == 0
-    assert widget._project_open_progress_bar.height() == 4
+    assert widget._projects_panel.open_status.isEnabled()
+    assert widget._projects_panel.open_status.text() == "打开中…"
     assert not widget._project_list.isEnabled()
     assert not widget.choose_plugin_button.isEnabled()
     assert not widget._open_button.isEnabled()
 
     widget.set_project_opening(None)
-    assert widget._project_open_progress.isHidden()
+    assert not widget._projects_panel.open_status.isEnabled()
     assert widget._project_list.isEnabled()
     assert widget.choose_plugin_button.isEnabled()
     widget.close()
@@ -579,11 +577,11 @@ def test_returning_to_landing_keeps_restore_error_until_another_project_opens() 
     controller = StartCenterController(host, view)
     controller.show_recovery_failed("PROJECT_MISSING", "工程已移动")
     controller.resume_landing()
-    assert "工程已移动" in view._status_label.text()
+    assert "工程已移动" in view._status_label.accessibleDescription()
     context.project_name = "另一份工程"
     context.active_project_id = "other"
     controller.resume_landing()
-    assert view._status_label.isHidden() and not view._return_button.isHidden()
+    assert not view._status_label.isEnabled() and not view._return_button.isHidden()
     assert view._landing_page._project_title.full_text == context.project_name
     view.close()
 

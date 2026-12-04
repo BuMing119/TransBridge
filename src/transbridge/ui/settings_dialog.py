@@ -393,7 +393,6 @@ class SettingsDialog(QDialog):
             self._feedback.setText(message)
             self._feedback.setVisible(bool(message))
             self._feedback.setProperty("tbStatusId", "error" if error else "info")
-            update_accessible_state(self._feedback, message)
             ComponentStyle.apply_state(self._feedback, SemanticState.ERROR if error else SemanticState.INFO)
 
     def _dispose(self) -> None:

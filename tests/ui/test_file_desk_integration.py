@@ -266,7 +266,7 @@ def test_restore_failure_is_visible_from_simple_mode_until_a_file_opens(desk_win
     assert "找不到上次打开的文件" not in window._file_desk.view._status.text()
     _mode(window, "Standard").click()
     landing = window.start_center._landing_page
-    assert landing._return_button.isVisible() and not landing._status_label.isVisible()
+    assert landing._return_button.isVisible() and not landing._projects_panel.open_status.isEnabled()
 
 
 def test_project_choice_after_login_binds_current_file_and_unlocks_transfers(desk_window, tmp_path, monkeypatch):
@@ -388,7 +388,7 @@ def test_simple_mode_progress_failure_waits_for_retry_or_revision(desk_window, t
     _until(lambda: desk._progress_numbers.full_text == "翻译进度暂不可用")
     _until(lambda: controller._snapshot_loader._worker is None)
     assert retry.isVisible() and retry.isEnabled()
-    assert desk._progress_error.isVisible() and desk._progress_error.text() == message
+    assert desk._progress_error.isVisible() and desk._progress_error.message == message
     assert not desk._progress_bar.isVisible()
     assert _button(window, "ai").isEnabled()
     collection = window.context.collection
@@ -405,7 +405,7 @@ def test_simple_mode_progress_failure_waits_for_retry_or_revision(desk_window, t
     _until(lambda: controller._snapshot_loader._worker is None)
     assert len(attempts) == 1
     assert desk._progress_numbers.full_text == "翻译进度暂不可用"
-    assert desk._progress_error.text() == message
+    assert desk._progress_error.message == message
 
     if failure == "conflict":
         _edit_collection_in_place(window, collection)

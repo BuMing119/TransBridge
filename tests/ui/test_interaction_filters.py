@@ -5,6 +5,8 @@ from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PyQt6.QtCore import QPoint
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 import pytest
 
@@ -77,7 +79,7 @@ def test_scope_does_not_claim_unselected_rows_and_export_remains_whole_file(prev
     assert len(preview._ctx.collection) == 3
 
 
-def test_hidden_filters_are_visible_in_summary_and_reset_clears_every_dimension(preview):
+def test_hidden_filters_are_described_by_the_filter_button_and_reset_clears_every_dimension(preview):
     filters = preview._filters_view
     preview.apply_filter_state(
         FilterState(
@@ -92,17 +94,59 @@ def test_hidden_filters_are_visible_in_summary_and_reset_clears_every_dimension(
     filters.filter_button.setChecked(False)
     filters.advanced_button.setChecked(False)
     assert filters.stage_widget.isHidden()
-    assert not filters.active_summary.isHidden()
     assert not filters.clear_button.isHidden()
-    assert "有疑问" in filters.active_summary.text()
-    assert "Dragon" in filters.active_summary.text()
+    assert "有疑问" in filters.filter_button.toolTip()
+    assert "Dragon" in filters.filter_button.toolTip()
+    assert filters.filter_count.text() == "6"
     assert [entry.id for entry in preview.filtered_entries()] == ["1"]
     filters.clear_button.click()
     assert filters.state() == FilterState()
     assert len(preview.filtered_entries()) == 3
-    assert filters.active_summary.isHidden()
+    assert filters.active_summary.full_text == ""
     assert not filters.clear_button.isEnabled()
-    assert filters.clear_button.isHidden()
+    assert not filters.clear_button.isHidden()
+
+
+def test_filter_changes_keep_search_controls_and_table_header_in_place(preview):
+    preview.resize(950, 700)
+    preview.show()
+    _APP.processEvents()
+    filters = preview._filters_view
+    header = preview._table.horizontalHeader()
+
+    def geometry():
+        _APP.processEvents()
+        return (
+            tuple(
+                (control.mapTo(preview, QPoint()), control.size())
+                for control in (filters.search_all, filters.filter_button, filters.filter_count, filters.clear_button)
+            ),
+            header.mapTo(preview, QPoint()).y(),
+        )
+
+    idle = geometry()
+    assert filters.search_all.isClearButtonEnabled()
+    assert filters.clear_button.isVisible() and not filters.clear_button.isEnabled()
+    QTest.keyClicks(filters.search_all, "D")
+    QTest.qWait(180)
+    assert filters.filter_count.text() == "1"
+    assert "D" in filters.filter_button.toolTip()
+    assert geometry() == idle
+    filters.clear_button.click()
+    assert geometry() == idle
+
+    filters.filter_button.click()
+    filters.advanced_button.click()
+    expanded = geometry()
+    for tags, prefix in ((filters.stage_container, "有疑问"), (filters.category_container, "人名")):
+        next(
+            tags.itemAt(i).widget() for i in range(tags.count()) if tags.itemAt(i).widget().text().startswith(prefix)
+        ).click()
+        assert geometry() == expanded
+    assert filters.active_summary.isVisible()
+    assert "人名" in filters.active_summary.full_text and "有疑问" in filters.active_summary.full_text
+    filters.clear_button.click()
+    assert geometry() == expanded
 
 
 def test_reset_also_clears_labels_and_focus(preview):

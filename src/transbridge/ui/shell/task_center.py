@@ -7,9 +7,13 @@ from PyQt6.QtCore import QObject, QSignalBlocker, Qt, pyqtSignal
 from PyQt6.QtGui import QShowEvent
 from PyQt6.QtWidgets import (
     QApplication,
+    QHBoxLayout,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QPushButton,
+    QSizePolicy,
+    QStackedWidget,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -28,11 +32,25 @@ from transbridge.application.tasks import (
     TaskRetryIntentRegistry,
     TaskRuntime,
 )
-from transbridge.ui.foundation.accessibility import configure_accessible_widget, update_accessible_state
-from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState, WrappingLabel
+from transbridge.ui.foundation.accessibility import configure_accessible_widget
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
 from transbridge.ui.foundation.components.review import style_review_list
+from transbridge.ui.foundation.components.status_feedback import ReservedTextButton, StatusFeedback
 from transbridge.ui.presentation.task_projection import TaskProjectionBinding
-from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
+
+
+def _activity_label(state) -> str:
+    if state.state.value == "completed" and dict(state.progress).get("operation_outcome") == "partial":
+        return "部分完成"
+    return {
+        "queued": "等待开始",
+        "running": "运行中",
+        "paused": "已暂停",
+        "cancelling": "正在停止",
+        "cancelled": "已取消",
+        "completed": "已完成",
+        "failed": "失败",
+    }.get(state.state.value, state.state.value)
 
 
 class TaskCenterPanel(QWidget):
@@ -47,6 +65,7 @@ class TaskCenterPanel(QWidget):
         configure_accessible_widget(self, name="任务活动中心", description="查看任务状态和可用控制操作")
         self._states = {}
         self._history_items = {}
+        self._error = None
         self._initial_focus_set = False
         root = QVBoxLayout(self)
         self._tabs = QTabWidget()
@@ -69,23 +88,30 @@ class TaskCenterPanel(QWidget):
         self._feature_recovery.setToolTip("查看已保存的任务成果，或继续当前版本支持恢复的任务。")
         self._feature_recovery.setAccessibleName("查看任务成果与恢复记录")
         self._feature_recovery.hide()
+        self._feature_recovery.setParent(self)
+        self._feature_recovery.setEnabled(False)
         self._feature_recovery.clicked.connect(self.feature_recovery_requested)
-        root.addWidget(self._feature_recovery)
-        self._reason = WrappingLabel("请选择任务。")
+        footer = QHBoxLayout()
+        feedback = StatusFeedback("任务操作与恢复说明", self)
+        self._reason = feedback.label
         self._reason.setAccessibleName("任务操作与恢复说明")
         self._reason.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         ComponentStyle.apply_static(self._reason, ComponentKind.NOTIFICATION)
         ComponentStyle.apply_state(self._reason, SemanticState.INFO)
-        root.addWidget(self._reason)
+        footer.addWidget(feedback, 1)
         self._selection_actions = QWidget()
-        actions = FilterFlowLayout(self._selection_actions)
+        policy = self._selection_actions.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self._selection_actions.setSizePolicy(policy)
+        actions = QHBoxLayout(self._selection_actions)
+        actions.setContentsMargins(0, 0, 0, 0)
         self._pause = QPushButton("暂停")
         self._resume = QPushButton("继续")
-        self._cancel = QPushButton("停止")
-        self._recover = QPushButton("恢复")
-        self._retry = QPushButton("重试")
-        self._open_result = QPushButton("打开结果")
-        self._open_log = QPushButton("查看诊断")
+        self._cancel = ReservedTextButton("停止", ("停止", "取消"))
+        self._recover = QPushButton("恢复", self)
+        self._retry = QPushButton("重试", self)
+        self._open_result = QPushButton("打开结果", self)
+        self._open_log = QPushButton("查看诊断", self)
         self._pause.setAccessibleName("暂停所选任务")
         self._resume.setAccessibleName("继续所选任务")
         self._cancel.setAccessibleName("停止所选任务")
@@ -96,9 +122,25 @@ class TaskCenterPanel(QWidget):
         for button in self._action_buttons():
             ComponentStyle.apply_static(button, ComponentKind.BUTTON)
             button.setEnabled(False)
-            actions.addWidget(button)
+        self._pause_slot = QStackedWidget()
+        self._pause_slot.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self._pause_idle = QWidget()
+        for page in (self._pause_idle, self._pause, self._resume):
+            self._pause_slot.addWidget(page)
+        actions.addWidget(self._pause_slot)
+        actions.addWidget(self._cancel)
+        more = QPushButton("更多…")
+        more.setAccessibleName("更多任务操作")
+        ComponentStyle.apply_static(more, ComponentKind.BUTTON)
+        self._more = QMenu(more)
+        more.setMenu(self._more)
+        self._more.aboutToShow.connect(self._populate_more)
+        self._more_button = more
+        actions.addWidget(more)
         ComponentStyle.apply_state(self._cancel, SemanticState.WARNING)
-        root.addWidget(self._selection_actions)
+        self._cancel.refresh_width()
+        footer.addWidget(self._selection_actions)
+        root.addLayout(footer)
         for task_list in (self._current, self._history, self._recovery):
             task_list.itemSelectionChanged.connect(self._update_actions)
         self._tabs.currentChanged.connect(lambda *_: self._update_actions())
@@ -112,7 +154,14 @@ class TaskCenterPanel(QWidget):
         self._update_actions()
 
     def set_feature_recovery_available(self, available: bool) -> None:
-        self._feature_recovery.setVisible(available)
+        self._feature_recovery.setEnabled(available)
+        self._update_actions()
+
+    def _populate_more(self) -> None:
+        self._more.clear()
+        for button in (self._recover, self._retry, self._open_result, self._open_log, self._feature_recovery):
+            if button.isEnabled():
+                self._more.addAction(button.text(), button.click)
 
     def showEvent(self, event: QShowEvent) -> None:  # noqa: N802 - Qt override
         super().showEvent(event)
@@ -128,18 +177,7 @@ class TaskCenterPanel(QWidget):
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.UserRole, state.run_id)
             self._current.addItem(item)
-        label = {
-            "queued": "等待开始",
-            "running": "运行中",
-            "paused": "已暂停",
-            "cancelling": "正在停止",
-            "cancelled": "已取消",
-            "completed": "已完成",
-            "failed": "失败",
-        }.get(state.state.value, state.state.value)
-        if state.state.value == "completed" and dict(state.progress).get("operation_outcome") == "partial":
-            label = "部分完成"
-        item.setText(f"{state.display_context.title}  ·  {label}")
+        item.setText(f"{state.display_context.title}  ·  {_activity_label(state)}")
         item.setToolTip(f"{item.text()}\nRun ID: {state.run_id}")
         self._update_actions()
 
@@ -165,11 +203,8 @@ class TaskCenterPanel(QWidget):
         self._update_actions()
 
     def show_error(self, message: str) -> None:
-        self._reason.setText(message)
-        self._reason.setVisible(True)
-        update_accessible_state(self._reason, message)
-        self._reason.setProperty("tbStatusId", "error")
-        ComponentStyle.apply_state(self._reason, SemanticState.ERROR)
+        self._error = (getattr(self._selected_state(), "run_id", None), message) if message else None
+        self._update_actions()
 
     def _selected_state(self):
         selected_list = self._tabs.currentWidget()
@@ -205,10 +240,18 @@ class TaskCenterPanel(QWidget):
         has_action = any(enabled for _, enabled in actions)
         for button, enabled in actions:
             button.setEnabled(enabled)
-            button.setVisible(enabled)
             button.setToolTip("")
             button.setAccessibleDescription("")
-        self._selection_actions.setVisible(has_action)
+        self._pause_slot.setCurrentWidget(
+            self._pause if self._pause.isEnabled() else self._resume if self._resume.isEnabled() else self._pause_idle
+        )
+        self._more_button.setEnabled(
+            any(
+                button.isEnabled()
+                for button in (self._recover, self._retry, self._open_result, self._open_log, self._feature_recovery)
+            )
+        )
+        self._selection_actions.setVisible(has_action or self._feature_recovery.isEnabled())
         explanation = "" if has_action else "此任务当前没有可用操作。"
         if state is None:
             status_id = "empty"
@@ -217,10 +260,11 @@ class TaskCenterPanel(QWidget):
                 button.setAccessibleDescription(explanation)
         elif isinstance(state, TaskCenterItem):
             status_id = state.source
-            explanation = state.reason_message or explanation
+            explanation = state.reason_message or explanation or f"{state.display_name} · {state.state_label}"
         else:
             title = state.display_context.title
             status_id = state.state.value
+            explanation = f"{title} · {_activity_label(state)}" + (f" · {explanation}" if explanation else "")
             stop_detail = f"{stop_label}“{title}”。"
             if available.stop:
                 stop_detail += "停止后保留已完成结果。"
@@ -228,11 +272,16 @@ class TaskCenterPanel(QWidget):
             self._cancel.setAccessibleDescription(self._cancel.toolTip())
             self._pause.setAccessibleDescription(f"暂停：{title}")
             self._resume.setAccessibleDescription(f"继续：{title}")
+        if self._error and self._error[0] != getattr(state, "run_id", None):
+            self._error = None
+        if self._error:
+            status_id, explanation = "error", self._error[1]
         self._reason.setText(explanation)
         self._reason.setAccessibleDescription(explanation)
         self._reason.setProperty("tbStatusId", status_id)
-        if self._reason.property("tbSemanticState") != SemanticState.INFO.value:
-            ComponentStyle.apply_state(self._reason, SemanticState.INFO)
+        semantic = SemanticState.ERROR if self._error else SemanticState.INFO
+        if self._reason.property("tbSemanticState") != semantic.value:
+            ComponentStyle.apply_state(self._reason, semantic)
         self._reason.setVisible(bool(explanation))
         if focus in self._action_buttons() and not focus.isEnabled():
             self._tabs.currentWidget().setFocus(Qt.FocusReason.OtherFocusReason)

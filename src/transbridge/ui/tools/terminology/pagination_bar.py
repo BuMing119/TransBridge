@@ -4,11 +4,20 @@
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
+from transbridge.ui.foundation.components.selection_footer import SelectionFooter, SelectionFooterBar
+from transbridge.ui.foundation.components.status_feedback import StatusFeedback, StatusLabel
+
 from .paged_models import KeysetPagedTableModel
 
 
 class PaginationBar(QWidget):
-    def __init__(self, model: KeysetPagedTableModel, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        model: KeysetPagedTableModel,
+        parent: QWidget | None = None,
+        *,
+        selection: SelectionFooterBar | None = None,
+    ) -> None:
         super().__init__(parent)
         self.model = model
         layout = QVBoxLayout(self)
@@ -26,11 +35,16 @@ class PaginationBar(QWidget):
             controls.addWidget(button)
         controls.addWidget(self.range_label, 1)
         layout.addLayout(controls)
-        self.notice = QLabel(self)
-        self.notice.setWordWrap(True)
-        self.notice.setTextFormat(Qt.TextFormat.PlainText)
-        self.notice.setAccessibleName("列表加载状态与恢复操作")
-        layout.addWidget(self.notice)
+        if selection is None:
+            self.notice = QLabel(self)
+            self.notice.setWordWrap(True)
+            self.notice.setTextFormat(Qt.TextFormat.PlainText)
+            self.notice.setAccessibleName("列表加载状态与恢复操作")
+            layout.addWidget(self.notice)
+        else:
+            feedback = StatusFeedback("列表加载状态与恢复操作", self)
+            self.notice = feedback.label
+            layout.addWidget(SelectionFooter(feedback, selection, self))
         self.first_button.clicked.connect(model.navigate_first)
         self.previous_button.clicked.connect(model.navigate_previous)
         self.next_button.clicked.connect(model.navigate_next)
@@ -53,7 +67,8 @@ class PaginationBar(QWidget):
         elif state.error:
             message = f"加载失败：{state.error}。可点击“重试加载”，或返回其他页。"
         self.notice.setText(message)
-        self.notice.setVisible(bool(message))
+        if not isinstance(self.notice, StatusLabel):
+            self.notice.setVisible(bool(message))
 
 
 __all__ = ["PaginationBar"]

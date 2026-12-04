@@ -9,8 +9,6 @@ from PyQt6.QtCore import QModelIndex, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QDialog,
     QFrame,
-    QHBoxLayout,
-    QLabel,
     QMenu,
     QMessageBox,
     QProgressBar,
@@ -45,7 +43,7 @@ from transbridge.ui.workbench.labels_view import (
 from transbridge.ui.workbench.progress_view import ProgressView
 from transbridge.ui.workbench.project_paging import WorkbenchProjectPaging
 from transbridge.ui.workbench.row_selection import WorkbenchRowSelection
-from transbridge.ui.workbench.selection_actions_bar import SelectionActionsBar
+from transbridge.ui.workbench.selection_actions_bar import SelectionActionsBar, WorkbenchSelectionFooter
 from transbridge.ui.workbench.table_presenter import TablePresenter
 from transbridge.ui.workbench.terminology_preview import TerminologyPreviewCoordinator, preview_identity
 from transbridge.ui.workbench.translation_reset import TranslationResetAction
@@ -165,16 +163,6 @@ class Step2PreviewWidget(WorkflowPresentationMixin, QWidget):
         ComponentStyle.apply_static(self._progress, ComponentKind.PROGRESS)
         self._progress.hide()
 
-        self._project_read_error = QLabel(self)
-        self._project_read_error.setTextFormat(Qt.TextFormat.PlainText)
-        self._project_read_error.setWordWrap(True)
-        self._project_read_error.hide()
-        outer.addWidget(self._project_read_error)
-        self._terminology_status = QLabel(self)
-        self._terminology_status.setWordWrap(True)
-        self._terminology_status.hide()
-        outer.addWidget(self._terminology_status)
-
         # 可点击的紧凑摘要；它只改变 FilterState，不直接操作数据。
         self._summary_view = StatisticsSummaryView(self, theme_view=self._theme_view)
         self._summary_view.filter_requested.connect(self._on_summary_filter_requested)
@@ -232,9 +220,6 @@ class Step2PreviewWidget(WorkflowPresentationMixin, QWidget):
         table_layout.setSpacing(0)
         if show_workflow_actions:
             outer.addWidget(self._workflow_actions)
-        else:
-            outer.addWidget(self._workflow_actions.status_view)
-        outer.addWidget(self._selection_bar)
         table_layout.addWidget(self._progress)
         table_layout.addWidget(self._table, stretch=1)
         outer.addWidget(self._table_surface, stretch=1)
@@ -244,17 +229,10 @@ class Step2PreviewWidget(WorkflowPresentationMixin, QWidget):
         outer.addWidget(self._inline_edits.view)
 
         # 底部计数与编辑快捷键提示。模型包含全部条目，视图只绘制可见行。
-        footer_row = QHBoxLayout()
-        footer_row.setContentsMargins(2, 0, 2, 0)
-        footer_row.setSpacing(12)
-        self._count_lbl = QLabel("已选 0 条 / 共 0 条")
-        count_font = self._count_lbl.font()
-        count_font.setPointSize(9)
-        self._count_lbl.setFont(count_font)
-        self._count_lbl.setAccessibleName("Workbench 词条计数")
-        footer_row.addWidget(self._count_lbl)
-        footer_row.addStretch(1)
-        outer.addLayout(footer_row)
+        status = None if show_workflow_actions else self._workflow_actions.status_view
+        self._footer = WorkbenchSelectionFooter(self._selection_bar, status, self)
+        self._count_lbl = self._footer.count_label
+        outer.addWidget(self._footer)
 
         # 操作进度区域（解析/上传/下载/写回共用）
         self._progress_view = ProgressView(self)
@@ -375,7 +353,7 @@ class Step2PreviewWidget(WorkflowPresentationMixin, QWidget):
             self._filtered_total = 0
             self._render_entries = ()
             self._terminology_preview.set_entries(())
-            self._terminology_status.hide()
+            self._footer.set_terminology("")
             self._table.set_terminology_projection({}, profile_label=self._terminology_preview.profile_label)
             self._table.set_labels_column_visible(False)
             session = self._table_presenter.render((), {}, {})
@@ -479,6 +457,7 @@ class Step2PreviewWidget(WorkflowPresentationMixin, QWidget):
         self._focus_labeled = self._filters_view.focus_labeled
         self._ctx.filter_state = self.get_filter_state()
         if self._paging.collection is not None:
+            self._filters_view.refresh_active_summary()
             self._summary_view.set_stage_filter(frozenset(self._stage_filters))
             self._paging.request_query()
             return
@@ -493,8 +472,7 @@ class Step2PreviewWidget(WorkflowPresentationMixin, QWidget):
     def _populate_table(self):
         if getattr(self._ctx, "project_installing", False):
             return
-        self._terminology_status.setText(self._terminology_preview.message)
-        self._terminology_status.setVisible(bool(self._terminology_preview.message))
+        self._footer.set_terminology(self._terminology_preview.message)
         self._filters_view.refresh_active_summary()
         self._filters_presenter.update(self._filters_view.state())
         self._ctx.filter_state = self._filters_presenter.state.to_mapping()
@@ -849,9 +827,9 @@ class Step2PreviewWidget(WorkflowPresentationMixin, QWidget):
         if self._paging.collection is not None and self._paging.statistics is None:
             label_text = "标签统计中"
         if filtered == total:
-            self._count_lbl.setText(f"{label_text} | 共 {total} 条")
+            self._count_lbl.set_full_text(f"{label_text} | 共 {total} 条")
         else:
-            self._count_lbl.setText(f"{label_text} | 筛选结果 {filtered} 条（共 {total} 条）")
+            self._count_lbl.set_full_text(f"{label_text} | 筛选结果 {filtered} 条（共 {total} 条）")
 
     def locate_entry(self, entry_id: str):
         """在表格中定位到指定条目（清除筛选，滚动到行并选中）。"""

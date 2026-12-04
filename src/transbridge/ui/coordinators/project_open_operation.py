@@ -286,6 +286,9 @@ class ProjectOpenOperation(QObject):
     def _show_failure(self, code, message):
         if getattr(self.host, "close_pending", False):
             return
+        show = getattr(self.host, "show_project_open_failure", None)
+        if show is not None:
+            show(f"{code}: {message}")
         if self.on_failure is None:
             self.host.show_message(f"{code}: {message}")
         if self.show_error_dialog and not getattr(self.host, "close_pending", False):

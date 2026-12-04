@@ -369,6 +369,9 @@ class MainWindow(QMainWindow):
     def hide_project_open_progress(self) -> None:
         self._start_center.set_project_opening(None)
 
+    def show_project_open_failure(self, message: str) -> None:
+        self._start_center.set_project_open_failure(message)
+
     # ── Status bar ────────────────────────────────────────────
 
     # ── Context signal handlers ───────────────────────────────

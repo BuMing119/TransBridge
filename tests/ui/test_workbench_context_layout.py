@@ -179,21 +179,24 @@ def test_collapsed_configuration_exposes_load_preview_and_remote_failure(monkeyp
         assert "ParaTranz · 远端工程" in view.action.toolTip()
         profile.render(TerminologyProfileBarState(loading=True, detail="正在读取译名方案…"))
         assert not view.isHidden()
-        assert view._profile_notice.full_text == "正在读取译名方案…"
+        assert view.badge.text() == "读取中"
+        assert "正在读取译名方案…" in view.badge.accessibleDescription()
         profile.render(
             TerminologyProfileBarState(
                 selected_revision=SimpleNamespace(name="预览方案", profile_id="sample", revision=1),
             )
         )
-        assert "译名预览未应用 · 预览方案" in view._profile_notice.full_text
-        assert "当前版本使用 项目默认" in view._profile_notice.full_text
+        assert view.badge.text() == "预览"
+        assert "译名预览未应用 · 预览方案" in view.badge.accessibleDescription()
+        assert "当前版本使用 项目默认" in view.badge.accessibleDescription()
         profile.render(TerminologyProfileBarState(detail="译名方案不可用：只读", load_error="只读"))
         target = replace(target, status=ParaTranzTargetStatus.ACCOUNT_MISMATCH, reason="登录账号已变化")
         remote.refresh()
         assert view.panel.isHidden()
-        assert not view._profile_notice.isHidden()
+        assert not view.badge.isHidden()
         assert not remote.isHidden()
-        assert "译名方案不可用：只读" in view._profile_notice.full_text
+        assert view.badge.text() == "错误"
+        assert "译名方案不可用：只读" in view.badge.accessibleDescription()
         assert "账号不一致" in remote._label.full_text
         assert "登录账号已变化" in remote._label.toolTip()
         view.expand()

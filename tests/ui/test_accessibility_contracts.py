@@ -188,11 +188,11 @@ def test_task_center_escape_never_stops_task_and_stop_description_names_object_a
     assert cancelled == []
     assert "AI 翻译 · Demo" in panel._cancel.accessibleDescription()
     assert "保留已完成结果" in panel._cancel.accessibleDescription()
-    assert panel._reason.isHidden()
+    assert panel._reason.message == "AI 翻译 · Demo · 运行中"
     assert state.run_id in panel._current.item(0).toolTip()
     panel.show_error("无法读取任务记录，请重试。")
     assert not panel._reason.isHidden()
-    assert "请重试" in panel._reason.text()
+    assert "请重试" in panel._reason.message
     panel.close()
 
 

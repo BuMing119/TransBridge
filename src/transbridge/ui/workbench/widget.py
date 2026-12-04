@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import (
 )
 
 from transbridge.ui.foundation.adapters import ThemeView
-from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, ElidedLabel
 from transbridge.ui.foundation.components.elided_combo_box import ElidedComboBox
 from transbridge.ui.guidance.qt import GuidanceBanner
 from transbridge.ui.shell.action_catalog import DEFAULT_ACTION_CATALOG, IntentId
@@ -117,16 +117,15 @@ class WorkbenchWidget(QWidget):
         self._translation_progress.setAccessibleName("当前文件整体翻译进度")
         self._translation_progress.setFixedHeight(4)
         self._translation_progress.setTextVisible(False)
-        self._translation_progress_label = QLabel(self._translation_progress_row)
+        self._translation_progress_label = ElidedLabel("待统计", self._translation_progress_row)
         self._translation_progress_label.setProperty("tbSecondary", "true")
         self._translation_progress_label.setAccessibleName("当前翻译完成率")
         self._translation_progress_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         pct_font = self._translation_progress_label.font()
         pct_font.setPointSize(9)
         self._translation_progress_label.setFont(pct_font)
-        progress_row_layout.addWidget(self._translation_progress, 1)
-        progress_row_layout.addWidget(self._translation_progress_label, 0)
-        self._translation_progress_row.hide()
+        progress_row_layout.addWidget(self._translation_progress, 7)
+        progress_row_layout.addWidget(self._translation_progress_label, 1)
         context_layout.addWidget(self._translation_progress_row)
         layout.addWidget(context_card)
 
@@ -140,6 +139,8 @@ class WorkbenchWidget(QWidget):
             embed_remote_target=False,
         )
         self._project_bar.configuration_action = self._project_configuration.action
+        if self._terminology_profile_bar is not None:
+            project_row.insertWidget(1, self._project_configuration.badge)
         layout.addWidget(self._project_configuration)
 
         self._guidance_banner = GuidanceBanner(self)
@@ -434,22 +435,22 @@ class WorkbenchWidget(QWidget):
             self._collection_count_badge.hide()
 
     def _update_translation_progress(self, summary) -> None:
-        total = getattr(summary, "total", 0)
+        total = getattr(summary, "total", None)
         completed = getattr(summary, "completed", 0)
         proofread = getattr(summary, "proofread", 0)
         questionable = getattr(summary, "needs_review", 0)
-        if total <= 0:
+        if not total:
             self._translation_progress.set_counts(0, 0, 0, 0)
-            self._translation_progress_label.setText("")
-            self._translation_progress_row.hide()
+            text = "待统计" if total is None else "0.0%"
+            self._translation_progress_label.set_full_text(text)
+            self._translation_progress_label.setToolTip("翻译进度未知" if total is None else "当前共 0 条")
             return
         pct = completed / total * 100
         self._translation_progress.set_counts(total, completed, proofread, questionable)
         tooltip = f"翻译进度：{pct:.1f}%（{completed:,} / {total:,}）· {self._translation_progress.toolTip()}"
         self._translation_progress.setToolTip(tooltip)
-        self._translation_progress_label.setText(f"{pct:.1f}%")
+        self._translation_progress_label.set_full_text(f"{pct:.1f}%")
         self._translation_progress_label.setToolTip(tooltip)
-        self._translation_progress_row.show()
 
     def _on_collection_switch(self, index: int):
         self._collection_combo.setToolTip(self._collection_combo.currentText())

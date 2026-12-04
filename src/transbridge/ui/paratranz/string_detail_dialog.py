@@ -229,7 +229,7 @@ class StringDetailDialog(QDialog):
         self._next_page_btn.setEnabled(idle and len(self._strings) >= self._page_size)
 
     def _copy_key(self) -> None:
-        if key := self._det_key.text():
+        if key := self._det_key.message:
             QApplication.clipboard().setText(key)
 
     def _copy_original(self) -> None:

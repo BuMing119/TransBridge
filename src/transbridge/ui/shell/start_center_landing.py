@@ -19,7 +19,6 @@ from PyQt6.QtWidgets import (
 )
 
 from transbridge import __version__
-from transbridge.ui.foundation.accessibility import configure_accessible_widget, update_accessible_state
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState, ThemedCard
 from transbridge.ui.foundation.tabler_icons import tabler_icon, tabler_pixmap
 
@@ -74,12 +73,6 @@ class StartCenterLanding(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(18)
         layout.addLayout(self._build_header())
-        self._status_label = QLabel(self._content)
-        self._status_label.setWordWrap(True)
-        self._status_label.setTextFormat(Qt.TextFormat.PlainText)
-        self._status_label.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        configure_accessible_widget(self._status_label, name="开始中心状态")
-        layout.addWidget(self._status_label)
         self._body_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         library = QVBoxLayout()
         library.setSpacing(18)
@@ -124,7 +117,6 @@ class StartCenterLanding(QWidget):
         recovery.addWidget(self._task_center_button)
         layout.addWidget(self._recovery_banner)
         layout.addStretch(1)
-        self._status_label.hide()
         self._recovery_banner.hide()
         self._return_button.hide()
         self._new_from_file.hide()
@@ -212,7 +204,8 @@ class StartCenterLanding(QWidget):
         self._apply_enabled()
         if entering:
             primary = self._return_button if current else self.choose_plugin_button
-            fallback = self._status_label if self._status_label.isVisibleTo(self) else self._open_button
+            status = self._projects_panel.open_status
+            fallback = status if status.isEnabled() else self._open_button
             (primary if primary.isEnabled() else fallback).setFocus(Qt.FocusReason.OtherFocusReason)
 
     def _render_status(self, state: StartCenterViewState) -> None:
@@ -228,15 +221,7 @@ class StartCenterLanding(QWidget):
             messages.append("当前工程有未保存的修改。")
         if state.recovery_diagnostic_message:
             messages.append(state.recovery_diagnostic_message)
-        message = "\n".join(messages)
-        self._status_label.setText(message)
-        self._status_label.setProperty("tbStatusId", state.destination.value)
-        ComponentStyle.apply_state(self._status_label, semantic)
-        if message:
-            update_accessible_state(self._status_label, message)
-        else:
-            self._status_label.setAccessibleDescription("")
-        self._status_label.setVisible(bool(message))
+        self._projects_panel.set_recovery_status("\n".join(messages), semantic, state.destination.value)
 
     def _apply_enabled(self):
         enabled = not self._restoring and not self._opening

@@ -1,17 +1,17 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Progressive disclosure for Workbench project settings."""
 
-from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QAction
-from PyQt6.QtWidgets import QFrame, QHBoxLayout, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFrame, QHBoxLayout, QMenu, QPushButton, QVBoxLayout, QWidget
 
 from transbridge.ui.foundation.components import (
     ComponentDensity,
     ComponentKind,
     ComponentStyle,
-    ElidedLabel,
     SemanticState,
 )
+from transbridge.ui.foundation.components.review import literal_tooltip
+from transbridge.ui.foundation.components.status_feedback import ReservedTextButton, open_text_details
 from transbridge.ui.workbench.remote_target_presenter import RemoteTargetViewState
 from transbridge.ui.workbench.remote_target_view import RemoteTargetView
 from transbridge.ui.workbench.terminology_profile_bar import TerminologyProfileBar
@@ -35,12 +35,20 @@ class ProjectConfigurationView(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
-        self._profile_notice = ElidedLabel()
-        self._profile_notice.setTextFormat(Qt.TextFormat.PlainText)
-        self._profile_notice.setAccessibleName("译名方案与定位状态")
-        layout.addWidget(self._profile_notice)
+        self.badge = ReservedTextButton("译名", ("译名", "已应用", "预览", "读取中", "错误"), self)
+        self.badge.setAccessibleName("项目配置与译名方案状态")
+        ComponentStyle.apply_static(self.badge, ComponentKind.BUTTON, ComponentDensity.COMPACT)
+        menu = QMenu(self.badge)
+        menu.addAction(self.action)
+        menu.addAction("查看完整状态…", self._show_details)
+        self.badge.setMenu(menu)
+        self.badge.refresh_width()
         if embed_remote_target:
-            layout.addWidget(remote_target)
+            remote_row = QHBoxLayout()
+            remote_row.addWidget(remote_target, 1)
+            if profile_bar is not None:
+                remote_row.addWidget(self.badge)
+            layout.addLayout(remote_row)
         self.panel = QFrame()
         ComponentStyle.apply_static(self.panel, ComponentKind.CARD)
         panel_layout = QVBoxLayout(self.panel)
@@ -76,16 +84,28 @@ class ProjectConfigurationView(QWidget):
         target_detail = f"{target_summary}\n{target.detail}" if target.detail else target_summary
 
         summary, profile_notice, profile_detail, semantic = self._profile_presentation()
-        self.action.setToolTip("\n".join(filter(None, (summary, target_detail))))
-        self._profile_notice.set_full_text(profile_notice)
-        self._profile_notice.setToolTip(profile_detail)
-        self._profile_notice.setAccessibleDescription(profile_detail)
-        ComponentStyle.apply_state(self._profile_notice, semantic)
-        self._profile_notice.setVisible(collapsed and bool(profile_notice))
+        self._details = "\n".join(dict.fromkeys(filter(None, (summary, profile_notice, profile_detail, target_detail))))
+        self.action.setToolTip(literal_tooltip(self._details))
+        self.badge.setToolTip(literal_tooltip(self._details))
+        self.badge.setAccessibleDescription(self._details)
+        state = self._profile_bar.state if self._profile_bar is not None else None
+        label = "错误" if semantic is SemanticState.ERROR else "译名"
+        if state is not None and semantic is not SemanticState.ERROR:
+            if state.loading:
+                label = "读取中"
+            elif state.is_preview:
+                label = "预览"
+            elif state.enabled:
+                label = "已应用"
+        self.badge.setText(label)
+        ComponentStyle.apply_state(self.badge, semantic)
         if self._embed_remote_target:
             self.show()
         else:
-            self.setVisible(not collapsed or bool(profile_notice))
+            self.setVisible(not collapsed)
+
+    def _show_details(self) -> None:
+        open_text_details(self.badge, "项目配置状态", self._details)
 
     def _profile_presentation(self) -> tuple[str, str, str, SemanticState]:
         bar = self._profile_bar

@@ -280,8 +280,6 @@ class DialogueEditorController(QObject):
         self._session_keys = () if task_entry else self.preview.editor_navigation_keys()
         self._prepare_context()
         show_and_activate(self.dialog)
-        if self.view.browsing_mode == "record":
-            self.view.fit_record_height()
         self.view.translation.setFocus()
 
     def _redisplay(self) -> None:
@@ -481,7 +479,7 @@ class DialogueEditorController(QObject):
         if effective_stage is None and auto_stage:
             effective_stage = default_confirm_stage(draft.before.stage)
         if effective_stage == STAGE_TRANSLATED and not draft.text.strip():
-            self.view.show_message("译文为空，无法标记为已翻译。请输入译文后再确认。")
+            self.view.show_message("译文为空，无法标记为已翻译。请输入译文后再确认。", error=True)
             self.view.translation.setFocus()
             return
         position = self._navigation_keys.index(self._selected_key)
@@ -495,8 +493,9 @@ class DialogueEditorController(QObject):
             logging.getLogger(__name__).exception("Entry draft commit failed")
             error = f"应用译文失败：{exc}。草稿已保留。"
         if error:
-            self.view.show_message(error)
+            self.view.show_message(error, error=True)
             return
+        self.view.show_message("", error=True)
         self._drafts.pop((draft.scope, draft.before.entry_key), None)
         if content_scope(self.context) != draft.scope:
             return
@@ -515,7 +514,7 @@ class DialogueEditorController(QObject):
                 logging.getLogger(__name__).exception("Translation synchronization failed")
                 error = f"当前译文已应用，但同步失败：{exc}。请核对后重试。"
             if error:
-                self.view.show_message(error)
+                self.view.show_message(error, error=True)
                 self.view.translation.setFocus()
                 return
         if content_scope(self.context) != draft.scope:

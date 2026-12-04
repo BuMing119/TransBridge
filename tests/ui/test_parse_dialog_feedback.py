@@ -25,7 +25,7 @@ def test_missing_source_stays_open_and_explains_how_to_continue(layout_app, sour
         assert dialog._feedback.isVisible()
         assert "选择" in dialog._feedback.text()
         assert dialog._feedback.property("tbSemanticState") == "error"
-        assert dialog._feedback.accessibleDescription() == dialog._feedback.text()
+        assert dialog._feedback.accessibleDescription() == dialog._feedback.message
 
         if source == "esp":
             dialog._esp_input.setText("D:/example.esp")

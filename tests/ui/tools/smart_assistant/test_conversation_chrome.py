@@ -93,23 +93,34 @@ def test_history_search_can_be_opened_from_menu_or_local_shortcut(environment, m
 def test_attention_and_routing_remain_visible_in_narrow_conversation(environment):
     panel = environment.panel
     panel.resize(480, 620)
+    panel.setStyleSheet(panel.styleSheet() + "\nQPushButton, QLabel { font-size: 14pt; }")
     panel.show()
     binding = environment.binding
     binding.set_active(False)
     _until(lambda: binding._accepting == 0 and not binding.management._refresh._pending)
     chrome = panel.chat._presentation
+    QApplication.processEvents()
+    targets = (panel.chat._scroll.viewport(), chrome.menu_button)
+    before = tuple((control.mapTo(panel, QPoint()), control.size()) for control in targets)
     failed = replace(_request(), status=RequestStatus.FAILED)
     chrome._requests_changed((failed,))
     chrome._pending(1, 0)
     panel.chat._ctx.project_name = "一个用于验证省略显示的非常长的项目名称" * 5
     chrome.refresh()
     QApplication.processEvents()
-    assert chrome.tasks_button.text() == "待处理 1"
-    for control in (chrome.context_label, chrome.tasks_button, chrome.menu_button, chrome.notice):
+    assert chrome.tasks_button.text() == "待接纳 1"
+    assert tuple((control.mapTo(panel, QPoint()), control.size()) for control in targets) == before
+    for control in (chrome.context_label, chrome.tasks_button, chrome.menu_button):
         assert control.isVisible()
         assert panel.rect().contains(control.mapTo(panel, QPoint()))
         assert panel.rect().contains(control.mapTo(panel, control.rect().bottomRight()))
-    chrome.notice.click()
+    task_button_size = chrome.tasks_button.size()
+    chrome._pending(123, 0)
+    QApplication.processEvents()
+    assert "123 条" in chrome.tasks_button.accessibleDescription()
+    assert chrome.tasks_button.size() == task_button_size
+    assert tuple((control.mapTo(panel, QPoint()), control.size()) for control in targets) == before
+    chrome.tasks_button.click()
     assert chrome.dialog.isVisible()
 
 

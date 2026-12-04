@@ -21,12 +21,11 @@ from PyQt6.QtWidgets import (
     QLineEdit,
     QPushButton,
     QRadioButton,
-    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
 
-from transbridge.ui.foundation.accessibility import configure_accessible_widget, update_accessible_state
+from transbridge.ui.foundation.accessibility import configure_accessible_widget
 from transbridge.ui.foundation.components import (
     ComponentKind,
     ComponentStyle,
@@ -34,6 +33,7 @@ from transbridge.ui.foundation.components import (
     configure_dialog,
     make_separator,
 )
+from transbridge.ui.foundation.components.status_feedback import StatusFeedback
 
 
 @dataclass
@@ -266,14 +266,12 @@ class ParseConfigDialog(QDialog):
         # ── 分隔线 ──
         layout.addWidget(make_separator(self))
 
-        self._feedback = QLabel(self)
-        self._feedback.setTextFormat(Qt.TextFormat.PlainText)
-        self._feedback.setWordWrap(True)
-        self._feedback.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum)
+        feedback = StatusFeedback("输入检查结果", self)
+        self._feedback = feedback.label
         configure_accessible_widget(self._feedback, name="输入检查结果")
         ComponentStyle.apply_static(self._feedback, ComponentKind.NOTIFICATION)
         self._feedback.hide()
-        layout.addWidget(self._feedback)
+        layout.addWidget(feedback)
 
         # ── 按钮 ──
         btn_box = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
@@ -309,13 +307,11 @@ class ParseConfigDialog(QDialog):
     def _clear_feedback(self):
         self._feedback.clear()
         self._feedback.hide()
-        self._feedback.setAccessibleDescription("")
 
     def _show_input_error(self, message, editor):
         self._feedback.setText(message)
         self._feedback.show()
         ComponentStyle.apply_state(self._feedback, SemanticState.ERROR)
-        update_accessible_state(self._feedback, message)
         editor.setFocus(Qt.FocusReason.OtherFocusReason)
 
     # ── File browsers ──────────────────────────────────────────

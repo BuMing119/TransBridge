@@ -30,7 +30,7 @@ from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
 from ..workers import ApiWorker, ParaTranzOperation
 from ._delete_confirmation import confirm_cloud_removal
 from ._ui_primitives import (
-    ParaTranzSelectionBar,
+    ParaTranzFooterBar,
     format_paratranz_timestamp,
     right_align_item,
     style_paratranz_button,
@@ -124,13 +124,9 @@ class FilesTab(QWidget):
         self._table.itemSelectionChanged.connect(self._on_selection_changed)
         self._table.itemDoubleClicked.connect(self._on_double_clicked)
 
-        self._selection_bar = ParaTranzSelectionBar(
-            self,
-            actions=(self._reupload_btn, self._import_btn, self._download_btn, self._delete_btn),
-            on_clear=self._table.clearSelection,
-            accessible_name="已选文件操作",
+        self._selection_bar = ParaTranzFooterBar(
+            self._table, (self._reupload_btn, self._import_btn, self._download_btn, self._delete_btn), "已选文件操作"
         )
-        layout.addWidget(self._selection_bar)
         splitter.addWidget(wrap_paratranz_table_surface(self._table, self))
 
         # 下半：文件详情
@@ -165,14 +161,15 @@ class FilesTab(QWidget):
         splitter.setSizes([460, 110])
 
         layout.addWidget(splitter, stretch=1)
-
-        # 进度行放在分割区底部，避免常规状态下挤压工具栏与表格间距
+        footer = QHBoxLayout()
         self._progress_slot = QWidget()
+        policy = self._progress_slot.sizePolicy()
+        policy.setRetainSizeWhenHidden(True)
+        self._progress_slot.setSizePolicy(policy)
         progress_row = QHBoxLayout(self._progress_slot)
         progress_row.setContentsMargins(0, 0, 0, 0)
         self._progress_bar = QProgressBar()
         self._progress_bar.setRange(0, 0)  # 不确定模式
-        self._progress_bar.setFixedHeight(10)
         ComponentStyle.apply_static(self._progress_bar, ComponentKind.PROGRESS)
         self._progress_bar.hide()
         self._progress_lbl = ElidedLabel("")
@@ -181,11 +178,14 @@ class FilesTab(QWidget):
         self._progress_lbl.hide()
         progress_row.addWidget(self._progress_bar, stretch=1)
         progress_row.addWidget(self._progress_lbl, stretch=2)
-        self._progress_slot.setFixedHeight(
-            max(self._progress_bar.sizeHint().height(), self._progress_lbl.sizeHint().height())
-        )
+        for widget in (self._progress_lbl, self._progress_bar):
+            policy = widget.sizePolicy()
+            policy.setRetainSizeWhenHidden(True)
+            widget.setSizePolicy(policy)
         self._progress_slot.hide()
-        layout.addWidget(self._progress_slot)
+        footer.addWidget(self._progress_slot, 1)
+        footer.addWidget(self._selection_bar.footer(self), 2)
+        layout.addLayout(footer)
 
         self._update_buttons(False)
 
