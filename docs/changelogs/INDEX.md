@@ -1,5 +1,9 @@
 # 变更日志索引
 
+- 2026-12-05 [修复历史搜索、模型设置的键盘操作和面板关闭测试](unplanned/smart-assistant-ui-unification/2026-12-05-002-keyboard-and-dock-regressions.md)。
+
+- 2026-12-04 [统一智能助手界面风格并优化布局与交互细节](unplanned/smart-assistant-ui-unification/2026-12-04-001-style-unification-and-ux-polish.md)。
+
 - 2026-12-04 [修复离屏合跑的悬停与主题刷新](ui-layout-stability/implementation/2026-12-04-005-offscreen-hover-theme-lifetime.md)。
 
 - 2026-12-04 [稳定状态反馈、选择底栏与高频操作区](ui-layout-stability/implementation/2026-12-04-004-selected-layout-shift.md)。
