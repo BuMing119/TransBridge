@@ -7,6 +7,7 @@ import pytest
 
 from transbridge.application.assistant_requests.models import ItemKind, RequestError
 from transbridge.application.contracts import RequestContext
+from transbridge.ui.tools.smart_assistant.request_binding import RequestBinding
 
 from . import test_request_lifecycle_panel as panel_tests
 
@@ -14,6 +15,12 @@ environment = panel_tests.environment
 _APP = panel_tests._APP
 _seed_long_request = panel_tests._seed_long_request
 _until = panel_tests._until
+
+
+@pytest.fixture(autouse=True)
+def disable_automatic_request_scheduling(monkeypatch):
+    # These tests admit their own turns. Stub the callback before session setup can queue it.
+    monkeypatch.setattr(RequestBinding, "_next", lambda _binding: None)
 
 
 @pytest.mark.parametrize("replacement", ["session", "turn", "generation", "closed", "current"])
@@ -45,7 +52,6 @@ def test_delayed_release_cleans_original_waiters_without_touching_replacement(
 
     monkeypatch.setattr(service.scheduler, "release", release)
     monkeypatch.setattr(binding.gate, "interrupt_steps", receipt)
-    monkeypatch.setattr(binding, "wake", lambda *_args: None)
     monkeypatch.setattr(binding.facade, "add_system_message", messages.append)
     binding.release(interrupt=False)
     assert entered.wait(2)
@@ -116,7 +122,6 @@ def test_real_interrupted_step_receipt_storage_failure_stays_with_original_sessi
     monkeypatch.setattr(
         service.scheduler, "release", lambda value, wait=True: original_release(value) if wait else False
     )
-    monkeypatch.setattr(binding, "wake", lambda *_args: None)
     monkeypatch.setattr(binding.facade, "add_system_message", messages.append)
     binding.release(interrupt=False)
     try:

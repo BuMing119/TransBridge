@@ -99,10 +99,9 @@ def test_published_content_can_continue_editing_from_the_main_page(workbench):
     assert not window.terms_view.workflow.isHidden()
     window.schemes_view.edit_button.click()
     _wait(lambda: harness.repository.active_ref(project_id, variant_id) is not None)
-    _wait(lambda: window.draft_model.rowCount() == 1)
+    _wait(lambda: window.draft_model.rowCount() == 1 and window._workflow.state.has_draft)
     assert window.terms_view.pages.currentWidget() is window.draft_view
     assert window.terms_view.editor_dialog.isVisible()
-    assert window._workflow.state.has_draft
     assert window.terms_view.workflow.publish_button.isEnabled()
     assert harness.repository.effective_version(project_id, variant_id).ref == version.ref
 

@@ -1,6 +1,7 @@
 """Use real font metrics and the application skin for responsive-layout checks."""
 
 from dataclasses import replace
+import gc
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,13 +15,22 @@ import pytest
 
 from transbridge.config.ui_preferences import DEFAULT_THEME_ID, ThemeMode
 from transbridge.ui.foundation.builtins import create_builtin_registry
+from transbridge.ui.foundation.palette_refresh import retain_style_windows
 from transbridge.ui.foundation.theme_service import ThemeService
 from transbridge.ui.foundation.visual_style import compile_application_stylesheet
+
+
+def _release_unreferenced_windows():
+    # Test widgets can form Python cycles and outlive their fixtures on a shared QApplication.
+    # Finish their collection and deferred deletion outside Qt's native style traversal.
+    gc.collect()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 @pytest.fixture(name="layout_app")
 def themed_layout_app():
     app = QApplication.instance() or QApplication([])
+    _release_unreferenced_windows()
     font, palette, stylesheet = QFont(app.font()), QPalette(app.palette()), app.styleSheet()
     font_path = Path("C:/Windows/Fonts/msyh.ttc")
     font_id = QFontDatabase.addApplicationFont(str(font_path)) if font_path.exists() else -1
@@ -34,13 +44,12 @@ def themed_layout_app():
     try:
         yield app
     finally:
-        # processEvents does not dispatch DeferredDelete outside app.exec().
-        # Release closed test windows before restoring the shared application skin.
-        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        _release_unreferenced_windows()
         service.close()
-        app.setStyleSheet(stylesheet)
-        app.setPalette(palette)
-        app.setFont(font)
+        with retain_style_windows(app):
+            app.setStyleSheet(stylesheet)
+            app.setPalette(palette)
+            app.setFont(font)
         if font_id >= 0:
             QFontDatabase.removeApplicationFont(font_id)
 
@@ -55,4 +64,10 @@ def apply_layout_font(widget, snapshot, point_size):
     primitives = snapshot.tokens.primitives
     typography = replace(primitives.typography, body_size=point_size)
     tokens = replace(snapshot.tokens, primitives=replace(primitives, typography=typography))
-    widget.setStyleSheet(compile_application_stylesheet(replace(snapshot, tokens=tokens)))
+    stylesheet = compile_application_stylesheet(replace(snapshot, tokens=tokens))
+    if isinstance(widget, QApplication):
+        _release_unreferenced_windows()
+        with retain_style_windows(widget):
+            widget.setStyleSheet(stylesheet)
+    else:
+        widget.setStyleSheet(stylesheet)

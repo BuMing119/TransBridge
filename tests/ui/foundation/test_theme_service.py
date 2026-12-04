@@ -13,6 +13,7 @@ from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import QApplication, QWidget
 import pytest
 
+from tests.ui.responsive_layout_support import apply_layout_font
 from transbridge.config.paratranz_credentials import UnavailableCredentialStore
 from transbridge.config.repository import ConfigRepository
 from transbridge.config.ui_preferences import ThemeMode, UiPreferenceRepository
@@ -166,7 +167,7 @@ def test_nested_service_keeps_the_owners_identical_stylesheet(qapp, tmp_path, mo
         outer.close()
 
 
-@pytest.mark.parametrize("phase", ["style", "palette", "stylesheet", "refresh", "rollback", "close"])
+@pytest.mark.parametrize("phase", ["style", "palette", "stylesheet", "refresh", "rollback", "close", "layout_font"])
 def test_application_style_changes_retain_and_release_hidden_windows(qapp, tmp_path, monkeypatch, phase):
     # Give start/close a real stylesheet transition regardless of the previous test.
     initial = qapp.styleSheet()
@@ -213,6 +214,8 @@ def test_application_style_changes_retain_and_release_hidden_windows(qapp, tmp_p
                 service.set_preference(ThemePreference(ThemeMode.DARK), persist=False)
             elif phase == "close":
                 service.close()
+            elif phase == "layout_font":
+                apply_layout_font(qapp, service.preview(ThemePreference()), 14)
             else:
                 service.start()
         assert observed == (["applied", True] if phase == "rollback" else [True])

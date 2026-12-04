@@ -12,13 +12,19 @@ from transbridge.ui.tools.smart_assistant.submission_scope import SubmissionScop
 pytest_plugins = ["tests.ui.tools.smart_assistant.test_request_lifecycle_panel"]
 
 
+def _move_mouse(host, target, point):
+    # Route through this window rather than through the offscreen desktop's shared cursor.
+    QTest.mouseMove(host.windowHandle(), target.mapTo(host, point))
+    _settle()
+
+
 @pytest.fixture
-def message_window():
+def message_window(own_window):
     # Prior integration fixtures queue top-level deletion. Drain it before Qt's
     # offscreen mouse router establishes the next window's enter/leave target.
     QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     _settle()
-    host = QWidget()
+    host = own_window(QWidget())
     layout = QVBoxLayout(host)
     before = QLineEdit()
     bubble = MessageBubble("# Complete reply\n\n**Keep the entire Markdown text.**", "assistant")
@@ -32,18 +38,15 @@ def message_window():
     assert QTest.qWaitForWindowExposed(host)
     _settle()
     before.setFocus()
-    QTest.mouseMove(before, before.rect().center())
-    _settle()
+    _move_mouse(host, before, before.rect().center())
     try:
         yield host, before, bubble, after
     finally:
-        host.deleteLater()
-        QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
-        _settle()
+        host.close()
 
 
 def test_copy_appears_on_hover_without_changing_message_geometry(message_window):
-    _, before, bubble, _ = message_window
+    host, before, bubble, _ = message_window
     assert not bubble.copy_button.revealed
     assert not bubble.copy_button.isHidden()  # Paint is quiet; the keyboard target still exists.
     assert bubble._role_label.isHidden()
@@ -52,12 +55,10 @@ def test_copy_appears_on_hover_without_changing_message_geometry(message_window)
     assert bubble._avatar.mapTo(bubble, QPoint(0, 0)).y() == content_top
     assert bubble.copy_button.mapTo(bubble, QPoint(0, 0)).y() >= content_top + bubble._content_wrapper.height()
     geometry = (bubble.geometry(), bubble._content_wrapper.geometry(), bubble.copy_button.geometry())
-    QTest.mouseMove(bubble, QPoint(5, 5))
-    _settle()
+    _move_mouse(host, bubble, QPoint(5, 5))
     assert bubble.copy_button.revealed
     assert geometry == (bubble.geometry(), bubble._content_wrapper.geometry(), bubble.copy_button.geometry())
-    QTest.mouseMove(before, before.rect().center())
-    _settle()
+    _move_mouse(host, before, before.rect().center())
     assert not bubble.copy_button.revealed
     assert geometry == (bubble.geometry(), bubble._content_wrapper.geometry(), bubble.copy_button.geometry())
 

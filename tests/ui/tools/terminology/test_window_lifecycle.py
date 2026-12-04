@@ -57,9 +57,10 @@ def test_versions_page_scrolls_instead_of_clipping_on_a_short_screen() -> None:
         RequestContext("operator", project_id="project", variant_id="variant"),
     )
     window = TerminologyWindow(presenter)
-    window.resize(window.minimumWidth(), window.minimumHeight())
-    window.workspace.set_current_area(TerminologyArea.VERSIONS)
     window.show()
+    window.workspace.set_current_area(TerminologyArea.VERSIONS)
+    versions_dialog = window.versions_view.window()
+    versions_dialog.resize(versions_dialog.width(), versions_dialog.minimumHeight())
     _APP.processEvents()
 
     assert window.versions_view.scroll.verticalScrollBar().maximum() > 0
