@@ -10,8 +10,8 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import QDockWidget, QFrame, QMessageBox, QSplitter, QVBoxLayout
+from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtWidgets import QApplication, QDockWidget, QFrame, QMessageBox, QSplitter, QVBoxLayout
 
 from transbridge.smart_assistant.service_readiness import read_service_availability
 from transbridge.ui.foundation.adapters import ThemeView
@@ -81,8 +81,13 @@ class SmartAssistantPanel(QDockWidget):
         self._theme = SmartAssistantTheme(None if theme_view is None else theme_view.snapshot())
         self._theme_revision = self._theme.revision
         self._disposed = False
+        self._initial_focus_applied = False
         self._taskbar_identity_applied = False
         self._header = AssistantPanelHeader(theme=self._theme)
+        open_settings = self._navigation.get("open_settings")
+        if callable(open_settings):
+            self._header.settings_requested.connect(open_settings)
+            self._header.set_settings_clickable(True)
         self._window_presentation = AssistantWindowPresentation(
             self, self._header, self._configured_service_availability
         )
@@ -157,6 +162,7 @@ class SmartAssistantPanel(QDockWidget):
                 "model_configured": lambda: self._header.model_configured,
                 "service_availability": lambda: self._header.service_availability,
                 "refresh_service_availability": self._window_presentation.refresh,
+                "on_composer_ready": self._apply_initial_focus,
             },
         )
         self._chat.configure_session_port(
@@ -198,7 +204,7 @@ class SmartAssistantPanel(QDockWidget):
 
         layout.addWidget(h_splitter, stretch=1)
         self._body = container
-        self._theme.apply_surface(container)
+        self._theme.apply_canvas(container)
         self.setWidget(container)
         self._refresh_session_list()
 
@@ -268,6 +274,17 @@ class SmartAssistantPanel(QDockWidget):
 
     # ── 事件 ──────────────────────────────────────────────────
 
+    def _apply_initial_focus(self) -> None:
+        if self._disposed or self._initial_focus_applied or not self.isVisible():
+            return
+        editor = getattr(self._chat, "_input", None)
+        if editor is None:
+            return
+        focus = QApplication.focusWidget()
+        if focus is None or (focus is self._session_list._search_btn and self._session_list._search_input.isHidden()):
+            editor.setFocus(Qt.FocusReason.OtherFocusReason)
+        self._initial_focus_applied = True
+
     def showEvent(self, event):
         # A distinct window-level AppUserModelID prevents Windows from grouping
         # this top-level window under the main TransBridge taskbar button.
@@ -275,6 +292,8 @@ class SmartAssistantPanel(QDockWidget):
             self._prepare_taskbar_identity()
         self.visibility_changed.emit(True)
         super().showEvent(event)
+        if not self._initial_focus_applied:
+            QTimer.singleShot(0, self._apply_initial_focus)
 
     def hideEvent(self, event):
         self.visibility_changed.emit(False)
@@ -327,7 +346,7 @@ class SmartAssistantPanel(QDockWidget):
         self._workspace.apply_theme(self._theme)
         body = getattr(self, "_body", None)
         if body is not None:
-            self._theme.apply_surface(body)
+            self._theme.apply_canvas(body)
         self._session_list.apply_theme(self._theme)
         self._chat.apply_theme(self._theme)
         self._task_monitor.apply_theme(self._theme)

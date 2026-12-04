@@ -46,13 +46,6 @@ class ChatWidget(QWidget):
         self._theme = theme or SmartAssistantTheme()
         self.setAccessibleName("智能助手聊天")
 
-        # 全局字体
-        from PyQt6.QtGui import QFont
-
-        font = QFont("Microsoft YaHei", 10)
-        font.setStyleHint(QFont.StyleHint.SansSerif)
-        self.setFont(font)
-
         self._conversation = ConversationManager()
         self._uploaded_docs: dict[str, object] = {}  # filename → ParsedDocument
         self._upload_binding = UploadBinding(
@@ -199,6 +192,10 @@ class ChatWidget(QWidget):
             # ── Ctrl+O 快捷键：展开/折叠思考过程 ──
             self._shortcut_ctrl_o = QShortcut(QKeySequence("Ctrl+O"), self)
             self._shortcut_ctrl_o.activated.connect(self._message_list.toggle_thinking)
+            self._update_reading_width()
+            on_ready = self._navigation.get("on_composer_ready")
+            if callable(on_ready):
+                on_ready()
         except Exception as e:
             logger.error("UI初始化 Stage 4/4 失败: %s", e)
         if self._pending_session_data is not None:
@@ -254,12 +251,12 @@ class ChatWidget(QWidget):
     def apply_theme(self, theme: SmartAssistantTheme) -> None:
         """Refresh presentation only; conversation, streaming and task state stay authoritative."""
         self._theme = theme
-        theme.apply_surface(self)
+        theme.apply_canvas(self)
         if self._scroll is not None:
-            theme.apply_surface(self._scroll)
+            theme.apply_canvas(self._scroll)
         msg_container = getattr(self, "_msg_container", None)
         if msg_container is not None:
-            theme.apply_surface(msg_container)
+            theme.apply_canvas(msg_container)
         if self._message_list is not None:
             self._message_list.apply_theme(theme)
         if self._input_view is not None:
@@ -447,7 +444,7 @@ class ChatWidget(QWidget):
             self._message_list.reposition_later()
 
     def _update_reading_width(self) -> None:
-        """Keep messages in a readable centre column on wide desktop windows."""
+        """Keep messages and composer aligned in a readable centre column on wide desktop windows."""
         scroll = self._scroll
         layout = getattr(self, "_msg_layout", None)
         if scroll is None or layout is None:
@@ -455,6 +452,17 @@ class ChatWidget(QWidget):
         viewport_width = max(0, scroll.viewport().width())
         horizontal_margin = max(8 if viewport_width < 600 else 20, (viewport_width - 840) // 2)
         layout.setContentsMargins(horizontal_margin, 20, horizontal_margin, 20)
+        if self._input_view is not None:
+            if viewport_width < 600:
+                self._input_view.set_horizontal_margin(0, 0)
+            else:
+                scrollbar_offset = (
+                    max(0, scroll.width() - viewport_width) if scroll.verticalScrollBar().isVisible() else 0
+                )
+                self._input_view.set_horizontal_margin(horizontal_margin, horizontal_margin + scrollbar_offset)
+        presentation = getattr(self, "_presentation", None)
+        if presentation is not None:
+            presentation.empty.set_vertical_offset(max(12, min(64, (scroll.viewport().height() - 280) // 3)))
 
     # ── 会话持久化 (FR13 Story 03) ──────────────────────────
 

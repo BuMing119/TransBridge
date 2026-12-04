@@ -1,7 +1,8 @@
 """Verify the painted assistant surfaces against the shared application skin."""
 
-from PyQt6.QtCore import QCoreApplication, QEvent, QPoint
+from PyQt6.QtCore import QCoreApplication, QEvent, QPoint, Qt
 from PyQt6.QtGui import QPalette
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QPushButton
 import pytest
 
@@ -91,6 +92,71 @@ def test_window_sections_and_primary_actions_share_application_style(layout_app,
     finally:
         shared.close()
         shared.deleteLater()
+        panel.dispose()
+        panel.close()
+        theme_view.close()
+
+
+def test_header_focus_and_wide_alignment_contracts(layout_app, chat_environment, monkeypatch):
+    snapshot = _snapshot(ThemeScheme.LIGHT, 1)
+    layout_app.setPalette(snapshot.palette)
+    layout_app.setStyleSheet(compile_application_stylesheet(snapshot))
+    theme_view = ThemeView(_FakeThemeService(snapshot))
+    opened = []
+    original = SmartAssistantPanel.__init__
+    monkeypatch.setattr(
+        SmartAssistantPanel,
+        "__init__",
+        lambda self, *args, **kwargs: original(
+            self,
+            *args,
+            **kwargs,
+            theme_view=theme_view,
+            navigation={**(kwargs.get("navigation") or {}), "open_settings": lambda: opened.append("settings")},
+        ),
+    )
+    panel = chat_environment.panel()
+    _until(lambda: panel.chat.session_ready and panel._workspace.ready() and not panel._sessions.directory.pending)
+    panel.resize(1280, 760)
+    panel.show()
+    panel.activateWindow()
+    settle_layout(layout_app)
+    try:
+        composer = panel.chat._input_view
+        _until(lambda: composer.input is not None and composer.input.hasFocus())
+        assert not panel._session_list._search_btn.hasFocus()
+        assert composer._card.property("tbFocused") is True
+
+        panel._session_list._search_btn.setFocus()
+        settle_layout(layout_app)
+        assert composer._card.property("tbFocused") is False
+
+        header = panel._header
+        header.set_model_name("deepseek-flash")
+        settle_layout(layout_app)
+        assert not header.findChildren(QPushButton)
+        assert header._model.geometry().right() >= header.width() - 24
+        assert header._model._value.text() == "deepseek-flash"
+        QTest.mouseClick(header._model, Qt.MouseButton.LeftButton)
+        assert opened == ["settings"]
+        assert header._model.focusPolicy() & Qt.FocusPolicy.TabFocus
+        header._model.setFocus(Qt.FocusReason.TabFocusReason)
+        QTest.keyClick(header._model, Qt.Key.Key_Backtab)
+        assert not header._model.hasFocus()
+        QTest.keyClick(layout_app.focusWidget(), Qt.Key.Key_Tab)
+        assert header._model.hasFocus()
+        for key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            QTest.keyClick(header._model, key)
+        assert opened == ["settings"] * 4
+        header.set_settings_clickable(False)
+        assert header._model.focusPolicy() == Qt.FocusPolicy.NoFocus
+        QTest.keyClick(header._model, Qt.Key.Key_Space)
+        assert opened == ["settings"] * 4
+
+        onboarding_card = panel.chat._presentation.empty._card
+        assert composer._card.mapTo(panel, QPoint(0, 0)).x() == onboarding_card.mapTo(panel, QPoint(0, 0)).x()
+        assert abs(composer._card.width() - onboarding_card.width()) <= 2
+    finally:
         panel.dispose()
         panel.close()
         theme_view.close()

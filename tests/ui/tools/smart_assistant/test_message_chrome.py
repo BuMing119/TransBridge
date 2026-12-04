@@ -2,7 +2,7 @@
 
 from PyQt6.QtCore import QEvent, QPoint, Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QLineEdit, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QApplication, QLineEdit, QPushButton, QVBoxLayout, QWidget
 import pytest
 
 from tests.ui.tools.smart_assistant.test_conversation_reading import _settle
@@ -112,3 +112,31 @@ def test_submitted_scope_shares_action_row_and_destroyed_message_disconnects_foc
     QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     after.setFocus()
     _settle()
+
+
+def test_clear_and_theme_replace_immediately_hide_stale_widgets(message_window):
+    from PyQt6.QtWidgets import QScrollArea
+
+    from transbridge.ui.tools.smart_assistant.message_list_view import MessageListView
+    from transbridge.ui.tools.smart_assistant.theme_support import SmartAssistantTheme
+
+    host, _, bubble, _ = message_window
+    stale_content = bubble._content
+    assert stale_content.isVisible()
+    bubble.apply_theme(SmartAssistantTheme())
+    assert stale_content.isHidden()
+
+    scroll = QScrollArea(host)
+    container = QWidget()
+    layout = QVBoxLayout(container)
+    layout.addStretch()
+    scroll.setWidget(container)
+    back = QPushButton(scroll)
+    view = MessageListView(
+        layout, scroll_area=scroll, back_to_bottom_button=back, timer_parent=host, max_visible_widgets=10
+    )
+    b = MessageBubble("待清理消息", "assistant")
+    view.add_bubble(b)
+    assert not b.isHidden()
+    view.clear()
+    assert b.isHidden()

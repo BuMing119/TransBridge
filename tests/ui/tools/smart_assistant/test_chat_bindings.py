@@ -295,6 +295,7 @@ def test_dock_close_hides_without_shutdown_and_dispose_is_idempotent() -> None:
     panel._chat = chat
     panel._session_subscription = subscription
     panel._disposed = False
+    panel._initial_focus_applied = True
 
     panel.show()
     panel.close()

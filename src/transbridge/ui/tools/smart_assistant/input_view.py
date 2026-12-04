@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import (
     QMenu,
     QPushButton,
     QVBoxLayout,
+    QWidget,
 )
 
 from transbridge.ui.foundation.components import ElidedLabel
@@ -23,10 +24,22 @@ from .quick_actions import QuickActionsChips
 from .theme_support import (
     CARD_STRUCTURE_STYLE,
     INPUT_STRUCTURE_STYLE,
+    MUTED_ACTION_BUTTON_STYLE,
     QUIET_BUTTON_STYLE,
     SmartAssistantTheme,
 )
 from .upload_binding import UploadBinding  # Public import retained for existing callers.
+
+
+class _ComposerHost(QWidget):
+    """Hosts the composer card without letting centering margins inflate minimum width."""
+
+    def __init__(self, card: QFrame, parent=None) -> None:
+        super().__init__(parent)
+        self._card = card
+
+    def minimumSizeHint(self):
+        return self._card.minimumSizeHint()
 
 
 class ChatInputView:
@@ -58,6 +71,8 @@ class ChatInputView:
         self.stop_button: QPushButton | None = None
         self.auto_checkbox: QAction | None = None
         self.mode_button: ExecutionModeButton | None = None
+        self.host_widget: QWidget | None = None
+        self._host_layout: QHBoxLayout | None = None
         self._card: QFrame | None = None
         self._card_layout: QVBoxLayout | None = None
         self._action_layout: QHBoxLayout | None = None
@@ -73,7 +88,14 @@ class ChatInputView:
     def build_toolbar(self, layout: QVBoxLayout) -> None:
         card = QFrame()
         card.setProperty("tbSurface", "card")
+        card.setProperty("tbFocused", False)
         card.setStyleSheet(CARD_STRUCTURE_STYLE)
+
+        host = _ComposerHost(card)
+        host_layout = QHBoxLayout(host)
+        host_layout.setContentsMargins(0, 0, 0, 0)
+        host_layout.setSpacing(0)
+        card.setParent(host)
         card_layout = QVBoxLayout(card)
         card_layout.setSizeConstraint(QLayout.SizeConstraint.SetMinimumSize)
         card_layout.setContentsMargins(10, 8, 10, 6)
@@ -95,21 +117,39 @@ class ChatInputView:
         toolbar.addWidget(upload_button)
         card_layout.addWidget(self.upload_label)
         card_layout.addLayout(toolbar)
-        layout.addWidget(card)
+        host_layout.addWidget(card)
+        layout.addWidget(host)
+        self.host_widget = host
+        self._host_layout = host_layout
         self._card = card
         self._card_layout = card_layout
         self._action_layout = toolbar
         self._upload_button = upload_button
         self.apply_theme(self._theme)
 
+    def set_horizontal_margin(self, left: int, right: int | None = None) -> None:
+        if self._host_layout is not None:
+            right_margin = left if right is None else right
+            self._host_layout.setContentsMargins(max(0, left), 0, max(0, right_margin), 0)
+
+    def _set_card_focused(self, focused: bool) -> None:
+        if self._card is None:
+            return
+        if self._card.property("tbFocused") != focused:
+            self._card.setProperty("tbFocused", focused)
+            self._card.style().unpolish(self._card)
+            self._card.style().polish(self._card)
+            self._card.update()
+
     def build_editor(self, layout: QVBoxLayout, event_filter) -> None:
         if self._card_layout is None or self._action_layout is None:
             raise RuntimeError("build_toolbar() must run before build_editor()")
         editor = ComposerEditor()
         editor.setAccessibleName("消息输入框")
-        editor.setPlaceholderText("输入要求，或补充当前任务…（Ctrl+Enter 发送）")
+        editor.setPlaceholderText("输入要求，或补充当前任务…")
         editor.setStyleSheet(INPUT_STRUCTURE_STYLE)
         editor.installEventFilter(event_filter)
+        editor.focus_changed.connect(self._set_card_focused)
         self._card_layout.insertWidget(0, editor)
         self.input = editor
 
@@ -123,8 +163,9 @@ class ChatInputView:
         self._action_layout.addWidget(self.mode_button)
         self._more_button = QPushButton()
         self._more_button.setAccessibleName("更多输入操作")
-        self._more_button.setToolTip("更多：快捷请求、技能和会话操作")
+        self._more_button.setToolTip("快捷操作、技能与会话操作")
         self._more_button.setFixedSize(32, 32)
+        self._more_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self._more_button.setStyleSheet(QUIET_BUTTON_STYLE + "QPushButton { padding: 0; }")
         self._more_button.clicked.connect(self._show_more)
         self._action_layout.addWidget(self._more_button)
@@ -134,6 +175,7 @@ class ChatInputView:
         self.stop_button.setAccessibleName("停止当前生成")
         self.stop_button.setToolTip("停止推进，保留已完成的修改")
         self.stop_button.setFixedSize(56, 32)
+        self.stop_button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.stop_button.setStyleSheet(QUIET_BUTTON_STYLE)
         self.stop_button.clicked.connect(lambda: self._stop())
         self.stop_button.hide()
@@ -141,8 +183,8 @@ class ChatInputView:
 
         send_button = QPushButton("发送")
         send_button.setAccessibleName("发送消息按钮")
-        send_button.setToolTip("发送消息")
-        send_button.setFixedSize(96, 32)
+        send_button.setToolTip("发送消息（Ctrl+Enter）")
+        send_button.setFixedSize(88, 32)
         send_button.setCursor(Qt.CursorShape.PointingHandCursor)
         send_button.clicked.connect(self._send)
         send_button.setEnabled(False)
@@ -182,11 +224,11 @@ class ChatInputView:
             else:
                 self._theme.apply_surface(button, secondary_text=True)
                 self._theme.apply_semantic(button, "muted")
-                button.setStyleSheet(QUIET_BUTTON_STYLE)
+                button.setStyleSheet(MUTED_ACTION_BUTTON_STYLE if button is self.send_button else QUIET_BUTTON_STYLE)
         self.send_button.setIcon(
-            tabler_icon(self.send_button, "send", 18, semantic="on-accent" if ready_to_send else "navigation")
+            tabler_icon(self.send_button, "send", 16, semantic="on-accent" if ready_to_send else "navigation")
         )
-        self.send_button.setIconSize(QSize(18, 18))
+        self.send_button.setIconSize(QSize(16, 16))
 
     def set_preparing_attachments(self, preparing: bool) -> None:
         self._preparing_attachments = preparing
@@ -219,17 +261,23 @@ class ChatInputView:
     def apply_theme(self, theme: SmartAssistantTheme) -> None:
         self._theme = theme
         self._action_appearance = None
+        if self.host_widget is not None:
+            theme.apply_canvas(self.host_widget)
+            self.host_widget.setAutoFillBackground(False)
         if self._card is not None:
             theme.apply_surface(self._card)
         for widget in (self.upload_label, self._upload_button, self._more_button, self.stop_button, self.mode_button):
             if widget is not None:
                 theme.apply_semantic(widget, "muted")
+                widget.setAutoFillBackground(False)
+        if self.mode_button is not None:
+            self.mode_button.apply_theme(theme)
         if self._upload_button is not None:
-            self._upload_button.setIcon(tabler_icon(self._upload_button, "paperclip", 18))
-            self._upload_button.setIconSize(QSize(18, 18))
+            self._upload_button.setIcon(tabler_icon(self._upload_button, "paperclip", 17))
+            self._upload_button.setIconSize(QSize(17, 17))
         if self._more_button is not None:
-            self._more_button.setIcon(tabler_icon(self._more_button, "dots", 18))
-            self._more_button.setIconSize(QSize(18, 18))
+            self._more_button.setIcon(tabler_icon(self._more_button, "layout-dashboard", 17))
+            self._more_button.setIconSize(QSize(17, 17))
         if self.input is not None:
             theme.apply_surface(self.input)
         if self.send_button is not None:

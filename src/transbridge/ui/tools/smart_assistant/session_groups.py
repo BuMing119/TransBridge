@@ -27,6 +27,7 @@ class SessionGroup(QWidget):
         current: bool,
         expanded: bool,
         theme: SmartAssistantTheme,
+        tooltip_name: str | None = None,
         parent=None,
     ) -> None:
         super().__init__(parent)
@@ -52,13 +53,19 @@ class SessionGroup(QWidget):
         self._folder_label.setFixedSize(16, 16)
         self._name_label = ElidedLabel(name)
         self._count_label = QLabel(str(count))
+        self._count_label.setProperty("tbAssistantMeta", True)
         self._current_label = QLabel("当前")
+        self._current_label.setProperty("tbAssistantMeta", True)
         for label in (self._arrow_label, self._folder_label, self._name_label, self._count_label, self._current_label):
             label.setStyleSheet(TRANSPARENT_STRUCTURE_STYLE)
             label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._count_label.setStyleSheet(
+            "QLabel { border: 1px solid palette(mid); border-radius: 9px; padding: 1px 6px; "
+            "background: palette(midlight); color: palette(shadow); }"
+        )
         self._current_label.setStyleSheet(
-            "QLabel { border: none; border-radius: 4px; padding: 1px 4px; "
-            "background: palette(highlight); color: palette(link); }"
+            "QLabel { border: 1px solid palette(mid); border-radius: 9px; padding: 1px 7px; "
+            "background: palette(light); color: palette(link); font-weight: 600; }"
         )
         self._name_label.setStyleSheet(TRANSPARENT_STRUCTURE_STYLE + "font-weight: 600;")
         header_layout.addWidget(self._arrow_label)
@@ -70,7 +77,7 @@ class SessionGroup(QWidget):
         self._count_label.setVisible(not current)
         current_label = "；当前工程" if current else ""
         self.header.setAccessibleName(f"{name}，{count} 个对话{current_label}")
-        self.header.setToolTip(f"{name}{current_label}；展开或收起对话，不切换工作台")
+        self.header.setToolTip(f"{tooltip_name or name}{current_label}；展开或收起对话，不切换工作台")
         layout.addWidget(self.header)
         self.body = QWidget()
         self.rows_layout = QVBoxLayout(self.body)
@@ -87,7 +94,7 @@ class SessionGroup(QWidget):
     def apply_theme(self, theme: SmartAssistantTheme) -> None:
         self._theme = theme
         for widget in (self, self.body, self.header):
-            theme.apply_surface(widget, alternate=True)
+            theme.apply_surface(widget, alternate=False)
             widget.setAutoFillBackground(False)
         theme.apply_semantic(self._name_label, "default" if self._current else "muted")
         theme.apply_semantic(self._count_label, "muted")

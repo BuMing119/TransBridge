@@ -61,9 +61,9 @@ class SessionListWidget(QWidget):
         main_layout.setContentsMargins(0, 0, 1, 0)
         main_layout.setSpacing(0)
         self._header = QFrame()
-        self._header.setFixedHeight(52)
+        self._header.setFixedHeight(40)
         header_layout = QHBoxLayout(self._header)
-        header_layout.setContentsMargins(14, 0, 10, 0)
+        header_layout.setContentsMargins(12, 0, 8, 0)
         self._title = QLabel("会话")
         self._title.setStyleSheet("QLabel { font-weight: 600; }")
         header_layout.addWidget(self._title)
@@ -118,26 +118,34 @@ class SessionListWidget(QWidget):
         self._list_container = QWidget()
         self._list_layout = QVBoxLayout(self._list_container)
         self._list_layout.setContentsMargins(10, 8, 10, 8)
-        self._list_layout.setSpacing(16)
+        self._list_layout.setSpacing(10)
         self._list_layout.addStretch()
         self._scroll.setWidget(self._list_container)
         main_layout.addWidget(self._scroll, 1)
 
+        self._footer = QFrame()
+        self._footer.setObjectName("smartAssistantSidebarFooter")
+        self._footer.setStyleSheet(
+            "QFrame#smartAssistantSidebarFooter { background: transparent; border: none; "
+            "border-top: 1px solid palette(mid); }"
+        )
         self._toggle_btn = QPushButton("收起侧栏")
         self._toggle_btn.setAccessibleName("折叠会话列表")
-        self._toggle_btn.setFixedHeight(42)
-        self._toggle_btn.setStyleSheet(SIDEBAR_BUTTON_STYLE)
+        self._toggle_btn.setFixedHeight(36)
+        self._toggle_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._toggle_btn.setStyleSheet(SIDEBAR_BUTTON_STYLE + "QPushButton { padding: 0 10px; text-align: left; }")
         self._toggle_btn.clicked.connect(self._toggle)
-        footer = QVBoxLayout()
-        footer.setContentsMargins(8, 6, 8, 8)
-        footer.addWidget(self._toggle_btn)
-        main_layout.addLayout(footer)
+        footer_layout = QVBoxLayout(self._footer)
+        footer_layout.setContentsMargins(8, 6, 8, 8)
+        footer_layout.addWidget(self._toggle_btn)
+        main_layout.addWidget(self._footer)
 
     def apply_theme(self, theme: SmartAssistantTheme) -> None:
         self._theme = theme
         theme.apply_session_sidebar(self)
-        for widget in (self._header, self._scroll, self._list_container):
-            theme.apply_surface(widget, alternate=True)
+        for widget in (self._header, self._scroll, self._list_container, self._footer):
+            theme.apply_surface(widget, alternate=False)
+        self._footer.setAutoFillBackground(False)
         theme.apply_surface(self._search_input)
         theme.apply_semantic(self._title, "default")
         for button in (self._search_btn, self._add_btn, self._toggle_btn):
@@ -149,7 +157,7 @@ class SessionListWidget(QWidget):
             (self.compact_add_button, "plus"),
             (self.compact_sessions_button, "list-details"),
         ):
-            theme.apply_surface(button, alternate=True)
+            theme.apply_surface(button, alternate=False)
             button.setIcon(tabler_icon(button, icon_name, 18))
         collapse_icon = "chevron-right" if self._collapsed else "arrow-left"
         self._toggle_btn.setIcon(tabler_icon(self._toggle_btn, collapse_icon, 15))
@@ -198,14 +206,26 @@ class SessionListWidget(QWidget):
         searching = bool(self._search_input.text().strip())
         for project_id in ordered:
             metadata = grouped[project_id]
-            name = next((str(meta["project_name"]) for meta in metadata if meta.get("project_name")), project_id)
+            raw_name = next((str(meta["project_name"]) for meta in metadata if meta.get("project_name")), project_id)
+            if (
+                project_id is not None
+                and raw_name == project_id
+                and project_id.startswith("project-")
+                and not any(meta.get("available", True) for meta in metadata)
+            ):
+                display_name = f"已移除工程 · {project_id.removeprefix('project-')[:6]}"
+                tooltip_name = f"{display_name}（{project_id}）"
+            else:
+                display_name = raw_name or "未归属对话"
+                tooltip_name = None
             group = SessionGroup(
                 project_id,
-                name or "未归属对话",
+                display_name,
                 len(metadata),
                 current=project_id is not None and project_id == self._workbench_project_id,
                 expanded=searching or self._expanded_projects.get(project_id, project_id == self._workbench_project_id),
                 theme=self._theme,
+                tooltip_name=tooltip_name,
             )
             group.expansion_changed.connect(self._remember_expansion)
             self._groups[project_id] = group
@@ -287,6 +307,10 @@ class SessionListWidget(QWidget):
         self._compact_navigation.setVisible(collapsed)
         self._search_input.setVisible(False if collapsed else bool(self._search_input.text()))
         self._toggle_btn.setText("" if collapsed else "收起侧栏")
+        self._toggle_btn.setStyleSheet(
+            SIDEBAR_BUTTON_STYLE
+            + ("QPushButton { padding: 0; }" if collapsed else "QPushButton { padding: 0 10px; text-align: left; }")
+        )
         self._toggle_btn.setAccessibleName("展开会话列表" if collapsed else "折叠会话列表")
         self.setMinimumWidth(self.COMPACT_WIDTH if collapsed else 180)
         self.setMaximumWidth(self.COMPACT_WIDTH if collapsed else 260)

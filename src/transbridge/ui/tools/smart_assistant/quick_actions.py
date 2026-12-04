@@ -32,7 +32,7 @@ class QuickActionsChips(QWidget):
         layout = QHBoxLayout(self)
         layout.setSizeConstraint(QLayout.SizeConstraint.SetNoConstraint)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(4)
+        layout.setSpacing(6)
         for label, prompt, icon_name in self._ACTIONS:
             button = QPushButton(label)
             button.setProperty("tbIconName", icon_name)
@@ -107,9 +107,9 @@ class QuickActionsChips(QWidget):
 
     def apply_theme(self, theme: SmartAssistantTheme) -> None:
         self._theme = theme
-        theme.apply_semantic(self._overflow, "muted", background=True)
+        theme.apply_surface(self._overflow)
         for button in self._buttons:
-            theme.apply_semantic(button, "muted", background=True)
+            theme.apply_surface(button)
             button.setIcon(tabler_icon(button, str(button.property("tbIconName")), 14))
 
     def _show_skill_menu(self) -> None:
@@ -138,6 +138,9 @@ class QuickActionsChips(QWidget):
             if index == 0 and project_available and not selected_count:
                 available, hint = False, "请先在工作台选择词条。"
             self._buttons[index].setEnabled(available)
+            self._buttons[index].setCursor(
+                Qt.CursorShape.PointingHandCursor if available else Qt.CursorShape.ArrowCursor
+            )
             self._buttons[index].setToolTip(hint or prompt)
 
 

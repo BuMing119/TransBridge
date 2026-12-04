@@ -3,13 +3,14 @@
 
 from math import ceil
 
-from PyQt6.QtCore import QSizeF, Qt, pyqtSlot
+from PyQt6.QtCore import QSizeF, Qt, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import QSizePolicy, QTextEdit
 
 
 class ComposerEditor(QTextEdit):
     MINIMUM_HEIGHT = 44
     MAXIMUM_HEIGHT = 164
+    focus_changed = pyqtSignal(bool)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -29,6 +30,14 @@ class ComposerEditor(QTextEdit):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._fit_content()
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        self.focus_changed.emit(True)
+
+    def focusOutEvent(self, event):
+        super().focusOutEvent(event)
+        self.focus_changed.emit(False)
 
     def sizeHint(self):
         size = super().sizeHint()

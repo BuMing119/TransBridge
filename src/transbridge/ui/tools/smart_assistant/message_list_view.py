@@ -278,6 +278,7 @@ class MessageListView(QObject):
             self._layout.removeWidget(widget)
             if widget in self._owned_widgets:
                 self._owned_widgets.remove(widget)
+            widget.hide()
             widget.deleteLater()
 
     def clear(self) -> None:
@@ -289,6 +290,7 @@ class MessageListView(QObject):
             self.detach(widget)
         for widget in tuple(self._owned_widgets):
             self._layout.removeWidget(widget)
+            widget.hide()
             widget.deleteLater()
         self._owned_widgets.clear()
         self._history.clear()
@@ -342,6 +344,7 @@ class MessageListView(QObject):
             self._history.remember(_history_record(widget))
             self._layout.removeWidget(widget)
             self._owned_widgets.pop(0)
+            widget.hide()
             widget.deleteLater()
 
 

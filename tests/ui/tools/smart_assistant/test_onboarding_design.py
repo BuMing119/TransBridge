@@ -1,5 +1,6 @@
 """Readiness changes lead to available navigation and appropriate quick actions."""
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication
 import pytest
 
@@ -51,5 +52,18 @@ def test_missing_navigation_port_does_not_show_fake_buttons(qapp):
         assert "设置 → AI 服务" in view.description.text()
         view.set_state(model_configured=True, project_name="", selected_count=0)
         assert "主窗口打开项目" in view.description.text()
+    finally:
+        view.close()
+
+
+def test_quick_action_cursor_reflects_availability(qapp):
+    view = OnboardingView()
+    view.show()
+    try:
+        view.set_state(model_configured=True, project_name="中文项目", selected_count=0)
+        assert view.quick._buttons[0].cursor().shape() == Qt.CursorShape.ArrowCursor
+        assert view.quick._buttons[1].cursor().shape() == Qt.CursorShape.PointingHandCursor
+        view.set_state(model_configured=True, project_name="中文项目", selected_count=2)
+        assert view.quick._buttons[0].cursor().shape() == Qt.CursorShape.PointingHandCursor
     finally:
         view.close()

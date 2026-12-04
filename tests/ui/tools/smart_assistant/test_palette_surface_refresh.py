@@ -59,15 +59,16 @@ def test_same_chat_window_repaints_surfaces_and_keeps_draft(layout_app, chat_env
             assert panel.chat._input_view.input.font().pointSizeF() == point_size
             assert panel.chat._input_view.input.toPlainText() == "保留尚未发送的补充说明"
             pixels = panel.grab().toImage()
-            expected = qcolor(service.snapshot().tokens.semantic.surface_alt)
+            expected_alt = qcolor(service.snapshot().tokens.semantic.surface_alt)
+            expected_surface = qcolor(service.snapshot().tokens.semantic.surface)
             position = bubble._content_wrapper.mapTo(panel, QPoint(3, 3))
-            assert pixels.pixelColor(position).name() == expected.name()
+            assert pixels.pixelColor(position).name() == expected_alt.name()
             title = panel._session_list._title
             assert title.palette().color(QPalette.ColorRole.WindowText) == qcolor(
                 service.snapshot().tokens.semantic.text_primary
             )
             position = panel._session_list._header.mapTo(panel, QPoint(3, 3))
-            assert pixels.pixelColor(position).name() == expected.name()
+            assert pixels.pixelColor(position).name() == expected_surface.name()
     finally:
         panel.dispose()
         panel.close()

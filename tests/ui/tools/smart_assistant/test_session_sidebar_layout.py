@@ -97,7 +97,7 @@ def test_selection_fill_changes_with_theme_and_stays_distinct_from_other_rows(la
             assert other.isEnabled()
             assert sidebar._active_sid == "active"
             pixels = sidebar.grab().toImage()
-            surface = qcolor(snapshot.tokens.semantic.surface_alt)
+            surface = qcolor(snapshot.tokens.semantic.surface)
             assert pixels.pixelColor(3, 3) == surface
             assert pixels.pixelColor(3, sidebar.height() - 3) == surface
     finally:

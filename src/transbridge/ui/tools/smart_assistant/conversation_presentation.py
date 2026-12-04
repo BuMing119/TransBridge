@@ -30,9 +30,14 @@ class ConversationPresentation(QObject):
         self.toolbar.setObjectName("smartAssistantContext")
         self.toolbar.setStyleSheet(CONTEXT_STRUCTURE_STYLE)
         toolbar_layout = QHBoxLayout(self.toolbar)
-        toolbar_layout.setContentsMargins(0, 0, 0, 3)
+        toolbar_layout.setContentsMargins(12, 0, 12, 2)
         toolbar_layout.setSpacing(6)
+        self._context_icon = QLabel(self.toolbar)
+        self._context_icon.setFixedSize(14, 14)
+        self._context_icon.setAccessibleName("当前项目")
+        toolbar_layout.addWidget(self._context_icon)
         self.context_label = ElidedLabel("")
+        self.context_label.setProperty("tbAssistantMeta", True)
         self.context_label.setAccessibleName("当前项目与选区")
         self.context_label.setMinimumWidth(0)
         toolbar_layout.addWidget(self.context_label, 1)
@@ -103,11 +108,16 @@ class ConversationPresentation(QObject):
         self.refresh()
 
     def apply_theme(self, theme):
-        for widget in (self.toolbar, self.empty, self.dialog, self.tasks_button, self.menu_button):
+        theme.apply_canvas(self.toolbar)
+        for widget in (self.dialog, self.tasks_button, self.menu_button):
             theme.apply_surface(widget)
-        self.menu_button.setIcon(tabler_icon(self.menu_button, "dots", 18))
-        theme.apply_semantic(self.context_label, "muted")
+        self.tasks_button.setAutoFillBackground(False)
+        self.menu_button.setAutoFillBackground(False)
         self.empty.apply_theme(theme)
+        self.menu_button.setIcon(tabler_icon(self.menu_button, "dots", 18))
+        theme.apply_semantic(self._context_icon, "muted")
+        self._context_icon.setPixmap(tabler_icon(self._context_icon, "folder", 14).pixmap(14, 14))
+        theme.apply_semantic(self.context_label, "muted")
         if self.progress is not None:
             self.progress.theme = theme
             self.facade._request_binding.view.scope_view.apply_theme(theme)
@@ -129,7 +139,7 @@ class ConversationPresentation(QObject):
         text = f"{name or '未打开项目'}  ·  {scope}"
         self.context_label.set_full_text(text)
         self.context_label.setToolTip(text + "；每次发送时记录范围，已提交任务不会跟随选区改变。")
-        facade._theme.apply_semantic(self.context_label, "muted")
+        facade._theme.apply_semantic(self.context_label, "info" if selected else "muted")
         availability = getattr(facade, "_navigation", {}).get("service_availability")
         service = availability() if availability else self._service_availability
         self.empty.set_state(

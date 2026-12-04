@@ -16,33 +16,45 @@ from transbridge.ui.foundation.qt_palette import qcolor
 from transbridge.ui.foundation.theme_service import ThemeSnapshot
 
 CARD_STRUCTURE_STYLE = (
-    '*[tbSurface="card"] { border: 1px solid palette(mid); border-radius: 10px; padding: 8px; '
+    '*[tbSurface="card"] { border: 1px solid palette(mid); border-radius: 12px; padding: 8px; '
     "background-color: palette(base); }"
+    '*[tbSurface="card"][tbFocused="true"] { border: 1px solid palette(link); }'
 )
 BUTTON_STRUCTURE_STYLE = (
     "QPushButton { border: 1px solid palette(mid); border-radius: 6px; padding: 4px 12px; "
     "background-color: palette(button); color: palette(button-text); }"
 )
+MUTED_ACTION_BUTTON_STYLE = (
+    "QPushButton { border: 1px solid palette(mid); border-radius: 6px; padding: 4px 8px; "
+    "background-color: palette(midlight); color: palette(shadow); }"
+    "QPushButton:focus { border-color: palette(link); }"
+)
 QUIET_BUTTON_STYLE = (
-    "QPushButton { border: 1px solid transparent; border-radius: 5px; padding: 3px 7px; "
+    "QPushButton { border: 1px solid transparent; border-radius: 6px; padding: 3px 7px; "
     "background: transparent; color: palette(button-text); }"
-    "QPushButton:hover, QPushButton:checked { background: palette(alternate-base); }"
-    "QPushButton:focus { border-color: palette(highlight); }"
-    "QPushButton:disabled { color: palette(mid); }"
+    "QPushButton:hover { background: palette(light); color: palette(link); }"
+    "QPushButton:checked { background: palette(light); color: palette(link); }"
+    "QPushButton:focus { border-color: palette(link); }"
+    "QPushButton:disabled { color: palette(shadow); }"
 )
 CHIP_STRUCTURE_STYLE = (
-    "QPushButton { border: 1px solid palette(mid); border-radius: 12px; padding: 3px 10px; "
-    "background-color: palette(button); color: palette(button-text); }"
+    "QPushButton { border: 1px solid palette(mid); border-radius: 8px; padding: 4px 10px; "
+    "background-color: palette(base); color: palette(text); }"
+    "QPushButton:enabled:hover { color: palette(link); background-color: palette(light); border-color: palette(link); }"
+    "QPushButton:enabled:pressed { background-color: palette(highlight); border-color: palette(link); }"
+    "QPushButton:enabled:focus { border-color: palette(link); }"
+    "QPushButton:disabled { color: palette(shadow); background-color: palette(midlight); "
+    "border: 1px dashed palette(mid); }"
 )
 INPUT_STRUCTURE_STYLE = (
     "QTextEdit { border: none; padding: 6px 4px; background-color: palette(base); color: palette(text); }"
 )
-PANEL_STRUCTURE_STYLE = "QDockWidget#SmartAssistantPanel { border: none; background-color: palette(base); }"
+PANEL_STRUCTURE_STYLE = "QDockWidget#SmartAssistantPanel { border: none; background-color: palette(window); }"
 HEADER_STRUCTURE_STYLE = (
     "QFrame#smartAssistantHeader { border: none; border-bottom: 1px solid palette(mid); "
-    "background-color: palette(alternate-base); }"
+    "background-color: palette(base); }"
 )
-BODY_STRUCTURE_STYLE = "QFrame#smartAssistantBody { border: none; background-color: palette(base); }"
+BODY_STRUCTURE_STYLE = "QFrame#smartAssistantBody { border: none; background-color: palette(window); }"
 SIDEBAR_STRUCTURE_STYLE = "QWidget#smartAssistantSessions { border: none; border-right: 1px solid palette(mid); }"
 SESSION_ROW_STRUCTURE_STYLE = (
     "QFrame#smartAssistantSession { border: 1px solid transparent; border-radius: 8px; }"
@@ -51,12 +63,12 @@ SESSION_ROW_STRUCTURE_STYLE = (
 SIDEBAR_BUTTON_STYLE = (
     "QPushButton, QToolButton { border: 1px solid transparent; border-radius: 6px; "
     "padding: 0; background: transparent; color: palette(button-text); }"
-    "QPushButton:hover, QToolButton:hover { background: palette(light); }"
+    "QPushButton:hover, QToolButton:hover { background: palette(light); color: palette(link); }"
     "QPushButton:focus, QToolButton:focus { border-color: palette(link); }"
 )
 CONTEXT_STRUCTURE_STYLE = (
     "QFrame#smartAssistantContext { border: none; border-bottom: 1px solid palette(mid); "
-    "background-color: palette(base); }"
+    "background-color: palette(window); }"
 )
 PROGRESS_STRUCTURE_STYLE = (
     "QFrame#smartAssistantProgress { border: 1px solid palette(mid); border-radius: 6px; "
@@ -166,6 +178,22 @@ class SmartAssistantTheme:
             link=link,
         )
 
+    def apply_canvas(self, widget: QWidget) -> None:
+        """Apply the application canvas surface (window role) for top-level workspace depth."""
+        widget.setProperty("tbSurfaceTone", "canvas")
+        snapshot = self._snapshot
+        if snapshot is not None:
+            semantic = snapshot.tokens.semantic
+            self._apply_palette(widget, semantic.text_primary, semantic.window)
+            return
+        palette = widget.palette()
+        self._apply_palette(
+            widget,
+            palette.color(QPalette.ColorRole.Text),
+            palette.color(QPalette.ColorRole.Window),
+            colors_are_qt=True,
+        )
+
     def apply_surface(
         self,
         widget: QWidget,
@@ -208,9 +236,7 @@ class SmartAssistantTheme:
         app = QApplication.instance()
         palette = QPalette(self._snapshot.palette if self._snapshot else app.palette() if app else widget.palette())
         neutral = (
-            qcolor(self._snapshot.tokens.semantic.surface_alt)
-            if self._snapshot
-            else palette.color(QPalette.ColorRole.AlternateBase)
+            qcolor(self._snapshot.tokens.semantic.surface) if self._snapshot else palette.color(QPalette.ColorRole.Base)
         )
         background = (
             palette.color(QPalette.ColorRole.Highlight)
@@ -228,7 +254,7 @@ class SmartAssistantTheme:
         widget.update()
 
     def apply_session_sidebar(self, widget: QWidget) -> None:
-        self.apply_surface(widget, alternate=True)
+        self.apply_surface(widget, alternate=False)
         background = widget.palette().color(QPalette.ColorRole.Base).name()
         widget.setStyleSheet(
             SIDEBAR_STRUCTURE_STYLE + f"QWidget#smartAssistantSessions {{ background-color: {background}; }}"
@@ -325,10 +351,14 @@ __all__ = [
     "BUTTON_STRUCTURE_STYLE",
     "CARD_STRUCTURE_STYLE",
     "CHIP_STRUCTURE_STYLE",
+    "CONTEXT_STRUCTURE_STYLE",
     "HEADER_STRUCTURE_STYLE",
     "INPUT_STRUCTURE_STYLE",
+    "MUTED_ACTION_BUTTON_STYLE",
     "PANEL_STRUCTURE_STYLE",
     "QUIET_BUTTON_STYLE",
+    "SIDEBAR_BUTTON_STYLE",
+    "SIDEBAR_STRUCTURE_STYLE",
     "SmartAssistantTheme",
     "TRANSPARENT_STRUCTURE_STYLE",
 ]

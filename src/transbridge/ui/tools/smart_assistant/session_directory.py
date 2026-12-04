@@ -22,6 +22,8 @@ def _read_directory(source, lookup):
         if key not in labels:
             labels[key] = dict(lookup(*key) if lookup is not None else scope_labels(*key))
         row.update({name: value for name, value in labels[key].items() if name in {"project_name", "variant_name"}})
+        if "available" not in row and "available" in labels[key]:
+            row["available"] = labels[key]["available"]
     return rows, labels
 
 

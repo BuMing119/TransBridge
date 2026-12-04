@@ -24,6 +24,23 @@ def session_display_name(name: str) -> str:
     return "新对话" if name == "New conversation" else name
 
 
+class _RowMenuButton(QPushButton):
+    """Keep menu target geometry and keyboard focus while painting only on reveal/focus."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.revealed = False
+
+    def set_revealed(self, revealed: bool) -> None:
+        if self.revealed != revealed:
+            self.revealed = revealed
+            self.update()
+
+    def paintEvent(self, event) -> None:
+        if self.revealed or self.hasFocus():
+            super().paintEvent(event)
+
+
 class SessionRow(QFrame):
     clicked = pyqtSignal(str)
     delete_requested = pyqtSignal(str)
@@ -48,7 +65,7 @@ class SessionRow(QFrame):
         self._is_active = is_active
         self._hovered = False
         self._outside_workbench = outside_workbench
-        self.setMinimumHeight(60)
+        self.setMinimumHeight(52)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.setMinimumWidth(0)
         self.setObjectName("smartAssistantSession")
@@ -57,7 +74,7 @@ class SessionRow(QFrame):
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 8, 6, 8)
+        layout.setContentsMargins(10, 6, 6, 6)
         layout.setSpacing(4)
         text_layout = QVBoxLayout()
         text_layout.setSpacing(3)
@@ -70,6 +87,7 @@ class SessionRow(QFrame):
         text_layout.addWidget(self._name_label)
         variant = session_meta.get("variant_name") or session_meta.get("variant_id")
         self._variant_label = ElidedLabel(f"版本：{variant}" if variant else "")
+        self._variant_label.setProperty("tbAssistantMeta", True)
         self._details = " · ".join(
             filter(None, (f"版本：{variant}" if variant else "未绑定工程", f"{count} 条消息", timestamp))
         )
@@ -79,8 +97,9 @@ class SessionRow(QFrame):
         metadata.setSpacing(6)
         metadata.addWidget(self._variant_label, 1)
         self._scope_label = QLabel("仅浏览", self)
+        self._scope_label.setProperty("tbAssistantMeta", True)
         self._scope_label.setStyleSheet(
-            "QLabel { border: none; border-radius: 4px; padding: 1px 4px; "
+            "QLabel { border: 1px solid palette(mid); border-radius: 6px; padding: 1px 5px; "
             "background: palette(midlight); color: palette(shadow); }"
         )
         self._scope_label.setVisible(outside_workbench)
@@ -89,7 +108,7 @@ class SessionRow(QFrame):
         layout.addLayout(text_layout, 1)
         if not variant:
             self._variant_label.set_full_text(timestamp or "未绑定工程")
-        self._menu_btn = QPushButton()
+        self._menu_btn = _RowMenuButton(self)
         self._menu_btn.setAccessibleName(f"会话 {name} 的更多操作")
         self._menu_btn.setFixedSize(26, 26)
         self._menu_btn.setStyleSheet(SIDEBAR_BUTTON_STYLE)
@@ -108,7 +127,8 @@ class SessionRow(QFrame):
         theme.apply_navigation_item(self, selected=self._is_active, hovered=self._hovered or self.hasFocus())
         self.setProperty("outsideWorkbench", self._outside_workbench)
         theme.apply_semantic(
-            self._name_label, "muted" if self._outside_workbench and not self._is_active else "default"
+            self._name_label,
+            "primary" if self._is_active else ("muted" if self._outside_workbench else "default"),
         )
         theme.apply_semantic(self._variant_label, "muted")
         theme.apply_semantic(self._scope_label, "muted")
@@ -117,6 +137,7 @@ class SessionRow(QFrame):
             TRANSPARENT_STRUCTURE_STYLE + ("font-weight: 600;" if self._is_active else "font-weight: 400;")
         )
         self._menu_btn.setIcon(tabler_icon(self._menu_btn, "dots", 15))
+        self._menu_btn.set_revealed(self._is_active or self._hovered or self.hasFocus())
         status = "正在浏览的会话" if self._is_active else "会话"
         self.setAccessibleName(f"{status}：{session_display_name(self.name)}")
         scope_hint = ""

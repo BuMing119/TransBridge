@@ -158,3 +158,22 @@ def test_collapsed_sidebar_retains_group_expansion_and_header_focus_on_refresh(s
     sidebar.set_collapsed(False)
     assert sidebar._groups["b"].expanded
     assert sidebar._rows["b-terms"].isVisible()
+
+
+def test_unavailable_generated_project_id_displays_friendly_group_label_and_remains_searchable(qapp):
+    sidebar = SessionListWidget()
+    sidebar.set_sessions([
+        {
+            "session_id": "s-missing",
+            "name": "旧对话",
+            "project_id": "project-1eab6e123456",
+            "available": False,
+        }
+    ])
+    try:
+        group = sidebar._groups["project-1eab6e123456"]
+        assert group.name == "已移除工程 · 1eab6e"
+        sidebar._search_input.setText("project-1eab6e")
+        assert list(sidebar._rows) == ["s-missing"]
+    finally:
+        sidebar.deleteLater()

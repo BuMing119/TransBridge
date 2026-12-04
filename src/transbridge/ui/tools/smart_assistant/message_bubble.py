@@ -6,7 +6,7 @@ from __future__ import annotations
 import threading
 
 from PyQt6.QtCore import Qt, pyqtSlot
-from PyQt6.QtWidgets import QApplication, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QApplication, QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from transbridge.infra.markdown_renderer import MarkdownRenderer
 from transbridge.ui.foundation.tabler_icons import tabler_icon
@@ -113,17 +113,18 @@ class MessageBubble(QWidget):
         self.copy_button.clicked.connect(self.copy_text)
         actions.addWidget(self.copy_button)
 
-        self._content_wrapper = QWidget()
+        self._content_wrapper = QFrame()
+        self._content_wrapper.setObjectName(f"MessageWrapper_{role}")
         wrapper_width_policy = QSizePolicy.Policy.Preferred if role == "user" else QSizePolicy.Policy.Expanding
         self._content_wrapper.setSizePolicy(wrapper_width_policy, QSizePolicy.Policy.Maximum)
         self._content_wrapper.setProperty("tbSurface", "message")
+        if role == "assistant":
+            self._content_wrapper.setStyleSheet(
+                "QFrame#MessageWrapper_assistant { border: 1px solid palette(mid); "
+                "border-radius: 10px; background-color: palette(base); }"
+            )
         wrapper_layout = QVBoxLayout(self._content_wrapper)
-        wrapper_layout.setContentsMargins(
-            14 if role == "user" else 0,
-            10 if role == "user" else 0,
-            14 if role == "user" else 0,
-            10 if role == "user" else 0,
-        )
+        wrapper_layout.setContentsMargins(14, 10, 14, 10)
         wrapper_layout.setSpacing(0)
         self._content = None  # apply_theme below renders once with the final palette.
         self._content_wrapper.setMaximumWidth(540 if role == "user" else 760)
@@ -165,7 +166,9 @@ class MessageBubble(QWidget):
         theme.apply_semantic(self._role_label, "default")
         theme.apply_semantic(self._location_label, "primary")
         theme.apply_surface(self.copy_button)
-        theme.apply_surface(self._content_column)
+        self.copy_button.setAutoFillBackground(False)
+        theme.apply_canvas(self._content_column)
+        self._content_column.setAutoFillBackground(False)
         theme.apply_surface(self._content_wrapper, alternate=self._role == "user")
         self._scope_view.apply_theme(theme)
         self._replace_content(self._text)
@@ -210,6 +213,7 @@ class MessageBubble(QWidget):
         old_content = getattr(self, "_content", None)
         if old_content is not None:
             wrapper_layout.removeWidget(old_content)
+            old_content.hide()
             old_content.deleteLater()
         self._content = self._render_content(text)
         self._content.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)

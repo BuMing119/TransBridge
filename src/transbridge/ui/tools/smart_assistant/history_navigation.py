@@ -96,7 +96,7 @@ class HistoryNavigation(QWidget):
         self.search_toggle.toggled.connect(self._toggle_search)
         self.close_search_button.clicked.connect(self.close_search)
         self._escape = QShortcut(QKeySequence("Escape"), self)
-        self._escape.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        self._escape.setContext(Qt.ShortcutContext.WindowShortcut)
         self._escape.activated.connect(self.close_search)
         self.reset()
 
