@@ -1,5 +1,7 @@
 # 变更日志索引
 
+- 2026-12-07 [搜索窗口范围联动、Ctrl+Tab 快捷键恢复与历史状态枚举全量中文化](translation-memory/story-14-to-18/2026-12-07-005-search-scope-shortcuts-and-status.md)。
+- 2026-12-07 [词典与历史搜索系统 UI 风格统一](translation-memory/story-14-to-18/2026-12-07-004-dictionary-ui-style-unification.md)。
 - 2026-12-07 [固定词典追加目标并修复警告显示时机](translation-memory/story-14-to-18/2026-12-07-003-dictionary-partition-and-warnings.md)。
 - 2026-12-07 [词典 UX 修复、用语统一与回归对齐](translation-memory/story-14-to-18/2026-12-07-002-dictionary-ux-fixes-and-polish.md)。
 - 2026-12-07 [词典 UX 模式重构（S14–S18）：分级套用、Schema v4、主库外部导入、设置拆分、统一搜索与 FOMOD 对齐](translation-memory/story-14-to-18/2026-12-07-001-dictionary-ux-overhaul.md)。
