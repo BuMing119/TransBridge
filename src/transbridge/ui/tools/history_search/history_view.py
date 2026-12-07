@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import threading
 
-from PyQt6.QtCore import QObject, QRunnable, Qt, QThreadPool, QTimer, pyqtSignal
+from PyQt6.QtCore import Qt, QThreadPool, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QApplication,
     QComboBox,
@@ -30,68 +30,20 @@ from transbridge.application.history_search import (
     HistorySearchHit,
     HistorySearchScope,
     HistorySearchScopeKind,
-    HistorySourceType,
 )
 from transbridge.application.tasks import JobEventType, JobState, OwnerRef, TaskEventFilter
-from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
 from transbridge.ui.foundation.components.review import style_review_list, wrap_review_table
 
-
-class _QuerySignals(QObject):
-    succeeded = pyqtSignal(int, object)
-    failed = pyqtSignal(int, object)
-
-
-class _ProbeSignals(QObject):
-    succeeded = pyqtSignal(int, object, object, bool, bool)
-    failed = pyqtSignal(int, object)
-
-
-class _QueryRunnable(QRunnable):
-    def __init__(self, generation, call, signals, cancelled) -> None:
-        super().__init__()
-        self._generation = generation
-        self._call = call
-        self._signals = signals
-        self._cancelled = cancelled
-
-    def run(self) -> None:
-        if self._cancelled.is_set():
-            return
-        try:
-            result = self._call()
-        except Exception as exc:  # noqa: BLE001 - query adapter boundary
-            if not self._cancelled.is_set():
-                self._signals.failed.emit(self._generation, exc)
-            return
-        if not self._cancelled.is_set():
-            self._signals.succeeded.emit(self._generation, result)
-
-
-class _ProbeRunnable(QRunnable):
-    def __init__(self, generation, index, signals, cancelled, *, auto_refresh: bool, from_refresh: bool) -> None:
-        super().__init__()
-        self._generation = generation
-        self._index = index
-        self._signals = signals
-        self._cancelled = cancelled
-        self._auto_refresh = auto_refresh
-        self._from_refresh = from_refresh
-
-    def run(self) -> None:
-        if self._cancelled.is_set():
-            return
-        try:
-            status = self._index.status()
-            if self._cancelled.is_set():
-                return
-            scopes = self._index.scopes() if status.ready else ()
-        except Exception as exc:  # noqa: BLE001 - probe adapter boundary
-            if not self._cancelled.is_set():
-                self._signals.failed.emit(self._generation, exc)
-            return
-        if not self._cancelled.is_set():
-            self._signals.succeeded.emit(self._generation, status, scopes, self._auto_refresh, self._from_refresh)
+from .presentation import (
+    _ProbeRunnable,
+    _ProbeSignals,
+    _QueryRunnable,
+    _QuerySignals,
+    _source_ids,
+    _status_label,
+    format_source_detail,
+)
 
 
 class HistorySearchView(QWidget):
@@ -105,8 +57,11 @@ class HistorySearchView(QWidget):
         tasks,
         owner: OwnerRef,
         parent: QWidget | None = None,
+        *,
+        show_footer: bool = True,
     ) -> None:
         super().__init__(parent)
+        self._show_footer = show_footer
         self._index = index
         self._tasks = tasks
         self._owner = owner
@@ -140,14 +95,25 @@ class HistorySearchView(QWidget):
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
-        controls = QHBoxLayout()
+        if not self._show_footer:
+            root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(10)
+        search_row = QHBoxLayout()
+        search_row.setSpacing(8)
         self.search_edit = QLineEdit(self)
-        self.search_edit.setPlaceholderText("输入原文或译文；留空显示全部")
+        self.search_edit.setPlaceholderText("输入原文或译文关键词；留空显示全部记录…")
         self.search_edit.setClearButtonEnabled(True)
         self.search_edit.textChanged.connect(self._schedule_query)
         self.search_edit.returnPressed.connect(self._start_query)
-        root.addWidget(self.search_edit)
-        controls.addWidget(QLabel("范围", self))
+        search_row.addWidget(self.search_edit, 1)
+        self.count_badge = QLabel("", self)
+        self.count_badge.setProperty("tbCountBadge", True)
+        search_row.addWidget(self.count_badge)
+        root.addLayout(search_row)
+
+        controls = QHBoxLayout()
+        controls.setSpacing(8)
+        controls.addWidget(QLabel("来源", self))
         self.scope_combo = QComboBox(self)
         self.scope_combo.setMinimumContentsLength(12)
         self.scope_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -169,8 +135,8 @@ class HistorySearchView(QWidget):
 
         splitter = QSplitter(Qt.Orientation.Vertical, self)
         splitter.setProperty("tbReviewSplitter", True)
-        self.results = QTableWidget(0, 6, self)
-        self.results.setHorizontalHeaderLabels(("来源 ID", "类型", "原文", "译文", "范围", "状态"))
+        self.results = QTableWidget(0, 5, self)
+        self.results.setHorizontalHeaderLabels(("来源文件", "类型", "原文", "译文", "状态"))
         self.results.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.results.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
         self.results.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -181,15 +147,16 @@ class HistorySearchView(QWidget):
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         header.setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
-        header.setSectionResizeMode(5, QHeaderView.ResizeMode.ResizeToContents)
         self.results.itemSelectionChanged.connect(self._show_sources)
         self.results.itemDoubleClicked.connect(lambda _item: self.copy_translation())
         splitter.addWidget(wrap_review_table(self.results))
 
         detail = QWidget(splitter)
         detail_layout = QVBoxLayout(detail)
-        detail_layout.setContentsMargins(0, 6, 0, 0)
-        detail_layout.addWidget(QLabel("来源详情", detail))
+        detail_layout.setContentsMargins(0, 8, 0, 0)
+        detail_title = QLabel("来源详情", detail)
+        detail_title.setProperty("tbSectionHeading", True)
+        detail_layout.addWidget(detail_title)
         self.sources = QListWidget(detail)
         style_review_list(self.sources)
         detail_layout.addWidget(self.sources)
@@ -197,24 +164,26 @@ class HistorySearchView(QWidget):
         splitter.setSizes((520, 170))
         root.addWidget(splitter, 1)
 
-        footer = QHBoxLayout()
         self.status_label = QLabel("切换到此标签页后将检查历史索引。", self)
         self.status_label.setWordWrap(True)
-        footer.addWidget(self.status_label, 1)
         self.diagnostics_button = QPushButton("查看诊断", self)
         self.diagnostics_button.setEnabled(False)
         self.diagnostics_button.clicked.connect(self._show_diagnostics)
-        footer.addWidget(self.diagnostics_button)
         self.copy_button = QPushButton("复制译文", self)
         self.copy_button.setEnabled(False)
         self.copy_button.clicked.connect(self.copy_translation)
-        footer.addWidget(self.copy_button)
         for button in (self.refresh_button, self.diagnostics_button, self.copy_button):
             button.setAutoDefault(False)
             ComponentStyle.apply_static(button, ComponentKind.BUTTON)
+        ComponentStyle.apply_state(self.copy_button, SemanticState.PRIMARY)
         for editor in (self.search_edit, self.scope_combo, self.kind_combo):
             ComponentStyle.apply_static(editor, ComponentKind.INPUT)
-        root.addLayout(footer)
+        if self._show_footer:
+            footer = QHBoxLayout()
+            footer.addWidget(self.status_label, 1)
+            footer.addWidget(self.diagnostics_button)
+            footer.addWidget(self.copy_button)
+            root.addLayout(footer)
 
     def activate(self, query: str | None = None) -> None:
         if self._closed:
@@ -333,6 +302,7 @@ class HistorySearchView(QWidget):
     def _clear_results(self) -> None:
         self.results.setRowCount(0)
         self.sources.clear()
+        self.count_badge.clear()
         self.copy_button.setEnabled(False)
 
     def _accept_query(self, generation: int, page) -> None:
@@ -347,7 +317,6 @@ class HistorySearchView(QWidget):
                 "术语" if hit.kind is HistoryEntryKind.TERM else "完整译文",
                 hit.original,
                 hit.translation,
-                hit.scope_key or _locale_label(hit),
                 _status_label(hit),
             )
             for column, value in enumerate(values):
@@ -356,6 +325,7 @@ class HistorySearchView(QWidget):
                 if column == 0:
                     item.setData(Qt.ItemDataRole.UserRole, hit)
                 self.results.setItem(row, column, item)
+        self.count_badge.setText(f"共 {page.total} 条")
         notes = []
         if len(page.items) < page.total:
             notes.append(f"当前显示前 {len(page.items)} 条")
@@ -380,11 +350,9 @@ class HistorySearchView(QWidget):
         if hit is None:
             return
         for source in hit.sources:
-            details = "；".join(f"{key}={value}" for key, value in source.details)
-            identity = source.project_id or source.dictionary_id or source.plugin_id or source.source_id
-            text = f"{identity}｜{source.label}"
-            item = QListWidgetItem(text if not details else f"{text}｜{details}", self.sources)
-            item.setToolTip(item.text())
+            text = format_source_detail(source)
+            item = QListWidgetItem(text, self.sources)
+            item.setToolTip(text)
 
     def _selected_hit(self) -> HistorySearchHit | None:
         row = self.results.currentRow()
@@ -462,37 +430,6 @@ class HistorySearchView(QWidget):
         self._cancelled.set()
         self._debounce.stop()
         self._subscription.close()
-
-
-def _source_ids(hit: HistorySearchHit) -> str:
-    values = []
-    for source in hit.sources:
-        if source.source_type is HistorySourceType.PROJECT_VARIANT:
-            value = source.plugin_id or source.project_id or source.source_id
-        elif source.source_type is HistorySourceType.TERMINOLOGY:
-            value = source.plugin_id or source.project_id or source.source_id
-        else:
-            value = source.dictionary_id or source.plugin_id or source.source_id
-        if value not in values:
-            values.append(value)
-    return ", ".join(values)
-
-
-def _locale_label(hit: HistorySearchHit) -> str:
-    if hit.source_locale or hit.target_locale:
-        return f"{hit.source_locale or '?'} → {hit.target_locale or '?'}"
-    return "—"
-
-
-def _status_label(hit: HistorySearchHit) -> str:
-    values = []
-    if hit.has_alternatives:
-        values.append("存在不同译法")
-    if len(hit.sources) > 1:
-        values.append(f"{len(hit.sources)} 个来源")
-    if hit.status:
-        values.append(hit.status)
-    return "；".join(values) or "—"
 
 
 __all__ = ["HistorySearchView"]
