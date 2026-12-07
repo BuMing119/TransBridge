@@ -86,7 +86,7 @@ def test_menu_builder_connects_each_intent_once() -> None:
     assert handles.smart_assistant.shortcut().toString() == "Ctrl+Shift+I"
     assert handles.smart_assistant.data() == IntentId.VIEW_SMART_ASSISTANT.value
     assert handles.dictionary.data() == IntentId.TRANSLATION_DICTIONARY.value
-    assert handles.dictionary.text() == "词典查询…"
+    assert handles.dictionary.text() == "词典与历史搜索…"
     assert handles.dictionary.shortcut().isEmpty()
     assert handles.history_search.data() == IntentId.TRANSLATION_HISTORY_SEARCH.value
     assert handles.appearance.data() == IntentId.SETTINGS_APPEARANCE.value
@@ -143,7 +143,6 @@ def test_menu_tree_has_the_approved_six_groups_and_keeps_legacy_handles() -> Non
                 IntentId.TRANSLATION_AI,
                 None,
                 IntentId.TERMINOLOGY_WORKBENCH,
-                IntentId.TRANSLATION_HISTORY_SEARCH,
                 IntentId.TRANSLATION_DICTIONARY,
                 None,
                 IntentId.TRANSLATION_DICTIONARY_SAVE,

@@ -61,7 +61,7 @@ def test_search_consumes_catalog_user_language_aliases_and_has_stable_order() ->
     assert plugin_alias[0].intent_id is IntentId.PROJECT_CREATE
     assert assistant_alias[0].intent_id is IntentId.VIEW_SMART_ASSISTANT
     assert dictionary_alias[0].intent_id is IntentId.TRANSLATION_DICTIONARY
-    assert dictionary_alias[0].label == "词典查询…"
+    assert dictionary_alias[0].label == "词典与历史搜索…"
 
 
 def test_search_result_preserves_authoritative_disabled_reason() -> None:

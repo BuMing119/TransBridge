@@ -19,12 +19,20 @@ from PyQt6.QtGui import (
     QTextDocument,
     QTextOption,
 )
-from PyQt6.QtWidgets import QHeaderView, QStyle, QStyledItemDelegate, QStyleOptionViewItem, QTableView, QWidget
+from PyQt6.QtWidgets import (
+    QAbstractItemView,
+    QHeaderView,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
+    QTableView,
+    QWidget,
+)
 
 from transbridge.ui.foundation.accessibility import contrast_ratio
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 
-_HEADERS = ("原文", "译文", "来源文件")
+_HEADERS = ("原文", "译文", "所属库", "来源文件")
 _HORIZONTAL_MARGIN = 8
 _VERTICAL_MARGIN = 4
 
@@ -32,12 +40,15 @@ _VERTICAL_MARGIN = 4
 class _DictionaryResultsModel(QAbstractTableModel):
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
-        self._rows: tuple[tuple[str, str, str], ...] = ()
+        self._rows: tuple[tuple[str, str, str, str], ...] = ()
 
-    def replace_rows(self, rows: tuple[tuple[str, str, str], ...]) -> None:
+    def replace_rows(self, rows: tuple[tuple[str, str, str, str], ...]) -> None:
         self.beginResetModel()
         self._rows = rows
         self.endResetModel()
+
+    def row_at(self, row: int) -> tuple[str, str, str, str] | None:
+        return self._rows[row] if 0 <= row < len(self._rows) else None
 
     def rowCount(self, parent=QModelIndex()) -> int:
         return 0 if parent.isValid() else len(self._rows)
@@ -201,6 +212,8 @@ class DictionaryResultsTable(QTableView):
         self.setShowGrid(False)
         self.setAlternatingRowColors(False)
         self.setEditTriggers(self.EditTrigger.NoEditTriggers)
+        self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.setVerticalScrollMode(self.ScrollMode.ScrollPerPixel)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Fixed)
@@ -214,7 +227,13 @@ class DictionaryResultsTable(QTableView):
         if event.type() == QEvent.Type.PaletteChange and hasattr(self, "_delegate"):
             self._delegate.set_palette(self.palette())
 
-    def replace_results(self, rows: tuple[tuple[str, str, str], ...], query: str) -> None:
+    def selected_row(self) -> tuple[str, str, str, str] | None:
+        selection = self.selectionModel()
+        if selection is None or not selection.hasSelection():
+            return None
+        return self._results.row_at(self.currentIndex().row())
+
+    def replace_results(self, rows: tuple[tuple[str, str, str, str], ...], query: str) -> None:
         self._delegate.query = query.strip().casefold()
         self._sized_rows.clear()
         self._results.replace_rows(rows)
@@ -223,9 +242,11 @@ class DictionaryResultsTable(QTableView):
     def resizeEvent(self, event: QResizeEvent) -> None:  # noqa: N802 - Qt override
         super().resizeEvent(event)
         width = self.viewport().width()
-        source = min(160, width // 5)
-        original = (width - source) // 2
-        for column, size in enumerate((original, width - source - original, source)):
+        library = min(130, width // 6)
+        source = min(150, width // 5)
+        original = (width - library - source) // 2
+        translation = width - library - source - original
+        for column, size in enumerate((original, translation, library, source)):
             self.setColumnWidth(column, size)
 
     def paintEvent(self, event: QPaintEvent) -> None:  # noqa: N802 - Qt override

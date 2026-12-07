@@ -349,17 +349,28 @@ def build_default_help_topics(topic_cls: type) -> tuple:
                 IntentId.TRANSLATION_DICTIONARY_APPLY,
             ),
             section=HelpSection.WORKBENCH_TOOLS,
-            entry_hint="顶部菜单「翻译 → 词典查询… / 存入词典 / 套用词典」与「设置 → 翻译词典」",
+            entry_hint=(
+                "顶部菜单「翻译 → 词典与历史搜索… / 存入词典 / 套用词典」、工作台右键「查询词典…」与「设置 → 翻译词典」"
+            ),
             steps=(
-                "1. 查词：通过「翻译 → 词典查询…」打开词典面板，检索本地词典或已导入词库中的对照条目。",
                 (
-                    "2. 存入词典：点击「翻译 → 存入词典」把当前已翻译词条沉淀到本地词典"
-                    "（也可在「设置 → 翻译词典」开启保存工程时自动存入）。"
+                    "1. 查词：通过「翻译 → 词典与历史搜索…」或在工作台表格/对话编辑器右键「查询词典…」，"
+                    "在「当前词典」页检索个人库与已导入主库并按库过滤或复制译文。"
                 ),
-                "3. 套用词典：点击「翻译 → 套用词典」，用词典中的完全匹配译文自动填补当前文件中的空白未翻译词条。",
+                (
+                    "2. 存入词典：点击「翻译 → 存入词典」把当前已翻译/已检查/已审校词条存入个人库"
+                    "（不会收录「有疑问」词条，也可在通用设置中开启保存工程时自动存入）。"
+                ),
+                (
+                    "3. 套用词典：点击「翻译 → 套用词典」或打开新文件自动套用时，仅填补未翻译空白词条；"
+                    "精确记录匹配会标记为「已翻译」，仅原文相同回退匹配会标记为「有疑问」。"
+                ),
             ),
             notes=(
-                "「套用词典」默认只填补未翻译的空白词条，不会覆盖已有译文。",
+                (
+                    "「套用词典」只填补未翻译的空白词条，不会覆盖已有译文；在工程中修改并保存已翻译词条"
+                    "可更新个人库，取消翻译或降级不会删除已有词条。"
+                ),
                 "词典侧重整句/整词条复用；专有名词的严格规范与异译校验请使用「项目术语库」。",
             ),
             related_topics=("project-terminology", "history-search", "import-translations"),
@@ -367,14 +378,14 @@ def build_default_help_topics(topic_cls: type) -> tuple:
         topic_cls(
             "history-search",
             "搜索历史翻译与术语",
-            "跨工程检索本机已保存的历史翻译记录与术语条目，快速参考以往译法。",
-            "遇到熟悉的原文或不确定之前怎么翻时，跨本地工程查找参考译文。",
+            "在统一搜索窗口的「全部历史与术语」标签页跨工程检索本机历史翻译记录与术语条目。",
+            "遇到熟悉的原文或不确定之前怎么翻时，跨本地工程查找参考译文与异译来源。",
             aliases=("搜索译文", "翻译历史", "查找术语", "历史记录"),
-            related_intents=(IntentId.TRANSLATION_HISTORY_SEARCH,),
+            related_intents=(IntentId.TRANSLATION_HISTORY_SEARCH, IntentId.TRANSLATION_DICTIONARY),
             section=HelpSection.WORKBENCH_TOOLS,
-            entry_hint="顶部菜单「翻译 → 搜索历史翻译与术语…」",
+            entry_hint="顶部菜单「翻译 → 词典与历史搜索… → 全部历史与术语」，或命令搜索「搜索历史翻译与术语…」",
             steps=(
-                "1. 打开「翻译 → 搜索历史翻译与术语…」。",
+                "1. 打开「翻译 → 词典与历史搜索…」，切换到「全部历史与术语」标签页（按需延迟检查索引）。",
                 "2. 输入原文或译文关键词进行检索，可按工程或来源筛选查看上下文与译文。",
                 "3. 参考或复制历史译文到当前工作台，保持系列 Mod 翻译口吻一致。",
             ),
@@ -579,10 +590,20 @@ def build_default_help_topics(topic_cls: type) -> tuple:
             steps=(
                 "1. 通过「翻译 → 翻译 FOMOD 安装包…」打开 FOMOD 工具面板。",
                 "2. 载入包含 fomod/ModuleConfig.xml 的安装器文件或 Mod 压缩包，预览提取出的选项名称与说明文本。",
-                "3. 完成人工或辅助翻译、检查导出计划后生成翻译后的 FOMOD 配置文件或压缩包产物。",
+                (
+                    "3. 流水线会自动优先对齐旧版归档译文，并用本地翻译词典（个人库优先于当前启用的主库）的"
+                    "精确记录匹配填充，未匹配项可交由 AI 翻译后打包导出。"
+                ),
             ),
             notes=(
-                "若同时翻译 Mod 本体插件与 FOMOD 安装器，可先翻译插件并沉淀词典/术语，再处理安装器文本以保持名词统一。",
+                (
+                    "FOMOD 仅自动采用词典中的「精确记录匹配」（同一插件定位且原文一致），"
+                    "不会使用跨插件纯文本回退自动覆盖。"
+                ),
+                (
+                    "若同时翻译 Mod 本体插件与 FOMOD 安装器，可先翻译插件并存入个人库或当前启用的主库，"
+                    "再打包 FOMOD 以直接复用。"
+                ),
             ),
             related_topics=("write-back", "dictionary", "project-terminology"),
         ),
@@ -606,22 +627,37 @@ def build_default_help_topics(topic_cls: type) -> tuple:
         topic_cls(
             "general-settings",
             "通用设置与数据存放位置",
-            "集中管理界面外观与主题、AI 服务与 API、Embedding、ParaTranz、术语词典、默认参数及工程存储路径。",
-            "首次配置 API 密钥、切换浅色/深色主题、调整 AI 默认参数或迁移本地数据目录时使用。",
-            aliases=("设置", "主题", "深色模式", "浅色模式", "API", "数据目录", "存储位置"),
-            related_intents=(IntentId.SETTINGS_APPEARANCE, IntentId.SETTINGS_SERVICES),
+            "集中管理界面外观与主题、AI 服务与 API、Embedding、ParaTranz、术语库、翻译词典及工程存储路径。",
+            "首次配置 API 密钥、管理翻译词典主库、调整术语与 AI 默认参数或迁移本地数据目录时使用。",
+            aliases=(
+                "设置",
+                "主题",
+                "深色模式",
+                "浅色模式",
+                "API",
+                "术语库",
+                "翻译词典",
+                "主库",
+                "数据目录",
+                "存储位置",
+            ),
+            related_intents=(IntentId.SETTINGS_APPEARANCE, IntentId.SETTINGS_SERVICES, IntentId.SETTINGS_DICTIONARY),
             section=HelpSection.EXPORT_SYSTEM,
-            entry_hint="顶部菜单「设置 → 通用设置…」，或左侧导航栏底部「设置」",
+            entry_hint="顶部菜单「设置 → 通用设置…」，或「设置 → 翻译词典 → 翻译词典设置…」",
             steps=(
                 "1. 在「外观」分栏切换浅色/深色主题并实时预览效果。",
                 "2. 在「AI 服务」「Embedding 与语义检索」「ParaTranz」中分别配置模型接口、向量检索与协作 Token。",
                 (
-                    "3. 如需把本地工程数据库和缓存迁移到其他磁盘，可在「数据存放位置」分栏发起安全迁移"
+                    "3. 在「术语库」配置专有名词来源优先级，在「翻译词典」管理自动存入/套用开关"
+                    "及主库的导入、启停与删除。"
+                ),
+                (
+                    "4. 如需把本地工程数据库和缓存迁移到其他磁盘，可在「数据存放位置」分栏发起安全迁移"
                     "（需先保存未决修改且无运行中任务）。"
                 ),
             ),
             notes=("迁移数据存放位置时，主窗口会校验当前工程保存状态与后台任务，确认无冲突后再重启完成迁移。",),
-            related_topics=("ai-translation", "embedding-search", "paratranz-project", "text-encoding"),
+            related_topics=("dictionary", "ai-translation", "embedding-search", "paratranz-project", "text-encoding"),
         ),
         topic_cls(
             "software-update",

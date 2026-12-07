@@ -8,8 +8,11 @@ import pytest
 
 from tests.ui.responsive_layout_support import settle_layout, themed_layout_app  # noqa: F401
 from tests.ui.test_ui_settings_dialog import _dialog, _preferences
+from transbridge.config.dictionary_preferences import DictionaryPreferences
 from transbridge.config.llm import LLMConfig
+from transbridge.config.repository import ConfigRepository
 from transbridge.config.task_results import TaskResultPreferenceRepository
+from transbridge.config.text_encoding import TextEncodings
 from transbridge.config.ui_preferences import DEFAULT_THEME_ID, ThemeMode
 from transbridge.ui.foundation.theme_service import ThemePreference
 from transbridge.ui.settings.sections import SettingsSection
@@ -18,6 +21,13 @@ from transbridge.ui.settings.sections import SettingsSection
 @pytest.mark.parametrize("mode", [ThemeMode.LIGHT, ThemeMode.DARK])
 def test_settings_tab_visits_active_form_before_footer_and_returns_to_navigation(layout_app, tmp_path, mode):
     preferences = _preferences(tmp_path)
+    dict_repo = ConfigRepository(tmp_path / "dictionary.ini", legacy_path=tmp_path / "dictionary-legacy")
+    app_context = SimpleNamespace(
+        dictionary_preferences=DictionaryPreferences(dict_repo),
+        dictionary_base_dir=tmp_path / "dictionaries",
+        game_profile="skyrimse",
+        text_encoding_defaults=SimpleNamespace(load=TextEncodings),
+    )
     service, dialog = _dialog(
         layout_app,
         preferences,
@@ -26,6 +36,7 @@ def test_settings_tab_visits_active_form_before_footer_and_returns_to_navigation
         paratranz_config=SimpleNamespace(
             credential_configured=False, token="", base_url="https://example.invalid", timeout=30
         ),
+        app_context=app_context,
     )
     try:
         service.set_preference(ThemePreference(mode, DEFAULT_THEME_ID), persist=False)

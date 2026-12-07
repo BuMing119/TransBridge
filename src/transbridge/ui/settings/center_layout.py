@@ -35,6 +35,7 @@ from .connection_checks import (
     llm_operation,
     paratranz_operation,
 )
+from .dictionary_page import DictionarySettingsPage
 from .embedding_page import EmbeddingSettingsPage
 from .page_common import unavailable_page
 from .paratranz_page import ParaTranzSettingsPage
@@ -153,6 +154,14 @@ def build_settings_center(dialog: object, initial_section: SettingsSection) -> N
             (page.token_edit, page.base_url_edit, page.timeout_spin, page.disconnect_check),
         )
     _insert_page(dialog, SettingsSection.PARATRANZ, page)
+    dictionary_page = (
+        DictionarySettingsPage(dialog._app_context, dialog)
+        if dialog._app_context is not None
+        else unavailable_page("此设置入口尚未接入翻译词典配置。", dialog)
+    )
+    _insert_page(dialog, SettingsSection.DICTIONARY, dictionary_page)
+    if hasattr(dictionary_page, "changed"):
+        dictionary_page.changed.connect(dialog._sync_controls)
     results_repository = dialog._task_result_preferences
     results_page = (
         TaskResultsSettingsPage(results_repository, dialog)

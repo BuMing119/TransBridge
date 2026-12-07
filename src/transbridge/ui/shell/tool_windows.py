@@ -139,6 +139,7 @@ class ToolWindows:
             task_result_preferences=task_result_preferences,
             text_encoding_defaults=text_encoding_defaults,
             storage_blocker=self._storage_migration_blocker,
+            app_context=context,
         )
         result = dialog.exec()
         if (destination := getattr(dialog, "storage_destination", None)) is not None:
@@ -209,37 +210,21 @@ class ToolWindows:
         """Route legacy callers to the unified AI task entry."""
         self.open_ai_translator()
 
-    def open_dictionary(self, query: str | None = None) -> None:
-        window = self._dictionary_window
-        if window is None:
-            from transbridge.ui.tools.dictionary_lookup import DictionaryLookupDialog
-
-            window = DictionaryLookupDialog(self._host.context)
-            self._dictionary_window = window
-            window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-            window.finished.connect(self._clear_dictionary_window)
-        else:
-            window.refresh_scope()
-        show_and_activate(window)
-        window.focus_query(query)
-
-    def _clear_dictionary_window(self) -> None:
-        self._dictionary_window = None
-
-    def refresh_open_dictionary(self) -> None:
-        if self._dictionary_window is not None:
-            self._dictionary_window.refresh_scope()
-
-    def open_history_search(self) -> None:
+    def _has_history_search_runtime(self) -> bool:
         runtime = getattr(self._host, "app_runtime", None)
         runtime_context = getattr(self._host, "runtime_context", None)
-        required = {"history_search", "history_search_tasks"}
-        if runtime is None or runtime_context is None or not required.issubset(runtime.use_cases.names()):
-            self._host.show_message("历史搜索当前不可用，请从完整桌面入口启动。")
-            return
+        return (
+            runtime is not None
+            and runtime_context is not None
+            and {"history_search", "history_search_tasks"}.issubset(runtime.use_cases.names())
+        )
+
+    def _create_unified_search_window(self, *, initial_tab: str, query: str | None = None, title: str):
         from transbridge.application.tasks import OwnerRef
         from transbridge.ui.tools.history_search import HistorySearchWindow
 
+        runtime = self._host.app_runtime
+        runtime_context = self._host.runtime_context
         window_id = self._next_history_search_window_id
         self._next_history_search_window_id += 1
         owner = OwnerRef(
@@ -253,14 +238,70 @@ class ToolWindows:
             runtime.use_cases.resolve("history_search_tasks"),
             owner,
             None,
+            app_context=getattr(self._host, "context", None),
+            initial_tab=initial_tab,
+            initial_query=query,
             taskbar_app_user_model_id=f"TransBridge.HistorySearch.{getpid()}.{window_id}",
         )
-        window.setWindowTitle(f"历史翻译与术语搜索 {window_id}")
+        window.setWindowTitle(title.format(window_id=window_id))
         icon_getter = getattr(self._host, "windowIcon", None)
         if callable(icon_getter):
             icon = icon_getter()
             if not icon.isNull():
                 window.setWindowIcon(icon)
+        return window_id, window
+
+    def open_dictionary(self, query: str | None = None) -> None:
+        window = self._dictionary_window
+        if window is None:
+            if self._has_history_search_runtime():
+                _window_id, window = self._create_unified_search_window(
+                    initial_tab="dictionary",
+                    query=query,
+                    title="词典与历史搜索",
+                )
+            else:
+                from transbridge.ui.tools.dictionary_lookup import DictionaryLookupDialog
+
+                window = DictionaryLookupDialog(self._host.context)
+                window.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            self._dictionary_window = window
+            window.finished.connect(self._clear_dictionary_window)
+            show_and_activate(window)
+            if hasattr(window, "focus_query"):
+                window.focus_query(query)
+            return
+
+        if hasattr(window, "refresh_dictionary"):
+            window.refresh_dictionary()
+            window.show_tab("dictionary", query)
+        else:
+            window.refresh_scope()
+            window.focus_query(query)
+        show_and_activate(window)
+
+    def _clear_dictionary_window(self) -> None:
+        self._dictionary_window = None
+
+    def refresh_open_dictionary(self) -> None:
+        if self._dictionary_window is not None:
+            if hasattr(self._dictionary_window, "refresh_dictionary"):
+                self._dictionary_window.refresh_dictionary()
+            else:
+                self._dictionary_window.refresh_scope()
+        for window in self._history_search_windows.values():
+            if hasattr(window, "refresh_dictionary"):
+                window.refresh_dictionary()
+
+    def open_history_search(self, query: str | None = None) -> None:
+        if not self._has_history_search_runtime():
+            self._host.show_message("历史搜索当前不可用，请从完整桌面入口启动。")
+            return
+        window_id, window = self._create_unified_search_window(
+            initial_tab="history",
+            query=query,
+            title="词典与历史搜索 {window_id}",
+        )
         self._history_search_windows[window_id] = window
         window.finished.connect(lambda _result=0, identity=window_id: self._clear_history_search(identity))
         window.destroyed.connect(lambda _obj=None, identity=window_id: self._clear_history_search(identity))

@@ -39,8 +39,8 @@ def _contains_highlight(image, rect, color):
 
 
 def test_result_highlights_are_literal_bilingual_and_preserve_plain_text(table, layout_app):
-    data = ("😀 <b>A.B</b> <axb>", "译文 a.b", "A.B.esp")
-    table.replace_results((data, ("axb", "axb", "axb.esp")), " a.b ")
+    data = ("😀 <b>A.B</b> <axb>", "译文 a.b", "个人库", "A.B.esp")
+    table.replace_results((data, ("axb", "axb", "个人库", "axb.esp")), " a.b ")
     settle_layout(layout_app)
     model = table.model()
     indexes = [model.index(0, column) for column in range(model.columnCount())]
@@ -52,7 +52,12 @@ def test_result_highlights_are_literal_bilingual_and_preserve_plain_text(table, 
 
     image = table.viewport().grab().toImage()
     color = table.itemDelegate()._formats[QPalette.ColorGroup.Active, False][1].background().color()
-    assert [_contains_highlight(image, table.visualRect(index), color) for index in indexes] == [True, True, False]
+    assert [_contains_highlight(image, table.visualRect(index), color) for index in indexes] == [
+        True,
+        True,
+        False,
+        False,
+    ]
     assert not _contains_highlight(image, table.visualRect(model.index(1, 0)), color)
 
     table.replace_results((data,), "")
@@ -62,7 +67,7 @@ def test_result_highlights_are_literal_bilingual_and_preserve_plain_text(table, 
 
 
 def test_custom_accent_refreshes_painted_matches_and_respects_state_foregrounds(table, layout_app, monkeypatch):
-    table.replace_results((("██ X ██", "", "██ X"),), "██ X")
+    table.replace_results((("██ X ██", "", "个人库", "██ X"),), "██ X")
     palette = table.palette()
     palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text, QColor("#525760"))
     palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#f9fafb"))
@@ -104,7 +109,7 @@ def test_custom_accent_refreshes_painted_matches_and_respects_state_foregrounds(
                 # path, including when its text happens to match the query.
                 image.fill(Qt.GlobalColor.transparent)
                 painter = QPainter(image)
-                table.itemDelegate().paint(painter, option, table.model().index(0, 2))
+                table.itemDelegate().paint(painter, option, table.model().index(0, 3))
                 painter.end()
                 assert _contains_highlight(image, option.rect, foreground)
                 if group == QPalette.ColorGroup.Active and not selected:
@@ -134,7 +139,7 @@ def test_custom_accent_refreshes_painted_matches_and_respects_state_foregrounds(
     ],
 )
 def test_highlight_positions_account_for_casefold_expansion_and_qt_text_offsets(table, text, query, expected):
-    table.replace_results(((text, "", ""),), query)
+    table.replace_results(((text, "", "个人库", ""),), query)
     document = dictionary_results._wrapped_document(text, table.font(), 140)
     selections = table.itemDelegate()._highlight(document, text, QTextCharFormat())
     assert [selection.cursor.selectedText() for selection in selections] == expected
@@ -146,7 +151,7 @@ def test_open_dictionary_repaints_matches_and_remeasures_when_theme_and_font_cha
     )
     service = ThemeService(layout_app, create_builtin_registry(), preferences)
     service.start()
-    original = ("██ X " * 22, "第二列", "原始来源.esp")
+    original = ("██ X " * 22, "第二列", "个人库", "原始来源.esp")
     table.replace_results((original,), "██ x")
     index = table.model().index(0, 0)
     table.setCurrentIndex(index)
@@ -175,11 +180,11 @@ def test_open_dictionary_repaints_matches_and_remeasures_when_theme_and_font_cha
 
 def test_unbroken_bilingual_text_wraps_when_columns_resize(table, layout_app):
     long_text = "ABCD123456" * 24
-    table.replace_results((("短词", long_text, "fixture.esp"),), "123")
+    table.replace_results((("短词", long_text, "个人库", "fixture.esp"),), "123")
     settle_layout(layout_app)
-    initial_widths = [table.columnWidth(column) for column in range(3)]
+    initial_widths = [table.columnWidth(column) for column in range(4)]
     initial_height = table.rowHeight(0)
-    assert initial_widths[0] > initial_widths[2] and initial_widths[1] > initial_widths[2]
+    assert initial_widths[0] > initial_widths[3] and initial_widths[1] > initial_widths[3]
     assert initial_height >= 3 * table.fontMetrics().height()
     assert table.horizontalScrollBar().maximum() == 0
 
@@ -188,7 +193,7 @@ def test_unbroken_bilingual_text_wraps_when_columns_resize(table, layout_app):
     assert all(table.columnWidth(column) > width for column, width in enumerate(initial_widths))
     assert table.rowHeight(0) < initial_height
 
-    table.replace_results((("短词", "短译", "fixture.esp"),), "")
+    table.replace_results((("短词", "短译", "个人库", "fixture.esp"),), "")
     settle_layout(layout_app)
     assert table.rowHeight(0) < 3 * table.fontMetrics().height()
 
@@ -202,7 +207,7 @@ def test_large_result_replacement_and_scrolling_only_measure_visible_rows(table,
         return wrapped_document(text, font, width)
 
     monkeypatch.setattr(dictionary_results, "_wrapped_document", observe)
-    table.replace_results(tuple((f"row {row}", "译文", "fixture.esp") for row in range(40_000)), "")
+    table.replace_results(tuple((f"row {row}", "译文", "个人库", "fixture.esp") for row in range(40_000)), "")
     settle_layout(layout_app)
     model = table.model()
     assert model.rowCount() == 40_000

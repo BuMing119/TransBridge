@@ -152,6 +152,7 @@ def test_dictionary_long_results_fit_the_lookup_window(layout_app, tmp_path):
         assert tuple(model.index(0, column).data() for column in range(model.columnCount())) == (
             LONG_NAME,
             translation,
+            "个人库",
             LONG_PATH,
         )
         _assert_resizable(layout_app, view, (), widths=(850, 640, 1200))

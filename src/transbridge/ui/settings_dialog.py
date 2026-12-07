@@ -86,6 +86,7 @@ class SettingsDialog(QDialog):
         task_result_preferences=None,
         text_encoding_defaults: TextEncodingDefaults | None = None,
         storage_blocker: Callable[[], str] | None = None,
+        app_context: object | None = None,
     ) -> None:
         super().__init__(parent)
         configure_dialog(self)
@@ -100,6 +101,7 @@ class SettingsDialog(QDialog):
         self._task_result_preferences = task_result_preferences
         self._text_encoding_defaults = text_encoding_defaults or TextEncodingDefaults()
         self._storage_blocker = storage_blocker
+        self._app_context = app_context
         self.storage_destination: Path | None = None
         self._config_draft = SettingsConfigDraft(
             llm_config,
@@ -193,6 +195,8 @@ class SettingsDialog(QDialog):
                 return False
         if not self._save_text_encodings():
             return False
+        if not self._save_dictionary_preferences():
+            return False
         result = self._theme_service.set_preference(preference, persist=True)
         if result.status is ThemeApplyStatus.FAILED:
             message = _safe_apply_message(result, self._gettext)
@@ -243,6 +247,18 @@ class SettingsDialog(QDialog):
             return False
         return True
 
+    def _save_dictionary_preferences(self) -> bool:
+        page = self._settings_pages.get(SettingsSection.DICTIONARY)
+        save = getattr(page, "save", None)
+        if not callable(save):
+            return True
+        try:
+            save()
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            self._show_notice(f"无法保存翻译词典设置：{exc}。请重试。", error=True)
+            return False
+        return True
+
     def reject(self) -> None:
         self.done(QDialog.DialogCode.Rejected)
 
@@ -280,6 +296,7 @@ class SettingsDialog(QDialog):
         )
         self._provider_metadata.setText(provider_text)
         update_accessible_state(self._provider_metadata, provider_text)
+        dictionary_page = self._settings_pages.get(SettingsSection.DICTIONARY)
         self._apply_button.setEnabled(
             self._state.dirty
             or preference != self._state.active_preference
@@ -287,6 +304,7 @@ class SettingsDialog(QDialog):
             or self._config_draft.has_paratranz
             or self._task_result_preferences is not None
             or self._settings_pages[SettingsSection.TEXT_ENCODING].dirty
+            or bool(getattr(dictionary_page, "dirty", False))
         )
 
     def _refresh_preview(self) -> None:
@@ -401,6 +419,10 @@ class SettingsDialog(QDialog):
         self._disposed = True
         for controller in getattr(self, "_connection_controllers", ()):
             controller.close()
+        for page in getattr(self, "_settings_pages", {}).values():
+            dispose = getattr(page, "dispose", None)
+            if callable(dispose):
+                dispose()
         try:
             self._theme_service.theme_changed.disconnect(self._on_active_theme_changed)
         except (TypeError, RuntimeError):

@@ -13,6 +13,7 @@ class SettingsSection(StrEnum):
     PARATRANZ = "paratranz"
     AI_DEFAULTS = "ai_defaults"
     TERMINOLOGY = "terminology"
+    DICTIONARY = "dictionary"
     TASK_RESULTS = "task_results"
     TEXT_ENCODING = "text_encoding"
     ADVANCED = "advanced"
@@ -34,6 +35,10 @@ class SettingsSection(StrEnum):
             "paratranz_service": cls.PARATRANZ,
             "defaults": cls.AI_DEFAULTS,
             "terms": cls.TERMINOLOGY,
+            "dict": cls.DICTIONARY,
+            "tm": cls.DICTIONARY,
+            "translation_memory": cls.DICTIONARY,
+            "translation_dictionary": cls.DICTIONARY,
             "security": cls.ADVANCED,
             "mcp": cls.ADVANCED,
         }
@@ -51,7 +56,8 @@ SECTION_LABELS: tuple[tuple[SettingsSection, str], ...] = (
     (SettingsSection.EMBEDDING, "Embedding 与语义检索"),
     (SettingsSection.PARATRANZ, "ParaTranz"),
     (SettingsSection.AI_DEFAULTS, "AI 默认参数"),
-    (SettingsSection.TERMINOLOGY, "术语与词典"),
+    (SettingsSection.TERMINOLOGY, "术语库"),
+    (SettingsSection.DICTIONARY, "翻译词典"),
     (SettingsSection.TASK_RESULTS, "结果与冲突"),
     (SettingsSection.TEXT_ENCODING, "文本编码"),
     (SettingsSection.ADVANCED, "高级与安全"),

@@ -513,3 +513,19 @@ msgstr ""
 #: ui/settings_dialog.py
 msgid "服务设置已保存，但所选主题已不可用；当前主题保持不变。"
 msgstr ""
+
+#: ui/shell/action_catalog.py
+msgid "词典与历史搜索…"
+msgstr ""
+
+#: ui/shell/action_catalog.py
+msgid "打开统一搜索窗口，检索当前词典及全部本地历史译文与术语"
+msgstr ""
+
+#: ui/shell/action_catalog.py
+msgid "翻译词典设置…"
+msgstr ""
+
+#: ui/shell/action_catalog.py
+msgid "管理翻译词典自动存入、套用与主库"
+msgstr ""

@@ -1,10 +1,11 @@
 """Exercise the read-only lookup window against SQLite libraries."""
 
 from pathlib import PureWindowsPath
+import sqlite3
 from threading import Event
 from types import SimpleNamespace
 
-from PyQt6.QtWidgets import QApplication, QComboBox, QPushButton, QWidget
+from PyQt6.QtWidgets import QApplication, QComboBox, QMessageBox, QPushButton, QWidget
 import pytest
 
 from tests.ui.fixtures.dictionary import wait_for_dictionary
@@ -33,7 +34,7 @@ def context(qapp, monkeypatch):
 
 def visible_rows(panel):
     model = panel._table.model()
-    return [tuple(model.index(i, col).data() for col in range(3)) for i in range(model.rowCount())]
+    return [tuple(model.index(i, col).data() for col in range(4)) for i in range(model.rowCount())]
 
 
 def test_dictionary_tool_opens_one_modeless_lookup_without_an_active_source(context, tmp_path, monkeypatch):
@@ -49,7 +50,8 @@ def test_dictionary_tool_opens_one_modeless_lookup_without_an_active_source(cont
         assert panel.isVisible() and not panel.isModal()
         assert panel.parent() is None
         assert panel.focusWidget() is panel._search
-        assert not panel.findChildren(QComboBox) and not panel.findChildren(QPushButton)
+        assert panel.findChildren(QComboBox) == [panel._library_combo]
+        assert panel.findChildren(QPushButton) == [panel._copy_btn]
         assert list(tmp_path.iterdir()) == []
         assert panel._count.text() == "0 条结果"
         tools.open_dictionary()
@@ -70,12 +72,27 @@ def test_lookup_matches_either_text_across_libraries_and_preserves_sources(conte
     try:
         panel.focus_query("lIgHt")
         wait_for_dictionary(panel)
-        assert set(visible_rows(panel)) == {("Light", "轻型", "ArmorPatch"), ("Light", "照明", "Torches")}
+        assert set(visible_rows(panel)) == {
+            ("Light", "轻型", "主库：未选用", "ArmorPatch"),
+            ("Light", "照明", "个人库", "Torches"),
+        }
         for query, expected in (("型", ["轻型"]), ("armorpatch", []), ("[", ["火把"]), ("", ["火把", "轻型", "照明"])):
             panel._search.setText(query)
             wait_for_dictionary(panel)
             assert sorted(row[1] for row in visible_rows(panel)) == sorted(expected)
             assert panel._count.text() == f"{len(expected)} 条结果"
+
+        # Library filter narrows to personal or named main library, and copy button copies selected translation.
+        panel._library_combo.setCurrentIndex(panel._library_combo.findData(""))
+        wait_for_dictionary(panel)
+        assert sorted(row[1] for row in visible_rows(panel)) == ["火把", "照明"]
+        panel._library_combo.setCurrentIndex(panel._library_combo.findData("未选用"))
+        wait_for_dictionary(panel)
+        assert visible_rows(panel) == [("Light", "轻型", "主库：未选用", "ArmorPatch")]
+        panel._table.selectRow(0)
+        assert panel._copy_btn.isEnabled()
+        panel._copy_btn.click()
+        assert QApplication.clipboard().text() == "轻型"
         assert lib.active_main() == ""
     finally:
         panel.close()
@@ -86,20 +103,20 @@ def test_lookup_refreshes_language_and_ignores_retired_reads(context, tmp_path, 
     DictionaryLibrary(tmp_path).save([entry], "EnglishFile")
     DictionaryLibrary(tmp_path, source_locale="de").save([entry], "GermanFile")
     started, release, exited = Event(), Event(), Event()
-    read = DictionaryLibrary.lookup_rows
+    read = DictionaryLibrary.library_entries
 
-    def slow_english_read(library):
+    def slow_english_read(library, *, library_name=None):
         if library.source_locale == "en":
             started.set()
             try:
                 assert release.wait(5)
-                yield from read(library)
+                yield from read(library, library_name=library_name)
             finally:
                 exited.set()
         else:
-            yield from read(library)
+            yield from read(library, library_name=library_name)
 
-    monkeypatch.setattr(DictionaryLibrary, "lookup_rows", slow_english_read)
+    monkeypatch.setattr(DictionaryLibrary, "library_entries", slow_english_read)
     panel = DictionaryLookupDialog(context, base_dir=tmp_path)
     try:
         assert started.wait(5)
@@ -110,7 +127,7 @@ def test_lookup_refreshes_language_and_ignores_retired_reads(context, tmp_path, 
         release.set()
         assert exited.wait(5)
         QApplication.processEvents()
-        assert visible_rows(panel) == [("Hello", "你好", "GermanFile")]
+        assert visible_rows(panel) == [("Hello", "你好", "个人库", "GermanFile")]
     finally:
         release.set()
         panel.close()
@@ -120,3 +137,51 @@ def test_workbench_dictionary_source_path_from_esp():
     ctx = SimpleNamespace(active_slot=SimpleNamespace(esp_path="D:/mods/LegacyPatch.esp"))
     assert PureWindowsPath(dictionary_source_path(ctx)) == PureWindowsPath("D:/mods/LegacyPatch.esp")
     assert dictionary_mod_id(ctx) == "LegacyPatch"
+
+
+def test_lookup_warns_and_shows_bottom_notice_on_unsupported_legacy_library(context, tmp_path, monkeypatch):
+    legacy_dir = tmp_path / "legacy_db"
+    legacy_dir.mkdir()
+    with sqlite3.connect(legacy_dir / "libraries.sqlite3") as db:
+        db.execute("PRAGMA application_id = 0x54424C42")
+        db.execute("PRAGMA user_version = 3")
+        db.commit()
+
+    valid_dir = tmp_path / "valid_db"
+    valid_dir.mkdir()
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, title, text: warnings.append((title, text)))
+
+    use_valid = False
+    monkeypatch.setattr(
+        dictionary_lookup,
+        "dictionary_library",
+        lambda *_args: DictionaryLibrary(valid_dir if use_valid else legacy_dir),
+    )
+
+    panel = DictionaryLookupDialog(context, base_dir=legacy_dir)
+    try:
+        wait_for_dictionary(panel)
+        assert warnings == [("不支持的词典文件", "检测到不支持的词典文件，无法读取。")]
+        assert "检测到不支持的词典文件" in panel.view._status.text()
+        assert "Schema" not in panel.view._status.text()
+        assert panel._count.text() == ""
+
+        panel.refresh_scope()
+        wait_for_dictionary(panel)
+        assert len(warnings) == 1
+
+        use_valid = True
+        context.text_encodings_changed.emit()
+        wait_for_dictionary(panel)
+        assert panel.view._status.text() == ""
+        assert panel._count.text() == "0 条结果"
+        assert len(warnings) == 1
+
+        use_valid = False
+        panel.refresh_scope()
+        wait_for_dictionary(panel)
+        assert warnings == [("不支持的词典文件", "检测到不支持的词典文件，无法读取。")] * 2
+        assert panel.view._status.text() == warnings[-1][1]
+    finally:
+        panel.close()

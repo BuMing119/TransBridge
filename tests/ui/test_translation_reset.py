@@ -247,7 +247,7 @@ def test_right_click_on_selected_row_keeps_multi_selection(preview, monkeypatch)
         QContextMenuEvent(QContextMenuEvent.Reason.Mouse, position, table.viewport().mapToGlobal(position)),
     )
 
-    assert opened == [["标签", "翻译状态", "", "取消翻译"]]
+    assert opened == [["标签", "翻译状态", "", "查询词典…", "", "取消翻译"]]
     assert "2 条" in confirmations[0]
     assert entries[0].translation == entries[2].translation == ""
     assert entries[1].translation == "译文 1"

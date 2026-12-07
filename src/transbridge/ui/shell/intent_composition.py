@@ -80,6 +80,7 @@ class ShellIntentComposition:
             refresh_projects=callback(IntentId.PROJECT_REFRESH),
             show_appearance=callback(IntentId.SETTINGS_APPEARANCE),
             show_config=callback(IntentId.SETTINGS_SERVICES),
+            show_dictionary_settings=callback(IntentId.SETTINGS_DICTIONARY),
             show_terminology_alignment=callback(IntentId.SETTINGS_TERMINOLOGY_ALIGNMENT),
             clear_alignment_cache=callback(IntentId.SETTINGS_ALIGNMENT_CACHE_CLEAR),
             open_ai_translator=callback(IntentId.TRANSLATION_AI),
@@ -311,6 +312,7 @@ class ShellIntentComposition:
         register(IntentId.VIEW_SMART_ASSISTANT, _call(host.tool_windows.toggle_smart_assistant))
         register(IntentId.SETTINGS_APPEARANCE, _call(host.tool_windows.show_ui_settings))
         register(IntentId.SETTINGS_SERVICES, _call(lambda: host.tool_windows.show_ui_settings("ai_service")))
+        register(IntentId.SETTINGS_DICTIONARY, _call(lambda: host.tool_windows.show_ui_settings("dictionary")))
         register(IntentId.SETTINGS_TERMINOLOGY_ALIGNMENT, _call(lambda: get_alignment_consent().configure(host)))
         register_alignment_cache_action(self.router, host)
         register(IntentId.SETTINGS_ACCOUNT, _call(host.tool_windows.show_user), availability=self._has_current_user)
