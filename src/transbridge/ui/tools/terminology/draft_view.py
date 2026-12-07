@@ -35,6 +35,7 @@ class DraftView(QWidget):
         layout.addWidget(self.filters)
         self.add_button = QPushButton("＋  新增术语", self)
         ComponentStyle.apply_static(self.add_button, ComponentKind.BUTTON)
+        self.filters.layout().addWidget(self.add_button)
         self.edit_button = QPushButton("编辑词条")
         self.confirm_button = QPushButton("确认当前译名")
         self.suppress_button = ReservedTextButton("停用", ("停用", "启用"))

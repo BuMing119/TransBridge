@@ -107,7 +107,7 @@ def test_terminology_action_shapes_and_filter_keyboard_fit_narrow_window(workben
             filters.apply_button,
             filters.reset_button,
             window.conflicts_view.pane.save_button,
-            terms.build_details_button,
+            terms.extract_button,
             window.build_view.build_button,
             terms.review_button,
         )
@@ -116,7 +116,7 @@ def test_terminology_action_shapes_and_filter_keyboard_fit_narrow_window(workben
             assert button.property("tbComponentKind") == "button"
             assert button.sizeHint().height() == reference_height
         filters.search.setText("not yet applied")
-        terms.editor_dialog.activateWindow()
+        window.activateWindow()
         filters.apply_button.setFocus()
         settle_layout(layout_app)
         assert filters.apply_button.hasFocus()

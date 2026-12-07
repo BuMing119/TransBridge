@@ -66,6 +66,7 @@ def review_window(repo, read, *, show=True):
         )
     )
     window._preflight_started = True
+    window.show()
     if show:
         window.terms_view.show_attention()
     return window
@@ -137,21 +138,15 @@ def test_conflict_window_fits_screen_with_long_judgment():
     repo.put_build(build)
     window = review_window(repo, lambda group, context, **kwargs: review_details(build, group))
     try:
+        window.show()
+        window.terms_view.show_attention()
         window.bind_page("conflicts", build.ref)
         _wait(lambda: window.conflicts_view.pane.details is not None)
-        dialog = window.terms_view.conflict_dialog
-        dialog.resize(4000, 3000)
-        dialog.open_task()
-        _APP.processEvents()
-        available = dialog.screen().availableGeometry()
-        assert available.contains(dialog.frameGeometry())
+        available = window.screen().availableGeometry()
+        assert available.contains(window.frameGeometry())
         window.conflicts_view.pane.judgment_toggle.click()
         _APP.processEvents()
-        assert available.contains(dialog.frameGeometry())
-        dialog.close()
-        dialog.open_task()
-        _APP.processEvents()
-        assert available.contains(dialog.frameGeometry())
+        assert available.contains(window.frameGeometry())
     finally:
         _close(window)
 

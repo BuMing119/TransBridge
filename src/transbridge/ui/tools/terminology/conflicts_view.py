@@ -4,7 +4,6 @@
 from PyQt6.QtCore import QSignalBlocker, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QPalette
 from PyQt6.QtWidgets import (
-    QComboBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -21,6 +20,7 @@ from PyQt6.QtWidgets import (
 )
 
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.ui.foundation.components.elided_combo_box import ElidedComboBox
 from transbridge.ui.foundation.components.review import wrap_review_table
 
 from .conflict_review_pane import ConflictReviewPane
@@ -106,7 +106,7 @@ class ConflictsView(QWidget):
         self.search.setAccessibleName("搜索异译原名或译名")
         left.addWidget(self.search)
         filters = QHBoxLayout()
-        self.risk = QComboBox(self.queue)
+        self.risk = ElidedComboBox(self.queue)
         ComponentStyle.apply_static(self.risk, ComponentKind.INPUT)
         self.risk.setAccessibleName("异译风险筛选")
         for title, value in (("全部优先级", "all"), ("优先处理", "high"), ("一般", "medium")):

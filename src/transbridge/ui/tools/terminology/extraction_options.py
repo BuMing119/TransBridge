@@ -2,7 +2,10 @@
 """User choices for a project terminology extraction run."""
 
 from PyQt6.QtCore import QSignalBlocker, pyqtSignal
-from PyQt6.QtWidgets import QCheckBox, QComboBox, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QCheckBox, QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+
+from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.ui.foundation.components.elided_combo_box import ElidedComboBox
 
 
 class ExtractionOptionsView(QWidget):
@@ -14,10 +17,13 @@ class ExtractionOptionsView(QWidget):
         self._restored = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
         choices = QHBoxLayout()
+        choices.setSpacing(10)
         choices.addWidget(QLabel("提取方式", self))
-        self.mode = QComboBox(self)
+        self.mode = ElidedComboBox(self)
         self.mode.setAccessibleName("术语提取方式")
+        ComponentStyle.apply_static(self.mode, ComponentKind.INPUT)
         self.mode.addItem("规则整理＋LLM 抽取（推荐）", True)
         self.mode.addItem("仅规则整理", False)
         choices.addWidget(self.mode, 1)
@@ -25,12 +31,21 @@ class ExtractionOptionsView(QWidget):
         self.force.setToolTip("重新请求模型；不复用之前成功的抽取批次。")
         choices.addWidget(self.force)
         layout.addLayout(choices)
-        self.model = QLabel(self)
+
+        info_card = QFrame(self)
+        info_card.setProperty("tbTerminologySoftCard", True)
+        info_layout = QVBoxLayout(info_card)
+        info_layout.setContentsMargins(12, 10, 12, 10)
+        info_layout.setSpacing(4)
+        self.model = QLabel(info_card)
         self.model.setWordWrap(True)
-        layout.addWidget(self.model)
-        self.description = QLabel(self)
+        self.model.setProperty("tbSecondary", True)
+        info_layout.addWidget(self.model)
+        self.description = QLabel(info_card)
         self.description.setWordWrap(True)
-        layout.addWidget(self.description)
+        self.description.setProperty("tbSecondary", True)
+        info_layout.addWidget(self.description)
+        layout.addWidget(info_card)
         self._render_mode()
         self.mode.currentIndexChanged.connect(self._mode_changed)
         self.force.toggled.connect(self._user_change)

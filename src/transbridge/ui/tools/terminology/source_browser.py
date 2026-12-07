@@ -6,7 +6,6 @@ from __future__ import annotations
 from PyQt6.QtCore import QAbstractTableModel, QModelIndex, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QAbstractItemView,
-    QComboBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -18,6 +17,7 @@ from PyQt6.QtWidgets import (
 )
 
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, WrappingLabel
+from transbridge.ui.foundation.components.elided_combo_box import ElidedComboBox
 
 from .async_row_filter import AsyncRowFilter
 from .filtered_rows_model import FilteredRowsModel
@@ -92,17 +92,18 @@ class SourceBrowser(QWidget):
         self.search.setAccessibleName("搜索全部方案映射")
         ComponentStyle.apply_static(self.search, ComponentKind.INPUT)
         toolbar.addWidget(self.search, 2)
-        self.scope = QComboBox(self)
+        self.scope = ElidedComboBox(self)
         self.scope.setAccessibleName("术语使用范围")
         for label, value in (("全部范围", ""), ("整个项目", "project"), ("指定插件", "plugin")):
             self.scope.addItem(label, value)
         ComponentStyle.apply_static(self.scope, ComponentKind.INPUT)
         toolbar.addWidget(self.scope, 1)
-        self.state_filter = QComboBox(self)
+        self.state_filter = ElidedComboBox(self)
         self.state_filter.setAccessibleName("方案映射状态")
         self.state_filter.addItem("全部匹配状态", "")
         for value in ("effective", "scheme_owned", "base_missing", "base_inactive", "unmapped"):
             self.state_filter.addItem(_state_label(value), value)
+        ComponentStyle.apply_static(self.state_filter, ComponentKind.INPUT)
         toolbar.addWidget(self.state_filter)
         toolbar.addStretch(1)
         layout.addLayout(toolbar)

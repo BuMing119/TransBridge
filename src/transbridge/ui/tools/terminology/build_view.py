@@ -60,7 +60,7 @@ class BuildView(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(12)
 
         self.preflight_button = QPushButton("重新检查", self)

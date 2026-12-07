@@ -2,11 +2,12 @@
 """Explicit, full-collection filtering controls shared by terminology tables."""
 
 from PyQt6.QtCore import QSignalBlocker, pyqtSignal
-from PyQt6.QtWidgets import QComboBox, QHBoxLayout, QLineEdit, QPushButton, QWidget
+from PyQt6.QtWidgets import QHBoxLayout, QLineEdit, QPushButton, QWidget
 
 from transbridge.application.terminology.browse_queries import TermBrowseStatus, TermFilter
 from transbridge.application.terminology.models import ScopeKind
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.ui.foundation.components.elided_combo_box import ElidedComboBox
 
 
 class TermFilterBar(QWidget):
@@ -21,11 +22,11 @@ class TermFilterBar(QWidget):
         self.search.setClearButtonEnabled(True)
         self.search.setAccessibleName("搜索全部术语")
         self.search.setAccessibleDescription("按 Enter 应用搜索；清空会立即移除搜索条件，保留范围和状态筛选。")
-        self.scope = QComboBox(self)
+        self.scope = ElidedComboBox(self)
         self.scope.setAccessibleName("术语范围筛选")
         for text, value in (("全部范围", None), ("整个项目", ScopeKind.PROJECT), ("指定插件", ScopeKind.PLUGIN)):
             self.scope.addItem(text, value)
-        self.status = QComboBox(self)
+        self.status = ElidedComboBox(self)
         self.status.setAccessibleName("草稿状态筛选")
         for text, value in (
             ("全部状态", None),
@@ -43,7 +44,7 @@ class TermFilterBar(QWidget):
         for button in (self.apply_button, self.reset_button):
             ComponentStyle.apply_static(button, ComponentKind.BUTTON)
         for widget in (self.search, self.scope, self.status):
-            widget.setProperty("tbComponentKind", "input")
+            ComponentStyle.apply_static(widget, ComponentKind.INPUT)
         layout.addWidget(self.search, 1)
         layout.addWidget(self.scope)
         layout.addWidget(self.status)

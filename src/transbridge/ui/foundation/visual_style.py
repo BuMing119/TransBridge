@@ -108,7 +108,7 @@ QToolButton[tbNavIntent="true"]:pressed {{
 
 QFrame#terminologyWorkbenchSurface {{
     color: {text.canonical};
-    background: {surface.canonical};
+    background: {window.canonical};
     border: 0;
     border-radius: 0;
 }}
@@ -116,6 +116,26 @@ QFrame#terminologyHeader {{
     background: {surface.canonical};
     border: 0;
     border-bottom: 1px solid {subtle_border.canonical};
+}}
+QFrame#terminologyWorkspaceCard {{
+    color: {text.canonical};
+    background: {surface.canonical};
+    border: 1px solid {subtle_border.canonical};
+    border-radius: {radius_large}px;
+}}
+QFrame#terminologyOperationNotice {{
+    color: {text.canonical};
+    background: {surface.canonical};
+    border: 0;
+    border-top: 1px solid {subtle_border.canonical};
+}}
+QPushButton[tbTerminologyMenuButton="true"] {{
+    padding-right: 22px;
+}}
+QPushButton[tbTerminologyMenuButton="true"]::menu-indicator {{
+    subcontrol-origin: padding;
+    subcontrol-position: right center;
+    right: 6px;
 }}
 QLabel[tbTerminologyBrandTitle="true"] {{
     color: {text.canonical};
@@ -150,7 +170,7 @@ QToolButton[tbTerminologyCompactNav="true"]:checked {{
     font-weight: 600;
 }}
 QStackedWidget#terminologyObjectPages {{
-    background: {surface.canonical};
+    background: {window.canonical};
     border: 0;
 }}
 QLabel[tbTerminologyPageTitle="true"] {{

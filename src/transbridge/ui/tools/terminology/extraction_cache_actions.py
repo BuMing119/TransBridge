@@ -2,7 +2,7 @@
 """Explicit project extraction-cache maintenance, separate from draft actions."""
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QPushButton
+from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton
 
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 
@@ -15,13 +15,20 @@ class ExtractionCacheActions:
         self._busy = False
         self._task_busy = window._workflow.task_busy
         options = window.build_view.extraction_options
+        divider = QFrame(options)
+        divider.setProperty("tbSectionDivider", True)
+        options.layout().addWidget(divider)
         self.button = QPushButton("清理当前项目提取缓存", options)
         self.button.setAutoDefault(False)
         self.button.setToolTip("清理本项目所有翻译版本共用的提取缓存；保留草稿、人工决定和已发布术语。")
         ComponentStyle.apply_static(self.button, ComponentKind.BUTTON)
+        hint = QLabel("提取缓存由当前项目所有翻译版本共用；清理后保留草稿与已发布术语。", options)
+        hint.setWordWrap(True)
+        hint.setProperty("tbSecondary", True)
         row = QHBoxLayout()
+        row.setSpacing(10)
+        row.addWidget(hint, 1)
         row.addWidget(self.button)
-        row.addStretch(1)
         options.layout().addLayout(row)
         self.status = QLabel(options)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
@@ -30,6 +37,8 @@ class ExtractionCacheActions:
         options.layout().addWidget(self.status)
         self._runner = AsyncActionRunner(options, on_error=self._failed)
         self.button.clicked.connect(self.clear)
+        if hasattr(window, "schemes_view"):
+            window.schemes_view.clear_cache_requested.connect(self.clear)
         window.task_changed.connect(self._task_changed)
         window.context_invalidated.connect(self.close)
         window.closed.connect(self.close)

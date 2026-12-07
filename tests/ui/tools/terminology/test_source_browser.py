@@ -192,21 +192,16 @@ def test_profile_refresh_preserves_navigation_and_project_actions_remain_availab
     conflicts.show_equivalent_results = lambda: None
     view = TermsView(DraftView(QStandardItemModel()), conflicts, build)
     view.render_source(_state(ProfileTermMapping("Dragon", "巨龙")))
-    view.source_button.click()
+    view.show_source()
     view.show()
     _APP.processEvents()
-    build.show()  # A delayed project preflight/build completion requests visibility.
     assert view.source_browser.isVisible()
+    assert view.source_browser.window() is view
+    view.open_build()
+    assert view.extract_dialog.isVisible()
     assert build.isVisible()
-    assert view._project_actions.isVisible()
-    assert view.source_browser.window() is view.editor_dialog
-    view.build_details_button.click()
-    assert not build.isVisible()
-    assert view._project_actions.isVisible()
-    view.build_details_button.click()
-    assert build.isVisible()
+    view.extract_dialog.close()
     view.all_terms_button.click()
-    assert build.isVisible()
     view.render_source(_state(ProfileTermMapping("Dragon", "巨龙")))
     assert view.pages.currentIndex() == 1  # Refreshing the same copy preserves navigation.
     view.close()

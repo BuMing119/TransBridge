@@ -8,6 +8,7 @@ from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 from transbridge.ui.foundation.components.review import wrap_review_table
 from transbridge.ui.foundation.components.selection_footer import SelectionFooterBar
 
+from .empty_onboarding import TerminologyEmptyState
 from .pagination_bar import PaginationBar
 from .term_filters import TermFilterBar
 
@@ -17,12 +18,15 @@ class EffectiveTermsView(QWidget):
     edit_requested = pyqtSignal(object)
     scheme_edit_requested = pyqtSignal(object)
     start_requested = pyqtSignal()
+    extract_requested = pyqtSignal()
+    import_requested = pyqtSignal()
 
     def __init__(self, model, parent=None):
         super().__init__(parent)
         self._has_version = self._has_draft = self._has_profile = False
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
         self.description = QLabel("", self)
         self.description.setWordWrap(True)
         self.description.hide()
@@ -40,11 +44,18 @@ class EffectiveTermsView(QWidget):
         layout.addWidget(self._table_surface, 1)
         self.empty_panel = QWidget(self)
         empty_layout = QVBoxLayout(self.empty_panel)
+        empty_layout.setContentsMargins(16, 16, 16, 16)
+        empty_layout.setSpacing(10)
         empty_layout.addStretch(1)
         self.empty = QLabel(self.empty_panel)
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty.setWordWrap(True)
+        self.empty.setProperty("tbSecondary", True)
         empty_layout.addWidget(self.empty)
+        self.onboarding = TerminologyEmptyState(self.empty_panel)
+        self.onboarding.extract_requested.connect(self.extract_requested)
+        self.onboarding.import_requested.connect(self.import_requested)
+        empty_layout.addWidget(self.onboarding)
         self.empty_action = QPushButton("导入术语…", self.empty_panel)
         self.empty_action.setProperty("tbComponentKind", "button")
         self.empty_action.clicked.connect(self.start_requested)
@@ -92,17 +103,20 @@ class EffectiveTermsView(QWidget):
             not empty or bool(self.filters.search.text()) or self.filters.scope.currentData() is not None
         )
         self.pagination.setVisible(not empty or bool(state.error))
-        if self.filters.search.text() or self.filters.scope.currentData() is not None:
+        filtering = bool(self.filters.search.text()) or self.filters.scope.currentData() is not None
+        first_use = False
+        if filtering:
             message = "没有符合当前筛选条件的术语。\n清空搜索或选择全部范围后重新筛选。"
         elif not self._has_version and not self._has_profile:
-            message = (
-                "草稿尚未发布，因此当前没有生效术语。\n前往编辑草稿，检查并发布后会显示在这里。"
-                if self._has_draft
-                else "还没有可用术语。点击上方“导入术语…”添加术语文件或词库。"
-            )
+            if self._has_draft:
+                message = "草稿尚未发布，因此当前没有生效术语。\n前往编辑草稿，检查并发布后会显示在这里。"
+            else:
+                first_use = True
+                message = "还没有可用术语。可直接从当前项目提取，或导入已有词库。"
         else:
             message = "当前选择中没有可用术语。可切换译名方案，或点击上方“导入术语…”。"
         self.empty.setText(message)
+        self.onboarding.setVisible(empty and first_use)
         self.empty_action.hide()
         count = len(self.table.selectionModel().selectedRows()) if not empty else 0
         action = self.scheme_edit_button if self._has_profile else self.edit_button

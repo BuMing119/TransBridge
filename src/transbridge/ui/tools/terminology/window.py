@@ -41,6 +41,7 @@ from .sync_task_adapter import TerminologySyncTaskAdapter
 from .sync_view import TerminologySyncPanel
 from .table_models import decision_status_label as _decision_status_label, make_table_model
 from .task_adapter import TerminologyTaskViewState
+from .task_dialog import fit_window_to_screen
 from .term_browsing import TermBrowsingController
 from .version_interactions import VersionInteractionController
 from .view_models import TerminologyArea, TerminologyPreflightViewState, business_diagnostic
@@ -69,12 +70,14 @@ class TerminologyWindow(QWidget):
         self.setProperty("tbTaskDialog", True)
         self.resize(1180, 760)
         self.setMinimumSize(760, 560)
+        fit_window_to_screen(self, only_if_overflow=True)
         self.setAccessibleName("项目术语工作台")
         self._actions = AsyncActionRunner(self, on_error=self._show_command_error)
         self._preflight_started = False
         self._initial_assets_requested = False
         self._task_refs: dict[str, JobRef] = {}
         self._displayed_run_id: str | None = None
+        self._displayed_build_run_id: str | None = None
         self._finished_runs: set[str] = set()
         self._conflict_filter = ConflictFilter(review_state="pending")
         self._closed = False
@@ -169,12 +172,13 @@ class TerminologyWindow(QWidget):
         self.build_view.preflight_requested.connect(self.run_preflight)
         self.build_view.extraction_options.changed.connect(self.extraction_options_changed)
         self.build_view.build_requested.connect(self._start_build)
-        self.build_view.cancel_requested.connect(self._cancel_displayed)
+        self.build_view.cancel_requested.connect(lambda: self._cancel_run(self._displayed_run_id))
         self.build_view.terms_requested.connect(lambda: self.terms_view._set_page(0))
         self.build_view.versions_requested.connect(lambda: self.workspace.set_current_area(TerminologyArea.VERSIONS))
         self.terms_view = TermsView(
             self.draft_view, self.conflicts_view, self.build_view, self, effective=self.effective_view
         )
+        self.terms_view.progress_card.cancel_requested.connect(lambda: self._cancel_run(self._displayed_build_run_id))
         self.schemes_view = TerminologySchemesView(self)
         self._schemes = TerminologySchemesController(
             self.schemes_view,
@@ -291,11 +295,13 @@ class TerminologyWindow(QWidget):
         self.build_view.preflight_button.show()
         self.build_view.build_button.setText("提取术语")
         self.build_view.build_button.setEnabled(True)
-        self.build_view.show()
         self._bind_existing_assets()
 
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt API
-        if not self._closed and not self._save_close.allow_close():
+        if not self._closed and (
+            (hasattr(self, "_conflict_review") and not self._conflict_review.allow_leave())
+            or not self._save_close.allow_close()
+        ):
             event.ignore()
             return
         if not self._closed:
@@ -321,7 +327,7 @@ class TerminologyWindow(QWidget):
         self.build_view.preflight_button.setEnabled(True)
         self.build_view.set_preflight(state)
         if self.operation_notice.message.text() == "正在检查当前工程、翻译版本和来源…":
-            self.operation_notice.hide()
+            self.operation_notice.clear()
         self.workspace.set_context(state.project_display_name, state.variant_display_name, state.source_count)
         if state.ready:
             self.versions_view.set_context(state.current_version_value)
@@ -336,7 +342,7 @@ class TerminologyWindow(QWidget):
         state = preflight_failed(self.presenter.context, message=str(error))
         self.build_view.set_preflight(state)
         self.workspace.set_context(state.project_display_name, state.variant_display_name, state.source_count)
-        if self.terms_view.build_details_button.isChecked():
+        if self.terms_view.extract_dialog.isVisible():
             self.operation_notice.show_error(notice)
 
     def _bind_existing_assets(self, workload=None, run_id=None) -> None:
@@ -420,6 +426,8 @@ class TerminologyWindow(QWidget):
         self._task_refs[run_id] = value
         if run_id == self._displayed_run_id:
             self.build_view.cancel_button.setEnabled(True)
+        if run_id == self._displayed_build_run_id:
+            self.terms_view.progress_card.cancel_button.setEnabled(True)
         self.operation_notice.show_message(message)
 
     def _show_command_error(self, error: Exception) -> None:
@@ -432,8 +440,8 @@ class TerminologyWindow(QWidget):
         self.publish_status.setText(f"{notice.title}：{notice.message} {notice.recovery}")
         self.publish_details.set_details(notice.technical_details)
 
-    def _cancel_displayed(self) -> None:
-        ref = self._task_refs.get(self._displayed_run_id)
+    def _cancel_run(self, run_id: str | None) -> None:
+        ref = self._task_refs.get(run_id) if run_id is not None else None
         if self.context_is_current and ref is not None:
             self.presenter.cancel_task(ref)
 
@@ -454,14 +462,23 @@ class TerminologyWindow(QWidget):
         status = f"{operation}：{value.message}"
         self.operation_notice.show_message(status)
         detail = task_detail(value)
+        can_cancel = self._displayed_run_id in self._task_refs
         self.build_view.set_task_progress(
-            status,
-            detail,
-            completed=value.completed,
-            total=value.total,
-            terminal=value.is_terminal,
+            status, detail, completed=value.completed, total=value.total, terminal=value.is_terminal
         )
-        self.build_view.cancel_button.setEnabled(self._displayed_run_id in self._task_refs)
+        if value.workload_type is TerminologyWorkloadType.BUILD and (
+            not value.is_terminal or value.run_id == self._displayed_build_run_id
+        ):
+            self._displayed_build_run_id = None if value.is_terminal else value.run_id
+            self.terms_view.set_build_progress(
+                status,
+                detail,
+                completed=value.completed,
+                total=value.total,
+                terminal=value.is_terminal,
+                cancel_enabled=can_cancel,
+            )
+        self.build_view.cancel_button.setEnabled(can_cancel)
         if value.is_terminal:
             self._task_refs.pop(value.run_id, None)
             self._finished_runs.add(value.run_id)

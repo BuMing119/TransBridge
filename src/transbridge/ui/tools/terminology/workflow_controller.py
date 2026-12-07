@@ -17,6 +17,12 @@ class TerminologyWorkflowController:
         terms.workflow.publish_requested.connect(window._publish)
         terms.workflow.build_requested.connect(self.open_build)
         terms.discard_button.clicked.connect(window._version_actions.discard)
+        terms.extract_dialog.opened.connect(
+            lambda: None if window._preflight_started else window.run_preflight(repair=False, refresh_assets=False)
+        )
+        window.effective_view.extract_requested.connect(terms.open_build)
+        window.effective_view.import_requested.connect(window.schemes_view.import_button.click)
+        window.schemes_view.export_requested.connect(window._exports.main_button.click)
         window.versions_view.workflow_requested.connect(self.continue_workflow)
         window.schemes_view.edit_requested.connect(self.edit_current)
         window.schemes_view.source_requested.connect(self.show_source)
@@ -48,6 +54,8 @@ class TerminologyWorkflowController:
             self.follow_build = False
             if self.state.has_draft and self.state.conflict_count:
                 view.terms_view.show_attention()
+            elif self.state.has_draft:
+                view.terms_view.show_draft()
 
     def prepared(self, _draft):
         original = self.window._draft_actions.focus_original
@@ -63,7 +71,7 @@ class TerminologyWorkflowController:
     def build_required(self):
         view = self.window
         view.workspace.set_current_index(0)
-        view.terms_view.build_details_button.setChecked(True)
+        view.terms_view.open_build()
         view.operation_notice.show_message(
             "编辑项目术语前需先提取并建立草稿；也可使用上方“导入术语…”创建独立译名方案。"
         )
@@ -107,14 +115,14 @@ class TerminologyWorkflowController:
         view.workspace.set_current_index(0)
         action = self.state.next_action
         if action == "build":
-            view.terms_view.build_details_button.setChecked(True)
+            view.terms_view.open_build()
             view.build_view.build_button.setFocus()
         elif action == "conflicts":
-            view.terms_view.attention_button.click()
+            view.terms_view.show_attention()
         elif action == "review":
             view.terms_view.review_button.click()
         elif action == "edit":
-            view.terms_view.workflow.edit_button.click()
+            view._draft_actions.continue_editing()
 
     def edit_scheme(self, item):
         profiles = self.window._profile_controller
