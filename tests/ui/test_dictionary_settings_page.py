@@ -4,7 +4,7 @@ from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 
-from PyQt6.QtWidgets import QApplication, QMessageBox
+from PyQt6.QtWidgets import QApplication, QGroupBox, QLineEdit, QMessageBox
 import pytest
 
 from tests.contracts.io.test_translation_import_policy import target_and_source
@@ -94,6 +94,10 @@ def test_dictionary_settings_page_manages_main_libraries_async(qapp, tmp_path: P
 
     page = DictionarySettingsPage(ctx)
     page.show()
+    assert isinstance(page.storage_label, QLineEdit)
+    assert page.storage_label.isReadOnly()
+    assert not page.findChildren(QGroupBox)
+    assert page.delete_btn.property("tbSemanticState") == "error"
     try:
         _until(lambda: page._worker is None and page.mains_table.rowCount() == 2)
         assert page.mains_table.item(0, 0).text() == "Alpha"

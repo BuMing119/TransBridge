@@ -10,7 +10,6 @@ from PyQt6.QtCore import Qt, QTimer, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import (
     QCheckBox,
     QFormLayout,
-    QGroupBox,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -31,7 +30,7 @@ from transbridge.ui.shell.dictionary_events import dictionary_events
 from transbridge.ui.workers import ApiWorker
 
 from .dictionary_import_dialog import MainLibraryImportDialog
-from .page_common import SettingsPage
+from .page_common import SettingsPage, readonly_info_field, section_divider, section_heading
 
 _logger = logging.getLogger(__name__)
 
@@ -94,46 +93,44 @@ class DictionarySettingsPage(SettingsPage):
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
-        root.setSpacing(12)
+        root.setSpacing(10)
 
-        partition_group = QGroupBox("当前词典范围", self)
-        partition_form = QFormLayout(partition_group)
-        self.partition_label = QLabel(partition_group)
-        self.partition_label.setWordWrap(True)
-        self.storage_label = QLabel(partition_group)
-        self.storage_label.setWordWrap(True)
+        root.addWidget(section_heading("当前词典范围", self))
+        partition_form = QFormLayout()
+        partition_form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        self.partition_label = readonly_info_field(self)
+        self.storage_label = readonly_info_field(self)
         partition_form.addRow("当前范围", self.partition_label)
         partition_form.addRow("存储目录", self.storage_label)
-        root.addWidget(partition_group)
+        root.addLayout(partition_form)
+        root.addWidget(section_divider(self))
 
-        auto_group = QGroupBox("自动保存与套用", self)
-        auto_layout = QVBoxLayout(auto_group)
-        self.save_on_save_check = QCheckBox("保存工程时自动存入个人库", auto_group)
-        self.apply_on_open_check = QCheckBox("打开文件或新建工程时自动套用词典", auto_group)
+        root.addWidget(section_heading("自动保存与套用", self))
+        self.save_on_save_check = QCheckBox("保存工程时自动存入个人库", self)
+        self.apply_on_open_check = QCheckBox("打开文件或新建工程时自动套用词典", self)
         auto_note = QLabel(
             "自动存入仅收录「已翻译 / 已检查 / 已审校」词条，不包含「有疑问」；取消翻译或降级不会删除已有词条。",
-            auto_group,
+            self,
         )
         auto_note.setWordWrap(True)
         auto_note.setProperty("tbSecondary", True)
         self.save_on_save_check.toggled.connect(self._on_toggle_changed)
         self.apply_on_open_check.toggled.connect(self._on_toggle_changed)
-        auto_layout.addWidget(self.save_on_save_check)
-        auto_layout.addWidget(self.apply_on_open_check)
-        auto_layout.addWidget(auto_note)
-        root.addWidget(auto_group)
+        root.addWidget(self.save_on_save_check)
+        root.addWidget(self.apply_on_open_check)
+        root.addWidget(auto_note)
+        root.addWidget(section_divider(self))
 
-        main_group = QGroupBox("主库管理", self)
-        main_layout = QVBoxLayout(main_group)
+        root.addWidget(section_heading("主库管理", self))
         main_hint = QLabel(
             "主库用于挂载参考译库（如大学汉化或外部双语词库），当前范围同时仅可启用一个主库；套用词典时个人库优先于主库。",
-            main_group,
+            self,
         )
         main_hint.setWordWrap(True)
         main_hint.setProperty("tbSecondary", True)
-        main_layout.addWidget(main_hint)
+        root.addWidget(main_hint)
 
-        self.mains_table = QTableWidget(0, 3, main_group)
+        self.mains_table = QTableWidget(0, 3, self)
         self.mains_table.setHorizontalHeaderLabels(("主库名称", "词条数", "状态"))
         self.mains_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.mains_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
@@ -144,37 +141,36 @@ class DictionarySettingsPage(SettingsPage):
         header.setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         configure_accessible_widget(self.mains_table, name="主库列表")
         self.mains_table.itemSelectionChanged.connect(self._sync_main_buttons)
-        main_layout.addWidget(wrap_review_table(self.mains_table, main_group), 1)
+        root.addWidget(wrap_review_table(self.mains_table, self), 1)
 
         actions = QHBoxLayout()
-        self.create_import_btn = QPushButton("导入新建主库…", main_group)
-        self.append_import_btn = QPushButton("追加导入…", main_group)
-        self.activate_btn = QPushButton("启用主库", main_group)
-        self.deactivate_btn = QPushButton("停用主库", main_group)
-        self.delete_btn = QPushButton("删除主库…", main_group)
-        for btn in (
-            self.create_import_btn,
-            self.append_import_btn,
-            self.activate_btn,
-            self.deactivate_btn,
-            self.delete_btn,
+        self.create_import_btn = QPushButton("导入新建主库…", self)
+        self.append_import_btn = QPushButton("追加导入…", self)
+        self.activate_btn = QPushButton("启用主库", self)
+        self.deactivate_btn = QPushButton("停用主库", self)
+        self.delete_btn = QPushButton("删除主库…", self)
+        for btn, handler in (
+            (self.create_import_btn, self._import_new_main),
+            (self.append_import_btn, self._append_selected_main),
+            (self.activate_btn, self._activate_selected_main),
+            (self.deactivate_btn, self._deactivate_main),
         ):
             ComponentStyle.apply_static(btn, ComponentKind.BUTTON)
+            btn.clicked.connect(handler)
             actions.addWidget(btn)
-        ComponentStyle.apply_state(self.create_import_btn, SemanticState.PRIMARY)
-        self.create_import_btn.clicked.connect(self._import_new_main)
-        self.append_import_btn.clicked.connect(self._append_selected_main)
-        self.activate_btn.clicked.connect(self._activate_selected_main)
-        self.deactivate_btn.clicked.connect(self._deactivate_main)
+        actions.addStretch(1)
+        ComponentStyle.apply_static(self.delete_btn, ComponentKind.BUTTON)
+        ComponentStyle.apply_state(self.delete_btn, SemanticState.ERROR)
         self.delete_btn.clicked.connect(self._delete_selected_main)
-        main_layout.addLayout(actions)
+        actions.addWidget(self.delete_btn)
+        ComponentStyle.apply_state(self.create_import_btn, SemanticState.PRIMARY)
+        root.addLayout(actions)
 
-        self.main_status_label = QLabel(main_group)
+        self.main_status_label = QLabel(self)
         self.main_status_label.setWordWrap(True)
         ComponentStyle.apply_static(self.main_status_label, ComponentKind.NOTIFICATION)
         self.main_status_label.setVisible(False)
-        main_layout.addWidget(self.main_status_label)
-        root.addWidget(main_group, 1)
+        root.addWidget(self.main_status_label)
 
     def apply_to_draft(self) -> None:
         return
@@ -212,8 +208,14 @@ class DictionarySettingsPage(SettingsPage):
     def _sync_partition_info(self) -> None:
         try:
             lib = dictionary_library(self._context, self._base_dir)
-            self.partition_label.setText(f"{lib.game} · {lib.source_locale} → {lib.target_locale}")
-            self.storage_label.setText(str(lib.base_dir))
+            scope_text = f"{lib.game} · {lib.source_locale} → {lib.target_locale}"
+            storage_text = str(lib.base_dir)
+            self.partition_label.setText(scope_text)
+            self.partition_label.setToolTip(scope_text)
+            self.partition_label.setCursorPosition(0)
+            self.storage_label.setText(storage_text)
+            self.storage_label.setToolTip(storage_text)
+            self.storage_label.setCursorPosition(0)
         except Exception as exc:  # noqa: BLE001
             self.partition_label.setText("无法确定当前词典范围")
             self.storage_label.setText(str(exc))

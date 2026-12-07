@@ -33,6 +33,7 @@ def _selectors(buttons: tuple[str, ...], state: str = "") -> str:
 def compile_control_visual_styles(snapshot: ThemeSnapshot | ThemeDefinition) -> str:
     primitive = snapshot.tokens.primitives
     radius = round(primitive.radii.md)
+    radius_large = round(primitive.radii.lg)
     height = round(primitive.sizes.control_height) - 2
     return f"""
 QFrame#shellModeSelector {{
@@ -184,5 +185,30 @@ QPushButton[tbHeaderSelector="true"]:enabled:focus {{
 QToolButton#tbCheckUpdateButton {{
     font-family: "Microsoft YaHei UI";
     font-weight: 400;
+}}
+QFrame#tbDialogHeaderBar {{
+    background: palette(base);
+    border: 0;
+    border-bottom: 1px solid palette(mid);
+}}
+QFrame#tbDialogFooterBar {{
+    background: palette(base);
+    border: 0;
+    border-top: 1px solid palette(mid);
+}}
+QFrame[tbSectionDivider="true"] {{
+    background: palette(mid);
+    border: 0;
+    min-height: 1px;
+    max-height: 1px;
+}}
+QLabel[tbSectionHeading="true"] {{
+    color: palette(text);
+    font-weight: 600;
+}}
+QFrame[tbEmptySurface="true"] {{
+    background: palette(base);
+    border: 1px solid palette(mid);
+    border-radius: {radius_large}px;
 }}
 """.strip()
