@@ -96,11 +96,17 @@ class FomodPipeline:
         tm_manager=None,
         *,
         stage_event_sink: StageEventSink | None = None,
+        dictionary_base_dir: Path | str | None = None,
+        game: str = "skyrimse",
+        source_locale: str | None = None,
     ):
         self._rules = rules
         self._llm_config = llm_config
         self._tm_manager = tm_manager
         self._stage_event_sink = stage_event_sink
+        self._dictionary_base_dir = Path(dictionary_base_dir) if dictionary_base_dir is not None else None
+        self._game = game
+        self._source_locale = source_locale
         self._last_report: TypedPipelineResult | None = None
 
     @property
@@ -188,9 +194,11 @@ class FomodPipeline:
         from transbridge.fomod.plugin_publishing import prepare_plugin_source
         from transbridge.migrator import KeyMigrationPlan, plan_migration
         from transbridge.parser.plugin_parser import PluginParser
-        from transbridge.translation_memory import (
-            TranslationMemoryManager,
-            TranslationMemoryQueryService,
+        from transbridge.translation_memory import TranslationMemoryQueryService
+        from transbridge.translation_memory.library import DictionaryLibrary
+        from transbridge.translation_memory.library_tm_adapter import (
+            LibraryTranslationMemoryService,
+            normalize_library_locale,
         )
 
         parser = PluginParser()
@@ -199,8 +207,22 @@ class FomodPipeline:
             raise ValueError("target_locale is required for FOMOD translation planning")
         if not run_id or not run_id.strip():
             raise ValueError("run_id is required for FOMOD translation provenance")
-        tm = self._tm_manager if self._tm_manager is not None else TranslationMemoryManager()
-        planner = FomodCandidatePlanner(TranslationMemoryQueryService(tm))
+        resolved_source_locale = (
+            normalize_library_locale(self._source_locale)
+            if self._source_locale
+            else normalize_library_locale(encodings.source_language)
+        )
+        resolved_target_locale = normalize_library_locale(target_locale)
+        sqlite_library = (
+            None
+            if self._tm_manager is not None
+            else DictionaryLibrary(
+                self._dictionary_base_dir,
+                game="skyrimse" if self._game == "skyrim_se" else self._game,
+                source_locale=resolved_source_locale,
+                target_locale=resolved_target_locale,
+            )
+        )
 
         plugins = [p for p in new_dir.rglob("*") if p.suffix.lower() in _PLUGIN_EXTS]
         for i, esp_path in enumerate(plugins):
@@ -215,6 +237,20 @@ class FomodPipeline:
             new_entries = publication_source.collection_entries()
             new_collection = TranslationEntryCollection(new_entries)
             new_fingerprint = publication_source.snapshot.sha256
+
+            if self._tm_manager is not None:
+                planner = FomodCandidatePlanner(TranslationMemoryQueryService(self._tm_manager))
+                plan_source_locale = "en_US"
+            else:
+                assert sqlite_library is not None
+                planner = FomodCandidatePlanner(
+                    LibraryTranslationMemoryService(
+                        sqlite_library,
+                        entries_by_key={entry.identity: entry for entry in new_entries},
+                        mod_file_id=esp_path.stem,
+                    )
+                )
+                plan_source_locale = resolved_source_locale
 
             migration = KeyMigrationPlan((), tuple(entry.identity for entry in new_entries), ())
             if old_dir is not None:
@@ -238,7 +274,7 @@ class FomodPipeline:
                 run_id=run_id,
                 entries=tuple(entry.snapshot() for entry in new_entries),
                 migration=migration,
-                source_locale="en_US",
+                source_locale=plan_source_locale,
                 target_locale=target_locale or "",
                 source_fingerprint=new_fingerprint,
                 cancellation=stop_event,

@@ -45,7 +45,20 @@ class _PipelineWorker(QThread):
     done = pyqtSignal(object)
     failed = pyqtSignal(str)
 
-    def __init__(self, new_archive, old_archive, output_archive, fmt, target_lang, ai_enabled, rules):
+    def __init__(
+        self,
+        new_archive,
+        old_archive,
+        output_archive,
+        fmt,
+        target_lang,
+        ai_enabled,
+        rules,
+        *,
+        dictionary_base_dir=None,
+        game: str = "skyrimse",
+        source_locale: str | None = None,
+    ):
         super().__init__()
         self._new = new_archive
         self._old = old_archive
@@ -54,13 +67,22 @@ class _PipelineWorker(QThread):
         self._lang = target_lang
         self._ai = ai_enabled
         self._rules = rules
+        self._dictionary_base_dir = dictionary_base_dir
+        self._game = game
+        self._source_locale = source_locale
 
     def run(self):
         try:
             from transbridge.config.llm import LLMConfig
             from transbridge.fomod import FomodPipeline
 
-            pipeline = FomodPipeline(rules=self._rules, llm_config=LLMConfig.load_from_file())
+            pipeline = FomodPipeline(
+                rules=self._rules,
+                llm_config=LLMConfig.load_from_file(),
+                dictionary_base_dir=self._dictionary_base_dir,
+                game=self._game,
+                source_locale=self._source_locale,
+            )
             result = pipeline.run(
                 self._new,
                 self._out,
@@ -316,7 +338,27 @@ class FomodPanel(QDialog):
             dialog.finished.connect(self._plan_closed)
             return
         self._show_plan_status("running", "正在执行…")
-        self._worker = _PipelineWorker(new, old, out, fmt, lang, ai, rules)
+        base_dir = getattr(self._ctx, "dictionary_base_dir", None)
+        game = getattr(self._ctx, "game_profile", None) or "skyrimse"
+        source_locale = None
+        defaults_repo = getattr(self._ctx, "text_encoding_defaults", None)
+        if defaults_repo is not None:
+            try:
+                source_locale = defaults_repo.load().source_language
+            except (OSError, RuntimeError, ValueError):
+                source_locale = None
+        self._worker = _PipelineWorker(
+            new,
+            old,
+            out,
+            fmt,
+            lang,
+            ai,
+            rules,
+            dictionary_base_dir=base_dir,
+            game=game,
+            source_locale=source_locale,
+        )
         self._worker.done.connect(self._on_done)
         self._worker.failed.connect(self._on_failed)
         self._worker.start()
