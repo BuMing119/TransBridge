@@ -101,7 +101,11 @@ def test_parent_and_plan_show_the_same_terminal_result(fomod_case, monkeypatch, 
 
         return SimpleNamespace(run=run)
 
-    monkeypatch.setattr(production, "_fomod_engine_factory", lambda _rules: engine_factory)
+    monkeypatch.setattr(
+        production,
+        "_fomod_engine_factory",
+        lambda _rules, *, dictionary_base_dir=None, encoding_defaults=None: engine_factory,
+    )
     case.panel._run()
     dialog = case.panel._plan_dialog
     assert "typed pipeline" not in dialog._summary.text()

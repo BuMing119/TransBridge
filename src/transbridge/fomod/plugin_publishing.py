@@ -16,6 +16,7 @@ from transbridge.application.io import (
     SsePluginAdapter,
 )
 from transbridge.application.io.contracts import SourceSnapshot
+from transbridge.application.io.dsd_projection import DSD_LOCATOR_METADATA
 from transbridge.application.io.mutation import EntrySnapshot
 from transbridge.application.io.operation_write import (
     HydratedWriteDraft,
@@ -95,10 +96,21 @@ def prepare_plugin_source(
     # companion Strings snapshots were captured by the format adapter.
     _parser, entries = _parser_from_snapshot(snapshot)
     frozen_namespace = SourceNamespace(dict(snapshot.metadata)["source_namespace"])
-    snapshots = tuple(
-        replace(entry, entry_key=EntryKey(frozen_namespace, entry.key, entry.identity.original)).snapshot()
-        for entry in entries
-    )
+
+    def _with_locator_metadata(entry):
+        metadata = entry.metadata
+        if entry.form_id_with_plugin and entry.dsd_type and DSD_LOCATOR_METADATA not in dict(metadata):
+            metadata = (
+                *metadata,
+                (DSD_LOCATOR_METADATA, (entry.form_id_with_plugin, entry.dsd_type, entry.dsd_index, entry.editor_id)),
+            )
+        return replace(
+            entry,
+            entry_key=EntryKey(frozen_namespace, entry.key, entry.identity.original),
+            metadata=metadata,
+        ).snapshot()
+
+    snapshots = tuple(_with_locator_metadata(entry) for entry in entries)
     captured = {
         fs.canonicalize(path): item
         for path, item in ((snapshot.source.uri, snapshot), *localized_physical_inputs(snapshot))

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from functools import partial
 import hashlib
@@ -79,6 +80,10 @@ def build_operation_plan_facade(
     names = () if use_cases is None else use_cases.names()
     encoding_service = use_cases.resolve("project_text_encodings") if "project_text_encodings" in names else None
     encoding_defaults = use_cases.resolve("text_encoding_defaults") if "text_encoding_defaults" in names else None
+    runtime_settings = getattr(runtime, "settings", None)
+    dictionary_base_dir = (
+        runtime_settings.get("translation_memory_root") if isinstance(runtime_settings, Mapping) else None
+    )
 
     def write_encodings(request):
         try:
@@ -154,9 +159,14 @@ def build_operation_plan_facade(
         def on_report(report):
             retain_result(report.run_id, fomod_operation_result(report))
 
-        return FomodTaskEntrypoint(tasks, _fomod_engine_factory(request.rules)).submit(
-            checked, owner, on_report=on_report
-        )
+        return FomodTaskEntrypoint(
+            tasks,
+            _fomod_engine_factory(
+                request.rules,
+                dictionary_base_dir=dictionary_base_dir,
+                encoding_defaults=encoding_defaults,
+            ),
+        ).submit(checked, owner, on_report=on_report)
 
     def read_result(ref, owner):
         snapshot = runtime.tasks.get(ref, owner)
@@ -230,14 +240,25 @@ def _fomod_plan(request: _FomodRequest) -> OperationPlanDraft:
     )
 
 
-def _fomod_engine_factory(rules):
+def _fomod_engine_factory(rules, *, dictionary_base_dir=None, encoding_defaults=None):
     def build(spec, run_guard, commit_guard):
         del spec
         from transbridge.config.llm import LLMConfig
         from transbridge.fomod.pipeline import FomodPipeline, _LegacyPluginPort, _LegacyXmlPort
         from transbridge.fomod.stages import default_stages
 
-        pipeline = FomodPipeline(rules=rules, llm_config=LLMConfig.load_from_file())
+        source_locale = None
+        if encoding_defaults is not None:
+            try:
+                source_locale = encoding_defaults.load().source_language
+            except (OSError, RuntimeError, ValueError):
+                source_locale = None
+        pipeline = FomodPipeline(
+            rules=rules,
+            llm_config=LLMConfig.load_from_file(),
+            dictionary_base_dir=dictionary_base_dir,
+            source_locale=source_locale,
+        )
         return PipelineEngine(
             default_stages(
                 rules=rules,
