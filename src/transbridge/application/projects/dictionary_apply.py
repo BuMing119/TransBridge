@@ -140,7 +140,7 @@ def prepare_library_application(
     mod_file_id: str,
     plugin_scope: str | None = None,
 ) -> DictionaryApplication:
-    """Prepare an exact patch without modifying source entries or their review stages."""
+    """Prepare a patch for untranslated empty rows: exact hits -> TRANSLATED, text hits -> QUESTIONABLE."""
     matcher = library.matcher()
     projection = library.text_projection(to_default=False)
     result = ApplyResult()
@@ -155,7 +155,8 @@ def prepare_library_application(
         if not translation:
             result.misses += 1
             continue
-        states[entry.identity] = (translation, entry.stage)
+        target_stage = Stage.TRANSLATED.value if via == "key" else Stage.QUESTIONABLE.value
+        states[entry.identity] = (translation, target_stage)
         result.applied += 1
         if via == "key":
             result.key_hits += 1

@@ -47,8 +47,9 @@ def _register_dictionary_tools():
                 "display_name": "词典套用",
                 "description": (
                     "Fill only untranslated (stage 0) entries with empty translations using the personal dictionary "
-                    "and active main dictionary. The workbench determines the game, languages and matching "
-                    "priority automatically. Returns counts for applied, key_hits, text_hits and misses."
+                    "and active main dictionary. Exact record matches become translated (stage 1), while pure text "
+                    "fallback matches become questionable (stage 2). The workbench determines the game, languages and "
+                    "matching priority automatically. Returns counts for applied, key_hits, text_hits and misses."
                 ),
                 "execute": _tool_apply_dictionary,
                 "permission": "write",
@@ -58,9 +59,11 @@ def _register_dictionary_tools():
                 "name": "save_dictionary",
                 "display_name": "存为词典",
                 "description": (
-                    "Save translated entries from the current workbench source to the personal dictionary. "
-                    "The workbench determines the source, game and languages automatically. Set selected_only "
-                    "to save only selected entries. Excludes locked, hidden and empty translations. Returns {saved}."
+                    "Save translated entries (stage 1 translated, stage 3 checked, stage 5 reviewed) from the current "
+                    "workbench source to the personal dictionary. The workbench determines the source, game and "
+                    "languages automatically. Set selected_only to save only selected entries. Excludes "
+                    "untranslated, questionable, locked, hidden and empty translations, and never deletes existing "
+                    "entries on clear or downgrade. Returns {saved}."
                 ),
                 "execute": _tool_save_dictionary,
                 "permission": "write",

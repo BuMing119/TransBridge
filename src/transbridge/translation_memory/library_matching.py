@@ -9,6 +9,7 @@ import re
 from typing import NamedTuple
 
 from transbridge.application.io.dsd_projection import DSD_LOCATOR_METADATA
+from transbridge.application.io.stage_policy import Stage
 from transbridge.converter.dsd_metadata import dsd_conditions, dsd_quest_index, dsd_region_index
 from transbridge.converter.translation_entry import TranslationEntry, _normalize_text
 
@@ -123,6 +124,7 @@ class LibraryRecord(NamedTuple):
     source_key: str
     native_form_id: str
     editor_id: str
+    entry_stage: int = 1
 
     @classmethod
     def from_entry(
@@ -135,6 +137,8 @@ class LibraryRecord(NamedTuple):
     ) -> LibraryRecord:
         if location is None:
             location = locate_entry(entry, mod_id)
+        resolved = Stage.from_value(entry.stage)
+        entry_stage = resolved.value if resolved is not None else entry.stage
         return cls(
             location.locator,
             entry.identity.original or "",
@@ -147,6 +151,7 @@ class LibraryRecord(NamedTuple):
             entry.key,
             location.native_form_id,
             location.editor_id,
+            entry_stage,
         )
 
 

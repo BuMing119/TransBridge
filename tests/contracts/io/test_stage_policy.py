@@ -34,7 +34,7 @@ def _entry(key: str, stage: int, translation: str = "") -> TranslationEntry:
         (-1, False, False, False, "original"),
         (0, True, True, False, "original"),
         (1, True, True, True, "translated"),
-        (2, True, True, True, "translated"),
+        (2, True, True, False, "translated"),
         (3, True, True, True, "translated"),
         (5, True, True, True, "translated"),
         (9, False, False, False, "translated"),
@@ -164,8 +164,8 @@ def test_translation_memory_uses_tm_read_and_write_policy() -> None:
 
     added = manager.save_from_collection(source, mod_file_id="stage-policy")
 
-    assert added == 2
-    assert set(manager.dictionaries["stage-policy"].key_index) == {"translated", "questionable"}
+    assert added == 1
+    assert set(manager.dictionaries["stage-policy"].key_index) == {"translated"}
 
 
 def test_eet_writer_uses_discrete_preview_publish_policy(tmp_path) -> None:

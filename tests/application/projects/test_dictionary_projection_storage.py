@@ -15,7 +15,7 @@ from transbridge.application.terminology_profiles.models import (
     TerminologyProfileContent,
 )
 from transbridge.converter.translation_entry import TranslationEntry
-from transbridge.translation_memory.library import DictionaryLibrary
+from transbridge.translation_memory.library import DictionaryLibrary, DictionaryLibraryError
 
 
 def _library(path, default_name="雪漫城"):
@@ -45,14 +45,17 @@ def test_dictionary_writes_default_sentences_and_applies_to_actual_scheme(tmp_pa
     ]
     empty = [replace(row, stage=0, translation="") for row in entries]
     plan = prepare_library_application(empty, library, mod_file_id="Mod")
-    assert plan.states == {row.identity: (row.translation, 0) for row in entries[:2]}
+    assert plan.states == {row.identity: (row.translation, 1) for row in entries[:2]}
     opened, count = apply_open_file_dictionary(empty, library, "Mod")
     assert count == 2
     assert [row.translation for row in opened] == ["动身去白漫城", "打开大门", ""]
+    assert [row.stage for row in opened] == [1, 1, 0]
     assert entries[0].translation == "动身去白漫城"
 
 
-def test_legacy_checkpoint_and_profile_changes_refresh_only_the_current_source(tmp_path):
+def test_checkpoint_and_profile_changes_refresh_only_the_current_source(tmp_path):
+    import pytest
+
     entry = TranslationEntry("key", "key", "Go to Whiterun", "动身去白漫城", 1, None)
     read_calls = []
 
@@ -73,17 +76,18 @@ def test_legacy_checkpoint_and_profile_changes_refresh_only_the_current_source(t
     legacy = DictionaryLibrary(tmp_path)
     assert legacy.save_revision(**options) == 1
     path = tmp_path / "libraries.sqlite3"
-    with closing(sqlite3.connect(path)) as db, db:
-        db.execute("ALTER TABLE saved_source_checkpoints DROP COLUMN projection_identity")
-        db.execute("PRAGMA user_version = 2")
-    assert list(legacy.lookup_rows()) == [(entry.original, entry.translation, "Mod")]
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (4,)
 
     for library, count in ((_library(tmp_path), 1), (_library(tmp_path), 0), (_library(tmp_path, "雪漫"), 1)):
         assert library.save_revision(**options) == count
     assert read_calls == [None, None, None]
     assert list(legacy.lookup_rows()) == [(entry.original, "动身去雪漫", "Mod")]
-    with closing(sqlite3.connect(path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (3,)
+
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("PRAGMA user_version = 2")
+    with pytest.raises(DictionaryLibraryError):
+        _library(tmp_path).save_revision(**options)
 
 
 def test_unresolved_last_alias_keeps_previously_saved_sentence(tmp_path):

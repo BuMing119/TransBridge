@@ -204,11 +204,21 @@ def _apply_initial_dictionary(prepared: PreparedProjectSource, library: Dictiona
         for row in hydration.entries
         if not row.translation and Stage.from_value(row.stage) is Stage.UNTRANSLATED
     )
+    logger = logging.getLogger(__name__)
     try:
         plan = prepare_library_application(candidates, library, mod_file_id=Path(hydration.location).stem)
     except Exception:  # noqa: BLE001 - optional automation cannot block project creation
-        logging.getLogger(__name__).warning("新建工程时无法套用词典：%s", hydration.location, exc_info=True)
+        logger.warning("新建工程时无法套用词典：%s", hydration.location, exc_info=True)
         return prepared
+    stats = plan.result
+    logger.info(
+        "新建工程自动套用词典：%s（填入 %d 条，精确 %d 条，文本 %d 条，未命中 %d 条）",
+        hydration.location,
+        stats.applied,
+        stats.key_hits,
+        stats.text_hits,
+        stats.misses,
+    )
     return with_initial_entry_states(prepared, plan.states)
 
 
