@@ -2,6 +2,8 @@
 
 ## 新增规划（草稿）
 
+- [translation-memory（词典 UX 模式重构：S14～S18）](translation-memory/plan.md#词典-ux-模式重构计划s14s18已实现)：对应已确认的[翻译词典 UX 模式重构需求](../docs/requirements/dictionary-ux-overhaul.md)，S14～S18 共 5 个 Story（5/5 已实现），覆盖套用分级阶段（路线 A）、排除有疑问入库与 SQLite Schema v4（废除旧库）、手动弹窗反馈、通用设置「术语库 / 翻译词典」拆分与主库外部导入、统一双视图只读搜索窗口及 FOMOD 对齐 Schema v4 精确匹配，见[交付记录](../docs/changelogs/translation-memory/story-14-to-18/2026-12-07-001-dictionary-ux-overhaul.md)。
+
 - [助手工具复用桌面功能](assistant-shared-business-tools/plan.md) S1 至 S5 已验收。任务控制与成果、配置与术语、文件登记、译文导入和正式写回均已对照桌面入口。[最终记录](../docs/changelogs/assistant-shared-business-tools/story-05/2026-11-22-005-final-registry-acceptance.md)列出 63 个工具及其参数。
 
 - [paratranz-openapi-070](paratranz-openapi-070/plan.md)：ParaTranz 0.7.0 接口、导出状态、HTTP 错误与分页。实现与复验证据见[增量记录](../docs/changelogs/paratranz-openapi-070/story-01-to-03/2026-11-16-001-openapi-070.md)。
@@ -168,7 +170,7 @@
 | [smart-assistant-refactor](smart-assistant-refactor/plan.md) | 部分已废除（旧记忆）；其他范围 `partially-verified` | platform-contract-foundation-v2 / persistence V2 |
 | [tool-prompt-layering](tool-prompt-layering/plan.md) | `partially-verified` | platform-contract-foundation-v2 |
 | [paratranz-integration](paratranz-integration/plan.md) | `partially-verified` | paratranz-sync-service-v2 |
-| [translation-memory](translation-memory/plan.md) | SQLite 主库与个人库（S11–13）；旧格式已退役 | translation-io-kernel-v2 / fomod-pipeline-v2 |
+| [translation-memory](translation-memory/plan.md) | S11–13 已实现（SQLite 主库与个人库）；S14–18 词典 UX 重构已实现（5/5） | translation-io-kernel-v2 / fomod-pipeline-v2 |
 | [fomod-translation](fomod-translation/plan.md) | `partially-verified` | fomod-pipeline-v2 |
 | [agent-infra-tools](agent-infra-tools/plan.md) | `partially-verified` | fomod-pipeline-v2 |
 

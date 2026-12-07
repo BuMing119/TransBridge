@@ -1,5 +1,8 @@
 # 变更日志索引
 
+- 2026-12-07 [固定词典追加目标并修复警告显示时机](translation-memory/story-14-to-18/2026-12-07-003-dictionary-partition-and-warnings.md)。
+- 2026-12-07 [词典 UX 修复、用语统一与回归对齐](translation-memory/story-14-to-18/2026-12-07-002-dictionary-ux-fixes-and-polish.md)。
+- 2026-12-07 [词典 UX 模式重构（S14–S18）：分级套用、Schema v4、主库外部导入、设置拆分、统一搜索与 FOMOD 对齐](translation-memory/story-14-to-18/2026-12-07-001-dictionary-ux-overhaul.md)。
 - 2026-12-05 [修复历史搜索、模型设置的键盘操作和面板关闭测试](unplanned/smart-assistant-ui-unification/2026-12-05-002-keyboard-and-dock-regressions.md)。
 
 - 2026-12-04 [统一智能助手界面风格并优化布局与交互细节](unplanned/smart-assistant-ui-unification/2026-12-04-001-style-unification-and-ux-polish.md)。

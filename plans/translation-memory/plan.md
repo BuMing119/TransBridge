@@ -1,11 +1,162 @@
 # translation-memory（通用翻译记忆/词典系统）
 
-**对应需求**: FR15.1（通用翻译记忆系统）
-**技术模块**: backend + ui
+**对应需求**: [翻译词典 UX 模式重构需求](../../docs/requirements/dictionary-ux-overhaul.md) · [FR15.1](../../docs/requirements.md#fr151-翻译词典) · [FR15.4](../../docs/requirements.md#fr154-esp-词条迁移与翻译记忆套用) · [FR16.5](../../docs/requirements.md#fr165-词典套用与存词典agent-工具注册补全) · [FR29](../../docs/requirements.md#fr29历史翻译与术语统一搜索)
+**架构决策**: [ADR-014](../../docs/adr/014-fomod-translation-memory.md) · [ADR-038](../../docs/adr/038-rebuildable-history-search-projection.md)
+**技术模块**: application + translation_memory + fomod + smart_assistant + ui
 **业务域**: 翻译基础设施
-**状态**：S11–13 已实现（2026-11-26）。验证范围见[词典库](../../docs/changelogs/translation-memory/story-11-to-13/2026-11-26-001-dictionary-libraries.md)及[只读查询窗口](../../docs/changelogs/translation-memory/story-11-to-13/2026-11-26-002-read-only-lookup.md)的交付记录。 2026-11-27 补充[保存入库与套用条件](../../docs/changelogs/translation-memory/story-11-to-13/2026-11-27-003-save-and-apply.md)与[词典设置](../../docs/changelogs/translation-memory/story-11-to-13/2026-11-27-004-dictionary-settings.md)。
+**状态**：S11–13 已实现（2026-11-26）；**S14–18 词典 UX 模式重构已实现（2026-12-07，5/5 完成）**，交付与验证记录见[词典 UX 模式重构](../../docs/changelogs/translation-memory/story-14-to-18/2026-12-07-001-dictionary-ux-overhaul.md)。S11–13 验证范围见[词典库](../../docs/changelogs/translation-memory/story-11-to-13/2026-11-26-001-dictionary-libraries.md)及[只读查询窗口](../../docs/changelogs/translation-memory/story-11-to-13/2026-11-26-002-read-only-lookup.md)的交付记录。 2026-11-27 补充[保存入库与套用条件](../../docs/changelogs/translation-memory/story-11-to-13/2026-11-27-003-save-and-apply.md)与[词典设置](../../docs/changelogs/translation-memory/story-11-to-13/2026-11-27-004-dictionary-settings.md)。
 
-## 当前交付计划
+## 词典 UX 模式重构计划（S14–S18，已实现）
+
+### 目标与非目标
+
+- **目标**：打通词典“套用赋阶段（路线 A）→ 有疑问复核/导出 → 排除有疑问入库 → 外部导入管理具名主库 → 设置清晰拆分 → 统一双视图查词与 FOMOD 对齐”的完整用户闭环。
+- **非目标**：不恢复 `.tbdict`；不增加词典行内编辑或逆向删库；自动套用与自动入库不改弹窗；不在搜索窗口直接写回工程；不重写外部术语表读取引擎。
+
+### 当前实现事实与关键约束
+
+1. **`StagePolicy` 耦合风险（高优先级陷阱）**：`src/transbridge/application/io/stage_policy.py` 第 98 行目前写为 `_PUBLISH_TRANSLATION = _TM_WRITABLE`。S14 收紧 `_TM_WRITABLE` 排除 `Stage.QUESTIONABLE (2)` 时，**必须显式拆分两者**，保持 `_PUBLISH_TRANSLATION` 包含 `Stage.QUESTIONABLE`，否则文本回退命中（`stage=2`）在导出插件/EET/XML/SST 时会静默退回英文原文。
+2. **SQLite Schema v4 与废除旧库**：当前软件处于测试开发阶段，用户明确不兼容旧库。S14 将 `libraries.sqlite3` 升级至 Schema v4（`library_records` 新增 `entry_stage INTEGER NOT NULL CHECK (entry_stage IN (1, 3, 5))`），打开 Schema v1–v3 旧库直接报错拒绝，不做自动迁移。
+3. **文件规模门禁（`AGENTS.md`）**：
+   - `src/transbridge/ui/workbench/step2.py` 当前已超过 700 行（866 行），禁止继续向其堆砌逻辑；S17 仅允许通过极窄回调向 `build_entry_menu` 传入词典查词动作。
+   - `src/transbridge/ui/tools/history_search/window.py` 当前 443 行；S17 应通过独立容器/词典浏览视图模块组合实现双视图窗口，避免单文件突破 500 行，且不得在窗口构造或 UI 线程同步调用 `index.status()` 打开 SQLite。
+4. **单语插件导入与事务原子性**：`prepare_open_file` 解析单个 `.esp/.esm/.esl`（含伴随 Strings）时文本进入 `original`、`translation` 为空；外部导入插件进入具名主库**必须成对提供原文基准插件与配对译文来源**。向已有主库追加时必须在同一 `BEGIN IMMEDIATE` 事务内校验目标主库存在（防止解析期间被删后重建）；`prepare_translation_import` 需打通取消令牌透传。
+5. **正式桌面 FOMOD 入口路径**：桌面主链路经 `OperationPlanFacade` → `src/transbridge/ui/operations/production.py`（`_fomod_engine_factory`）构建 `FomodPipeline`，而非仅经 `FomodPanel._PipelineWorker`。S18 须从正式工厂和备用路径同时传入实际 `translation_memory_root` 与分区语言，并严格遵循仅精确记录匹配自动套用（纯文本不自动覆盖）的 FR23.3/ADR-014 修订规则。
+6. **帮助文案与独立验收边界**：`src/transbridge/ui/shell/context_help_topics.py` 的文案更新按各自功能拆归 S14/S16/S17/S18 分别同步，避免 S18 耦合 S16 与 S17 的验收。
+7. **跨入口状态同步与测试更新**：`DictionarySettingsMenu` 与新设「翻译词典」页共享应用内变更广播；S14 须同步更新 S11–13 遗留的“stage=0 保留 / 失败静默”契约测试。
+
+### Story 拆分与交付顺序
+
+```text
+[S14 套用分级阶段、入库门槛(Schema v4)、自动日志与手动弹窗]
+                │
+                ▼
+[S15 具名主库原子删改、所属库查询与双语/配对导入用例]
+       ┌────────┼────────┐
+       ▼        ▼        ▼
+[S16 通用设置拆分与主库 UI]  [S17 统一双视图搜索窗口与右键查词]  [S18 FOMOD 正式入口对齐 SQLite 精确匹配]
+```
+
+> S14 与 S15 为核心基础设施与契约基础；S15 完成后，S16、S17、S18 各自包含自身对应的帮助文案片段同步，相互独立、可按任意顺序独立验收。
+
+---
+
+### Story 14：套用分级阶段、入库门槛收紧（Schema v4）与手动弹窗反馈
+
+- **状态**: 已实现（1/1） · [详细指南](stories/story-14-apply-stages-write-gate-feedback.md)
+- **对应需求**: D-1、D-2、D-3 · **依赖**: 无
+
+**验收标准**:
+- [x] `StagePolicy._TM_WRITABLE` 改为 `{TRANSLATED, CHECKED, REVIEWED}`（排除 `QUESTIONABLE`），`StagePolicy._PUBLISH_TRANSLATION` 保持包含 `QUESTIONABLE`；`StagePolicy.allows_tm_write` 对 `stage=2` 返回 `False`。
+- [x] `DictionaryLibrary` 升级至 Schema v4（`library_records` 新增 `entry_stage INTEGER NOT NULL CHECK (entry_stage IN (1, 3, 5))`）；废除并拒绝读取 Schema v1–v3 旧库。
+- [x] `prepare_library_application`、`apply_open_file_dictionary`、`_apply_initial_dictionary` 与助手 `apply_dictionary` 统一实现：`via == "key"` 设为 `Stage.TRANSLATED (1)`，`via == "text"` 设为 `Stage.QUESTIONABLE (2)`；非 `stage=0` 或非空译文继续跳过。
+- [x] `apply_open_file_dictionary` 与 `_apply_initial_dictionary` 两条自动套用路径保持界面静默，并向应用日志记录来源与 `applied / key_hits / text_hits / misses` 统计。
+- [x] `DictionaryLibrary.save` / `save_revision`、`TranslationMemoryManager.save_from_collection`、`SavedDictionarySource`、`save_dictionary` 均跳过 `stage=2`；工程改译保存更新个人库，清空（取消翻译）或降级（标为有疑问）保存不删除个人库原有记录。
+- [x] `DictionaryCommands`（菜单「存入词典 / 套用词典」）成功与失败均通过 `QMessageBox` 弹窗提示（含写入条数或填入/精确/文本/未命中统计与警告）；取消或主窗关闭时不弹窗。
+- [x] 同步 `context_help_topics.py` 中 `dictionary` 词条关于套用阶段、入库范围与手动反馈的说明，并更新相关契约、应用、助手与 UI 回归测试。
+
+**主要文件落点**: `src/transbridge/application/io/stage_policy.py`、`src/transbridge/translation_memory/library.py`、`src/transbridge/translation_memory/library_matching.py`、`src/transbridge/application/projects/dictionary_apply.py`、`src/transbridge/application/io/open_translation_file.py`、`src/transbridge/application/projects/provisioning_sources.py`、`src/transbridge/ui/shell/dictionary_commands.py`、`src/transbridge/smart_assistant/tools/tool_migrator.py`、`src/transbridge/smart_assistant/prompts.py`、`src/transbridge/ui/shell/context_help_topics.py`
+
+**实现步骤**:
+1. 拆分 `StagePolicy` 写入与发布集合，升级 `DictionaryLibrary` 至 Schema v4（记录 `entry_stage`、拒绝 v1–v3）；
+2. 调整 `prepare_library_application`、`apply_open_file_dictionary` 与 `_apply_initial_dictionary` 为按 `via` 分级赋 `stage`（`1`/`2`）并输出结构化命中日志；
+3. 改造 `DictionaryCommands` 结果/错误槽在主线程弹出成功/失败 `QMessageBox`（保留关闭/取消保护）；
+4. 同步助手描述、帮助词条 `dictionary` 段落与相关单元测试。
+
+---
+
+### Story 15：具名主库原子删改、所属库浏览契约与外部文件导入用例
+
+- **状态**: 已实现（1/1） · [详细指南](stories/story-15-main-library-storage-and-import.md)
+- **对应需求**: D-2、D-4、D-5 · **依赖**: S14
+
+**验收标准**:
+- [x] `DictionaryLibrary` 新增结构化读取与原子管理能力：`library_entries()`（返回 `(original, translation, library_name, source_mod)`，明确区分 `""` 个人库与具名主库）、`list_main_summaries()`（各具名主库名、条数与激活状态）、`delete_main(name)`（删除指定主库及其记录，若该库处于激活状态则同时清除激活标记）；`save()` 新增严格模式参数（如 `require_main: bool = False`），在**同一 `BEGIN IMMEDIATE` 写事务内校验目标主库存在**后再追加，防止解析期间主库被删时重建该主库。
+- [x] 新增应用层主库外部导入用例（`src/transbridge/application/projects/dictionary_main_import.py`）：支持新建主库或追加到已有主库；原生双语单文件（EET / EET XML / xTranslator XML / SST / ParaTranz JSON）直接读取对照译文，游戏插件（`.esp/.esm/.esl`）必须成对提供原文基准插件与配对译文来源（单选插件缺少配对来源时明确提示补齐并阻断）；遵循分区语言/编码，只写入 stage 1/3/5 有效译文，无有效译文则阻断不建空库。
+- [x] 打通 `prepare_open_file` → `prepare_translation_import` 及下游配对读取/匹配函数的 `cancellation` 取消透传链路。
+- [x] 主库变更（新建/追加/切换/删除）具备统一的应用内变更广播机制（供设置页、设置菜单与搜索窗口订阅）。
+- [x] 覆盖单文件导入、真实双语插件配对导入、独立单语插件拦截、解析期间删库导致追加失败、配对解析中途取消、主库删除与 `library_entries` 所属库区分的单元测试通过。
+
+**主要文件落点**: `src/transbridge/translation_memory/library.py`、`src/transbridge/application/io/open_translation_file.py`、`src/transbridge/application/io/translation_import.py`、`src/transbridge/application/io/migration_import.py`、`src/transbridge/application/io/xml_translation_import.py`、`src/transbridge/application/io/legacy_migration.py`、`src/transbridge/application/projects/dictionary_main_import.py`（计划新增）、`src/transbridge/ui/shell/dictionary_events.py`（计划新增）
+
+**实现步骤**:
+1. 在 `DictionaryLibrary` 增加 `delete_main`、`list_main_summaries`、`library_entries` 与 `save(require_main=...)` 事务内存在性校验；
+2. 打通 `prepare_translation_import` 及其内部 XML/SST/JSON/Strings 路径的 `cancellation` 透传；
+3. 实现外部文件导入应用用例（显式区分单文件双语与配对插件模式，不挂载当前工程方案投影）；
+4. 增加进程内词典变更广播。
+
+---
+
+### Story 16：通用设置拆分（「术语库」+「翻译词典」页）与主库管理界面
+
+- **状态**: 已实现（1/1） · [详细指南](stories/story-16-settings-dictionary-page-and-main-ui.md)
+- **对应需求**: D-4 · **依赖**: S15
+
+**验收标准**:
+- [x] `SettingsSection` 与 `SECTION_LABELS` 中将 `SettingsSection.TERMINOLOGY` 显示名由「术语与词典」改为「术语库」；新增 `SettingsSection.DICTIONARY`（「翻译词典」），放在「术语库」之后（兼容旧别名 `"dictionary"`）。
+- [x] 新增 `DictionarySettingsPage`（独立模块 `src/transbridge/ui/settings/dictionary_page.py`）：只读显示当前游戏/源语言/目标语言分区；提供「保存工程时将译文存入词典」「打开插件时自动套用词典」复选框；提供具名主库列表（含条数与当前激活标记）、切换激活 / 取消激活、新建或追加导入外部文件弹窗、删除主库（含二次确认）。
+- [x] 主库导入弹窗支持选择「新建主库（输入名称）」或「追加到现有主库」、主文件浏览；当主文件为插件（`.esp/.esm/.esl`）时**强制要求**勾选并填写配对译文来源与格式（否则提示补齐并禁用提交），原生双语单文件无需强制配对；后台 `ApiWorker` 执行解析与入库，支持取消且不阻塞设置对话框。
+- [x] 通用设置与菜单栏「设置 → 翻译词典」（`DictionarySettingsMenu`）状态双向同步；菜单新增「打开翻译词典设置…」快捷跳转动作（打开 `SettingsDialog("dictionary")`）；同步更新 `context_help_topics.py` 中 `general-settings` 词条描述。
+
+**主要文件落点**: `src/transbridge/ui/settings/sections.py`、`src/transbridge/ui/settings/center_layout.py`、`src/transbridge/ui/settings_dialog.py`、`src/transbridge/ui/settings/dictionary_page.py`（计划新增）、`src/transbridge/ui/settings/dictionary_import_dialog.py`（计划新增）、`src/transbridge/ui/shell/dictionary_settings.py`、`src/transbridge/ui/shell/tool_windows.py`、`src/transbridge/ui/shell/context_help_topics.py`
+
+**实现步骤**:
+1. 调整 `sections.py` 与 `center_layout.py` 导航与别名；
+2. 构建 `DictionaryImportDialog`（含插件强制配对校验与取消控制）与 `DictionarySettingsPage`；
+3. 接入 `SettingsDialog.apply_draft` / 即时主库后台动作与 `DictionarySettingsMenu` 同步，同步 `general-settings` 帮助词条。
+
+---
+
+### Story 17：统一只读搜索窗口（当前词典 + 全部历史与术语）与工作台入口
+
+- **状态**: 已实现（1/1） · [详细指南](stories/story-17-unified-search-window.md)
+- **对应需求**: D-5 · **依赖**: S15
+
+**验收标准**:
+- [x] 合并 `DictionaryLookupDialog` 与 `HistorySearchWindow` 为同一窗口，顶部提供「当前词典」与「全部历史与术语」视图切换；保留多窗口独立实例与 Windows 任务栏独立按钮能力。
+- [x] 「当前词典」视图直读 `DictionaryLibrary.library_entries()`，显示「原文 / 译文 / 所属库（个人库或主库名）/ 来源文件」四列，提供按所属库筛选下拉、不区分大小写字面匹配与高亮、长句换行、双击/按钮复制译文；保存词典、切换项目语言或变更主库时自动刷新。
+- [x] 全异步懒加载：窗口 `__init__` 与切页槽**不在 UI 线程同步调用 `index.status()`**；仅当从历史入口打开或首次切到「全部历史与术语」视图时，在后台线程池异步探测 `index.status()` 再决定直接查询或触发 `refresh_index()`；历史 SQLite 读库阻塞期间窗口仍可切回「当前词典」或安全关闭。FR29 既有行为完整保留。
+- [x] 「翻译」菜单合并为单一统一搜索入口（命令搜索同时保留「词典查询」「搜索历史翻译与术语」别名）；主工作台词条表格右键菜单（`build_entry_menu`）与对话编辑器右键菜单均提供「查询词典…」，打开统一窗口的「当前词典」视图并预填检索词；同步更新 `context_help_topics.py` 中 `dictionary`（检索入口部分）与 `history-search` 词条。
+
+**主要文件落点**: `src/transbridge/ui/tools/dictionary_results.py`、`src/transbridge/ui/tools/dictionary_lookup.py`、`src/transbridge/ui/tools/history_search/window.py`（及拆出的视图模块）、`src/transbridge/ui/shell/tool_windows.py`、`src/transbridge/ui/shell/menu_builder.py`、`src/transbridge/ui/shell/action_catalog.py`、`src/transbridge/ui/shell/intent_composition.py`、`src/transbridge/ui/workbench/entry_menu.py`、`src/transbridge/ui/workbench/step2.py`、`src/transbridge/ui/shell/context_help_topics.py`
+
+**实现步骤**:
+1. 升级 `DictionaryResultsTable` 支持 4 列（含「所属库」）及复制选中译文；
+2. 将 `DictionaryLookupDialog` 抽离为可复用的 `CurrentDictionaryView` 部件；
+3. 改造统一搜索窗口承载「当前词典 | 全部历史与术语」双视图，并在线程池实现后台 `index.status()` 探测与懒刷新；
+4. 收敛菜单、同步 `history-search` 帮助词条并在 `build_entry_menu` + `step2.py` 接入主表格右键查词。
+
+---
+
+### Story 18：FOMOD 流水线对齐 Schema v4 SQLite 词典精确匹配
+
+- **状态**: 已实现（1/1） · [详细指南](stories/story-18-fomod-sqlite-dictionary-alignment.md)
+- **对应需求**: D-6、FR15.4.3、FR23.3、ADR-014 · **依赖**: S15
+
+**验收标准**:
+- [x] 新增只读适配层 `LibraryTranslationMemoryService`（将目标分区的 Schema v4 SQLite `DictionaryLibrary` 个人库 + 当前激活主库适配为 `FomodCandidatePlanner` 查询接口）：仅返回**同记录定位（`locator`）且原文一致的精确匹配候选**（`TmMatchStatus.EXACT`，附带 `entry_stage ∈ {1, 3, 5}` 与 `dictionary:personal` / `dictionary:main:<name>` provenance）；**跨记录/跨插件纯文本命中与原文变化记录不自动套用**；个人库优先于激活主库（默认 `PREFER_PROJECT`），保留显式冲突检查边界；遇到 Schema v1–v3 旧库明确失败。
+- [x] **正式桌面 FOMOD 入口**（`ui/operations/production.py` 的 `build_operation_plan_facade` → `_fomod_engine_factory`）与备用 `FomodPanel._PipelineWorker` 均向 `FomodPipeline` 注入实际配置的词典根目录（`runtime.settings["translation_memory_root"]` / `context.dictionary_base_dir`，缺省回退 `default_library_dir()`）与源/目标语言分区；显式注入 `tm_manager` 的旧调用与测试路径保持不变。
+- [x] 覆盖非默认 `translation_memory_root` + `ai_enabled=False` 下正式工厂端到端命中精确记录、拒绝跨插件纯文本自动覆盖、拒绝 Schema v1–v3 旧库、个人库优先于主库以及旧 `tm_manager` 注入回归。
+- [x] 仅更新 `context_help_topics.py` 中 `fomod` 词条关于精确词典复用的描述（使 S18 独立于 S16/S17 验收）。
+
+**主要文件落点**: `src/transbridge/translation_memory/library_tm_adapter.py`（计划新增）、`src/transbridge/fomod/pipeline.py`、`src/transbridge/ui/operations/production.py`、`src/transbridge/ui/tools/fomod/fomod_panel.py`、`src/transbridge/ui/shell/context_help_topics.py`
+
+**实现步骤**:
+1. 实现 `LibraryTranslationMemoryService` 只读精确匹配适配器（严格拒绝纯文本自动套用与 v1–v3 旧库）；
+2. 在 `FomodPipeline`、`ui/operations/production.py`（`_fomod_engine_factory`）及 `FomodPanel` 中注入实际配置的 `translation_memory_root` 与语言分区；
+3. 同步 `fomod` 帮助词条并运行 FOMOD 端到端与回归验证。
+
+---
+
+### 风险与回退方案
+
+- **S14 阶段语义变更风险**：`StagePolicy` 是全局策略单点，若 `_PUBLISH_TRANSLATION` 遗漏 `QUESTIONABLE` 将影响所有格式写回。缓解：第一步先写 `test_stage_policy.py` 锁定 `Stage.QUESTIONABLE` 对 `TM_WRITE` 为 `False`、对 `PUBLISH` 为 `True`；回退仅需还原 `stage_policy.py` 与 `dictionary_apply.py`。
+- **S16 主库外部导入复杂度**：部分游戏插件为无内置译文的英文原版或编码特殊。缓解：导入用例复用 `prepare_open_file` + `prepare_translation_import` 经过验证的编解码与配对路径，零译文即拦截报错；若个别冷门格式解析失败，单独报错不影响已有个人库与主库。
+- **S17 统一搜索窗口初始化耗时**：历史索引在大型工作区首次刷新较慢。缓解：通过懒刷新隔离「当前词典」与「全部历史与术语」，默认开窗即秒查 `libraries.sqlite3`，不触发 `history.sqlite3` 重建。
+
+---
+
+## 当前交付计划（已完成基线：S11–S13）
 
 对应 [FR15.1](../../docs/requirements.md)。以下 Story 11 至 13 接替早期桌面词典方案，01 至 10 为历史实施记录。
 

@@ -18,6 +18,8 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 
 ## 需求文档
 
+- [翻译词典用户体验（UX）模式重构需求](requirements/dictionary-ux-overhaul.md)：词典套用分级阶段（路线 A）、排除有疑问入库（SQLite Schema v4，废除旧库）、手动弹窗反馈、通用设置「术语库 / 翻译词典」拆分与主库外部导入、统一双视图搜索窗口及 FOMOD 对齐 Schema v4 精确匹配；S14–S18 已实现（2026-12-07），见[实施计划](../plans/translation-memory/plan.md#词典-ux-模式重构计划s14s18已实现)与[交付记录](changelogs/translation-memory/story-14-to-18/2026-12-07-001-dictionary-ux-overhaul.md)。
+
 - [FR33：项目文本语言与输入、输出编码](requirements/project-text-encoding.md)：七项修订需求已确认，S07～S12 本地实现与相关 QA、真实两插件/20,075 条目项目副本验证完成；语言备用、历史读取事实、完整严格输出及复用更新来源。见 [ADR-055](adr/055-project-text-encoding.md)（提议）、[计划](../plans/project-text-encoding/plan.md)和[本轮记录](changelogs/project-text-encoding/story-07-to-12/2026-11-14-001-language-reading-legacy-compatibility.md)；五项已复证既有失败及未运行范围明确保留，S01～S06 日志保持历史事实。
 
 | 文档 | 说明 | 状态 |
@@ -139,7 +141,7 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 | [session-controller](../plans/session-controller/plan.md) | ✅ 全部完成（2/2） | 2 |
 | [session-manager](../plans/session-manager/plan.md) | ✅ 全部完成（3/3） | 3 |
 | [task-monitor](../plans/task-monitor/plan.md) | ✔️ 已实现 (2/2 Story + QA 通过) | 2 |
-| [translation-memory](../plans/translation-memory/plan.md) | S11–13 为 SQLite 主库与个人库；S01–10 为历史记录 | 13 |
+| [translation-memory](../plans/translation-memory/plan.md) | S14–18 词典 UX 重构；S11–13 为 SQLite 主库与个人库；S01–10 为历史记录 | 18 |
 | [stage-unification](../plans/stage-unification/plan.md) | ✔️ 已实现 | 3 |
 | [label-system](../plans/label-system/plan.md) | ✔️ 已实现 | 4 |
 | [project-persistence](../plans/project-persistence/plan.md) | ✔️ 已实现 | 8 |
