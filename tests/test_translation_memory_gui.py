@@ -54,6 +54,8 @@ def test_dictionary_tool_opens_one_modeless_lookup_without_an_active_source(cont
         assert panel.findChildren(QPushButton) == [panel._copy_btn]
         assert list(tmp_path.iterdir()) == []
         assert panel._count.text() == "0 条结果"
+        assert panel.view._content_stack.currentIndex() == 1
+        assert panel.view._empty_title.text() == "当前范围尚未存入词典词条"
         tools.open_dictionary()
         assert tools._dictionary_window is panel
         panel.close()

@@ -6,16 +6,18 @@ from __future__ import annotations
 import logging
 from threading import Event
 
-from PyQt6.QtCore import pyqtSlot
+from PyQt6.QtCore import Qt, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import (
     QApplication,
     QComboBox,
     QDialog,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QMessageBox,
     QPushButton,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -53,25 +55,33 @@ def _load_rows(library, cancelled: Event) -> tuple[tuple[_RawRow, ...], tuple[st
 class CurrentDictionaryView(QWidget):
     """Embeddable current-partition dictionary lookup with library filtering and copy."""
 
-    def __init__(self, ctx, parent: QWidget | None = None, *, base_dir=None) -> None:
+    scope_changed = pyqtSignal(str)
+
+    def __init__(self, ctx, parent: QWidget | None = None, *, base_dir=None, show_footer: bool = True) -> None:
         super().__init__(parent)
         self._ctx = ctx
         self._base_dir = base_dir
         self._scope = self._context_scope()
+        self._scope_text = ""
         self._worker: ApiWorker | None = None
         self._cancel = Event()
         self._closed = False
         self._all_rows: tuple[_RawRow, ...] = ()
         self._rows: tuple[_DisplayRow, ...] = ()
+        self._loaded_once = False
         self._warned_error_key: tuple[object, str] | None = None
         self._filter = AsyncRowFilter(self)
 
         layout = QVBoxLayout(self)
+        if not show_footer:
+            layout.setContentsMargins(16, 14, 16, 14)
+        layout.setSpacing(10)
         query = QHBoxLayout()
+        query.setSpacing(8)
         self._search = QLineEdit(self)
         ComponentStyle.apply_static(self._search, ComponentKind.INPUT)
         self._search.setClearButtonEnabled(True)
-        self._search.setPlaceholderText("搜索原文或译文")
+        self._search.setPlaceholderText("搜索当前词典中的原文或译文…")
         self._search.setAccessibleName(self._search.placeholderText())
         query.addWidget(self._search, 1)
 
@@ -85,24 +95,48 @@ class CurrentDictionaryView(QWidget):
         query.addWidget(self._library_combo)
 
         self._count = QLabel(self)
+        self._count.setProperty("tbCountBadge", True)
         query.addWidget(self._count)
         layout.addLayout(query)
 
-        self._table = DictionaryResultsTable(self)
-        layout.addWidget(wrap_table_surface(self._table, self), 1)
+        self._content_stack = QStackedWidget(self)
+        self._table = DictionaryResultsTable(self._content_stack)
+        self._content_stack.addWidget(wrap_table_surface(self._table, self._content_stack))
+
+        empty_surface = QFrame(self._content_stack)
+        empty_surface.setProperty("tbEmptySurface", True)
+        empty_layout = QVBoxLayout(empty_surface)
+        empty_layout.setContentsMargins(24, 32, 24, 32)
+        empty_layout.addStretch(1)
+        self._empty_title = QLabel("当前范围尚未存入词典词条", empty_surface)
+        self._empty_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._empty_title.setProperty("tbSectionHeading", True)
+        self._empty_desc = QLabel(empty_surface)
+        self._empty_desc.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._empty_desc.setWordWrap(True)
+        self._empty_desc.setProperty("tbSecondary", True)
+        empty_layout.addWidget(self._empty_title)
+        empty_layout.addWidget(self._empty_desc)
+        empty_layout.addStretch(1)
+        self._content_stack.addWidget(empty_surface)
+        layout.addWidget(self._content_stack, 1)
+
         self._table.selectionModel().selectionChanged.connect(self._sync_copy_state)
         self._table.doubleClicked.connect(lambda _index: self.copy_selected_translation())
 
-        footer = QHBoxLayout()
         self._status = QLabel(self)
         self._status.setWordWrap(True)
-        footer.addWidget(self._status, 1)
         self._copy_btn = QPushButton("复制译文", self)
         self._copy_btn.setEnabled(False)
+        self._copy_btn.setAutoDefault(False)
         ComponentStyle.apply_static(self._copy_btn, ComponentKind.BUTTON)
+        ComponentStyle.apply_state(self._copy_btn, SemanticState.PRIMARY)
         self._copy_btn.clicked.connect(self.copy_selected_translation)
-        footer.addWidget(self._copy_btn)
-        layout.addLayout(footer)
+        if show_footer:
+            footer = QHBoxLayout()
+            footer.addWidget(self._status, 1)
+            footer.addWidget(self._copy_btn)
+            layout.addLayout(footer)
 
         self._search.textChanged.connect(self._filter.set_query)
         self._filter.matches_changed.connect(self._show_matches)
@@ -134,6 +168,15 @@ class CurrentDictionaryView(QWidget):
     def _sync_copy_state(self) -> None:
         self._copy_btn.setEnabled(self._table.selected_row() is not None)
 
+    @property
+    def current_scope_text(self) -> str:
+        return self._scope_text
+
+    def _set_scope_text(self, text: str) -> None:
+        if text != self._scope_text:
+            self._scope_text = text
+            self.scope_changed.emit(text)
+
     def _context_scope(self):
         return getattr(self._ctx, "active_project_id", None), getattr(self._ctx, "game_profile", None)
 
@@ -151,13 +194,16 @@ class CurrentDictionaryView(QWidget):
         self._worker = None
         self._all_rows = ()
         self._rows = ()
+        self._loaded_once = False
         self._filter.set_rows((), _search_document)
         self._count.clear()
         self._status.clear()
+        self._content_stack.setCurrentIndex(0)
         ComponentStyle.apply_state(self._status, SemanticState.INFO)
         self._copy_btn.setEnabled(False)
         try:
             library = dictionary_library(self._ctx, self._base_dir)
+            self._set_scope_text(f"当前范围：{library.game} · {library.source_locale} → {library.target_locale}")
             self._cancel = Event()
             worker = ApiWorker(
                 _load_rows,
@@ -175,6 +221,7 @@ class CurrentDictionaryView(QWidget):
             worker.start()
         except Exception as exc:
             _logger.exception("无法加载查询词典")
+            self._set_scope_text("")
             if self._worker is not None:
                 self._worker.deleteLater()
                 self._worker = None
@@ -184,6 +231,7 @@ class CurrentDictionaryView(QWidget):
     def _loaded(self, payload: tuple[tuple[_RawRow, ...], tuple[str, ...]]) -> None:
         if self._closed or self.sender() is not self._worker:
             return
+        self._loaded_once = True
         self._warned_error_key = None
         ComponentStyle.apply_state(self._status, SemanticState.INFO)
         self._status.clear()
@@ -207,6 +255,9 @@ class CurrentDictionaryView(QWidget):
         self._copy_btn.setEnabled(False)
         unsupported = "不支持的词典文件" in message
         text = "检测到不支持的词典文件，无法读取。" if unsupported else (message.strip() or "无法读取词典。")
+        self._empty_title.setText("无法读取词典")
+        self._empty_desc.setText(text)
+        self._content_stack.setCurrentIndex(1)
         self._status.setText(text)
         ComponentStyle.apply_state(self._status, SemanticState.ERROR)
         error_key = (self._scope, text)
@@ -254,6 +305,18 @@ class CurrentDictionaryView(QWidget):
         )
         self._table.replace_results(rows, query)
         self._count.setText(f"{len(rows)} 条结果")
+        if rows:
+            self._content_stack.setCurrentIndex(0)
+        elif self._loaded_once:
+            if not self._all_rows:
+                self._empty_title.setText("当前范围尚未存入词典词条")
+                self._empty_desc.setText(
+                    "在工作台保存工程或通过菜单「翻译 → 存入词典」后，词条会显示在这里；也可在通用设置中导入主库。"
+                )
+            else:
+                self._empty_title.setText("未找到匹配的词条")
+                self._empty_desc.setText("请尝试更换关键词，或把「所属库」切换为「全部库」。")
+            self._content_stack.setCurrentIndex(1)
         self._sync_copy_state()
 
     def _search_status(self, pending: bool, error: str) -> None:
