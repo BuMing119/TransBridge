@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PyQt6.QtWidgets import QFormLayout, QLabel, QLineEdit, QWidget
+from PyQt6.QtWidgets import QFormLayout, QFrame, QLabel, QLineEdit, QWidget
 
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 from transbridge.ui.foundation.components.review import style_readonly_field
@@ -62,4 +62,31 @@ def signal_dirty(widget: QWidget, callback: Callable[[], None] | None) -> None:
             return
 
 
-__all__ = ["SettingsPage", "apply_if_present", "password_editor", "signal_dirty", "unavailable_page"]
+def section_heading(text: str, parent: QWidget | None = None) -> QLabel:
+    label = QLabel(text, parent)
+    label.setProperty("tbSectionHeading", True)
+    return label
+
+
+def section_divider(parent: QWidget | None = None) -> QFrame:
+    line = QFrame(parent)
+    line.setProperty("tbSectionDivider", True)
+    return line
+
+
+def readonly_info_field(parent: QWidget | None = None) -> QLineEdit:
+    field = QLineEdit(parent)
+    style_readonly_field(field)
+    return field
+
+
+__all__ = [
+    "SettingsPage",
+    "apply_if_present",
+    "password_editor",
+    "readonly_info_field",
+    "section_divider",
+    "section_heading",
+    "signal_dirty",
+    "unavailable_page",
+]

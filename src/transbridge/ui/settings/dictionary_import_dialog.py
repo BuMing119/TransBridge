@@ -12,9 +12,9 @@ from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QFormLayout,
-    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -42,6 +42,8 @@ from transbridge.ui.foundation.components import (
     configure_dialog,
 )
 from transbridge.ui.workers import ApiWorker
+
+from .page_common import section_divider, section_heading
 
 _logger = logging.getLogger(__name__)
 
@@ -104,58 +106,61 @@ class MainLibraryImportDialog(QDialog):
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
+        root.setContentsMargins(16, 14, 16, 14)
         root.setSpacing(10)
 
-        target_group = QGroupBox("目标主库", self)
-        target_form = QFormLayout(target_group)
+        root.addWidget(section_heading("目标主库", self))
+        target_form = QFormLayout()
         if self._mode == "create":
-            self.name_edit = QLineEdit(self._target_main, target_group)
+            self.name_edit = QLineEdit(self._target_main, self)
             self.name_edit.setPlaceholderText("例如：大学汉化、官方繁中参考库")
             ComponentStyle.apply_static(self.name_edit, ComponentKind.INPUT)
             configure_accessible_widget(self.name_edit, name="主库名称")
             self.name_edit.textChanged.connect(self._sync_submit_state)
             target_form.addRow("主库名称", self.name_edit)
-            self.activate_check = QCheckBox("导入完成后设为当前启用主库", target_group)
+            self.activate_check = QCheckBox("导入完成后设为当前启用主库", self)
             target_form.addRow("", self.activate_check)
         else:
             lib = self._target_library
             self.name_label = QLabel(
-                f"{self._target_main}（{lib.game} · {lib.source_locale} → {lib.target_locale}）", target_group
+                f"{self._target_main}（{lib.game} · {lib.source_locale} → {lib.target_locale}）", self
             )
             target_form.addRow("追加目标", self.name_label)
             self.name_edit = None
             self.activate_check = None
-        root.addWidget(target_group)
+        root.addLayout(target_form)
+        root.addWidget(section_divider(self))
 
-        source_group = QGroupBox("来源文件", self)
-        source_form = QFormLayout(source_group)
+        root.addWidget(section_heading("来源文件", self))
+        source_form = QFormLayout()
         source_row = QHBoxLayout()
-        self.source_edit = QLineEdit(source_group)
+        self.source_edit = QLineEdit(self)
         self.source_edit.setPlaceholderText("选择双语文件（EET / XML / SST / JSON）或原版插件（ESP / ESM / ESL）")
         ComponentStyle.apply_static(self.source_edit, ComponentKind.INPUT)
         self.source_edit.textChanged.connect(self._update_pairing_guidance)
-        self.browse_source_btn = QPushButton("浏览…", source_group)
+        self.browse_source_btn = QPushButton("浏览…", self)
         ComponentStyle.apply_static(self.browse_source_btn, ComponentKind.BUTTON)
         self.browse_source_btn.clicked.connect(self._browse_source)
         source_row.addWidget(self.source_edit, 1)
         source_row.addWidget(self.browse_source_btn)
         source_form.addRow("文件路径", source_row)
 
-        self.format_combo = QComboBox(source_group)
+        self.format_combo = QComboBox(self)
         ComponentStyle.apply_static(self.format_combo, ComponentKind.INPUT)
         for label, value in _PRIMARY_FORMATS:
             self.format_combo.addItem(label, value)
         self.format_combo.currentIndexChanged.connect(self._update_pairing_guidance)
         source_form.addRow("文件格式", self.format_combo)
-        root.addWidget(source_group)
+        root.addLayout(source_form)
+        root.addWidget(section_divider(self))
 
-        pair_group = QGroupBox("配对译文来源", self)
-        pair_form = QFormLayout(pair_group)
-        self.pair_hint_label = QLabel(pair_group)
+        root.addWidget(section_heading("配对译文来源", self))
+        self.pair_hint_label = QLabel(self)
         self.pair_hint_label.setWordWrap(True)
-        pair_form.addRow(self.pair_hint_label)
+        root.addWidget(self.pair_hint_label)
+        pair_form = QFormLayout()
 
-        self.pair_mode_combo = QComboBox(pair_group)
+        self.pair_mode_combo = QComboBox(self)
         ComponentStyle.apply_static(self.pair_mode_combo, ComponentKind.INPUT)
         for label, value in _PAIR_MODES:
             self.pair_mode_combo.addItem(label, value)
@@ -163,10 +168,10 @@ class MainLibraryImportDialog(QDialog):
         pair_form.addRow("配对方式", self.pair_mode_combo)
 
         pair_row = QHBoxLayout()
-        self.pair_path_edit = QLineEdit(pair_group)
+        self.pair_path_edit = QLineEdit(self)
         ComponentStyle.apply_static(self.pair_path_edit, ComponentKind.INPUT)
         self.pair_path_edit.textChanged.connect(self._sync_submit_state)
-        self.browse_pair_btn = QPushButton("浏览…", pair_group)
+        self.browse_pair_btn = QPushButton("浏览…", self)
         ComponentStyle.apply_static(self.browse_pair_btn, ComponentKind.BUTTON)
         self.browse_pair_btn.clicked.connect(self._browse_pair)
         pair_row.addWidget(self.pair_path_edit, 1)
@@ -182,11 +187,11 @@ class MainLibraryImportDialog(QDialog):
                     default_lang = loaded_lang.strip()
             except Exception:  # noqa: BLE001
                 pass
-        self.strings_lang_edit = QLineEdit(default_lang, pair_group)
+        self.strings_lang_edit = QLineEdit(default_lang, self)
         self.strings_lang_edit.setPlaceholderText("例如：chinese")
         ComponentStyle.apply_static(self.strings_lang_edit, ComponentKind.INPUT)
         pair_form.addRow("Strings 语言", self.strings_lang_edit)
-        root.addWidget(pair_group)
+        root.addLayout(pair_form)
 
         self.progress = QProgressBar(self)
         self.progress.setRange(0, 0)
@@ -200,18 +205,15 @@ class MainLibraryImportDialog(QDialog):
         self.status_label.setVisible(False)
         root.addWidget(self.status_label)
 
-        buttons = QHBoxLayout()
-        buttons.addStretch(1)
-        self.import_btn = QPushButton("开始导入", self)
+        box = QDialogButtonBox(self)
+        self.import_btn = box.addButton("开始导入", QDialogButtonBox.ButtonRole.AcceptRole)
+        self.cancel_btn = box.addButton("取消", QDialogButtonBox.ButtonRole.RejectRole)
         ComponentStyle.apply_static(self.import_btn, ComponentKind.BUTTON)
         ComponentStyle.apply_state(self.import_btn, SemanticState.PRIMARY)
-        self.import_btn.clicked.connect(self._start_import)
-        self.cancel_btn = QPushButton("取消", self)
         ComponentStyle.apply_static(self.cancel_btn, ComponentKind.BUTTON)
+        self.import_btn.clicked.connect(self._start_import)
         self.cancel_btn.clicked.connect(self._on_cancel)
-        buttons.addWidget(self.import_btn)
-        buttons.addWidget(self.cancel_btn)
-        root.addLayout(buttons)
+        root.addWidget(box)
 
         self._on_pair_mode_changed()
 
