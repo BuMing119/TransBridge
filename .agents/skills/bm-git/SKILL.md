@@ -1,6 +1,6 @@
 ---
 name: bm-git
-description: 检查 Git 工作区、按逻辑拆分提交、生成符合仓库历史的提交信息，并在用户明确要求时安全执行 commit 或 push。用户提到 git 状态、提交规划、分组提交、commit message、提交代码或推送时使用。
+description: 检查 Git 工作区、按逻辑拆分提交、生成符合仓库历史的提交信息，并在用户明确要求时安全执行 commit 或 push。用户提到 git 状态、提交规划、分组提交、commit message、提交代码、从 dev 同步代码到 main 或推送时使用。
 ---
 
 # BM Git 管家
@@ -27,6 +27,14 @@ description: 检查 Git 工作区、按逻辑拆分提交、生成符合仓库�
 7. 获得提交授权后，逐组使用显式路径暂存；用 git diff --cached 检查边界后提交。hook 失败时报告并只修复当前任务范围内的问题。
 8. 提交后读取 status 和新提交摘要，报告仍未提交的内容。
 9. 获得 push 授权后，先检查 upstream 和 ahead/behind；存在分叉或需历史改写时停止并说明，不自行 pull --rebase。
+
+## 从 dev 同步到 main
+
+在 dev 工作目录日常开发。将要进入 main 的功能代码、直接测试和必要的运行资源、依赖或构建配置组成可独立验证的提交。开发资料单独提交到 dev，包括仓库根目录的 .agents/、.claude/、.codex/、.dsh/、AGENTS.md、docs/ 和 plans/。main 保留项目 README 和许可证。
+
+1. 收到同步请求时，用 `git worktree list` 定位 main 的独立工作目录，保留日常目录在 dev。核对 main 工作区状态和待同步提交的实际差异，排除已经同步的改动。
+2. 用户要求本地提交后，在 main 工作目录按依赖顺序对选定的纯功能提交执行 `git cherry-pick <提交号>`。如提交混有开发资料，只应用该提交相对父提交中属于功能的路径或差异块，复核暂存内容后提交。避免整分支合并或从 dev 覆盖整个文件树。
+3. 在 main 工作目录运行相关测试，用 `git diff --name-status <同步前的main提交> HEAD` 核对本轮完整范围，并报告本地提交号。推送遵循上面的单独授权规则。
 
 ## 安全规则
 
