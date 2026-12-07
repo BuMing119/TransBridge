@@ -78,6 +78,18 @@ class _ImportedEntry:
     editor_id: str | None = None
 
 
+def _check_cancelled(cancellation: object | None) -> None:
+    if cancellation is None:
+        return
+    state = getattr(cancellation, "is_cancelled", None)
+    cancelled = bool(state() if callable(state) else state) if state is not None else False
+    if not cancelled:
+        is_set = getattr(cancellation, "is_set", None)
+        cancelled = bool(is_set()) if callable(is_set) else False
+    if cancelled:
+        raise MigrationImportError("IMPORT_CANCELLED", "已取消导入翻译文件。")
+
+
 def prepare_migration_import(
     source_path: str | Path,
     target: TranslationEntryCollection,
@@ -88,6 +100,7 @@ def prepare_migration_import(
     input_encoding: str = DEFAULT_TEXT_ENCODING,
     source_language: str | None = None,
     text_read_policy: str = DEFAULT_READ_POLICY,
+    cancellation: object | None = None,
 ) -> MigrationImportDraft:
     """Parse and map one source without changing ``target``.
 
@@ -97,6 +110,7 @@ def prepare_migration_import(
     proposals still reject the whole draft.
     """
 
+    _check_cancelled(cancellation)
     path = Path(source_path)
     try:
         content = path.read_bytes()
@@ -123,19 +137,21 @@ def prepare_migration_import(
         raise MigrationImportError("MIGRATION_FORMAT_UNSUPPORTED", f"当前迁移入口不支持 {format_id.value}。")
 
     skipped_conflicts = 0
+    _check_cancelled(cancellation)
     if format_id is FormatId.PLUGIN_SSE:
         read_options = (
             ("input_encoding", input_encoding),
             ("source_language", DEFAULT_SOURCE_LANGUAGE if source_language is None else source_language),
             ("text_read_policy", text_read_policy),
         )
-        imported, skipped_conflicts = _parse_plugin(source, context, read_options)
+        imported, skipped_conflicts = _parse_plugin(source, context, read_options, cancellation=cancellation)
     elif format_id in _JSON_FORMATS:
-        imported, skipped_conflicts = _parse_json(path, content, format_id, source, context)
+        imported, skipped_conflicts = _parse_json(path, content, format_id, source, context, cancellation=cancellation)
     elif format_id is FormatId.BINARY_EET:
-        imported = _parse_binary_eet(content)
+        imported = _parse_binary_eet(content, cancellation=cancellation)
     else:
-        imported = _parse_sst(path, content, format_id)
+        imported = _parse_sst(path, content, format_id, cancellation=cancellation)
+    _check_cancelled(cancellation)
     if not imported:
         if skipped_conflicts:
             return MigrationImportDraft(str(path), format_id, (), skipped_conflicts=skipped_conflicts)
@@ -152,7 +168,10 @@ def prepare_migration_import(
         skipped_conflicts += len(translated) - len(unique)
         translated = unique
     states, unmatched, unproved = _map_to_target(
-        translated, target, require_original_match=require_original_match and format_id is not FormatId.PLUGIN_SSE
+        translated,
+        target,
+        require_original_match=require_original_match and format_id is not FormatId.PLUGIN_SSE,
+        cancellation=cancellation,
     )
     skipped_conflicts += unproved
     if not states and not skipped_conflicts:
@@ -171,10 +190,15 @@ def prepare_migration_import(
 
 
 def _parse_plugin(
-    source: SourceDescriptor, context: RequestContext | None, read_options: tuple[tuple[str, str], ...]
+    source: SourceDescriptor,
+    context: RequestContext | None,
+    read_options: tuple[tuple[str, str], ...],
+    *,
+    cancellation: object | None = None,
 ) -> tuple[tuple[_ImportedEntry, ...], int]:
     from .legacy_adapters import SsePluginAdapter
 
+    _check_cancelled(cancellation)
     try:
         result = SsePluginAdapter().parse(
             ParseRequest(
@@ -182,10 +206,13 @@ def _parse_plugin(
                 context or RequestContext("ui.migration-import"),
                 format_hint=FormatId.PLUGIN_SSE,
                 options=read_options,
+                cancellation=cancellation,
             )
         )
     except Exception as exc:
         raise MigrationImportError("MIGRATION_PLUGIN_INVALID", "已翻译插件无法完整解析。") from exc
+    if result.outcome is OperationOutcome.CANCELLED:
+        raise MigrationImportError("IMPORT_CANCELLED", "已取消导入翻译文件。")
     if result.outcome is not OperationOutcome.COMPLETED:
         diagnostic = result.diagnostics[0] if result.diagnostics else None
         raise MigrationImportError(
@@ -226,10 +253,16 @@ def _parse_json(
     format_id: FormatId,
     source: SourceDescriptor,
     context: RequestContext | None,
+    *,
+    cancellation: object | None = None,
 ) -> tuple[tuple[_ImportedEntry, ...], int]:
     if format_id is FormatId.JSON_PARATRANZ:
         request_context = context or RequestContext("ui.migration-import")
-        result = ParatranzJsonAdapter().parse(ParseRequest(source, request_context, format_hint=format_id))
+        result = ParatranzJsonAdapter().parse(
+            ParseRequest(source, request_context, format_hint=format_id, cancellation=cancellation)
+        )
+        if result.outcome is OperationOutcome.CANCELLED:
+            raise MigrationImportError("IMPORT_CANCELLED", "已取消导入翻译文件。")
         if result.outcome is not OperationOutcome.COMPLETED:
             diagnostic = result.diagnostics[0] if result.diagnostics else None
             code = "MIGRATION_JSON_INVALID" if diagnostic is None else diagnostic.code
@@ -291,6 +324,7 @@ def _parse_json(
     entries: list[_ImportedEntry] = []
     seen: set[tuple[EntryKey | None, str, str]] = set()
     for index, record in enumerate(records):
+        _check_cancelled(cancellation)
         if not isinstance(record, dict):
             raise MigrationImportError("MIGRATION_JSON_RECORD_INVALID", f"第 {index + 1} 条记录不是对象。")
         try:
@@ -318,7 +352,10 @@ def _parse_json(
     return tuple(entries), 0
 
 
-def _parse_sst(path: Path, content: bytes, format_id: FormatId) -> tuple[_ImportedEntry, ...]:
+def _parse_sst(
+    path: Path, content: bytes, format_id: FormatId, *, cancellation: object | None = None
+) -> tuple[_ImportedEntry, ...]:
+    _check_cancelled(cancellation)
     try:
         parsed = SST_Parser.from_bytes(content, source_name=str(path))
     except Exception as exc:  # noqa: BLE001 - normalize all legacy parser failures at this boundary
@@ -345,9 +382,11 @@ def _parse_sst(path: Path, content: bytes, format_id: FormatId) -> tuple[_Import
     return tuple(imported)
 
 
-def _parse_binary_eet(content: bytes) -> tuple[_ImportedEntry, ...]:
+def _parse_binary_eet(content: bytes, *, cancellation: object | None = None) -> tuple[_ImportedEntry, ...]:
     from transbridge.converter.eet_entries import document_entries
     from transbridge.parser.eet_binary_codec import EetDocument
+
+    _check_cancelled(cancellation)
 
     try:
         entries = document_entries(EetDocument.from_bytes(content))
@@ -374,7 +413,9 @@ def _map_to_target(
     target: TranslationEntryCollection,
     *,
     require_original_match: bool = False,
+    cancellation: object | None = None,
 ) -> tuple[dict[EntryKey, tuple[str, int]], int, int]:
+    _check_cancelled(cancellation)
     by_key = {entry.identity: entry for entry in target}
     by_legacy: dict[str, set[EntryKey]] = {}
     by_external: dict[tuple[str, str, str, object], set[EntryKey]] = {}
@@ -401,6 +442,7 @@ def _map_to_target(
     unproved = 0
     unproved_locator = 0
     for source in imported:
+        _check_cancelled(cancellation)
         proven_dsd_index = False
         if (dsd_key := source.dsd_key) is not None:
             candidates = set(by_dsd.get(dsd_key, ()))

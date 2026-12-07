@@ -91,11 +91,15 @@ class StagePolicy:
     _TM_READABLE = _AI_EDITABLE
     _TM_WRITABLE = frozenset({
         Stage.TRANSLATED,
+        Stage.CHECKED,
+        Stage.REVIEWED,
+    })
+    _PUBLISH_TRANSLATION = frozenset({
+        Stage.TRANSLATED,
         Stage.QUESTIONABLE,
         Stage.CHECKED,
         Stage.REVIEWED,
     })
-    _PUBLISH_TRANSLATION = _TM_WRITABLE
 
     def evaluate(
         self,

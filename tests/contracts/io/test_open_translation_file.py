@@ -33,7 +33,7 @@ def test_open_patch_recovers_the_corresponding_master_record_after_hydration(tmp
         request,
         apply_dictionary=partial(apply_open_file_dictionary, library=library, mod_file_id=patch.stem),
     )
-    assert [(row.translation, row.stage) for row in result.source.hydration.entries] == [("乙", 0)]
+    assert [(row.translation, row.stage) for row in result.source.hydration.entries] == [("乙", 1)]
 
 
 def source_file(tmp_path, kind):

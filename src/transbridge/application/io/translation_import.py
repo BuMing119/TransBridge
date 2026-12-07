@@ -22,6 +22,18 @@ from .migration_import import MigrationImportError
 from .xml_translation_import import xml_translation_proposals
 
 
+def _check_cancelled(cancellation: object | None) -> None:
+    if cancellation is None:
+        return
+    state = getattr(cancellation, "is_cancelled", None)
+    cancelled = bool(state() if callable(state) else state) if state is not None else False
+    if not cancelled:
+        is_set = getattr(cancellation, "is_set", None)
+        cancelled = bool(is_set()) if callable(is_set) else False
+    if cancelled:
+        raise MigrationImportError("IMPORT_CANCELLED", "已取消导入翻译文件。")
+
+
 def prepare_translation_import(
     source_path: str,
     target: TranslationEntryCollection,
@@ -37,8 +49,10 @@ def prepare_translation_import(
     input_encoding: str = DEFAULT_TEXT_ENCODING,
     source_language: str | None = None,
     text_read_policy: str = DEFAULT_READ_POLICY,
+    cancellation: object | None = None,
 ) -> LegacyMigrationDraft:
     """Apply uniquely matched proposals, retaining protected and unmatched entries."""
+    _check_cancelled(cancellation)
     path = Path(source_path)
     legacy = None
     if format_hint == "strings-directory":
@@ -52,6 +66,7 @@ def prepare_translation_import(
             input_encoding=input_encoding,
             source_language=source_language,
             text_read_policy=text_read_policy,
+            cancellation=cancellation,
         )
     else:
         try:
@@ -59,6 +74,7 @@ def prepare_translation_import(
             hint = FormatId(format_hint) if format_hint else None
         except (OSError, ValueError) as exc:
             raise MigrationImportError("IMPORT_SOURCE_INVALID", f"无法读取译文文件或所选格式无效：{exc}") from exc
+        _check_cancelled(cancellation)
         probe = FormatCatalog().resolve(ProbeRequest(SourceDescriptor(str(path), path.name), content, hint))
         if probe.status is ProbeStatus.AMBIGUOUS:
             raise MigrationImportError(
@@ -71,7 +87,7 @@ def prepare_translation_import(
         if allowed_formats is not None and format_id not in allowed_formats:
             raise MigrationImportError("IMPORT_FORMAT_UNSUPPORTED", "所选工具不支持此译文文件的实际格式。")
         if format_id in {FormatId.XML_EET, FormatId.XML_XT}:
-            proposals = xml_translation_proposals(content, format_id, target)
+            proposals = xml_translation_proposals(content, format_id, target, cancellation=cancellation)
         else:
             matching_target = target
             if format_id is FormatId.JSON_DSD and target_snapshot is not None:
@@ -88,6 +104,7 @@ def prepare_translation_import(
                 input_encoding=input_encoding,
                 source_language=source_language,
                 text_read_policy=text_read_policy,
+                cancellation=cancellation,
             )
             proposals = draft.state_mapping()
 
@@ -102,6 +119,7 @@ def prepare_translation_import(
     applied = 0
     entries = []
     for entry in target:
+        _check_cancelled(cancellation)
         state = proposals.get(entry.identity)
         eligible = entry.stage not in {-1, 9} and (replace_existing or (not entry.translation and entry.stage == 0))
         if state and state[0] and eligible and state != (entry.translation, entry.stage):

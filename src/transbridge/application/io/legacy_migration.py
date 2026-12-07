@@ -27,6 +27,18 @@ class LegacyMigrationDraft:
     applied_count: int = 0
 
 
+def _check_cancelled(cancellation: object | None) -> None:
+    if cancellation is None:
+        return
+    state = getattr(cancellation, "is_cancelled", None)
+    cancelled = bool(state() if callable(state) else state) if state is not None else False
+    if not cancelled:
+        is_set = getattr(cancellation, "is_set", None)
+        cancelled = bool(is_set()) if callable(is_set) else False
+    if cancelled:
+        raise MigrationImportError("IMPORT_CANCELLED", "已取消导入翻译文件。")
+
+
 def prepare_legacy_migration(
     target: TranslationEntryCollection,
     *,
@@ -40,23 +52,28 @@ def prepare_legacy_migration(
     input_encoding: str = DEFAULT_TEXT_ENCODING,
     source_language: str | None = None,
     text_read_policy: str = DEFAULT_READ_POLICY,
+    cancellation: object | None = None,
 ) -> LegacyMigrationDraft:
     """Preserve EET → XT → Strings matching/overwrite order without publishing.
 
     Every selected source must parse successfully before this draft can be used.
     Missing per-plugin Strings files remain a no-op for apply-to-all migrations.
     """
+    _check_cancelled(cancellation)
     candidate = TranslationEntryCollection(detached_entries(target))
     lookup = None
     applied_count = 0
     try:
         if eet_path:
+            _check_cancelled(cancellation)
             _require_xml_format(Path(eet_path), FormatId.XML_EET)
             applied_count += candidate.update_from_eet_xml(Path(eet_path))
         if xt_path:
+            _check_cancelled(cancellation)
             _require_xml_format(Path(xt_path), FormatId.XML_XT)
             applied_count += candidate.apply_xt_entries(XT_XmlParser.from_file(xt_path).entries)
         if strings_dir:
+            _check_cancelled(cancellation)
             if source_language is None:
                 source_language = language_from_suffix(strings_lang)
             read_options = (
@@ -64,8 +81,11 @@ def prepare_legacy_migration(
                 ("source_language", source_language),
                 ("text_read_policy", text_read_policy),
             )
-            lookup = _read_strings(Path(strings_dir), plugin_stem, strings_lang, context, read_options)
+            lookup = _read_strings(
+                Path(strings_dir), plugin_stem, strings_lang, context, read_options, cancellation=cancellation
+            )
             if lookup:
+                _check_cancelled(cancellation)
                 applied_count += candidate.update_from_strings_lookup(lookup, overwrite=overwrite_strings)
     except MigrationImportError:
         raise
@@ -90,7 +110,13 @@ def _require_xml_format(path: Path, format_id: FormatId) -> None:
 
 
 def _read_strings(
-    directory: Path, stem: str, language: str, context: RequestContext | None, read_options: tuple[tuple[str, str], ...]
+    directory: Path,
+    stem: str,
+    language: str,
+    context: RequestContext | None,
+    read_options: tuple[tuple[str, str], ...],
+    *,
+    cancellation: object | None = None,
 ) -> PluginStringsLookup | None:
     if not directory.is_dir():
         raise MigrationImportError("MIGRATION_STRINGS_DIRECTORY_INVALID", f"Strings 目录不可用：{directory}")
@@ -101,6 +127,7 @@ def _read_strings(
         (".dlstrings", FormatId.DLSTRINGS),
         (".ilstrings", FormatId.ILSTRINGS),
     ):
+        _check_cancelled(cancellation)
         path = directory / f"{stem}_{language.capitalize()}{suffix}"
         if not path.exists():
             continue
@@ -109,8 +136,11 @@ def _read_strings(
                 SourceDescriptor(str(path), path.name),
                 context or RequestContext("ui.migration-import"),
                 options=read_options,
+                cancellation=cancellation,
             )
         )
+        if result.outcome is OperationOutcome.CANCELLED:
+            raise MigrationImportError("IMPORT_CANCELLED", "已取消导入翻译文件。")
         if result.outcome is not OperationOutcome.COMPLETED:
             diagnostic = result.diagnostics[0] if result.diagnostics else None
             detail = diagnostic.message if diagnostic is not None else "文件无法完整解析"

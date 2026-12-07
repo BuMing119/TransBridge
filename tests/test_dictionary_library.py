@@ -12,7 +12,12 @@ import pytest
 
 from transbridge.application.io.dsd_projection import DSD_LOCATOR_METADATA
 from transbridge.converter.translation_entry import TranslationEntry
-from transbridge.translation_memory.library import DictionaryLibrary, DictionaryLibraryError, iter_library_history
+from transbridge.translation_memory.library import (
+    DictionaryLibrary,
+    DictionaryLibraryError,
+    MainLibrarySummary,
+    iter_library_history,
+)
 
 
 def _entry(
@@ -336,34 +341,55 @@ def test_concurrent_saved_source_publish_uses_one_checkpoint_across_connections(
     assert reads == [None]
 
 
-def test_version_one_database_is_readable_and_migrates_on_save(tmp_path):
+@pytest.mark.parametrize("legacy_version", [1, 2, 3])
+def test_legacy_database_versions_are_rejected_without_migration(tmp_path, legacy_version):
     library = DictionaryLibrary(tmp_path)
     personal = _entry()
-    main = _entry("00000002", original="Other", translation="主库")
     assert library.save((personal,), "Original") == 1
-    assert library.save((main,), "Original", main="Main") == 1
-    library.select_main("Main")
     path = tmp_path / "libraries.sqlite3"
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA user_version").fetchone() == (4,)
+        assert db.execute("SELECT entry_stage FROM library_records").fetchone() == (1,)
     with closing(sqlite3.connect(path)) as db, db:
-        db.execute("DROP TABLE saved_source_checkpoints")
-        db.execute("PRAGMA user_version = 1")
+        db.execute(f"PRAGMA user_version = {legacy_version}")
 
-    assert library.active_main() == "Main"
-    assert len(list(iter_library_history(tmp_path))) == 2
+    with pytest.raises(DictionaryLibraryError, match="不支持的词典文件"):
+        library.active_main()
+    with pytest.raises(DictionaryLibraryError, match="不支持的词典文件"):
+        list(iter_library_history(tmp_path))
+    with pytest.raises(DictionaryLibraryError, match="不支持的词典文件"):
+        library.save((personal,), "Original")
     with closing(sqlite3.connect(path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (1,)
+        assert db.execute("PRAGMA user_version").fetchone() == (legacy_version,)
 
+
+def test_questionable_excluded_from_writes_and_clear_or_downgrade_preserves_entry(tmp_path):
+    library = DictionaryLibrary(tmp_path)
+    translated = _entry("00000001", original="Sword", translation="长剑")
+    checked = replace(_entry("00000002", original="Shield", translation="盾牌"), stage=3)
+    reviewed = replace(_entry("00000003", original="Bow", translation="长弓"), stage=5)
+    questionable = replace(_entry("00000004", original="Axe", translation="战斧"), stage=2)
+    assert library.save([translated, checked, reviewed, questionable], "Original") == 3
+    with closing(sqlite3.connect(tmp_path / "libraries.sqlite3")) as db:
+        rows = db.execute("SELECT original, entry_stage FROM library_records ORDER BY original").fetchall()
+        assert rows == [("Bow", 5), ("Shield", 3), ("Sword", 1)]
+
+    # Editing and saving overwrites; clearing or downgrading to stage 2 does not delete old entries.
     assert (
-        library.save_revision(
-            revision=0, changes_since=_unexpected_callback, read=lambda _: (personal,), **_SAVED_SOURCE
+        library.save(
+            [
+                replace(translated, translation="铁剑", stage=1),
+                replace(checked, translation="", stage=0),
+                replace(reviewed, translation="旧长弓", stage=2),
+            ],
+            "Original",
         )
-        == 0
+        == 1
     )
-    assert library.active_main() == "Main"
-    assert library.matcher().lookup(main, "Original") == (main.translation, "key")
-    assert len(list(iter_library_history(tmp_path))) == 2
-    with closing(sqlite3.connect(path)) as db:
-        assert db.execute("PRAGMA user_version").fetchone() == (3,)
+    matcher = library.matcher()
+    assert matcher.lookup(translated, "Original") == ("铁剑", "key")
+    assert matcher.lookup(checked, "Original") == ("盾牌", "key")
+    assert matcher.lookup(reviewed, "Original") == ("长弓", "key")
 
 
 def test_update_retains_latest_raw_source_locator_and_editor(tmp_path):
@@ -515,3 +541,42 @@ def test_corrupt_database_has_a_specific_error_without_mutating_the_file(tmp_pat
     with pytest.raises(DictionaryLibraryError, match="libraries.sqlite3"):
         list(iter_library_history(tmp_path))
     assert path.read_bytes() == original
+
+
+def test_main_library_summaries_delete_entries_and_require_main(tmp_path):
+    library = DictionaryLibrary(tmp_path)
+    assert library.list_main_summaries() == []
+    assert not library.delete_main("Missing")
+
+    personal = _entry("00000001", original="Home", translation="主页")
+    main_a1 = _entry("00000002", original="North", translation="北方")
+    main_a2 = _entry("00000003", original="South", translation="南方")
+    library.save([personal], "PersonalMod")
+    library.save([main_a1, main_a2], "AlphaMod", main="Alpha", create_main=True)
+    library.save([], "BetaMod", main="Beta", create_main=True)
+    library.select_main("Alpha")
+
+    assert library.list_main_summaries() == [
+        MainLibrarySummary("Alpha", 2, True),
+        MainLibrarySummary("Beta", 0, False),
+    ]
+    assert list(library.library_entries(library_name="")) == [("Home", "主页", "", "PersonalMod")]
+    assert list(library.library_entries(library_name="Alpha")) == [
+        ("North", "北方", "Alpha", "AlphaMod"),
+        ("South", "南方", "Alpha", "AlphaMod"),
+    ]
+    assert sorted(library.library_entries()) == [
+        ("Home", "主页", "", "PersonalMod"),
+        ("North", "北方", "Alpha", "AlphaMod"),
+        ("South", "南方", "Alpha", "AlphaMod"),
+    ]
+
+    assert library.delete_main("Alpha")
+    assert not library.delete_main("Alpha")
+    assert library.active_main() == ""
+    assert library.list_main_summaries() == [MainLibrarySummary("Beta", 0, False)]
+    assert list(library.library_entries(library_name="")) == [("Home", "主页", "", "PersonalMod")]
+
+    with pytest.raises(ValueError, match="找不到主库：Alpha"):
+        library.save([main_a1], "AlphaMod", main="Alpha", require_main=True)
+    assert library.list_mains() == ["Beta"]

@@ -87,7 +87,7 @@ def test_dictionary_reads_the_exact_formal_variant_in_the_worker(tmp_path):
                 mod_file_id="Plugin",
                 plugin_scope="Plugin.esp",
             ).result()
-        assert result.states == {entry.identity: ("方案词", 0), guard.identity: ("方案守卫", 0)}
+        assert result.states == {entry.identity: ("方案词", 1), guard.identity: ("方案守卫", 1)}
 
         # A missing revision referenced by the formal row must block dictionary operations.
         project = runtime.use_cases.resolve("persistence_v2").projects.store_for(ProjectId(project_id))
@@ -135,10 +135,11 @@ def test_new_plugin_uses_new_project_language_and_default_dictionary(tmp_path, a
         assert created.value["project_id"] != old_id
         active = uses.resolve("project_lifecycle").active
         (row,) = active.variant.snapshot().entries
-        assert (row.translation, row.stage.value) == (expected, int(explicit))
+        expected_stage = 1 if explicit else (2 if automatic else 0)
+        assert (row.translation, row.stage.value) == (expected, expected_stage)
         path.unlink()
         reopened = uses.resolve("current_project_opener").prepare_active(runtime.context("test"))
         assert reopened.is_success and reopened.value.recovery is None
         assert [(row.translation, row.stage) for row in reopened.value.hydrations[0].entries] == [
-            (expected, int(explicit))
+            (expected, expected_stage)
         ]

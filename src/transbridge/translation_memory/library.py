@@ -5,7 +5,9 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
 import json
+import logging
 from pathlib import Path
 import sqlite3
 from typing import TYPE_CHECKING, Protocol
@@ -28,7 +30,7 @@ class ProjectionFactory(Protocol):
 
 _FILENAME = "libraries.sqlite3"
 _APPLICATION_ID = 0x54424C42  # TBLB
-_SCHEMA_VERSION = 3
+_SCHEMA_VERSION = 4
 _DEFAULT_GAME = "skyrimse"
 _DEFAULT_SOURCE = "en"
 _DEFAULT_TARGET = "zh"
@@ -50,11 +52,11 @@ _SCHEMA = (
         locator TEXT NOT NULL, qualifier TEXT NOT NULL, original TEXT NOT NULL, translation TEXT NOT NULL,
         source_mod TEXT NOT NULL, source_mod_key TEXT NOT NULL, record_type TEXT NOT NULL, field TEXT NOT NULL,
         source_key TEXT NOT NULL, native_form_id TEXT NOT NULL, editor_id TEXT NOT NULL,
+        entry_stage INTEGER NOT NULL CHECK (entry_stage IN (1, 3, 5)),
         PRIMARY KEY (game, source_locale, target_locale, library_name, locator, qualifier, source_mod_key)
     ) WITHOUT ROWID
     """,
-)
-_CREATE_SAVE_CHECKPOINTS = """
+    """
     CREATE TABLE saved_source_checkpoints (
         game TEXT NOT NULL, source_locale TEXT NOT NULL, target_locale TEXT NOT NULL,
         project_id TEXT NOT NULL, variant_id TEXT NOT NULL, source_id TEXT NOT NULL, mod_id TEXT NOT NULL,
@@ -62,7 +64,8 @@ _CREATE_SAVE_CHECKPOINTS = """
         projection_identity TEXT NOT NULL DEFAULT '',
         PRIMARY KEY (game, source_locale, target_locale, project_id, variant_id, source_id, mod_id)
     ) WITHOUT ROWID
-"""
+    """,
+)
 _SELECT_SAVE_CHECKPOINT = """
     SELECT project_revision, revision, locator_collisions, projection_identity FROM saved_source_checkpoints
     WHERE (game, source_locale, target_locale, project_id, variant_id, source_id, mod_id) = (?, ?, ?, ?, ?, ?, ?)
@@ -74,14 +77,15 @@ _UPSERT_SAVE_CHECKPOINT = """
                   locator_collisions = excluded.locator_collisions, projection_identity = excluded.projection_identity
 """
 _UPSERT_RECORD = """
-    INSERT INTO library_records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO library_records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (game, source_locale, target_locale, library_name, locator, qualifier, source_mod_key)
     DO UPDATE SET original = excluded.original, translation = excluded.translation, source_mod = excluded.source_mod,
                   record_type = excluded.record_type, field = excluded.field, source_key = excluded.source_key,
-                  native_form_id = excluded.native_form_id, editor_id = excluded.editor_id
-    WHERE (original, translation, source_mod, record_type, field, source_key, native_form_id, editor_id) <>
-          (excluded.original, excluded.translation, excluded.source_mod, excluded.record_type, excluded.field,
-           excluded.source_key, excluded.native_form_id, excluded.editor_id)
+                  native_form_id = excluded.native_form_id, editor_id = excluded.editor_id,
+                  entry_stage = excluded.entry_stage
+    WHERE (original, translation, source_mod, record_type, field, source_key, native_form_id, editor_id, entry_stage)
+       <> (excluded.original, excluded.translation, excluded.source_mod, excluded.record_type, excluded.field,
+           excluded.source_key, excluded.native_form_id, excluded.editor_id, excluded.entry_stage)
 """
 _SELECT_ACTIVE = """
     SELECT name FROM main_libraries WHERE (game, source_locale, target_locale) = (?, ?, ?) AND active = 1
@@ -94,8 +98,22 @@ _BrowseRow = tuple[str, str, str]
 _HistoryRow = tuple[str, str, str, str, str, str, str, str]
 
 
+_logger = logging.getLogger(__name__)
+
+
 class DictionaryLibraryError(RuntimeError):
     """A stored dictionary library could not be read or written."""
+
+
+class UnsupportedDictionaryFormatError(DictionaryLibraryError):
+    """Raised when an obsolete or unsupported SQLite dictionary schema is encountered."""
+
+
+@dataclass(frozen=True, slots=True)
+class MainLibrarySummary:
+    name: str
+    record_count: int
+    active: bool
 
 
 def _noop() -> None:
@@ -137,20 +155,21 @@ def _database(path: Path, *, write: bool = False) -> Iterator[sqlite3.Connection
                 for sql in _SCHEMA:
                     db.execute(sql)
                 db.execute(f"PRAGMA application_id = {_APPLICATION_ID}")
-                version = 1
-            elif application_id != _APPLICATION_ID or version not in (1, 2, _SCHEMA_VERSION):
-                raise DictionaryLibraryError(f"不支持的翻译字典库格式：{path}")
-            if write and version < _SCHEMA_VERSION:
-                if version == 1:
-                    db.execute(_CREATE_SAVE_CHECKPOINTS)
-                else:
-                    db.execute(
-                        "ALTER TABLE saved_source_checkpoints ADD COLUMN projection_identity TEXT NOT NULL DEFAULT ''"
-                    )
                 db.execute(f"PRAGMA user_version = {_SCHEMA_VERSION}")
+            elif application_id != _APPLICATION_ID or version != _SCHEMA_VERSION:
+                _logger.warning(
+                    "检测到不支持或已废弃的词典文件（需要 Schema v%d，实际 app_id=%#x, version=%d）：%s",
+                    _SCHEMA_VERSION,
+                    application_id,
+                    version,
+                    path,
+                )
+                raise UnsupportedDictionaryFormatError("检测到不支持的词典文件，无法读取。")
             yield db
+    except DictionaryLibraryError:
+        raise
     except sqlite3.Error as exc:
-        raise DictionaryLibraryError(f"无法访问翻译字典库 {path}：{exc}") from exc
+        raise DictionaryLibraryError(f"无法访问词典文件 {path}：{exc}") from exc
 
 
 def _collect_records(
@@ -233,6 +252,23 @@ class DictionaryLibrary:
                 )
             ]
 
+    def list_main_summaries(self) -> list[MainLibrarySummary]:
+        with _database(self._path) as db:
+            if db is None:
+                return []
+            rows = db.execute(
+                "SELECT m.name, m.active, COUNT(r.locator) "
+                "FROM main_libraries AS m "
+                "LEFT JOIN library_records AS r "
+                "  ON r.game = m.game AND r.source_locale = m.source_locale "
+                " AND r.target_locale = m.target_locale AND r.library_name = m.name "
+                "WHERE (m.game, m.source_locale, m.target_locale) = (?, ?, ?) "
+                "GROUP BY m.game, m.source_locale, m.target_locale, m.name, m.active "
+                "ORDER BY m.name COLLATE NOCASE, m.name",
+                self._scope,
+            )
+            return [MainLibrarySummary(name, count, bool(active)) for name, active, count in rows]
+
     def active_main(self) -> str:
         with _database(self._path) as db:
             row = db.execute(_SELECT_ACTIVE, self._scope).fetchone() if db is not None else None
@@ -251,8 +287,38 @@ class DictionaryLibrary:
                     "UPDATE main_libraries SET active = 1 " + query_scope + " AND name = ?", (*self._scope, name)
                 )
                 if not selected.rowcount:
-                    raise ValueError(f"找不到主字典库：{name}")
+                    raise ValueError(f"找不到主库：{name}")
             commit(db.commit)
+
+    def delete_main(self, name: str, *, commit: _Commit = _immediate) -> bool:
+        main = _token(name, "main library name")
+        if not self._path.exists():
+            return False
+        with _database(self._path, write=True) as db:
+            assert db is not None
+            exists = db.execute(
+                "SELECT 1 FROM main_libraries WHERE (game, source_locale, target_locale, name) = (?, ?, ?, ?)",
+                (*self._scope, main),
+            ).fetchone()
+            if exists is None:
+                return False
+            db.execute(
+                "DELETE FROM library_records WHERE (game, source_locale, target_locale, library_name) = (?, ?, ?, ?)",
+                (*self._scope, main),
+            )
+            db.execute(
+                "DELETE FROM main_libraries WHERE (game, source_locale, target_locale, name) = (?, ?, ?, ?)",
+                (*self._scope, main),
+            )
+            committed = False
+
+            def publish() -> None:
+                nonlocal committed
+                db.commit()
+                committed = True
+
+            commit(publish)
+            return committed
 
     def save(
         self,
@@ -261,14 +327,20 @@ class DictionaryLibrary:
         *,
         main: str = "",
         create_main: bool = False,
+        require_main: bool = False,
+        activate_main: bool = False,
         checkpoint: _Checkpoint = _noop,
         commit: _Commit = _immediate,
     ) -> int:
         """Upsert eligible rows and report how many committed records changed."""
         mod_id = _token(mod_id, "mod id")
         main = main.strip()
-        if create_main and not main:
-            raise ValueError("主字典库名称不能为空。")
+        if create_main and require_main:
+            raise ValueError("create_main 与 require_main 不能同时启用。")
+        if (create_main or require_main or activate_main) and not main:
+            raise ValueError("主库名称不能为空。")
+        if require_main and not self._path.exists():
+            raise ValueError(f"找不到主库：{main}")
         records, _ = _collect_records(entries, mod_id, checkpoint, projection=self.text_projection(to_default=True))
         if not records and not main:
             commit(checkpoint)
@@ -277,13 +349,27 @@ class DictionaryLibrary:
         with _database(self._path, write=True) as db:
             assert db is not None
             checkpoint()
-            if main:
+            if require_main:
+                exists = db.execute(
+                    "SELECT 1 FROM main_libraries WHERE (game, source_locale, target_locale, name) = (?, ?, ?, ?)",
+                    (*self._scope, main),
+                ).fetchone()
+                if exists is None:
+                    raise ValueError(f"找不到主库：{main}")
+            elif main:
                 inserted = db.execute(
                     "INSERT INTO main_libraries VALUES (?, ?, ?, ?, 0) ON CONFLICT DO NOTHING", (*self._scope, main)
                 )
                 if create_main and not inserted.rowcount:
-                    raise ValueError(f"主字典库已存在：{main}")
+                    raise ValueError(f"主库已存在：{main}")
             changed = self._upsert_records(db, main, records.values(), checkpoint)
+            if activate_main:
+                query_scope = "WHERE (game, source_locale, target_locale) = (?, ?, ?)"
+                db.execute("UPDATE main_libraries SET active = 0 " + query_scope + " AND active = 1", self._scope)
+                db.execute(
+                    "UPDATE main_libraries SET active = 1 " + query_scope + " AND name = ?",
+                    (*self._scope, main),
+                )
             committed = False
 
             def publish() -> None:
@@ -377,30 +463,51 @@ class DictionaryLibrary:
         for record in main:
             yield record.original, record.translation, record.source_mod
 
-    def lookup_rows(self) -> Iterator[_BrowseRow]:
-        """Read bilingual examples across this partition, including unselected main libraries."""
+    def library_entries(self, *, library_name: str | None = None) -> Iterator[tuple[str, str, str, str]]:
+        """Yield (original, translation, library_name, source_mod) for this partition."""
         with _database(self._path) as db:
-            if db is not None:
+            if db is None:
+                return
+            if library_name is None:
                 yield from db.execute(
-                    "SELECT original, translation, source_mod FROM library_records "
+                    "SELECT original, translation, library_name, source_mod FROM library_records "
                     "WHERE (game, source_locale, target_locale) = (?, ?, ?) "
                     "ORDER BY library_name, locator, qualifier, source_mod_key",
                     self._scope,
                 )
+            else:
+                yield from db.execute(
+                    "SELECT original, translation, library_name, source_mod FROM library_records "
+                    "WHERE (game, source_locale, target_locale, library_name) = (?, ?, ?, ?) "
+                    "ORDER BY locator, qualifier, source_mod_key",
+                    (*self._scope, library_name),
+                )
 
-    def _active_records(self) -> tuple[list[LibraryRecord], list[LibraryRecord]]:
-        personal, main = [], []
+    def lookup_rows(self) -> Iterator[_BrowseRow]:
+        """Read bilingual examples across this partition, including unselected main libraries."""
+        for original, translation, _library_name, source_mod in self.library_entries():
+            yield original, translation, source_mod
+
+    def active_records(self) -> tuple[list[LibraryRecord], list[LibraryRecord], str]:
+        """Read personal records, active main records, and the active main library name in one snapshot."""
+        personal, main, active_name = [], [], ""
         with _database(self._path) as db:
             if db is not None:
+                active_row = db.execute(_SELECT_ACTIVE, self._scope).fetchone()
+                active_name = active_row[0] if active_row is not None else ""
                 for name, *record in db.execute(
                     "SELECT library_name, locator, qualifier, original, translation, source_mod, source_mod_key, "
-                    "record_type, field, source_key, native_form_id, editor_id "
+                    "record_type, field, source_key, native_form_id, editor_id, entry_stage "
                     "FROM library_records WHERE (game, source_locale, target_locale) = (?, ?, ?) "
-                    "AND (library_name = '' OR library_name = (" + _SELECT_ACTIVE + ")) "
+                    "AND (library_name = '' OR library_name = ?) "
                     "ORDER BY locator, qualifier, source_mod_key",
-                    (*self._scope, *self._scope),
+                    (*self._scope, active_name),
                 ):
                     (main if name else personal).append(LibraryRecord(*record))
+        return personal, main, active_name
+
+    def _active_records(self) -> tuple[list[LibraryRecord], list[LibraryRecord]]:
+        personal, main, _active_name = self.active_records()
         return personal, main
 
 

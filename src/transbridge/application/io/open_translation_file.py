@@ -47,17 +47,29 @@ def apply_open_file_dictionary(collection, library, mod_file_id, *, plugin_scope
 
     if library is None:
         return collection, 0
+    logger = logging.getLogger(__name__)
     try:
         plan = prepare_library_application(collection, library, mod_file_id=mod_file_id, plugin_scope=plugin_scope)
+        stats = plan.result
+        logger.info(
+            "打开插件自动套用词典：%s（填入 %d 条，精确 %d 条，文本 %d 条，未命中 %d 条）",
+            mod_file_id,
+            stats.applied,
+            stats.key_hits,
+            stats.text_hits,
+            stats.misses,
+        )
         if not plan.states:
             return collection, 0
         translated = TranslationEntryCollection(
-            replace(entry, translation=state[0]) if (state := plan.states.get(entry.identity)) else entry
+            replace(entry, translation=state[0], stage=state[1])
+            if (state := plan.states.get(entry.identity))
+            else entry
             for entry in collection
         )
-        return translated, plan.result.applied
+        return translated, stats.applied
     except Exception:
-        logging.getLogger(__name__).warning("Could not apply optional dictionary while opening plugin", exc_info=True)
+        logger.warning("Could not apply optional dictionary while opening plugin", exc_info=True)
         return collection, 0
 
 
@@ -129,6 +141,7 @@ def prepare_open_file(
             strings_lang=options.strings_lang,
             context=context,
             target_snapshot=parsed.source_snapshot,
+            cancellation=cancellation,
             **read_options,
         )
         collection, strings_lookup = imported.collection, imported.strings_lookup

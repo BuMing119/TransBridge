@@ -14,8 +14,21 @@ from .contracts import FormatId
 from .migration_import import MigrationImportError
 
 
-def xml_translation_proposals(content, format_id, target):
+def _check_cancelled(cancellation: object | None) -> None:
+    if cancellation is None:
+        return
+    state = getattr(cancellation, "is_cancelled", None)
+    cancelled = bool(state() if callable(state) else state) if state is not None else False
+    if not cancelled:
+        is_set = getattr(cancellation, "is_set", None)
+        cancelled = bool(is_set()) if callable(is_set) else False
+    if cancelled:
+        raise MigrationImportError("IMPORT_CANCELLED", "已取消导入翻译文件。")
+
+
+def xml_translation_proposals(content, format_id, target, *, cancellation=None):
     """Match field, original and index; never choose among duplicate records."""
+    _check_cancelled(cancellation)
     try:
         root = ET.fromstring(content)
         sources = defaultdict(list)
@@ -23,6 +36,7 @@ def xml_translation_proposals(content, format_id, target):
             if root.tag != "DocumentElement":
                 raise ValueError("不是 ESP-ESM Translator XML")
             for node in root.findall("ESP"):
+                _check_cancelled(cancellation)
                 item = EET_Entry.from_xml(node)
                 key = (int(item.id, 16), item.grup + item.champ, item.index or 1, item.original)
                 sources[key].append((item.traduit, item.edid.casefold()))
@@ -30,6 +44,7 @@ def xml_translation_proposals(content, format_id, target):
             if root.tag != "SSTXMLRessources":
                 raise ValueError("不是 xTranslator XML")
             for node in root.findall(".//Content/String"):
+                _check_cancelled(cancellation)
                 rec = node.find("REC")
                 index = int(rec.get("id", "0")) + 1 if rec is not None else 1
                 key = (
@@ -39,17 +54,21 @@ def xml_translation_proposals(content, format_id, target):
                     node.findtext("Source", ""),
                 )
                 sources[key].append((node.findtext("Dest", ""), ""))
+    except MigrationImportError:
+        raise
     except (ET.ParseError, ValueError, TypeError) as exc:
         raise MigrationImportError("IMPORT_XML_INVALID", f"XML 译文文件无法完整解析：{exc}") from exc
 
     matches = defaultdict(set)
     targets = {entry.identity: entry for entry in target}
     for entry in target:
+        _check_cancelled(cancellation)
         for key in _target_keys(entry, format_id):
             if key in sources:
                 matches[key].add(entry.identity)
     proposals = {}
     for key, entries in matches.items():
+        _check_cancelled(cancellation)
         records = sources[key]
         if len(entries) != 1 or len(records) != 1:
             continue

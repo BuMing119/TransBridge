@@ -76,11 +76,11 @@ def test_current_source_personal_record_wins_and_preserves_stage(project):
     current = _snapshot(project)
     assert current.revision == before.revision + 1
     assert current.entries[0].translation == project.ctx.collection.get(entry.identity).translation == "Source value"
-    assert current.entries[0].stage.value == project.ctx.collection.get(entry.identity).stage == 0
+    assert current.entries[0].stage.value == project.ctx.collection.get(entry.identity).stage == 1
     assert not project.ctx.authoritative_projection_diverged()
     assert project.services.gui_project_commands.save(project.request).is_success
     persisted = project.services.variants.load(current.ref).value.envelope.data["entries"][0]
-    assert (persisted["translation"], persisted["stage"]) == ("Source value", 0)
+    assert (persisted["translation"], persisted["stage"]) == ("Source value", 1)
 
 
 def test_dictionary_application_requires_a_project_write_service(monkeypatch):
@@ -230,7 +230,9 @@ def test_dictionary_reports_match_outcomes_and_repeat_is_noop(project, match, co
     assert tuple(result.data[key] for key in ("key_hits", "text_hits", "misses")) == counts
     expected = int(match == "text")
     assert result.data["applied"] == expected
-    assert project.ctx.collection.get(entry.identity).translation == ("Value" if expected else "")
+    applied_entry = project.ctx.collection.get(entry.identity)
+    assert applied_entry.translation == ("Value" if expected else "")
+    assert applied_entry.stage == (2 if expected else 0)
     before = _snapshot(project)
     repeated = _tool_apply_dictionary({}, context)
     assert repeated.success and repeated.data["applied"] == 0
