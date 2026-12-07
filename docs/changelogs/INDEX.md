@@ -1,5 +1,7 @@
 # 变更日志索引
 
+- 2026-12-07 [修复术语提取的停止目标、按钮启用时机和空项目首屏主按钮](terminology-workbench-ux-overhaul/story-01-to-03/2026-12-07-002-build-cancellation-and-empty-state.md)。
+- 2026-12-07 [项目术语工作台内容优先 UX 重构、样式统一与零布局偏移（S01–S03）](terminology-workbench-ux-overhaul/story-01-to-03/2026-12-07-001-content-first-terminology-workbench.md)。
 - 2026-12-07 [搜索窗口范围联动、Ctrl+Tab 快捷键恢复与历史状态枚举全量中文化](translation-memory/story-14-to-18/2026-12-07-005-search-scope-shortcuts-and-status.md)。
 - 2026-12-07 [词典与历史搜索系统 UI 风格统一](translation-memory/story-14-to-18/2026-12-07-004-dictionary-ui-style-unification.md)。
 - 2026-12-07 [固定词典追加目标并修复警告显示时机](translation-memory/story-14-to-18/2026-12-07-003-dictionary-partition-and-warnings.md)。

@@ -12,6 +12,8 @@
 
 ## 当前实施
 
+- [terminology-workbench-ux-overhaul](terminology-workbench-ux-overhaul/plan.md)：项目术语工作台内容优先 UX 重构与视觉/零布局偏移统一（S01～S03 已完成；`tests/ui/tools/terminology` 与视觉一致性测试 360 passed，Ruff 与格式检查通过，见[增量记录](../docs/changelogs/terminology-workbench-ux-overhaul/story-01-to-03/2026-12-07-001-content-first-terminology-workbench.md)）。
+
 - [paratranz-panel-ui-polish](paratranz-panel-ui-polish/plan.md)：S01～S03 已实现并完成 QA（视觉统一与列宽/导出修复、导航与统一分页、列表卡片化/概览多段进度/术语搜索/文件跳转），371 项 ParaTranz 与视觉壳回归、3 项样式表测试及 Ruff 检查通过，见[增量记录](../docs/changelogs/paratranz-panel-ui-polish/story-01-to-03/2026-12-02-001-paratranz-panel-ui-polish.md)。
 
 - [简易模式文件工作台](file-desk/plan.md) S01 至 S04 已实现。[开始页与模式切换](../docs/changelogs/file-desk/story-04/2026-12-01-001-start-page-and-mode-switch.md)记录标准开始页、共享参考选择和返回原页面的验证。
