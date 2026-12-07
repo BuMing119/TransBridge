@@ -16,23 +16,23 @@ project_runtime = workflow_tests.project_runtime
 workbench = workflow_tests.workbench
 
 
-def test_tables_are_only_shown_after_explicit_advanced_entry(workbench):
+def test_tables_are_shown_directly_in_main_window_without_nested_dialogs(workbench):
     window, _harness = workbench
     window.show()
     terms = window.terms_view
-    assert not terms.editor_dialog.isVisible()
-    assert not terms.conflict_dialog.isVisible()
-    assert not window.effective_view.isVisible()
+    assert terms.extract_dialog.isHidden()
+    assert window.effective_view.isVisible()
+    assert window.effective_view.window() is window
     assert not window.draft_view.isVisible()
     assert not window.conflicts_view.isVisible()
-    terms.browse_button.click()
-    assert terms.editor_dialog.isVisible()
+    terms.show_draft()
+    assert window.draft_view.isVisible()
+    assert window.draft_view.window() is window
+    terms.show_attention()
+    assert window.conflicts_view.isVisible()
+    assert window.conflicts_view.window() is window
+    terms.show_effective()
     assert window.effective_view.isVisible()
-    assert window.effective_view.window() is terms.editor_dialog
-    assert not terms.conflict_dialog.isVisible()
-    terms.editor_dialog.close()
-    assert not window.effective_view.isVisible()
-    assert window.isVisible()
 
 
 @pytest.mark.parametrize("conflicts", [0, 2])
@@ -41,18 +41,17 @@ def test_build_completion_uses_fresh_counts_and_opens_conflicts_only_once(workbe
     terms = window.terms_view
     window._workflow.render(_assets())
     window._workflow.build_completed()
-    assert not terms.conflict_dialog.isVisible()
+    assert terms.pages.currentIndex() == 0
     window._workflow.render(_assets(draft=True, conflicts=conflicts))
-    assert terms.conflict_dialog.isVisible() is bool(conflicts)
-    assert not terms.editor_dialog.isVisible()
+    assert terms.pages.currentIndex() == (2 if conflicts else 1)
     assert not window._workflow.follow_build
-    terms.conflict_dialog.close()
+    terms.show_effective()
+    assert terms.pages.currentIndex() == 0
     window._workflow.render(_assets(draft=True, conflicts=conflicts))
-    assert not terms.conflict_dialog.isVisible()
+    assert terms.pages.currentIndex() == 0
     if conflicts:
         terms.attention_button.click()
-        assert terms.conflict_dialog.isVisible()
-        assert terms.conflict_dialog.content.itemAt(0).widget().text() == "修改先保存到草稿，应用后生效。"
+        assert terms.pages.currentIndex() == 2
 
 
 @pytest.mark.parametrize("confirmed", [False, True])

@@ -62,8 +62,8 @@ class TerminologyWorkbenchShell(QWidget):
         project = QFrame(header)
         project.setObjectName("terminologyProjectContext")
         project_layout = QHBoxLayout(project)
-        project_layout.setContentsMargins(16, 0, 0, 0)
-        project_layout.setSpacing(12)
+        project_layout.setContentsMargins(12, 0, 0, 0)
+        project_layout.setSpacing(8)
         self._project_icon = QLabel(project)
         self._project_icon.setAccessibleName("当前项目")
         project_layout.addWidget(self._project_icon)
@@ -73,16 +73,13 @@ class TerminologyWorkbenchShell(QWidget):
         self.project_name.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         project_layout.addWidget(self.project_name, 1)
         self.project_caption = QLabel("", project)
-        self.project_caption.setProperty("tbSecondary", True)
-        self.project_caption.setWordWrap(True)
-        context_row = QHBoxLayout()
-        context_row.addWidget(self.project_caption, 1)
-        header_layout.addLayout(context_row)
+        self.project_caption.setProperty("tbCountBadge", True)
+        self.project_caption.setWordWrap(False)
+        project_layout.addWidget(self.project_caption)
         self.current_version = QLabel("当前术语版本：尚未发布", header)
         self.current_version.setProperty("tbSecondary", True)
         self.current_version.setTextFormat(Qt.TextFormat.PlainText)
         self.current_version.setWordWrap(False)
-        context_row.addWidget(self.current_version)
         self.current_version.hide()
         brand.addWidget(project, 1)
 
@@ -189,7 +186,6 @@ class TerminologyWorkbenchShell(QWidget):
         if expected:
             dialog = TerminologyTaskDialog("历史与同步" if expected == 1 else "术语报告", self)
             dialog.content.addWidget(widget, 1)
-            dialog.content.addWidget(dialog.close_button)
             self._dialogs[expected] = dialog
         actual = self.pages.addWidget(QWidget(self) if expected else widget)
         if actual != expected:

@@ -4,9 +4,10 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QVBoxLayout, QWidget
 
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
+from transbridge.ui.foundation.components.elided_combo_box import ElidedComboBox
 
 
 class TerminologySchemesView(QFrame):
@@ -20,6 +21,8 @@ class TerminologySchemesView(QFrame):
     source_requested = pyqtSignal()
     extract_requested = pyqtSignal()
     rename_requested = pyqtSignal()
+    export_requested = pyqtSignal()
+    clear_cache_requested = pyqtSignal()
     selection_requested = pyqtSignal(object)
 
     def __init__(self, parent: QWidget | None = None) -> None:
@@ -42,7 +45,7 @@ class TerminologySchemesView(QFrame):
         title = QLabel("翻译时使用", self)
         title.setProperty("tbSecondary", True)
         selector.addWidget(title)
-        self.scheme_combo = QComboBox(self)
+        self.scheme_combo = ElidedComboBox(self)
         self.scheme_combo.setAccessibleName("当前译名方案")
         self.scheme_combo.setMinimumWidth(190)
         ComponentStyle.apply_static(self.scheme_combo, ComponentKind.INPUT)
@@ -55,7 +58,6 @@ class TerminologySchemesView(QFrame):
         layout.addLayout(identity, 1)
 
         self.import_button = QPushButton("导入术语…", self)
-        self.import_button.setProperty("tbTerminologyPrimary", True)
         self.import_button.setToolTip("选择 JSON、CSV 或 Excel 术语文件，预览后创建独立方案")
         self.paratranz_button = QPushButton("ParaTranz 未绑定", self)
         self.paratranz_button.setEnabled(False)
@@ -68,15 +70,18 @@ class TerminologySchemesView(QFrame):
             layout.addWidget(button)
         self.actions_button = QPushButton("更多…", self)
         self.actions_button.setAccessibleName("译名方案操作")
+        self.actions_button.setProperty("tbTerminologyMenuButton", True)
         ComponentStyle.apply_static(self.actions_button, ComponentKind.BUTTON)
         self.actions_menu = QMenu(self.actions_button)
         self.extract_action = self.actions_menu.addAction("从项目提取术语…")
         self.source_action = self.actions_menu.addAction("方案全部条目…")
+        self.export_action = self.actions_menu.addAction("导出完整术语…")
         self.actions_menu.addSeparator()
         self.new_action = self.actions_menu.addAction("基于项目术语新建方案…")
         self.rename_action = self.actions_menu.addAction("重命名当前方案…")
         self.manage_action = self.actions_menu.addAction("管理译名方案…")
         self.actions_menu.addSeparator()
+        self.clear_cache_action = self.actions_menu.addAction("清理提取缓存…")
         self.context_action = self.actions_menu.addAction("正在读取术语状态…")
         self.context_action.setEnabled(False)
         self.actions_button.setMenu(self.actions_menu)
@@ -97,6 +102,8 @@ class TerminologySchemesView(QFrame):
         self.rename_action.triggered.connect(self.rename_requested)
         self.source_action.triggered.connect(self.source_requested)
         self.extract_action.triggered.connect(self.extract_requested)
+        self.export_action.triggered.connect(self.export_requested)
+        self.clear_cache_action.triggered.connect(self.clear_cache_requested)
 
     def render(self, state) -> None:
         self._selected_profile_id = state.selected_profile_id

@@ -5,7 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from PyQt6.QtCore import QObject
-from PyQt6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QMenu, QMessageBox, QPushButton
+from PyQt6.QtWidgets import QFileDialog, QLabel, QMenu, QMessageBox, QPushButton
 
 from transbridge.application.terminology.browse_queries import TermBrowseQuery
 from transbridge.application.terminology.effective import EffectiveSnapshotStatus
@@ -25,19 +25,19 @@ class TerminologyExportController(QObject):
         self._runner = AsyncActionRunner(self, on_error=self._failed)
         self._buttons = []
         terms = window.terms_view
-        self.status = QLabel(terms.editor_dialog)
+        self.status = QLabel(terms)
         self.status.setWordWrap(True)
-        terms.editor_dialog.content.insertWidget(0, self.status)
-        self.conflict_status = QLabel(terms.conflict_dialog)
+        self.status.hide()
+        self.conflict_status = QLabel(window.conflicts_view)
         self.conflict_status.setWordWrap(True)
         self.conflict_status.hide()
-        terms.conflict_dialog.content.insertWidget(1, self.conflict_status)
-        self.summary_button = self._button("单独导出主表（CSV/JSON）…", "conflict_summary", terms.conflict_dialog)
-        self.conflict_button = self._button("单独导出证据（CSV/JSON）…", "conflicts", terms.conflict_dialog)
+        self.summary_button = self._button("单独导出主表（CSV/JSON）…", "conflict_summary", window.conflicts_view)
+        self.conflict_button = self._button("单独导出证据（CSV/JSON）…", "conflicts", window.conflicts_view)
         self.workbook_button = self._button(
-            "导出 Excel 工作簿（主表＋证据子表）…", "conflict_workbook", terms.conflict_dialog
+            "导出 Excel 工作簿（主表＋证据子表）…", "conflict_workbook", window.conflicts_view
         )
-        more = QPushButton("导出…", terms.conflict_dialog)
+        more = QPushButton("导出…", window.conflicts_view)
+        more.setProperty("tbTerminologyMenuButton", True)
         ComponentStyle.apply_static(more, ComponentKind.BUTTON)
         menu = QMenu(more)
         for button in (self.workbook_button, self.summary_button, self.conflict_button):
@@ -47,13 +47,10 @@ class TerminologyExportController(QObject):
         more.setMenu(menu)
         window.conflicts_view.toolbar.addWidget(more)
         self.workbook_button.setToolTip("一个 .xlsx 文件，左下角切换冲突主表、少数译名证据和全部证据。")
-        self.terms_button = self._button("导出完整术语…", "terms", terms.editor_dialog)
-        terms.editor_dialog.content.insertWidget(0, self.terms_button)
+        self.terms_button = self._button("导出完整术语…", "terms", terms)
+        self.terms_button.hide()
         self.main_button = self._button("导出完整术语…", "terms", terms)
-        exports = QHBoxLayout()
-        exports.addWidget(self.main_button)
-        exports.addStretch(1)
-        terms.layout().addLayout(exports)
+        self.main_button.hide()
         self.terms_button.setToolTip("导出当前方案全部已生效术语，不受分页和搜索限制；待应用结果请先应用。")
         self.main_button.setToolTip(self.terms_button.toolTip())
         self.summary_button.setToolTip(
@@ -136,7 +133,7 @@ class TerminologyExportController(QObject):
         conflicts = snapshot.kind != "terms"
         summary = snapshot.kind == "conflict_summary"
         workbook = snapshot.kind == "conflict_workbook"
-        parent = self.window.terms_view.conflict_dialog if conflicts else self.window
+        parent = self.window.conflicts_view if conflicts else self.window
         name, selected = QFileDialog.getSaveFileName(
             parent,
             "导出冲突工作簿（含子表）"
@@ -205,5 +202,4 @@ class TerminologyExportController(QObject):
     def _set_status(self, text):
         self.status.setText(text)
         self.conflict_status.setText(text)
-        self.conflict_status.setVisible(bool(text))
         self.window.operation_notice.show_message(text)

@@ -25,7 +25,8 @@ def test_shared_header_actions_reveal_their_destination_from_other_pages(workben
     window.workspace.set_current_area(page)
     if action == "extract":
         window.schemes_view.extract_action.trigger()
-        assert window.terms_view.build_details_button.isChecked()
+        assert window.terms_view.extract_dialog.isVisible()
+        window.terms_view.extract_dialog.close()
     elif action == "source":
         window.schemes_view.source_action.trigger()
         assert window.terms_view.pages.currentWidget() is window.terms_view.source_browser
@@ -77,22 +78,19 @@ def test_browsing_header_keeps_import_and_table_space_at_supported_sizes(workben
     assert window.width() == width
     assert not window.terms_view.workflow.isHidden()
     assert window.terms_view.content_context.isHidden()
-    assert not window.terms_view._project_panel.isHidden()
+    assert window.terms_view.extract_dialog.isHidden()
     assert "0 个" not in window.workspace.project_caption.toolTip()
     for widget in (
         window.schemes_view.scheme_combo,
         window.schemes_view.import_button,
-        window.terms_view.browse_button,
+        window.terms_view.extract_button,
     ):
         origin = widget.mapTo(window, QPoint())
         assert 0 <= origin.x() < width and 0 <= origin.y() < height
         assert origin.x() + widget.width() <= width
         assert origin.y() + widget.height() <= height
-    assert window.terms_view.editor_dialog.isHidden()
-    window.terms_view.browse_button.click()
-    settle_layout(layout_app)
-    assert window.effective_view.window() is window.terms_view.editor_dialog
-    assert window.terms_view.pages.height() > window.terms_view.editor_dialog.height() / 2
+    assert window.effective_view.window() is window
+    assert window.terms_view.pages.height() > window.height() / 2
 
 
 def test_normal_browsing_does_not_show_extraction_failure_until_requested(workbench):
@@ -111,8 +109,9 @@ def test_normal_browsing_does_not_show_extraction_failure_until_requested(workbe
     )
     assert window.workspace.project_name.text() == "真实工程"
     assert window.workspace.project_caption.toolTip() == "51 个来源"
-    assert not window.terms_view._project_panel.isHidden()
-    assert window.operation_notice.isHidden()
+    assert window.terms_view.extract_dialog.isHidden()
+    assert window.operation_notice.message.text() == ""
     window.schemes_view.extract_action.trigger()
-    assert not window.terms_view._project_panel.isHidden()
+    assert not window.terms_view.extract_dialog.isHidden()
     assert "51" in window.build_view.message.text()
+    window.terms_view.extract_dialog.close()

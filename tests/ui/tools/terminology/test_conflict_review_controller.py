@@ -38,6 +38,7 @@ def review(tmp_path, monkeypatch):
     )
     window = TerminologyWindow(presenter)
     window._preflight_started = True
+    window.show()
     window._bind_existing_assets()
     window.terms_view.show_attention()
     wait(lambda: window.conflicts_view.pane.details is not None)
@@ -138,15 +139,16 @@ def test_failed_save_keeps_input_and_rejects_close(review, monkeypatch):
     assert pane.translation.text() == text
     assert pane.has_unsaved_inputs
     monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.No)
-    window.terms_view.conflict_dialog.close()
-    assert window.terms_view.conflict_dialog.isVisible()
+    window.terms_view.show_effective()
+    assert window.terms_view.pages.currentWidget() is window.conflicts_view
+    window.close()
+    assert window.isVisible()
 
 
 def test_window_is_bounded_and_queue_does_not_use_row_buttons(review):
     window, _ = review
-    dialog = window.terms_view.conflict_dialog
     view = window.conflicts_view
-    assert dialog.frameGeometry().height() <= dialog.screen().availableGeometry().height()
+    assert window.frameGeometry().height() <= window.screen().availableGeometry().height()
     assert view.table.indexWidget(view.model.index(0, 4)) is None
     assert view.splitter.sizes()[0] < view.splitter.sizes()[1]
 

@@ -27,7 +27,7 @@ class ConflictReviewController:
         self.view.undo_button.clicked.connect(self.undo)
         window.closed.connect(self._runner.close)
         window.context_invalidated.connect(self.invalidate)
-        window.terms_view.conflict_dialog.close_guard = self.allow_leave
+        window.terms_view.set_leave_conflicts_guard(self.allow_leave)
 
     def allow_leave(self):
         if self._busy:

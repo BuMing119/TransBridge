@@ -84,7 +84,10 @@ def test_window_uses_horizontal_object_navigation_without_workflow_tabs() -> Non
     assert not window.findChildren(QTabWidget)
     assert window.findChild(QLabel, "terminologyBrandMark") is None
     assert window.workspace.current_area() is TerminologyArea.TERMS
-    assert window.terms_view.isAncestorOf(window.build_view)
+    assert window.terms_view.isAncestorOf(window.effective_view)
+    assert window.terms_view.isAncestorOf(window.draft_view)
+    assert window.terms_view.isAncestorOf(window.conflicts_view)
+    assert window.terms_view.extract_dialog.isAncestorOf(window.build_view)
     assert window.draft_model.headerData(0, Qt.Orientation.Horizontal) == "原名"
     assert window.history_model.headerData(0, Qt.Orientation.Horizontal) == "版本"
     assert window.publish_details.isHidden()

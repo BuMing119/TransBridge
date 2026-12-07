@@ -43,7 +43,7 @@ def test_only_the_next_required_action_is_primary(workbench, assets, action, exp
     window._workflow.render(assets)
     terms = window.terms_view
     actions = {
-        "build": window.build_view.build_button,
+        "build": terms.extract_button,
         "edit": terms.workflow.edit_button,
         "conflicts": terms.attention_button,
         "review": terms.review_button,
@@ -78,7 +78,7 @@ def test_switching_content_explains_what_is_edited_and_when_it_takes_effect(work
     window.show()
     settle_layout(layout_app)
     terms = window.terms_view
-    terms.browse_button.click()
+    assert window.effective_view.window() is window
     assert terms.content_context.isHidden()
     if entry == "versions":
         window.workspace.set_current_index(1)
@@ -87,7 +87,7 @@ def test_switching_content_explains_what_is_edited_and_when_it_takes_effect(work
         window._workflow.edit_current()
     _wait(lambda: window._workflow.state.has_draft and window.draft_model.rowCount() == 1)
     assert terms.content_context.isHidden()
-    assert terms.editor_dialog.isVisible()
+    assert terms.pages.currentWidget() is window.draft_view
     assert terms.workflow.title.text() == "结果已就绪，可以应用"
     assert "应用" in terms.workflow.detail.text()
     project_id, variant_id = harness.context.project_id, harness.context.variant_id
@@ -121,12 +121,13 @@ def test_version_page_routes_to_the_blocking_step_without_building_or_publishing
     assert window.workspace.pages.currentWidget() is window.terms_view
     assert window.terms_view.pages.currentIndex() == page
     if window._workflow.state.next_action == "build":
-        assert window.terms_view.build_details_button.isChecked()
+        assert window.terms_view.extract_dialog.isVisible()
+        window.terms_view.extract_dialog.close()
     elif window._workflow.state.next_action == "review":
         assert window.draft_view.filters.search.text() == ""
-        assert window.terms_view.editor_dialog.isVisible()
+        assert window.terms_view.pages.currentWidget() is window.draft_view
     else:
-        assert window.terms_view.conflict_dialog.isVisible()
+        assert window.terms_view.pages.currentWidget() is window.conflicts_view
     project_id, variant_id = harness.context.project_id, harness.context.variant_id
     assert harness.repository.active_draft(project_id, variant_id).ref == original.ref
     assert harness.repository.effective_version(project_id, variant_id) is None
@@ -174,13 +175,12 @@ def test_guidance_and_required_actions_fit_the_supported_narrow_window(workbench
     window.show()
     settle_layout(layout_app)
     terms = window.terms_view
-    terms.browse_button.click()
-    for button, expected in ((terms.all_terms_button, "未发布草稿"), (terms.attention_button, "草稿中的异译")):
+    for button, expected_index in ((terms.all_terms_button, 1), (terms.attention_button, 2)):
         QTest.mouseClick(button, Qt.MouseButton.LeftButton)
         settle_layout(layout_app)
-        assert expected in terms.content_context.text()
+        assert terms.pages.currentIndex() == expected_index
         assert window.width() == width
-        for widget in (terms.workflow, terms.content_context, terms.review_button, terms.attention_button, terms.pages):
+        for widget in (terms.workflow, terms.review_button, terms.attention_button, terms.pages):
             host = widget.window()
             if not widget.isVisible():
                 continue
@@ -188,9 +188,7 @@ def test_guidance_and_required_actions_fit_the_supported_narrow_window(workbench
             assert top_left.x() >= 0 and top_left.y() >= 0
             assert top_left.x() + widget.width() <= host.width()
             assert top_left.y() + widget.height() <= host.height()
-        for label in (terms.workflow.title, terms.workflow.detail, terms.content_context):
-            if label.isVisible():
-                assert label.height() >= label.heightForWidth(label.width())
+        assert terms.workflow.detail.height() <= terms.workflow.height()
         assert not terms.review_button.geometry().intersects(terms.attention_button.geometry())
     window.workspace.set_current_index(1)
     settle_layout(layout_app)

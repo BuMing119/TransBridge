@@ -55,7 +55,7 @@ def test_scheme_switcher_keeps_selection_and_management_visible() -> None:
     assert view.scheme_combo.accessibleName() == "当前译名方案"
     assert view.actions_button.text() == "更多…"
     assert view.import_button.text() == "导入术语…"
-    assert view.import_button.property("tbTerminologyPrimary")
+    assert not view.import_button.property("tbTerminologyPrimary")
     assert controller._imports._select_after_create
     assert view.actions_button.isEnabled()
     assert view.manage_button.text() == "管理方案…"

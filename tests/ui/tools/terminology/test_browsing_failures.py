@@ -113,10 +113,12 @@ def test_profile_switch_invalidates_old_page_even_when_asset_refresh_fails(new_q
         ui_context=SimpleNamespace(active_version_identity=("project", "variant")),
         profile_controller=profiles,
     )
+    window._preflight_started = True
     try:
         window._browsing.refresh()
         assert not entered.is_set()
-        window.terms_view.browse_button.click()
+        window.show()
+        window.terms_view.show_effective()
         _wait(entered.is_set)
         previous_generation = window.effective_model.generation
         profiles.state = _profile_state("B")
@@ -129,6 +131,8 @@ def test_profile_switch_invalidates_old_page_even_when_asset_refresh_fails(new_q
         _wait(asset_failed.is_set)
         _wait(lambda: "asset metadata unavailable" in browser.status.text())
         assert not browser.table.isEnabled()
+        window.terms_view.show_effective()
+        _wait(lambda: not window.effective_model.is_loading)
         release.set()
         assert QThreadPool.globalInstance().waitForDone(3000)
         _APP.processEvents()

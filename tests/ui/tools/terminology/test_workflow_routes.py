@@ -4,7 +4,7 @@ import time
 from types import SimpleNamespace
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QPushButton
 import pytest
 
 from tests.application.terminology.test_build import _entry
@@ -69,23 +69,26 @@ def workbench(project_runtime, monkeypatch):
 
 def test_first_use_explains_empty_result_and_hides_inapplicable_paging(workbench):
     window, _harness = workbench
+    window.show()
     window._bind_existing_assets()
     _wait(lambda: window._workflow.state is not None)
-    assert not window.terms_view.editor_dialog.isVisible()
-    window.terms_view.browse_button.click()
     _wait(lambda: window.effective_model.pagination.total == 0)
-    window.terms_view.editor_dialog.close()
     assert "还没有可用术语" in window.effective_view.empty.text()
     assert not window.effective_view.empty.isHidden()
+    assert not window.effective_view.onboarding.isHidden()
+    primary_actions = [
+        button
+        for button in window.findChildren(QPushButton)
+        if button.window() is window and button.isVisible() and button.property("tbTerminologyPrimary")
+    ]
+    assert primary_actions == [window.terms_view.extract_button]
     assert window.effective_view.pagination.isHidden()
     assert window.draft_view.add_button.isHidden()
     assert window.terms_view.workflow.publish_button.isHidden()
     assert window.effective_view.empty_action.isHidden()
     assert not window.terms_view.workflow.isHidden()
     assert window.terms_view.content_context.isHidden()
-    assert not window.terms_view._project_actions.isHidden()
-    assert not window.terms_view.editor_dialog.isVisible()
-    assert not window.terms_view.conflict_dialog.isVisible()
+    assert window.terms_view.extract_dialog.isHidden()
 
 
 def test_published_content_can_continue_editing_from_the_main_page(workbench):
@@ -93,15 +96,16 @@ def test_published_content_can_continue_editing_from_the_main_page(workbench):
     project_id, variant_id = harness.context.project_id, harness.context.variant_id
     harness.build()
     version = harness.publish()
+    window.show()
     window._bind_existing_assets()
     _wait(lambda: window._workflow.state is not None and window._workflow.state.has_version)
-    assert window.effective_model.rowCount() == 0  # Advanced content is still unopened.
+    _wait(lambda: window.effective_model.rowCount() == 1)
     assert not window.terms_view.workflow.isHidden()
     window.schemes_view.edit_button.click()
     _wait(lambda: harness.repository.active_ref(project_id, variant_id) is not None)
     _wait(lambda: window.draft_model.rowCount() == 1 and window._workflow.state.has_draft)
     assert window.terms_view.pages.currentWidget() is window.draft_view
-    assert window.terms_view.editor_dialog.isVisible()
+    assert window.draft_view.window() is window
     assert window.terms_view.workflow.publish_button.isEnabled()
     assert harness.repository.effective_version(project_id, variant_id).ref == version.ref
 
@@ -110,8 +114,8 @@ def test_filtered_empty_state_preserves_search_and_explains_no_matches(workbench
     window, harness = workbench
     harness.build()
     harness.publish()
+    window.show()
     window._bind_existing_assets()
-    window.terms_view.browse_button.click()
     _wait(lambda: window.effective_model.rowCount() == 1)
     window.effective_view.filters.search.setText("no such term")
     window.effective_view.filters.apply()
@@ -162,6 +166,7 @@ def test_review_entry_resets_unrelated_filters_and_shows_the_actual_pending_term
     )
     harness.change_source()
     harness.build()
+    window.show()
     window._bind_existing_assets()
     _wait(lambda: window._workflow.state is not None and window._workflow.state.review_count == 1)
     filters = window.draft_view.filters
@@ -222,8 +227,9 @@ def test_scheme_edit_routes_the_selected_scope_for_each_real_row_type(scheme_wor
     window._bind_existing_assets()
     _wait(lambda: window._workflow.state is not None)
 
+    window.show()
     if entry == "effective":
-        window.terms_view.browse_button.click()
+        window.terms_view.show_effective()
         view = window.effective_view
         _wait(lambda: window.effective_model.rowCount() == 2)
         row = next(

@@ -59,8 +59,8 @@ def test_real_window_distinguishes_draft_from_complete_actual_profile_mapping(tm
         )
         services = replace(services, commands=harness.commands)
         window = TerminologyWindow(TerminologyPresenter(services, context))
+        window.show()
         window._bind_existing_assets()
-        window.terms_view.browse_button.click()
         _wait(lambda: window.effective_model.rowCount() > 0)
         assert window.effective_model.rowCount() == 2
         assert window.terms_view.pages.currentWidget() is window.effective_view
@@ -109,6 +109,7 @@ def test_real_window_full_search_and_refresh_preserve_page_and_filters(tmp_path,
         harness.build()
         services = replace(services, commands=harness.commands)
         window = TerminologyWindow(TerminologyPresenter(services, context))
+        window.show()
         window._bind_existing_assets()
         window.terms_view.show_draft()
         _wait(lambda: window.draft_model.rowCount() == 100)

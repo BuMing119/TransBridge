@@ -1,4 +1,5 @@
 from PyQt6.QtWidgets import QApplication
+import pytest
 
 from transbridge.application.contracts import JobRef, RequestContext
 from transbridge.application.tasks import JobState
@@ -49,6 +50,8 @@ def test_progress_before_acknowledgement_never_cancels_a_different_task(monkeypa
         window._on_task_change(_progress("build-run", TerminologyWorkloadType.BUILD))
         assert not window.build_view.cancel_button.isEnabled()
         window.build_view.cancel_button.click()
+        assert not window.terms_view.progress_card.cancel_button.isEnabled()
+        window.terms_view.progress_card.cancel_button.click()
         assert not cancelled
         window._command_ready(build, "build")
         assert window.build_view.cancel_button.isEnabled()
@@ -69,4 +72,43 @@ def test_finished_display_and_late_events_never_fall_back_to_another_task(monkey
         window.build_view.cancel_button.click()
         assert not cancelled
     finally:
+        window.close()
+
+
+@pytest.mark.parametrize("ack_before_progress", [True, False])
+def test_main_build_card_stops_its_own_run_across_report_updates(monkeypatch, own_window, ack_before_progress):
+    window, cancelled = _window(monkeypatch)
+    own_window(window)
+    build = JobRef("build", "operator", "build-run")
+    report = JobRef("report", "operator", "report-run")
+    card = window.terms_view.progress_card
+    try:
+        window._preflight_started = True
+        window.show()
+        _APP.processEvents()
+        if ack_before_progress:
+            window._command_ready(build, "build")
+        window._on_task_change(_progress("build-run", TerminologyWorkloadType.BUILD))
+        window._command_ready(report, "report")
+        window._on_task_change(_progress("report-run", TerminologyWorkloadType.REPORT_RENDER))
+        assert card.isVisible()
+        if not ack_before_progress:
+            assert not card.cancel_button.isEnabled()
+            card.cancel_button.click()
+            assert not cancelled
+            window._command_ready(build, "build")
+        assert card.cancel_button.isEnabled()
+        card.cancel_button.click()
+        assert cancelled == [build]
+        window.build_view.cancel_button.click()
+        assert cancelled == [build, report]
+
+        window._on_task_change(_progress("previous-build", TerminologyWorkloadType.BUILD, JobState.CANCELLED))
+        assert card.isVisible() and card.cancel_button.isEnabled()
+        window._on_task_change(_progress("build-run", TerminologyWorkloadType.BUILD, JobState.CANCELLED))
+        window._command_ready(build, "late acknowledgement")
+        assert not card.isVisible()
+        assert not card.cancel_button.isEnabled()
+    finally:
+        _APP.processEvents()
         window.close()
