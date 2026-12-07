@@ -48,8 +48,8 @@ def test_preferences_sync_across_menus_and_are_persisted(desktop, tmp_path, monk
     other_window = QMainWindow()
     other = MenuBuilder(other_window, _callbacks([])).build().dictionary_settings
     other.bind_context(window.context)
-    save_label = "保存工程时将译文存入词典"
-    apply_label = "打开插件时自动套用词典"
+    save_label = "保存工程时自动存入个人库"
+    apply_label = "打开文件或新建工程时自动套用词典"
     save = _action(menu, save_label)
     apply = _action(menu, apply_label)
     try:
@@ -97,7 +97,7 @@ def test_preference_applies_immediately_during_background_write(desktop, monkeyp
 
     monkeypatch.setattr(preferences._repository, "update_sections", blocked_write)
     menu.aboutToShow.emit()
-    save = _action(menu, "保存工程时将译文存入词典")
+    save = _action(menu, "保存工程时自动存入个人库")
     try:
         save.trigger()
         _until(entered.is_set)
@@ -135,7 +135,7 @@ def test_progressive_menu_opens_named_main_choices_and_allows_clearing(desktop):
 
     choices = open_main()
     assert tuple(choices) == ("", "A & B", "Other")
-    assert choices[""].text() == "不选择主库"
+    assert choices[""].text() == "停用主库（仅用个人库）"
     assert choices["A & B"].text() == "A && B"
     assert [name for name, action in choices.items() if action.isChecked()] == ["A & B"]
     main.menu().setActiveAction(choices["Other"])
@@ -202,3 +202,11 @@ def test_main_read_failure_hides_cached_choices(desktop, monkeypatch, caplog):
     _until(lambda: menu._worker is None)
     assert not _action(menu, "主库").isVisible()
     assert "test main read failure" in caplog.text
+
+
+def test_open_dictionary_settings_action_dispatches_to_dictionary_section(desktop, monkeypatch):
+    window, menu = desktop
+    calls = []
+    monkeypatch.setattr(window.tool_windows, "show_ui_settings", lambda section="appearance": calls.append(section))
+    _action(menu, "翻译词典设置…").trigger()
+    assert calls == ["dictionary"]

@@ -372,8 +372,8 @@ def test_history_search_menu_opens_independent_windows() -> None:
         f"TransBridge.HistorySearch.{os.getpid()}.2",
     }
     assert {window.windowTitle() for window in windows} == {
-        "历史翻译与术语搜索 1",
-        "历史翻译与术语搜索 2",
+        "词典与历史搜索 1",
+        "词典与历史搜索 2",
     }
 
     tools.dispose()

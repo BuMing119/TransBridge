@@ -74,6 +74,7 @@ class IntentId(StrEnum):
     VIEW_SMART_ASSISTANT = "view.smart-assistant"
     SETTINGS_APPEARANCE = "settings.appearance"
     SETTINGS_SERVICES = "settings.services"
+    SETTINGS_DICTIONARY = "settings.dictionary"
     SETTINGS_TERMINOLOGY_ALIGNMENT = "settings.terminology-alignment"
     SETTINGS_ALIGNMENT_CACHE_CLEAR = "settings.alignment-cache-clear"
     SETTINGS_ACCOUNT = "settings.account"
@@ -237,9 +238,10 @@ DEFAULT_ACTION_CATALOG = ActionCatalog((
     ),
     ActionDescriptor(
         IntentId.TRANSLATION_DICTIONARY,
-        "词典查询…",
+        "词典与历史搜索…",
         ActionSection.TRANSLATION,
-        aliases=("翻译词典", "查词", "术语", "词库"),
+        aliases=("词典查询", "翻译词典", "查词", "搜索历史翻译与术语", "翻译历史", "术语", "词库"),
+        status_tip="打开统一搜索窗口，检索当前词典及全部本地历史译文与术语",
     ),
     ActionDescriptor(
         IntentId.TRANSLATION_DICTIONARY_SAVE,
@@ -358,6 +360,13 @@ DEFAULT_ACTION_CATALOG = ActionCatalog((
         ActionSection.SETTINGS,
         aliases=("服务与 API 配置",),
         status_tip="打开统一设置中的 AI 服务页面，管理 API 与模型",
+    ),
+    ActionDescriptor(
+        IntentId.SETTINGS_DICTIONARY,
+        "翻译词典设置…",
+        ActionSection.SETTINGS,
+        aliases=("词典设置", "主库管理", "导入主库"),
+        status_tip="管理翻译词典自动存入、套用与主库",
     ),
     ActionDescriptor(
         IntentId.SETTINGS_TERMINOLOGY_ALIGNMENT,

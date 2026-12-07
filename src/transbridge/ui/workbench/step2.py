@@ -82,6 +82,7 @@ class Step2PreviewWidget(WorkflowPresentationMixin, QWidget):
     intent_requested = pyqtSignal(str)
     entry_edit_requested = pyqtSignal(object)
     summary_changed = pyqtSignal(object)
+    dictionary_lookup_requested = pyqtSignal(str)
 
     def __init__(
         self,
@@ -641,6 +642,8 @@ class Step2PreviewWidget(WorkflowPresentationMixin, QWidget):
             parent=self,
             on_cancel_translation=cancel_translation,
             cancel_translation_enabled=reset.enabled and not self._table.terminology_profile_active,
+            on_dictionary_lookup=lambda: self.dictionary_lookup_requested.emit(entry.original),
+            dictionary_lookup_enabled=bool(entry.original.strip()),
         )
 
     def _on_bulk_stage_change(self, stage_val: int) -> None:

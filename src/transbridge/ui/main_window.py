@@ -326,6 +326,9 @@ class MainWindow(QMainWindow):
         self._dialogue_editor.view.dictionary_lookup_requested.connect(
             lambda query: self._intent_composition.dispatch(IntentId.TRANSLATION_DICTIONARY, {"query": query})
         )
+        self._workbench.preview.dictionary_lookup_requested.connect(
+            lambda query: self._intent_composition.dispatch(IntentId.TRANSLATION_DICTIONARY, {"query": query})
+        )
         # Compatibility port for callers that still need the underlying page
         # stack; WorkspaceShell remains the one visible application shell.
         self._central_stack = self._mode_tabs.pages

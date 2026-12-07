@@ -15,6 +15,7 @@ from transbridge.application.projects.dictionary_apply import dictionary_library
 from transbridge.config.dictionary_preferences import DictionaryPreferences, dictionary_preferences
 from transbridge.smart_assistant.tools.types import ExecutionContext
 from transbridge.translation_memory.library import DictionaryLibrary
+from transbridge.ui.shell.dictionary_events import dictionary_events
 from transbridge.ui.workers import ApiWorker
 
 _logger = logging.getLogger(__name__)
@@ -53,6 +54,7 @@ class _PreferenceChanges(QObject):
     def _settled(self) -> None:
         self._worker = None
         self.changed.emit()
+        dictionary_events().preferences_changed.emit()
 
 
 def _preference_changes() -> _PreferenceChanges:
@@ -75,19 +77,20 @@ def _read_mains(library: DictionaryLibrary) -> tuple[tuple[str, ...], str]:
 
 
 class DictionarySettingsMenu(QMenu):
-    def __init__(self, parent: QMenu, gettext):
+    def __init__(self, parent: QMenu, gettext, *, on_open_settings=None):
         super().__init__(gettext("翻译词典"), parent)
         self._context = None
         self._scope: _MainScope | None = None
         self._worker: ApiWorker | None = None
         self._worker_scope: _MainScope | None = None
+        self._worker_writing = False
         self._names: tuple[str, ...] = ()
         self._active_main = ""
-        self._no_main_label = gettext("不选择主库")
+        self._no_main_label = gettext("停用主库（仅用个人库）")
 
         self._preferences = (
-            (self.addAction(gettext("保存工程时将译文存入词典")), "save_on_project_save"),
-            (self.addAction(gettext("打开插件时自动套用词典")), "apply_on_plugin_open"),
+            (self.addAction(gettext("保存工程时自动存入个人库")), "save_on_project_save"),
+            (self.addAction(gettext("打开文件或新建工程时自动套用词典")), "apply_on_plugin_open"),
         )
         for action, preference in self._preferences:
             action.setCheckable(True)
@@ -98,12 +101,19 @@ class DictionarySettingsMenu(QMenu):
         self._main_menu.menuAction().setVisible(False)
         self._main_group = QActionGroup(self._main_menu)
         self._main_group.triggered.connect(self._select_main)
+        self.addSeparator()
+        self.open_settings_action = self.addAction(gettext("翻译词典设置…"))
+        if callable(on_open_settings):
+            self.open_settings_action.triggered.connect(on_open_settings)
         self.aboutToShow.connect(self._sync_preferences)
         self.aboutToShow.connect(self._refresh_mains)
 
     def bind_context(self, context) -> None:
         self._context = context
         _preference_changes().changed.connect(self._sync_preferences)
+        events = dictionary_events()
+        events.preferences_changed.connect(self._sync_preferences)
+        events.libraries_changed.connect(self._libraries_changed)
         for name in ("project_changed", "project_installed", "text_encodings_changed"):
             if (signal := getattr(context, name, None)) is not None:
                 signal.connect(self._scope_changed)
@@ -154,6 +164,14 @@ class DictionarySettingsMenu(QMenu):
             self._scope = _MainScope(key, library)
             self._show_mains((), "")
         return self._scope
+
+    @pyqtSlot()
+    def _libraries_changed(self) -> None:
+        if self.isVisible():
+            self._refresh_mains()
+        else:
+            self._names = ()
+            self._active_main = ""
 
     @pyqtSlot()
     def _scope_changed(self) -> None:
@@ -207,7 +225,7 @@ class DictionarySettingsMenu(QMenu):
                 worker.error.connect(self._read_failed)
             worker.finished.connect(self._settled)
             worker.finished.connect(worker.deleteLater)
-            self._worker, self._worker_scope = worker, scope
+            self._worker, self._worker_scope, self._worker_writing = worker, scope, not reading
             self._main_menu.setEnabled(False)
             worker.start()
         except Exception:
@@ -215,6 +233,7 @@ class DictionarySettingsMenu(QMenu):
             if worker is not None:
                 worker.deleteLater()
             self._worker = self._worker_scope = None
+            self._worker_writing = False
             self._main_menu.setEnabled(True)
             if reading:
                 self._show_mains((), "")
@@ -223,6 +242,8 @@ class DictionarySettingsMenu(QMenu):
     def _loaded(self, result) -> None:
         if self._sync_scope() is self._worker_scope and result is not None:
             self._show_mains(*result)
+            if self._worker_writing:
+                dictionary_events().libraries_changed.emit()
 
     @pyqtSlot(str)
     def _read_failed(self, _message: str) -> None:
@@ -233,6 +254,7 @@ class DictionarySettingsMenu(QMenu):
     def _settled(self) -> None:
         scope = self._worker_scope
         self._worker = self._worker_scope = None
+        self._worker_writing = False
         self._main_menu.setEnabled(True)
         if scope is not self._scope and self.isVisible():
             self._refresh_mains()

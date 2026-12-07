@@ -60,6 +60,7 @@ class MenuCallbacks:
     open_project_properties: VoidCallback = lambda: None
     save_dictionary: VoidCallback = lambda: None
     apply_dictionary: VoidCallback = lambda: None
+    show_dictionary_settings: VoidCallback = lambda: None
     check_update: VoidCallback = lambda: None
 
 
@@ -164,11 +165,6 @@ class MenuBuilder:
         ai_translator = self._intent_action(translation_menu, IntentId.TRANSLATION_AI, callbacks.open_ai_translator)
         translation_menu.addSeparator()
         terminology = self._intent_action(translation_menu, IntentId.TERMINOLOGY_WORKBENCH, callbacks.open_terminology)
-        history_search = self._intent_action(
-            translation_menu,
-            IntentId.TRANSLATION_HISTORY_SEARCH,
-            callbacks.open_history_search,
-        )
         dictionary = self._intent_action(translation_menu, IntentId.TRANSLATION_DICTIONARY, callbacks.open_dictionary)
         translation_menu.addSeparator()
         save_dictionary = self._intent_action(
@@ -211,7 +207,9 @@ class MenuBuilder:
         self._intent_action(
             settings_menu, IntentId.SETTINGS_TERMINOLOGY_ALIGNMENT, callbacks.show_terminology_alignment
         )
-        dictionary_settings = DictionarySettingsMenu(settings_menu, self._gettext)
+        dictionary_settings = DictionarySettingsMenu(
+            settings_menu, self._gettext, on_open_settings=callbacks.show_dictionary_settings
+        )
         settings_menu.addMenu(dictionary_settings)
         help_menu = bar.addMenu(self._gettext("帮助"))
         self._intent_action(help_menu, IntentId.HELP_CONTEXT, callbacks.show_context_help)
@@ -222,6 +220,11 @@ class MenuBuilder:
         # These handles predate the management windows; existing callers can
         # still trigger them without duplicating entries in the menu bar.
         variant_menu = QMenu(self._gettext("翻译版本"), self._window)
+        history_search = self._intent_action(
+            variant_menu,
+            IntentId.TRANSLATION_HISTORY_SEARCH,
+            callbacks.open_history_search,
+        )
         new_variant = self._intent_action(variant_menu, IntentId.PROJECT_VARIANT_CREATE, callbacks.new_variant)
         copy_variant = self._intent_action(variant_menu, IntentId.PROJECT_VARIANT_COPY, callbacks.copy_variant)
         save_snapshot = self._intent_action(variant_menu, IntentId.PROJECT_SNAPSHOT_SAVE, callbacks.save_snapshot)

@@ -3,6 +3,7 @@
 from dataclasses import replace
 from threading import Event
 
+from PyQt6.QtWidgets import QMessageBox
 import pytest
 
 from tests.ui.test_project_creation_reuse import _until, shared_plugin_window as window_fixture
@@ -20,6 +21,8 @@ shared_plugin_window = window_fixture
 @pytest.fixture
 def project_dictionary(shared_plugin_window, tmp_path, monkeypatch):
     monkeypatch.setattr("transbridge.translation_memory.library.default_library_dir", lambda: tmp_path / "dictionary")
+    monkeypatch.setattr(QMessageBox, "information", lambda *_args, **_kwargs: QMessageBox.StandardButton.Ok)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args, **_kwargs: QMessageBox.StandardButton.Ok)
     window = shared_plugin_window.window
     _until(lambda: window.workbench.preview._paging.resident_ready and not get_api_worker_registry().busy)
     return window, dictionary_library(window.context)

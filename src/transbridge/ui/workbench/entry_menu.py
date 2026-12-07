@@ -24,6 +24,8 @@ def build_entry_menu(
     parent: QWidget,
     on_cancel_translation: Callable[[], None] | None = None,
     cancel_translation_enabled: bool = False,
+    on_dictionary_lookup: Callable[[], None] | None = None,
+    dictionary_lookup_enabled: bool = False,
 ) -> QMenu:
     """Build a stateless menu that emits intents through explicit callbacks."""
     menu = QMenu(parent)
@@ -53,6 +55,11 @@ def build_entry_menu(
         action.setChecked(stage_value == current_stage)
         stage_group.addAction(action)
         action.triggered.connect(lambda _checked=False, value=stage_value: on_stage_change(value))
+    if on_dictionary_lookup is not None:
+        menu.addSeparator()
+        lookup_action = menu.addAction("查询词典…")
+        lookup_action.setEnabled(dictionary_lookup_enabled)
+        lookup_action.triggered.connect(on_dictionary_lookup)
     menu.addSeparator()
     cancel_action = menu.addAction("取消翻译")
     cancel_action.setToolTip("清空译文并恢复为“未翻译”；右键选中行时应用于全部选中词条。")
