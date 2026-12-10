@@ -144,6 +144,9 @@ def write_plugin(request: WriteRequest, *, copy_source: bool = False) -> Operati
             return OperationResult.cancelled(run_id=request.context.run_id)
         target.parent.mkdir(parents=True, exist_ok=True)
         if localized_sources:
+            # Resolve inline layout errors before any companion is replaced,
+            # including direct adapter writes outside the staging publisher.
+            inline_plugin = plugin.dump() if writer._inline_count else None
             string_artifacts: list[str] = []
             localized_diagnostics: list[Diagnostic] = []
             packed = bsa_output_enabled(snapshot, request.options)
@@ -166,10 +169,10 @@ def write_plugin(request: WriteRequest, *, copy_source: bool = False) -> Operati
                     localized_diagnostics.extend(localized_result.diagnostics)
                 if packed:
                     string_artifacts = [pack_localized_strings(target, render_target, string_artifacts)]
-            plugin_saved = writer._inline_count > 0 or target != source_path
+            plugin_saved = inline_plugin is not None or target != source_path
             if plugin_saved:
-                if writer._inline_count:
-                    plugin.save(target)
+                if inline_plugin is not None:
+                    target.write_bytes(inline_plugin)
                 elif not copy_source:
                     # External Strings changed; the plugin's records and IDs did
                     # not. Preserve the confirmed bytes instead of reserializing

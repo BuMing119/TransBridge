@@ -20,6 +20,7 @@ from transbridge.config.text_encoding import (
 )
 
 from .text_subrecords import EncodedStringSubrecord, apply_input_encoding
+from .world_offsets import relocate_world_group
 
 
 class PluginBinaryIO(SSEPlugin):
@@ -109,7 +110,10 @@ def _dump_preserving_payloads(node: Record | Group) -> bytes:
     if isinstance(node, Group):
         group = copy(node)
         group.children = [_SerializedNode(_dump_preserving_payloads(child)) for child in node.children]
-        return group.dump()
+        rendered = group.dump()
+        if node.group_type == Group.GroupType.Normal and node.label == "WRLD":
+            return relocate_world_group(node.data, rendered)
+        return rendered
     record = copy(node)
     record.subrecords = [_preserved_field(field) for field in node.subrecords]
     return record.dump()
