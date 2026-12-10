@@ -148,8 +148,8 @@ class PluginWriter:
 
         # 非本地化模式：保存 ESP 文件
         # 本地化模式：仅当有 inline 字符串被修改时才保存 ESP
-        need_save_esp = self.strings_lookup is None or self._inline_count > 0
         if self.strings_lookup is not None:
+            inline_plugin = self.plugin.dump() if self._inline_count else None
             localized_writer = self.strings_lookup.create_writer()
             for (string_id, subrecord_type), text in self._localized_texts.items():
                 localized_writer.add(string_id, text, subrecord_type)
@@ -159,7 +159,10 @@ class PluginWriter:
                 self._language,
                 output_encoding=self._output_encoding,
             )
-        if need_save_esp:
+            if inline_plugin is not None:
+                output_path.write_bytes(inline_plugin)
+                result["esp_saved"] = True
+        else:
             self.plugin.save(output_path)
             result["esp_saved"] = True
 

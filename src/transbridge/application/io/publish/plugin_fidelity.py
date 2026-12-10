@@ -17,6 +17,7 @@ from transbridge.application.io.stage_policy import DEFAULT_STAGE_POLICY, StageO
 from transbridge.config.text_encoding import STRICT_READ_POLICY
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.parser.plugin.plugin_with_context import SSEPluginWithContext
+from transbridge.parser.plugin.world_offsets import WorldOffsetError, validate_world_indexes
 from transbridge.parser.strings_file import PluginStringsLookup
 from transbridge.writer.plugin_source import capture_plugin_write_source
 
@@ -42,6 +43,10 @@ def validate_plugin_fidelity(request: WriteRequest, staging_path: str) -> Valida
         encoding = str(dict(request.options).get("output_encoding", "utf-8"))
         read_options = {"input_encoding": encoding, "text_read_policy": STRICT_READ_POLICY}
         plugin = SSEPluginWithContext.from_file(target, **read_options)
+        validate_world_indexes(
+            request.source_snapshot.content,
+            (group.data for group in plugin.groups if group.group_type == 0 and group.label == "WRLD"),
+        )
         lookup = None
         if _snapshot_localized_sources(request.source_snapshot):
             language = str(
@@ -59,6 +64,8 @@ def validate_plugin_fidelity(request: WriteRequest, staging_path: str) -> Valida
             if lookup is None:
                 raise ValueError("staged localized strings are unavailable")
         actual = tuple(entry for entry, _subrecord in capture_plugin_write_source(plugin, lookup))
+    except WorldOffsetError as exc:
+        return _invalid(request, "WORLD_INDEX_MISMATCH", exc)
     except (OSError, TypeError, ValueError) as exc:
         return _invalid(request, "REPARSE_FAILED", exc)
 
