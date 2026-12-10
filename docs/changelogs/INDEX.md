@@ -1,5 +1,6 @@
 # 变更日志索引
 
+- 2026-12-08 [修复 Skyrim 插件写回后的世界空间 CELL 索引错位，并加入发布回读校验](maintenance/skyrim-world-offsets/2026-12-08-001-relocate-world-cell-offsets.md)。
 - 2026-12-07 [修复术语提取的停止目标、按钮启用时机和空项目首屏主按钮](terminology-workbench-ux-overhaul/story-01-to-03/2026-12-07-002-build-cancellation-and-empty-state.md)。
 - 2026-12-07 [项目术语工作台内容优先 UX 重构、样式统一与零布局偏移（S01–S03）](terminology-workbench-ux-overhaul/story-01-to-03/2026-12-07-001-content-first-terminology-workbench.md)。
 - 2026-12-07 [搜索窗口范围联动、Ctrl+Tab 快捷键恢复与历史状态枚举全量中文化](translation-memory/story-14-to-18/2026-12-07-005-search-scope-shortcuts-and-status.md)。
