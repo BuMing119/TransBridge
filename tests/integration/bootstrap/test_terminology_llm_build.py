@@ -15,7 +15,7 @@ from transbridge.bootstrap.terminology_extraction import ProductionTerminologyBu
 from transbridge.bootstrap.terminology_storage import sha256_part
 from transbridge.bootstrap.terminology_workloads import PublishRunner
 from transbridge.config.llm import LLMConfig
-from transbridge.infra import llm_client
+from transbridge.infra import llm_transport
 from transbridge.infra.llm_client import LLMClient
 from transbridge.persistence.terminology.repository import SqliteTerminologyRepository
 
@@ -235,7 +235,7 @@ def test_production_factory_sends_real_sdk_requests_and_closes_run_resources(wor
         clients.append(value)
         return value
 
-    monkeypatch.setattr(llm_client, "httpx", SimpleNamespace(**{**vars(httpx), "Client": client}))
+    monkeypatch.setattr(llm_transport, "httpx", SimpleNamespace(**{**vars(httpx), "Client": client}))
     inputs._client_factory = None
     try:
         draft = build(harness, inputs)

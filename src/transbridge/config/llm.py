@@ -23,6 +23,7 @@ from .paratranz_credentials import (
 from .paths import get_data_dir
 from .repository import ConfigRepository, ConfigSnapshot, default_config_repository
 
+TRANSLATION_OUTPUT_TOKENS = 8192
 DEFAULT_MAX_CONCURRENT = 100
 MAX_CONCURRENT = 128
 

@@ -16,7 +16,7 @@ def test_transport_cancel_interrupts_active_request_without_three_second_grace(f
     closed = Event()
     old.close.side_effect = closed.set
     replacement = MagicMock()
-    monkeypatch.setattr("transbridge.infra.llm_client.httpx.Client", lambda **_: replacement)
+    monkeypatch.setattr("transbridge.infra.llm_transport.httpx.Client", lambda **_: replacement)
     monkeypatch.setattr(client, "_make_client", MagicMock())
     client._active_requests = 1
     worker = Thread(target=client.cancel)

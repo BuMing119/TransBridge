@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from transbridge.infra import llm_client
+from transbridge.infra import llm_client, llm_transport
 from transbridge.infra.llm_reasoning import (
     ReasoningCapability,
     ReasoningCapabilityKey,
@@ -55,7 +55,7 @@ def wire(monkeypatch, request):
         clients.append(client)
         return client
 
-    monkeypatch.setattr(llm_client, "httpx", SimpleNamespace(**{**vars(httpx), "Client": make_http_client}))
+    monkeypatch.setattr(llm_transport, "httpx", SimpleNamespace(**{**vars(httpx), "Client": make_http_client}))
     yield requests
     for client in clients:
         client.close()
