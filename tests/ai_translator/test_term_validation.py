@@ -1,12 +1,12 @@
 import json
 from pathlib import Path
-import threading
 from types import SimpleNamespace
 
 import pytest
 
 from transbridge.ai_translator.term_database import DynamicTermDatabase, TermDatabaseManager
 from transbridge.ai_translator.term_formats import TermEntry, dump_terms_json
+from transbridge.ai_translator.term_semantic_retriever import TermSemanticRetriever
 from transbridge.ai_translator.term_validation import valid_term_pair
 from transbridge.config.llm import LLMConfig
 
@@ -57,19 +57,19 @@ def test_aliases_semantic_cache_and_inflight_cannot_reintroduce_invalid_terms():
     manager = object.__new__(TermDatabaseManager)
     manager._effective_terms = lambda: [TermEntry("Riverwood", "溪木镇", "manual", variants=["...", "{name}"])]
     manager._retrieval_enabled = True
-    manager._vector_lock = threading.RLock()
     manager._snapshot_identity = lambda _context: "legacy-global"
     rows = [SimpleNamespace(term="...", translation="..."), SimpleNamespace(term="Eye", translation="马格努斯之眼")]
-    manager._vector_index = SimpleNamespace(
+    index = SimpleNamespace(
         available=True,
         search_batch=lambda *a, **kw: {"text": rows},
         search_hybrid_batch=lambda *a, **kw: {"text": rows},
     )
+    manager._semantic_index = TermSemanticRetriever(manager._snapshot_identity, manager._effective_terms, index=index)
     assert manager.exact_match(["...", "{name}"]) == {}
     assert manager.match_terms(["... {name}"]) == {}
     assert manager.semantic_match(["text"]) == {"Eye": "马格努斯之眼"}
     for contextual in (False, True):
-        manager._uses_project_context = lambda: contextual
+        manager.uses_project_context = lambda: contextual
         manager.lookup_context_for_entry = lambda _entry: None
         result = manager.match_terms_scoped(
             [SimpleNamespace(key="id", original="text")],

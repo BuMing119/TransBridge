@@ -9,7 +9,7 @@ from typing import Protocol
 from transbridge.application.contracts import Diagnostic, DiagnosticSeverity, ErrorCategory, OperationOutcome
 from transbridge.application.io import EntryKey, EntryRevision
 
-from .postprocess import PostProcessCandidate, ReportSnapshot
+from .postprocess_snapshot import PostProcessCandidate, ReportSnapshot
 
 
 class TranslationCompletionResult(Protocol):

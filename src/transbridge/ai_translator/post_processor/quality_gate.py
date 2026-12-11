@@ -16,16 +16,13 @@ from collections.abc import Mapping, Set
 from dataclasses import dataclass
 from enum import Enum
 import json
-from pathlib import Path
 import re
-import tomllib
 from typing import TYPE_CHECKING
 import warnings
 
+from transbridge.ai_translator.prompt_resources import load_review_prompts
 from transbridge.application.security.diagnostic_logging import client_diagnostic_redactor, diagnostic_exception_text
 from transbridge.application.translation.entry_alias import ai_entry_id, ai_entry_key
-from transbridge.config.language_profiles import load_language_profile
-from transbridge.config.paths import get_data_resource_dir
 
 from .base import (
     BaseChecker,
@@ -123,24 +120,6 @@ A reference mismatch alone is not an error. Judge the meaning in context; never 
 )
 
 
-def _get_prompts_dir() -> Path:
-    """定位 data/prompts/ 目录，兼容开发环境和 PyInstaller 打包环境。"""
-
-    return Path(get_data_resource_dir("prompts"))
-
-
-def _load_toml(path: Path) -> dict:
-    """加载 TOML 文件，失败时返回空字典。"""
-    try:
-        with open(path, "rb") as f:
-            return tomllib.load(f)
-    except FileNotFoundError:
-        return {}
-    except Exception as e:
-        warnings.warn(f"加载 {path.name} 失败，使用内置默认提示词：{e}")
-        return {}
-
-
 def _resolve_template(
     *,
     name: str,
@@ -211,23 +190,7 @@ class QualityGateChecker(BaseChecker):
 
     def _load_prompts(self, game_profile: str, target_lang: str) -> dict:
         """从 TOML 文件加载并校验提示词配置；违规变体回退到内置默认模板。"""
-        prompts_dir = _get_prompts_dir()
-
-        # 加载游戏和语言配置（用于变量替换）
-        game_data = _load_toml(prompts_dir / "games" / f"{game_profile}.toml")
-        language = load_language_profile(target_lang, prompts_dir=prompts_dir)
-
-        # 阶段提示词与目标语言解耦；语言名称通过 ctx 在渲染时注入。
-        qg_path = prompts_dir / "quality_gate" / "default.toml"
-        qg_data = _load_toml(qg_path)
-
-        # 构建变量上下文
-        game = game_data.get("game", {})
-        ctx = {
-            "game_name": game.get("name", "The Elder Scrolls V: Skyrim Special Edition (SSE)"),
-            "source_lang": language.source_language,
-            "target_lang": language.target_language,
-        }
+        qg_data, ctx = load_review_prompts("quality_gate", game_profile=game_profile, target_lang=target_lang)
 
         single_cfg = qg_data.get("single_check", {})
         batch_cfg = qg_data.get("batch_check", {})

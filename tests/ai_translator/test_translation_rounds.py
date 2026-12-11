@@ -5,7 +5,7 @@ import pytest
 
 from tests.conftest import make_entry
 from transbridge.ai_translator.batch_planner import Batch
-from transbridge.ai_translator.translation_rounds import run_translation_rounds
+from transbridge.ai_translator.translator.rounds import run_translation_rounds
 
 
 def _batch(key, quest=None):

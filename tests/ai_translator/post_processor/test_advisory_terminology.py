@@ -6,6 +6,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from transbridge.ai_translator.post_processor.arbitration_rules import (
+    decide_without_arbiter,
+    failed_arbitration,
+    quick_decision,
+)
 from transbridge.ai_translator.post_processor.base import PostProcessIssue
 from transbridge.ai_translator.post_processor.consistency_checker import ConsistencyChecker
 from transbridge.ai_translator.post_processor.llm_arbiter import ArbitrationContext, LLMArbiter
@@ -68,11 +73,24 @@ def test_semantic_review_does_not_force_incorrect_reference_or_repeat_arbitratio
     assert "不适用" in decision.review_reason
 
 
-def test_unreviewed_terminology_only_finding_is_not_strict_rule_rejection():
-    arbiter = LLMArbiter(SimpleNamespace(), strict_mode=True)
+@pytest.mark.parametrize("strict_mode", [False, True])
+def test_unreviewed_terminology_only_finding_preserves_the_candidate_across_rule_paths(strict_mode):
+    context = ArbitrationContext(_entry(), [_issue()])
 
-    assert arbiter._quick_decide(ArbitrationContext(_entry(), [_issue()])) is None
-    assert arbiter._fallback_decision(ArbitrationContext(_entry(), [_issue()]), "unavailable").verdict == "pending"
+    assert quick_decision(context, strict_mode=strict_mode) is None
+    offline = decide_without_arbiter(context, strict_mode=strict_mode)
+    assert (offline.verdict, offline.review_status, offline.valid) == ("pending", "needs_review", True)
+    failed = failed_arbitration(context, "unavailable", strict_mode=strict_mode)
+    assert (failed.verdict, failed.valid) == ("pending", False)
+
+
+def test_quick_and_offline_decisions_preserve_distinct_protocol_keys():
+    context = ArbitrationContext(TranslationEntry("source-id", "source-key", "Original", "译文", 1, None))
+
+    quick = quick_decision(context, strict_mode=True)
+    assert (quick.verdict, quick.entry_id) == ("pass", "source-key")
+    offline = decide_without_arbiter(context, strict_mode=True)
+    assert (offline.verdict, offline.entry_id) == ("pass", "source-id")
 
 
 def test_semantic_term_judgment_does_not_hide_broken_placeholder():

@@ -20,6 +20,7 @@ from transbridge.ai_translator.translator import (
     TranslationResult,
     TranslatorConfig,
 )
+from transbridge.ai_translator.translator.batch_runner import TranslationBatchRunner
 from transbridge.application.translation import InMemoryTranslationCheckpointPort
 from transbridge.application.translation.ai_request_budget import AiRequestBudget
 from transbridge.converter.translation_entry import TranslationEntry
@@ -169,7 +170,7 @@ def _harness(
         run_id_factory=lambda: "term-conflict-run",
     )
     repair_options: list[dict] = []
-    original_run_batch = translator._run_batch
+    original_run_batch = TranslationBatchRunner.run
 
     def record_repair_options(*args, **kwargs):
         if kwargs.get("required_terms_by_entry"):
@@ -179,7 +180,7 @@ def _harness(
             })
         return original_run_batch(*args, **kwargs)
 
-    monkeypatch.setattr(translator, "_run_batch", record_repair_options)
+    monkeypatch.setattr(TranslationBatchRunner, "run", record_repair_options)
     return _ConflictHarness(translator, collection, llm, builder, manager, repair_options)
 
 
@@ -200,6 +201,23 @@ def _run(harness: _ConflictHarness) -> TranslationResult:
         lambda *_args: None,
         threading.Event(),
     )
+
+
+def test_translation_reuses_one_plan_after_terminology_loading(monkeypatch):
+    harness = _harness(monkeypatch, conflicts=(), overwrite=True)
+    planner = harness.translator._planner
+    plan = planner.plan
+    planned = []
+
+    def record(entries):
+        planned.append(tuple(entry.identity for entry in entries))
+        return plan(entries)
+
+    monkeypatch.setattr(planner, "plan", record)
+    result = _run(harness)
+
+    assert result.success_count > 0
+    assert len(planned) == 1
 
 
 def test_unchanged_translation_has_real_success_evidence(monkeypatch) -> None:
@@ -276,11 +294,12 @@ def test_generated_terms_are_observed_only_after_successful_storage(monkeypatch,
     ))
     entry = _entry("normal")
     result = TranslationResult()
+    extractor = SimpleNamespace(extract=lambda entries: [TermEntry("Noun", "名词", "dialogue")])
+    terms = harness.translator._run_terms(extractor)
     if from_dialogue:
-        harness.translator._extractor = SimpleNamespace(extract=lambda entries: [TermEntry("Noun", "名词", "dialogue")])
-        harness.translator._extract_dialogue_terms([entry], {"normal": "译文"}, result, threading.Lock())
+        terms.publish_dialogue([entry], {"normal": "译文"}, result, threading.Lock())
     else:
-        harness.translator._update_dynamic_terms([entry], {"normal": "译文"}, result, threading.Lock())
+        terms.publish_names([entry], {"normal": "译文"}, result, threading.Lock())
     assert len(observed) == 1
     manager, terms, already_stored = observed[0]
     assert manager is harness.term_manager
@@ -295,9 +314,34 @@ def test_invalid_name_candidate_is_not_saved_or_counted_as_new_term(monkeypatch,
     harness.translator._term_update_observer = lambda *args: observed.append(args)
     entry = SimpleNamespace(id="normal", original=original, context="NPC_:FULL")
     result = TranslationResult()
-    harness.translator._update_dynamic_terms([entry], {"normal": translation}, result, threading.Lock())
+    terms = harness.translator._run_terms(None)
+    terms.publish_names([entry], {"normal": translation}, result, threading.Lock())
     assert stored == [] and observed == []
     assert result.new_dynamic_terms == 0
+
+
+def test_strict_translation_keeps_registered_format_phase_when_checker_class_changes(monkeypatch, tmp_path) -> None:
+    from transbridge.ai_translator.post_processor import post_processor
+    from transbridge.config.llm import LLMConfig
+
+    class ReplacementFormatChecker(post_processor.FormatValidator):
+        pass
+
+    monkeypatch.setattr(post_processor, "FormatValidator", ReplacementFormatChecker)
+    harness = _harness(monkeypatch, conflicts=())
+    harness.translator._cfg.llm_config = LLMConfig(
+        pp_strategy="strict",
+        pp_enable_consistency_check=False,
+        pp_enable_quality_gate=False,
+        pp_enable_refinement=False,
+        pp_enable_arbitration=False,
+    )
+    harness.translator._postprocess_root = tmp_path
+
+    result = _run(harness)
+
+    assert result.success_count == 1
+    assert "format" in [stage.phase for stage in result.post_process_result.stage_outcomes]
 
 
 def test_failed_postprocess_stage_does_not_publish_initial_translation(monkeypatch, tmp_path) -> None:
@@ -464,9 +508,9 @@ def test_queued_batch_builds_prompt_after_admission_with_latest_in_flight_terms(
         request_budget=budget,
         candidate_checkpoint=InMemoryTranslationCheckpointPort(),
     )
-    translator._llm = LimitedLLMClient(raw_llm, budget)
-    translator._candidate_session = SimpleNamespace(
-        accept=lambda translations, _collection: SimpleNamespace(accepted=len(translations))
+    session = SimpleNamespace(accept=lambda translations, _collection: SimpleNamespace(accepted=len(translations)))
+    runner = translator._batch_runner(
+        client=LimitedLLMClient(raw_llm, budget), terms=translator._run_terms(None), session=session
     )
     first = _entry("first")
     second = replace(_entry("second"), original="NewestTerm arrives")
@@ -477,7 +521,7 @@ def test_queued_batch_builds_prompt_after_admission_with_latest_in_flight_terms(
 
     def run(entry: TranslationEntry) -> None:
         try:
-            translator._run_batch(Batch([entry], "其他"), collection, result, lock)
+            runner.run(Batch([entry], "其他"), collection, result, lock)
         except BaseException as exc:
             errors.append(exc)
 
@@ -489,8 +533,8 @@ def test_queued_batch_builds_prompt_after_admission_with_latest_in_flight_terms(
     _wait_until(lambda: budget.snapshot().waiting == 1)
     assert [call["keys"] for call in builder.calls] == [["first"]]
 
-    with translator._in_flight_lock:
-        translator._in_flight_terms["NewestTerm"] = "最新译法"
+    with runner.terms.lock:
+        runner.terms.in_flight["NewestTerm"] = "最新译法"
     release_first.set()
     first_thread.join(2)
     second_thread.join(2)
@@ -544,15 +588,16 @@ def _stream_recovery_translator(monkeypatch, llm):
         llm_client=llm,
         candidate_checkpoint=InMemoryTranslationCheckpointPort(),
     )
-    translator._llm = llm
     accepted: list[dict[str, str]] = []
 
     def accept(translations, _collection):
         accepted.append(dict(translations))
         return SimpleNamespace(accepted=len(translations))
 
-    translator._candidate_session = SimpleNamespace(accept=accept)
-    return translator, accepted
+    runner = translator._batch_runner(
+        client=llm, terms=translator._run_terms(None), session=SimpleNamespace(accept=accept)
+    )
+    return runner, accepted
 
 
 def test_truncated_structured_stream_salvages_complete_items_and_retries_missing(monkeypatch) -> None:
@@ -577,10 +622,10 @@ def test_truncated_structured_stream_salvages_complete_items_and_retries_missing
             pass
 
     llm = TruncatingLlm()
-    translator, accepted = _stream_recovery_translator(monkeypatch, llm)
+    runner, accepted = _stream_recovery_translator(monkeypatch, llm)
     result = TranslationResult()
 
-    translator._run_batch(Batch(entries, "其他"), TranslationEntryCollection(entries), result, threading.Lock())
+    runner.run(Batch(entries, "其他"), TranslationEntryCollection(entries), result, threading.Lock())
 
     assert llm.calls == 2
     assert accepted == [{"first": "translated:first"}, {"second": "translated:second"}]
@@ -617,10 +662,10 @@ def test_duplicate_stream_item_is_not_accepted_before_single_entry_retry(monkeyp
             pass
 
     llm = DuplicateLlm()
-    translator, accepted = _stream_recovery_translator(monkeypatch, llm)
+    runner, accepted = _stream_recovery_translator(monkeypatch, llm)
     result = TranslationResult()
 
-    translator._run_batch(Batch(entries, "其他"), TranslationEntryCollection(entries), result, threading.Lock())
+    runner.run(Batch(entries, "其他"), TranslationEntryCollection(entries), result, threading.Lock())
 
     assert llm.calls == 2
     assert accepted == [{"second": "translated:second"}, {"first": "translated:first"}]
@@ -640,11 +685,69 @@ def test_invalid_structured_stream_does_not_accept_prevalidated_items(monkeypatc
         def cancel(self):
             pass
 
-    translator, accepted = _stream_recovery_translator(monkeypatch, InvalidLlm())
+    runner, accepted = _stream_recovery_translator(monkeypatch, InvalidLlm())
     result = TranslationResult()
 
-    translator._run_batch(Batch(entries, "其他"), TranslationEntryCollection(entries), result, threading.Lock())
+    runner.run(Batch(entries, "其他"), TranslationEntryCollection(entries), result, threading.Lock())
 
     assert accepted == []
     assert result.success_count == 0
     assert result.failed_count == 2
+
+
+def test_repetition_recovery_keeps_duplicate_ids_invalidated(monkeypatch):
+    entries = [_entry("first"), _entry("second")]
+    calls = []
+
+    class RepeatingClient:
+        def chat_stream(self, messages, _max_tokens, callback):
+            keys = json.loads(messages[-1]["content"])["keys"]
+            calls.append(keys)
+            if len(calls) == 1:
+                callback(
+                    '{"results":[{"entry_id":"first","translation":"old"},{"entry_id":"second","translation":"keep"},'
+                )
+                callback(" " * 90 + '{"entry_id":"first","translation":"duplicate"}]}')
+                pytest.fail("the repeated stream should have been interrupted")
+            response = json.dumps({"results": [{"entry_id": "first", "translation": "retry"}]})
+            callback(response)
+            return response
+
+    runner, accepted = _stream_recovery_translator(monkeypatch, RepeatingClient())
+    result = TranslationResult()
+    runner.run(Batch(entries, "其他"), TranslationEntryCollection(entries), result, threading.Lock())
+
+    assert calls == [["first", "second"], ["first"]]
+    assert accepted == [{"second": "keep"}, {"first": "retry"}]
+    assert (result.success_count, result.failed_count) == (2, 0)
+
+
+@pytest.mark.parametrize("failure", ["truncated", "missing"])
+def test_repair_retries_keep_required_terms_and_disable_partial_acceptance(monkeypatch, failure):
+    entries = [_entry("first"), _entry("second")]
+    calls = []
+
+    class IncompleteClient:
+        def chat_stream(self, messages, _max_tokens, callback):
+            payload = json.loads(messages[-1]["content"])
+            keys = payload["keys"]
+            calls.append((keys, payload["terms"]))
+            if len(keys) == 2 and failure == "missing":
+                return '{"results":[]}'
+            callback(json.dumps({"results": [{"entry_id": keys[0], "translation": "partial"}]}))
+            raise LlmStructuredOutputTruncatedError("truncated")
+
+    runner, accepted = _stream_recovery_translator(monkeypatch, IncompleteClient())
+    result = TranslationResult()
+    runner.run(
+        Batch(entries, "其他"),
+        TranslationEntryCollection(entries),
+        result,
+        threading.Lock(),
+        required_terms_by_entry={entry.key: {"reference": "old"} for entry in entries},
+    )
+
+    assert [keys for keys, _ in calls] == [["first", "second"], ["first"], ["second"]]
+    assert all(terms == {"reference": "最新权威译法"} for _, terms in calls)
+    assert not any(accepted)
+    assert (result.success_count, result.failed_count) == (0, 2)

@@ -8,7 +8,7 @@ import threading
 from typing import Any
 
 from ._open_proofread_stage import ProofreadStage as _OpenProofreadStage
-from .postprocess import PostProcessCandidate, PostProcessStageOutcome
+from .postprocess_snapshot import PostProcessCandidate, PostProcessStageOutcome
 from .proofread_advisory import collect_review_findings
 from .proofread_events import ProofreadEventLog
 from .proofread_review import retain_syntax_questions

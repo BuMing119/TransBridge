@@ -80,7 +80,7 @@ def _make_refiner(
     terms: _StubTermManager | None = None,
 ) -> LLMRefiner:
     with patch(
-        "transbridge.ai_translator.post_processor.llm_refiner._get_prompts_dir",
+        "transbridge.ai_translator.prompt_resources.get_prompts_dir",
         return_value=_PROMPTS_DIR,
     ):
         return LLMRefiner(

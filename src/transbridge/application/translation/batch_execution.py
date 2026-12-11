@@ -13,6 +13,14 @@ from typing import Any
 from transbridge.application.translation.ai_request_budget import EventState
 
 
+def wait_until_runnable(pause_event: threading.Event | None, stop_event: EventState | None) -> bool:
+    """A paused batch may resume or be cancelled while its run gate stays closed."""
+    while stop_event is None or not stop_event.is_set():
+        if pause_event is None or pause_event.wait(timeout=0.05):
+            return stop_event is None or not stop_event.is_set()
+    return False
+
+
 @dataclass(frozen=True, slots=True)
 class BatchExecutionSnapshot:
     active_batches: int

@@ -7,16 +7,13 @@ LLM润色器。
 
 from dataclasses import dataclass, field
 import json
-from pathlib import Path
 import re
-import tomllib
 from typing import TYPE_CHECKING, Any
 import warnings
 
+from transbridge.ai_translator.prompt_resources import load_review_prompts
 from transbridge.application.security.diagnostic_logging import client_diagnostic_redactor, diagnostic_exception_text
 from transbridge.application.translation.entry_alias import ai_entry_id, ai_entry_key
-from transbridge.config.language_profiles import load_language_profile
-from transbridge.config.paths import get_data_resource_dir
 
 from .base import output_token_limit, validate_max_output_tokens
 from .prompt_contract import (
@@ -139,24 +136,6 @@ If the existing translation is already strong, changes may be empty."""
 )
 
 
-def _get_prompts_dir() -> Path:
-    """定位 data/prompts/ 目录。"""
-
-    return Path(get_data_resource_dir("prompts"))
-
-
-def _load_toml(path: Path) -> dict:
-    """加载 TOML 文件，失败时返回空字典。"""
-    try:
-        with open(path, "rb") as f:
-            return tomllib.load(f)
-    except FileNotFoundError:
-        return {}
-    except Exception as e:
-        warnings.warn(f"加载 {path.name} 失败，使用内置默认提示词：{e}")
-        return {}
-
-
 # System 只允许稳定变量：game_name / source_lang / target_lang
 _SYSTEM_ALLOWED = frozenset({"game_name", "source_lang", "target_lang"})
 _SYSTEM_REQUIRED = frozenset({"game_name", "source_lang", "target_lang"})
@@ -239,23 +218,7 @@ class LLMPolisher:
 
     def _load_prompts(self, game_profile: str, target_lang: str) -> dict:
         """从 TOML 文件加载提示词配置。"""
-        prompts_dir = _get_prompts_dir()
-
-        # 加载游戏和语言配置
-        game_data = _load_toml(prompts_dir / "games" / f"{game_profile}.toml")
-        language = load_language_profile(target_lang, prompts_dir=prompts_dir)
-
-        # 阶段提示词与目标语言解耦；语言名称通过 ctx 在渲染时注入。
-        polish_path = prompts_dir / "polish" / "default.toml"
-        polish_data = _load_toml(polish_path)
-
-        # 构建变量上下文
-        game = game_data.get("game", {})
-        ctx = {
-            "game_name": game.get("name", "The Elder Scrolls V: Skyrim Special Edition (SSE)"),
-            "source_lang": language.source_language,
-            "target_lang": language.target_language,
-        }
+        polish_data, ctx = load_review_prompts("polish", game_profile=game_profile, target_lang=target_lang)
 
         polish_cfg = polish_data.get("polish", {})
 

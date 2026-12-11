@@ -10,7 +10,7 @@ import threading
 from transbridge.application.contracts import Diagnostic, DiagnosticSeverity, ErrorCategory
 
 from .ai_request_budget import AiRequestCancelledError
-from .postprocess import PostProcessCandidate
+from .postprocess_snapshot import PostProcessCandidate
 from .token_batching import ContentBatch
 
 BatchResult = tuple[tuple[PostProcessCandidate, ...], tuple[Diagnostic, ...]]

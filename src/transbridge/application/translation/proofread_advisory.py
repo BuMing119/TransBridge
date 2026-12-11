@@ -10,7 +10,7 @@ import json
 
 from transbridge.converter.translation_entry import TranslationEntry
 
-from .postprocess import PostProcessCandidate
+from .postprocess_snapshot import PostProcessCandidate
 
 REVIEW_STATUSES = frozenset({"revised", "retained", "term_suspect", "needs_review"})
 REVIEW_CONTRACT_VERSION = 1

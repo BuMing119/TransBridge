@@ -8,7 +8,7 @@ from typing import Any
 
 from transbridge.application.contracts import OperationOutcome
 
-from .postprocess import ReportSnapshot
+from .postprocess_snapshot import ReportSnapshot
 
 
 def build_mixed_report_snapshot(

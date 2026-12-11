@@ -4,7 +4,7 @@
 通用 SYSTEM 稳定缓存 key 与 A/B 标记。镜像结构位于 tests/ai_translator/。
 
 说明：为避免 DSH 沙箱对 pytest tmp 清理的限制，本测试通过 monkeypatch
-模块级 _load_toml 注入受控模板，不依赖真实文件系统。
+模块级 load_prompt_toml 注入受控模板，不依赖真实文件系统。
 """
 
 from __future__ import annotations
@@ -97,7 +97,7 @@ def _fake_load_toml(translation: dict | None = None):
 
 
 def _builder(monkeypatch, translation=None) -> PromptBuilder:
-    monkeypatch.setattr(prompt_builder_mod, "_load_toml", _fake_load_toml(translation))
+    monkeypatch.setattr(prompt_builder_mod, "load_prompt_toml", _fake_load_toml(translation))
     monkeypatch.setattr(prompt_builder_mod, "load_language_profile", lambda *_args, **_kwargs: _LANGUAGE)
     return PromptBuilder("skyrim_se", "zh_CN")
 
@@ -377,7 +377,7 @@ def test_b_and_a_share_same_key(builder):
 
 def test_fallback_defaults_when_prompt_toml_missing(monkeypatch):
     """阶段模板缺失时使用语言中立的内置模板。"""
-    monkeypatch.setattr(prompt_builder_mod, "_load_toml", lambda path: {})
+    monkeypatch.setattr(prompt_builder_mod, "load_prompt_toml", lambda path: {})
     monkeypatch.setattr(prompt_builder_mod, "load_language_profile", lambda *_args, **_kwargs: _LANGUAGE)
     b = PromptBuilder("skyrim_se", "zh_CN")
 
@@ -392,7 +392,7 @@ def test_fallback_defaults_when_prompt_toml_missing(monkeypatch):
 
 
 def test_missing_language_profile_fails_instead_of_falling_back(monkeypatch):
-    monkeypatch.setattr(prompt_builder_mod, "_load_toml", lambda path: {})
+    monkeypatch.setattr(prompt_builder_mod, "load_prompt_toml", lambda path: {})
 
     def missing(*_args, **_kwargs):
         raise LanguageProfileError("Unsupported language profile 'ja_JP'")

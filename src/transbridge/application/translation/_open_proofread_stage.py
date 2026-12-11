@@ -18,7 +18,7 @@ from transbridge.infra.llm_structured_outputs import (
 )
 from transbridge.infra.token_counting import TiktokenContentTokenCounter
 
-from .postprocess import PostProcessCandidate, PostProcessStageOutcome
+from .postprocess_snapshot import PostProcessCandidate, PostProcessStageOutcome
 from .proofread_batch_dispatch import run_proofread_batches
 from .proofread_prompt import build_review_messages
 from .proofread_response import apply_proofread_response

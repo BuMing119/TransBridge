@@ -359,7 +359,7 @@ def checkpoint_entry_from_candidate(candidate: Any, *, phase: str, accepted: boo
 
 def restore_candidates_from_checkpoint(checkpoint: PostProcessCheckpoint) -> tuple[Any, ...]:
     """Rebuild candidate values from a checkpoint without replaying LLM calls."""
-    from .postprocess import PostProcessCandidate
+    from .postprocess_snapshot import PostProcessCandidate
 
     restored = []
     for entry in checkpoint.entries:

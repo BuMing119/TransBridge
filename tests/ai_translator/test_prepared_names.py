@@ -102,6 +102,7 @@ def make_translator(tmp_path, monkeypatch):
         checkpoint=None,
         overwrite=False,
         committed=None,
+        shared_terms=None,
     ):
         provider = _Provider()
         config = LLMConfig(
@@ -116,6 +117,8 @@ def make_translator(tmp_path, monkeypatch):
             llm_client=provider,
             candidate_checkpoint=checkpoint or InMemoryTranslationCheckpointPort(),
             prepared_names=prepared,
+            shared_in_flight_terms=shared_terms,
+            shared_in_flight_lock=threading.Lock(),
             defer_generated_terms=defer,
             committed_draft=committed,
         )
@@ -237,8 +240,11 @@ def test_successful_prepared_name_uses_real_candidate_commit_and_configured_post
 
 def test_prepared_name_never_republishes_generated_terms_or_populates_name_cache(make_translator, monkeypatch):
     entry = _entry(original="Dawn")
+    shared_terms = {}
     translator, provider, _ = make_translator(
-        prepared={entry.identity: PreparedName(entry.original, entry.context, "黎明号")}, retrieval=True
+        prepared={entry.identity: PreparedName(entry.original, entry.context, "黎明号")},
+        retrieval=True,
+        shared_terms=shared_terms,
     )
     written = []
     monkeypatch.setattr(translator, "_save_generated_terms", lambda terms: written.extend(terms) or len(terms))
@@ -247,7 +253,7 @@ def test_prepared_name_never_republishes_generated_terms_or_populates_name_cache
 
     assert provider.translation_calls == []
     assert written == []
-    assert translator._in_flight_terms == {}
+    assert shared_terms == {}
     assert result.new_dynamic_terms == 0
     assert collection.get(entry.identity).translation == "黎明号"
 
@@ -422,7 +428,8 @@ def test_deferred_pretranslation_skips_seeder_and_generated_writes_but_commits_c
             )
 
     monkeypatch.setattr("transbridge.ai_translator.existing_term_extractor.ExistingTermSeeder", Seeder)
-    translator, provider, _ = make_translator(defer=True, retrieval=True)
+    shared_terms = {}
+    translator, provider, _ = make_translator(defer=True, retrieval=True, shared_terms=shared_terms)
     monkeypatch.setattr(translator, "_save_generated_terms", lambda terms: written.extend(terms) or len(terms))
     entry = _entry()
     seeded_entry = replace(_entry("existing", original="Riverwood"), translation="溪木镇", stage=1)
@@ -434,7 +441,7 @@ def test_deferred_pretranslation_skips_seeder_and_generated_writes_but_commits_c
     assert result.new_dynamic_terms == 0
     assert collection.get(entry.identity).translation == "雪漫城"
     assert result.entry_outcomes[entry.identity].status == "succeeded"
-    assert translator._in_flight_terms == {}
+    assert shared_terms == {}
 
 
 def test_regular_translation_keeps_generated_name_writes_enabled(make_translator, monkeypatch):

@@ -7,6 +7,7 @@ import tomllib
 
 import pytest
 
+from transbridge.ai_translator import prompt_resources
 from transbridge.ai_translator.post_processor import llm_arbiter, llm_refiner, polisher, quality_gate
 from transbridge.config.language_profiles import LanguageProfile
 
@@ -47,28 +48,24 @@ def test_default_templates_do_not_duplicate_native_output_schema(stage: str) -> 
 
 
 @pytest.mark.parametrize(
-    ("module", "factory", "stage", "rendered_system"),
+    ("factory", "stage", "rendered_system"),
     [
         (
-            quality_gate,
             lambda: quality_gate.QualityGateChecker(_UnusedLLM(), target_lang="ja_JP"),
             "quality_gate",
             lambda instance: instance._render_system(instance._prompts["single_system"], "test.quality_gate"),
         ),
         (
-            llm_refiner,
             lambda: llm_refiner.LLMRefiner(_UnusedLLM(), target_lang="ja_JP"),
             "refinement",
             lambda instance: instance._render_system(instance._prompts["system"], "test.refinement"),
         ),
         (
-            polisher,
             lambda: polisher.LLMPolisher(_UnusedLLM(), target_lang="ja_JP"),
             "polish",
             lambda instance: instance._prompts["system_rendered"],
         ),
         (
-            llm_arbiter,
             lambda: llm_arbiter.LLMArbiter(_UnusedLLM(), target_lang="ja_JP"),
             "arbitration",
             lambda instance: instance._prompts["system_rendered"],
@@ -77,7 +74,6 @@ def test_default_templates_do_not_duplicate_native_output_schema(stage: str) -> 
 )
 def test_stage_loaders_use_default_template_and_inject_requested_language(
     monkeypatch: pytest.MonkeyPatch,
-    module,
     factory,
     stage: str,
     rendered_system,
@@ -90,10 +86,10 @@ def test_stage_loaders_use_default_template_and_inject_requested_language(
             return {"game": {"name": "Example Game"}}
         return {}
 
-    monkeypatch.setattr(module, "_get_prompts_dir", lambda: _PROMPTS_DIR)
-    monkeypatch.setattr(module, "_load_toml", fake_load_toml)
+    monkeypatch.setattr(prompt_resources, "get_prompts_dir", lambda: _PROMPTS_DIR)
+    monkeypatch.setattr(prompt_resources, "load_prompt_toml", fake_load_toml)
     monkeypatch.setattr(
-        module,
+        prompt_resources,
         "load_language_profile",
         lambda *_args, **_kwargs: LanguageProfile("ja_JP", "日本語", "French", "Japanese"),
     )

@@ -13,6 +13,7 @@ Embedding 编码通过 EmbeddingClient 实现，支持本地模型和 API 服务
 from __future__ import annotations
 
 from collections import OrderedDict
+from collections.abc import Iterable
 from dataclasses import dataclass
 import hashlib
 import json
@@ -23,7 +24,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from ..infra.embedding_client import EmbeddingClient
-from .term_vector_manifest import create_index_metadata, validate_index_metadata
+from .term_vector_storage import load_index, save_index
 
 if TYPE_CHECKING:
     from .term_database import TermEntry
@@ -85,6 +86,28 @@ class VectorSearchResult:
     translation: str  # 主术语的译文
     similarity: float  # 相似度分数 (0~1)
     matched_variant: str | None = None  # 实际匹配的变体（如果有）
+
+
+def _ranked_terms(scored: Iterable[tuple[float, dict]], top_k: int) -> list[VectorSearchResult]:
+    """Keep the highest-ranked match for each main term, including its matching variant."""
+    results = []
+    seen = set()
+    for score, meta in scored:
+        term = meta["term"]
+        if term in seen:
+            continue
+        seen.add(term)
+        results.append(
+            VectorSearchResult(
+                term=term,
+                translation=meta["translation"],
+                similarity=float(score),
+                matched_variant=meta["text"] if meta["text"] != term else None,
+            )
+        )
+        if len(results) >= top_k:
+            break
+    return results
 
 
 class TermVectorIndex:
@@ -198,7 +221,8 @@ class TermVectorIndex:
 
         # 检查是否需要重建
         new_hash = self._compute_term_hash(terms, snapshot_identity)
-        if not force and self._try_load_index(new_hash):
+        unique_entries = self._build_unique_entries(terms)
+        if not force and self._try_load_index(new_hash, unique_entries):
             self._available = True
             logger.info(f"Loaded existing vector index with {len(self._term_meta)} terms")
             return True
@@ -208,8 +232,6 @@ class TermVectorIndex:
         if faiss is None:
             self._init_error = "faiss not installed"
             return False
-
-        unique_entries = self._build_unique_entries(terms)
 
         # 增量路径：已有索引且非 force
         if not force and self._index is not None and self._term_meta:
@@ -264,7 +286,10 @@ class TermVectorIndex:
 
     def _incremental_update(self, unique_entries, new_hash) -> bool:
         """增量更新：只编码新增/修改的文本，标记删除的旧向量失效。"""
-        old_map = {m["text"]: (m["term"], m["translation"]) for m in self._term_meta}
+        old_map = {
+            text: (self._term_meta[row]["term"], self._term_meta[row]["translation"])
+            for text, row in self._row_map.items()
+        }
         new_map = {e[0]: (e[1], e[2]) for e in unique_entries}
 
         to_add: list[tuple[str, str, str]] = []
@@ -415,32 +440,13 @@ class TermVectorIndex:
                     scored.append((fused, self._term_meta[row]))
                 scored.sort(key=lambda x: -x[0])
 
-                # 转 VectorSearchResult（主术语去重）
-                out: list[VectorSearchResult] = []
-                seen: set[str] = set()
-                for fused, meta in scored:
-                    main_term = meta["term"]
-                    if main_term in seen:
-                        continue
-                    seen.add(main_term)
-                    matched_text = meta["text"]
-                    out.append(
-                        VectorSearchResult(
-                            term=main_term,
-                            translation=meta["translation"],
-                            similarity=float(fused),
-                            matched_variant=matched_text if matched_text != main_term else None,
-                        )
-                    )
-                    if len(out) >= top_k:
-                        break
-                results[q] = out
+                results[q] = _ranked_terms(scored, top_k)
             return results
         except Exception as e:
             logger.warning(f"Hybrid search failed: {e}")
             return self.search_batch(queries, top_k)
 
-    def _try_load_index(self, expected_hash: str) -> bool:
+    def _try_load_index(self, expected_hash: str, entries) -> bool:
         """尝试加载已存在的索引。"""
         if not os.path.exists(self._index_path) or not os.path.exists(self._meta_path):
             return False
@@ -450,32 +456,18 @@ class TermVectorIndex:
             return False
 
         try:
-            # 加载元数据
-            with open(self._meta_path, encoding="utf-8") as f:
-                meta = json.load(f)
-
-            valid, reason, expected_dimension = validate_index_metadata(
-                meta,
-                expected_term_hash=expected_hash,
+            loaded = load_index(
+                self._index_path,
+                self._meta_path,
+                faiss=faiss,
                 client=self._embedding_client,
+                term_hash=expected_hash,
+                entries=entries,
             )
-            if not valid:
-                logger.info("%s, need to rebuild vector index", reason)
+            if loaded is None:
                 return False
-
-            self._term_meta = meta.get("terms", [])
+            self._index, self._term_meta, self._row_map, self._inactive_rows = loaded
             self._term_hash = expected_hash
-
-            # 加载 FAISS 索引
-            self._index = faiss.read_index(self._index_path)
-            if int(getattr(self._index, "d", 0)) != expected_dimension:
-                logger.info("Persisted vector index dimension is inconsistent, need to rebuild index")
-                self._index = None
-                return False
-
-            # 重建 row_map（按 meta 顺序）；软删除状态不持久化，重载视为全量有效
-            self._row_map = {m["text"]: i for i, m in enumerate(self._term_meta)}
-            self._inactive_rows = set()
             self._build_bm25()
 
             return True
@@ -493,34 +485,23 @@ class TermVectorIndex:
         if faiss is None:
             return
 
-        # 确保 data 目录存在
-        os.makedirs(os.path.dirname(self._index_path), exist_ok=True)
-
-        # 保存 FAISS 索引
-        faiss.write_index(self._index, self._index_path)
-
-        # 保存元数据
-        meta = create_index_metadata(
-            term_hash=self._term_hash,
+        save_index(
+            self._index_path,
+            self._meta_path,
+            faiss=faiss,
             client=self._embedding_client,
-            dimension=int(getattr(self._index, "d", 0)),
-            terms=self._term_meta,
+            term_hash=self._term_hash,
+            rows=self._term_meta,
+            index=self._index,
         )
-        with open(self._meta_path, "w", encoding="utf-8") as f:
-            json.dump(meta, f, ensure_ascii=False, indent=2)
 
-    def _get_query_vector(self, query: str) -> np.ndarray | None:
-        """获取查询向量（LRU 缓存命中复用，未命中 encode 后缓存）。"""
-        if self._cache_size <= 0:
-            return self._embedding_client.encode([query])[0]
-        if query in self._encode_cache:
-            self._encode_cache.move_to_end(query)
-            return self._encode_cache[query]
-        vec = self._embedding_client.encode([query])[0]
-        self._encode_cache[query] = vec
-        if len(self._encode_cache) > self._cache_size:
-            self._encode_cache.popitem(last=False)
-        return vec
+    def _vector_candidates(self, scores, rows):
+        for score, row in zip(scores, rows):
+            if row < 0 or row >= len(self._term_meta) or row in self._inactive_rows:
+                continue
+            if score < self._similarity_threshold:
+                continue
+            yield score, self._term_meta[row]
 
     def search(
         self,
@@ -537,68 +518,7 @@ class TermVectorIndex:
         Returns:
             按相似度降序排列的候选列表（按主术语去重）
         """
-        if top_k is None:
-            top_k = self._top_k_per_entry
-
-        if not self._available or self._index is None:
-            return []
-
-        if not self._embedding_client.available:
-            return []
-
-        try:
-            # 使用 EmbeddingClient 编码查询（LRU 缓存）
-            query_vec = self._get_query_vector(query)
-            if query_vec is None:
-                return []
-            query_embedding = query_vec.reshape(1, -1).astype("float32")
-
-            # 检索（多取以容纳失效行）
-            k = min(top_k * 2, self._index.ntotal)
-            if k <= 0:
-                return []
-            similarities, indices = self._index.search(query_embedding, k)
-
-            results = []
-            seen_main_terms = set()  # 去重：同一主术语只返回一次
-
-            for sim, idx in zip(similarities[0], indices[0]):
-                if idx < 0 or idx >= len(self._term_meta):
-                    continue
-                if idx in self._inactive_rows:  # 过滤软删除的失效行
-                    continue
-                if sim < self._similarity_threshold:
-                    continue
-
-                meta = self._term_meta[idx]
-                main_term = meta["term"]
-
-                # 跳过已返回的主术语
-                if main_term in seen_main_terms:
-                    continue
-                seen_main_terms.add(main_term)
-
-                # 判断是否匹配到变体
-                matched_text = meta["text"]
-                matched_variant = matched_text if matched_text != main_term else None
-
-                results.append(
-                    VectorSearchResult(
-                        term=main_term,
-                        translation=meta["translation"],
-                        similarity=float(sim),
-                        matched_variant=matched_variant,
-                    )
-                )
-
-                if len(results) >= top_k:
-                    break
-
-            return results
-
-        except Exception as e:
-            logger.warning(f"Vector search failed: {e}")
-            return []
+        return self.search_batch([query], top_k)[query]
 
     def search_batch(
         self,
@@ -655,45 +575,10 @@ class TermVectorIndex:
                 return {q: [] for q in queries}
             similarities, indices = self._index.search(query_embeddings, k)
 
-            results = {}
-            for i, query in enumerate(queries):
-                query_results = []
-                seen_main_terms = set()  # 去重：同一主术语只返回一次
-                for sim, idx in zip(similarities[i], indices[i]):
-                    if idx < 0 or idx >= len(self._term_meta):
-                        continue
-                    if idx in self._inactive_rows:  # 过滤软删除的失效行
-                        continue
-                    if sim < self._similarity_threshold:
-                        continue
-
-                    meta = self._term_meta[idx]
-                    main_term = meta["term"]
-
-                    # 跳过已返回的主术语
-                    if main_term in seen_main_terms:
-                        continue
-                    seen_main_terms.add(main_term)
-
-                    # 判断是否匹配到变体
-                    matched_text = meta["text"]
-                    matched_variant = matched_text if matched_text != main_term else None
-
-                    query_results.append(
-                        VectorSearchResult(
-                            term=main_term,
-                            translation=meta["translation"],
-                            similarity=float(sim),
-                            matched_variant=matched_variant,
-                        )
-                    )
-
-                    if len(query_results) >= top_k:
-                        break
-
-                results[query] = query_results
-
-            return results
+            return {
+                query: _ranked_terms(self._vector_candidates(similarities[i], indices[i]), top_k)
+                for i, query in enumerate(queries)
+            }
 
         except Exception as e:
             logger.warning(f"Batch vector search failed: {e}")

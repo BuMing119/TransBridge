@@ -10,32 +10,24 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field, fields
-from datetime import datetime
-import json
+from dataclasses import dataclass, field
 import logging
-import os
 import re
-import threading
 from typing import TYPE_CHECKING
 import unicodedata
 
-from transbridge.ai_translator.term_formats import (
-    TermEntry,
-    dump_terms_json,
-    load_terms_csv,
-    load_terms_excel,
-    load_terms_json,
-    term_entries_from_data,
-    term_entry_from_mapping,
-    term_entry_to_canonical_dict,
-)
+from transbridge.ai_translator.term_formats import TermEntry
 from transbridge.ai_translator.term_validation import valid_term_pair
 from transbridge.application.translation.entry_alias import ai_entry_key
 
-from .related_terms import RELATED_TERM_LIMIT, hybrid_terms_by_original, select_related_terms
+from .dynamic_term_db import DynamicTermDatabase as DynamicTermDatabase
+from .legacy_term_sources import load_local_terms, load_paratranz_terms
+from .literal_term_recall import LiteralTermRecall
+from .related_terms import RELATED_TERM_LIMIT, select_related_terms
 from .shared_term_snapshot import FrozenTermEntry
-from .term_lookup_cache import TermLookupCache, invalidate_lookup_load, lookup_view, revisioned_dynamic_mutation
+from .term_lookup_cache import TermLookupCache, invalidate_lookup_load, lookup_view
+from .term_semantic_retriever import TermSemanticRetriever
+from .term_source_cache import CACHE_FILES as CACHE_FILES, TermSourceCache
 
 if TYPE_CHECKING:
     from transbridge.application.terminology.effective import EffectiveSnapshotStatus, TerminologyLookupContext
@@ -48,18 +40,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# 匹配术语开头的英文冠词（The / A / An），用于冠词规范化匹配
-_ARTICLE_RE = re.compile(r"^(?:the|a|an)\s+", re.IGNORECASE)
 _TERM_WHITESPACE_RE = re.compile(r"\s+")
-
-# 缓存文件名
-CACHE_FILES = {
-    "paratranz": "paratranz_terms.json",
-    "json": "json_terms.json",
-    "csv": "csv_terms.json",
-    "excel": "excel_terms.json",
-    "merged": "merged_terms.json",
-}
 
 
 def _normalized_term_text(value: str) -> str:
@@ -79,94 +60,13 @@ class ScopedTermMatches:
     related_terms_by_entry: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
-# ─────────────────────────── DynamicTermDatabase ─────────────────────────────
-
-
-class DynamicTermDatabase:
-    """按 ESP stem 绑定，持久化到 data/ai_translator/{stem}/{stem}_terms.json。"""
-
-    def __init__(self, esp_path: str, *, read_only: bool = False):
-        stem = os.path.splitext(os.path.basename(esp_path))[0]
-        from transbridge.paratranz.config_manager import LLMConfig
-
-        ai_dir = (
-            LLMConfig.get_ai_translator_dir(stem, create=False) if read_only else LLMConfig.get_ai_translator_dir(stem)
-        )
-        self._path = os.path.join(ai_dir, f"{stem}_terms.json")
-        self._entries: list[TermEntry] = []
-        self._lock = threading.RLock()
-        self._revision = 0
-
-    @property
-    def path(self) -> str:
-        return self._path
-
-    @property
-    def revision(self) -> int:
-        with self._lock:
-            return self._revision
-
-    @revisioned_dynamic_mutation
-    def load(self) -> None:
-        if not os.path.exists(self._path):
-            self._entries = []
-            return
-        try:
-            loaded = load_terms_json(self._path, source=None)
-            current = {entry.term: entry for entry in self._entries}
-            refreshed = []
-            for entry in loaded:
-                if not entry.source:
-                    entry.source = "dynamic"
-                # Managers retain these records in their merged source views.
-                # Reloading before a task write must not leave those views stale.
-                existing = current.get(entry.term)
-                if existing is not None:
-                    for field in fields(TermEntry):
-                        setattr(existing, field.name, getattr(entry, field.name))
-                refreshed.append(existing if existing is not None else entry)
-            self._entries = refreshed
-        except Exception as exc:
-            logger.warning("加载动态术语库失败 %s: %s", self._path, exc)
-            self._entries = []
-
-    def save(self) -> None:
-        dump_terms_json(self._path, self._entries)
-
-    @revisioned_dynamic_mutation
-    def add(self, term: str, translation: str, source: str, context: str = "") -> None:
-        if not valid_term_pair(term, translation):
-            return
-        for e in self._entries:
-            if e.term == term:
-                if e.source == "manual":
-                    return  # 手动条目不被自动翻译覆盖
-                e.translation = translation
-                e.source = source
-                e.context = context
-                return
-        self._entries.append(
-            TermEntry(
-                term=term,
-                translation=translation,
-                source=source,
-                context=context,
-                created_at=datetime.now().isoformat(timespec="seconds"),
-            )
-        )
-
-    def add_many_and_save(self, terms: list[tuple[str, str, str, str]]) -> None:
-        """原子性批量写入并保存，加锁保证并发安全。terms: [(term, translation, source, context), ...]"""
-        with self._lock:
-            for term, translation, source, context in terms:
-                self.add(term, translation, source, context)
-            self.save()
-
-    def as_list(self) -> list[TermEntry]:
-        return list(self._entries)
-
-
-# ─────────────────────────── TermDatabaseManager ─────────────────────────────
+def shared_term_pool_for(manager: object) -> SharedTermPool | None:
+    """Return the task-owned pool without initializing a source-local database."""
+    try:
+        return manager.shared_term_pool
+    except AttributeError:
+        # Remove when all injected managers expose the public shared_term_pool property.
+        return getattr(manager, "_shared_term_pool", None)
 
 
 class TermDatabaseManager:
@@ -226,19 +126,16 @@ class TermDatabaseManager:
         self._legacy_terms: list[TermEntry] | None = None
         self._merged_terms: list[TermEntry] = []  # 缓存合并后的术语列表
         self._project_terminology_status: EffectiveSnapshotStatus | None = None
-        self._vector_snapshot_identity = "legacy-global"
-        self._vector_lock = threading.RLock()
+        self._semantic_index = TermSemanticRetriever(self._snapshot_identity, self._effective_terms)
         self._load_log: list[tuple[str, int, str | None]] = []  # (source, count, error)
-        self._vector_index = None  # 延迟初始化
         self._load_completed = False
         self._lookup_cache = TermLookupCache()
 
-        # 缓存目录：data/ai_translator/{stem}/cache/
-        from transbridge.paratranz.config_manager import LLMConfig
+        self._source_cache = TermSourceCache(esp_path)
 
-        stem = os.path.splitext(os.path.basename(esp_path))[0]
-        self._cache_dir = os.path.join(LLMConfig.get_ai_translator_dir(stem), "cache")
-        os.makedirs(self._cache_dir, exist_ok=True)
+    @property
+    def shared_term_pool(self) -> SharedTermPool | None:
+        return self._shared_term_pool
 
     def get_dynamic_db(self) -> DynamicTermDatabase | SharedTermPool:
         if self._dynamic_db is None:
@@ -268,105 +165,42 @@ class TermDatabaseManager:
         self._merged_terms = list(self._legacy_terms)
         loader = getattr(self, "_effective_loader", None)
         context = getattr(self, "_terminology_context", None)
+        vector_identity = "legacy-global"
         if loader is not None and context is not None:
             projected = loader.load(context, self._legacy_terms)
             self._merged_terms = list(projected.entries)
             self._project_terminology_status = projected.status
-            self._vector_snapshot_identity = projected.snapshot_identity
+            vector_identity = projected.snapshot_identity
             diagnostic = "; ".join(projected.diagnostics) or None
             self._load_log.append(("project-terminology", len(projected.entries), diagnostic))
         self._load_completed = True
         if self._shared_term_pool is not None:
+            vector_identity = self._snapshot_identity(context)
             self._merged_terms = self._effective_terms()
 
         # Disabled retrieval must not import or initialize any vector backend.
         embedding_mode = getattr(getattr(self._config, "embedding", None), "mode", "disabled")
         if getattr(self._config, "enable_semantic_match", False) and embedding_mode != "disabled":
-            self._init_vector_index()
+            self._load_log.append(
+                self._semantic_index.initialize(self._config, self._esp_path, self._merged_terms, vector_identity)
+            )
 
         return {e.term: e.translation for e in self._merged_terms}
 
-    def _get_cache_path(self, source: str) -> str:
-        """获取指定来源的缓存文件路径。"""
-        filename = CACHE_FILES.get(source, f"{source}_terms.json")
-        return os.path.join(self._cache_dir, filename)
-
     def _save_source_cache(self, source: str, entries: list[TermEntry]) -> None:
-        """保存单个来源的术语缓存。"""
-        cache_path = self._get_cache_path(source)
-        data = {
-            "cached_at": datetime.now().isoformat(),
-            "count": len(entries),
-            "entries": [term_entry_to_canonical_dict(e) for e in entries],
-        }
-        try:
-            with open(cache_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
-        except Exception as e:
-            logger.warning(f"保存 {source} 术语缓存失败: {e}")
+        self._source_cache.write(source, entries)
 
     def _load_source_cache(self, source: str) -> list[TermEntry] | None:
-        """从缓存加载单个来源的术语，如果缓存不存在或无效返回 None。"""
-        cache_path = self._get_cache_path(source)
-        if not os.path.exists(cache_path):
-            return None
-        try:
-            with open(cache_path, encoding="utf-8") as f:
-                data = json.load(f)
-            entries = term_entries_from_data(data.get("entries", []), source=None)
-            logger.debug(f"从缓存加载 {source} 术语: {len(entries)} 条")
-            return entries
-        except Exception as e:
-            logger.warning(f"加载 {source} 术语缓存失败: {e}")
-            return None
+        return self._source_cache.read(source)
 
     def save_merged_cache(self, entries: list[TermEntry]) -> None:
-        """保存合并后的术语缓存，供外部工具（如 ConsistencyChecker）直接读取。"""
-        cache_path = self._get_cache_path("merged")
-        data = {
-            "cached_at": datetime.now().isoformat(),
-            "count": len(entries),
-            "sources": self._config.term_priority if self._config else [],
-            "entries": [term_entry_to_canonical_dict(e) for e in entries],
-        }
-        try:
-            with open(cache_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=2)
-            logger.info(f"合并术语库已缓存: {cache_path} ({len(entries)} 条)")
-        except Exception as e:
-            logger.warning(f"保存合并术语缓存失败: {e}")
+        """Save the merged source snapshot for offline consumers."""
+        self._source_cache.write("merged", entries, sources=self._config.term_priority if self._config else [])
 
     @staticmethod
     def load_merged_cache(esp_path: str) -> list[TermEntry]:
-        """
-        从硬盘直接加载合并后的术语缓存，无需创建 TermDatabaseManager 实例。
-
-        供 ConsistencyChecker 等后处理工具使用。
-
-        Args:
-            esp_path: ESP 文件路径，用于定位缓存目录
-
-        Returns:
-            TermEntry 列表，缓存不存在或无效时返回空列表
-        """
-        from transbridge.paratranz.config_manager import LLMConfig
-
-        stem = os.path.splitext(os.path.basename(esp_path))[0]
-        cache_path = os.path.join(LLMConfig.get_ai_translator_dir(stem), "cache", CACHE_FILES["merged"])
-
-        if not os.path.exists(cache_path):
-            logger.debug(f"合并术语缓存不存在: {cache_path}")
-            return []
-
-        try:
-            with open(cache_path, encoding="utf-8") as f:
-                data = json.load(f)
-            entries = term_entries_from_data(data.get("entries", []), source=None)
-            logger.info(f"从缓存加载合并术语库: {len(entries)} 条")
-            return entries
-        except Exception as e:
-            logger.warning(f"加载合并术语缓存失败: {e}")
-            return []
+        """Read a merged snapshot without constructing a manager."""
+        return TermSourceCache(esp_path, create=False).read("merged") or []
 
     def _load_all_with_metadata(self) -> list[TermEntry]:
         """加载并合并术语，保留 case_sensitive 等元数据。"""
@@ -507,64 +341,10 @@ class TermDatabaseManager:
 
     # ─────────────────────────── 向量索引 ─────────────────────────────
 
-    def _init_vector_index(self) -> None:
-        """初始化向量索引（延迟构建，失败时降级）。"""
-        try:
-            from ..infra.embedding_client import create_embedding_client
-            from .term_vector_index import TermVectorIndex
-
-            # 获取配置参数
-            threshold = getattr(self._config, "semantic_similarity_threshold", 0.7)
-            top_k = getattr(self._config, "semantic_top_k", 5)
-            bm25_weight = getattr(self._config, "bm25_weight", 0.5)
-
-            # 创建 EmbeddingClient
-            embedding_client = create_embedding_client(self._config)
-
-            if not embedding_client.available:
-                self._load_log.append(("vector_index", 0, embedding_client.error_message))
-                self._vector_index = None
-                logger.warning(f"Vector index disabled: {embedding_client.error_message}")
-                return
-
-            self._vector_index = TermVectorIndex(
-                self._esp_path,
-                embedding_client=embedding_client,
-                similarity_threshold=threshold,
-                top_k_per_entry=top_k,
-                bm25_weight=bm25_weight,
-            )
-
-            snapshot_identity = self._vector_snapshot_identity
-            success = self._vector_index.build_index(
-                self._merged_terms,
-                snapshot_identity=None if snapshot_identity == "legacy-global" else snapshot_identity,
-            )
-            if success:
-                self._load_log.append(("vector_index", len(self._merged_terms), None))
-            else:
-                self._load_log.append(("vector_index", 0, self._vector_index.init_error))
-                logger.warning(f"Vector index init failed: {self._vector_index.init_error}")
-
-        except ImportError as e:
-            self._load_log.append(("vector_index", 0, f"Missing dependency: {e}"))
-            self._vector_index = None
-            logger.info("Vector index disabled: faiss not installed")
-
     def rebuild_vector_index(self, context: TerminologyLookupContext | None = None) -> bool:
-        """手动重建向量索引（术语库更新后调用）。"""
-        if not getattr(self, "_retrieval_enabled", True) or self._vector_index is None:
+        if not getattr(self, "_retrieval_enabled", True):
             return False
-        with self._vector_lock:
-            identity = self._snapshot_identity(context)
-            rebuilt = self._vector_index.build_index(
-                self._effective_terms(context),
-                force=True,
-                snapshot_identity=None if identity == "legacy-global" else identity,
-            )
-            if rebuilt:
-                self._vector_snapshot_identity = identity
-            return rebuilt
+        return self._semantic_index.rebuild(context)
 
     def _snapshot_identity(self, context: TerminologyLookupContext | None) -> str:
         loader = getattr(self, "_effective_loader", None)
@@ -585,43 +365,10 @@ class TermDatabaseManager:
         *,
         context: TerminologyLookupContext | None = None,
     ) -> dict[str, str]:
-        """
-        语义召回术语。
-
-        对每条原文进行语义检索，返回相似度超过阈值的术语。
-        仅在向量索引可用时工作，否则返回空 dict。
-
-        Args:
-            text_batch: 原文列表
-            top_k: 每条原文召回的候选数
-
-        Returns:
-            {term: translation} 合并后的术语表
-        """
-        if (
-            not getattr(self, "_retrieval_enabled", True)
-            or self._vector_index is None
-            or not self._vector_index.available
-        ):
+        """Return semantic candidates from the index matching this plugin or project scope."""
+        if not getattr(self, "_retrieval_enabled", True):
             return {}
-        with self._vector_lock:
-            identity = self._snapshot_identity(context)
-            if identity != getattr(self, "_vector_snapshot_identity", "legacy-global"):
-                if not self.rebuild_vector_index(context):
-                    return {}
-
-            # The index is mutable and scope-bound; keep rebuild and search in
-            # one critical section so concurrent plugin lookups cannot cross scopes.
-            batch_results = self._vector_index.search_batch(text_batch, top_k=top_k)
-
-        # 合并去重
-        matched: dict[str, str] = {}
-        for results in batch_results.values():
-            for r in results:
-                if valid_term_pair(r.term, r.translation) and r.term not in matched:
-                    matched[r.term] = r.translation
-
-        return matched
+        return self._semantic_index.match(text_batch, top_k, context=context)
 
     def match_terms_enhanced(
         self,
@@ -652,36 +399,6 @@ class TermDatabaseManager:
             in_flight_terms=in_flight_terms,
         ).flat_terms
 
-    @staticmethod
-    def _match_key_applies_to_original(
-        match_key: str,
-        original: str,
-        case_sensitive: bool,
-    ) -> bool:
-        """按现有正向、冠词和反向规则判断匹配键是否属于单条原文。"""
-        match_key_lower = match_key.lower()
-        original_lower = original.lower()
-
-        if case_sensitive:
-            if match_key in original:
-                return True
-        elif match_key_lower in original_lower:
-            return True
-
-        match_key_without_article = _ARTICLE_RE.sub("", match_key_lower)
-        if match_key_without_article != match_key_lower and match_key_without_article in original_lower:
-            return True
-
-        if len(original) < 4:
-            return False
-        if match_key_lower.startswith(original_lower) and (
-            len(match_key_lower) == len(original_lower) or match_key_lower[len(original_lower)] == " "
-        ):
-            return True
-        return match_key_lower.endswith(original_lower) and (
-            len(match_key_lower) == len(original_lower) or match_key_lower[-(len(original_lower) + 1)] == " "
-        )
-
     def match_terms_scoped(
         self,
         entries: list[TranslationEntry],
@@ -695,7 +412,7 @@ class TermDatabaseManager:
                 flat_terms={},
                 terms_by_entry={ai_entry_key(entry): {} for entry in entries},
             )
-        if self._uses_project_context():
+        if self.uses_project_context():
             return self._match_terms_scoped_contextual(
                 entries,
                 enable_semantic=enable_semantic,
@@ -728,16 +445,14 @@ class TermDatabaseManager:
         # matcher 已包含主术语与 variants；这里只保留归属，不改变候选内容。
         matcher_map = self._get_term_matcher_map()
         candidate_terms_by_entry: dict[str, set[str]] = {ai_entry_key(entry): set() for entry in entries}
+        recall_by_original = {original: LiteralTermRecall((original,)) for original in dict.fromkeys(originals)}
         for entry in entries:
+            recall = recall_by_original[entry.original]
             scoped_terms = candidate_terms_by_entry[ai_entry_key(entry)]
             for match_key, (main_term, _translation, case_sensitive) in matcher_map.items():
                 if main_term in scoped_terms or main_term not in matched:
                     continue
-                if self._match_key_applies_to_original(
-                    match_key,
-                    entry.original,
-                    case_sensitive,
-                ):
+                if recall.matches(match_key, case_sensitive=case_sensitive):
                     scoped_terms.add(main_term)
 
         # 合并 in-flight 术语（并发批次实时产生的术语）
@@ -749,16 +464,12 @@ class TermDatabaseManager:
                     matched[term] = trans
                     priority[term] = 2  # 与反向匹配同级
                 for entry in entries:
-                    if self._match_key_applies_to_original(
-                        term,
-                        entry.original,
-                        case_sensitive=False,
-                    ):
+                    if recall_by_original[entry.original].matches(term, case_sensitive=False):
                         candidate_terms_by_entry[ai_entry_key(entry)].add(term)
 
         related_by_original = {}
-        if enable_semantic and self._vector_index and self._vector_index.available:
-            related_by_original = hybrid_terms_by_original(self._vector_index, originals, substring_matched)
+        if enable_semantic:
+            related_by_original = self._semantic_index.hybrid(originals, substring_matched)
             for candidates in related_by_original.values():
                 for term, translation in candidates.items():
                     if term not in matched:
@@ -793,7 +504,7 @@ class TermDatabaseManager:
             },
         )
 
-    def _uses_project_context(self) -> bool:
+    def uses_project_context(self) -> bool:
         status = getattr(self, "_project_terminology_status", None)
         return getattr(status, "value", None) == "ready" or getattr(self, "_shared_term_pool", None) is not None
 
@@ -813,10 +524,9 @@ class TermDatabaseManager:
             context = self.lookup_context_for_entry(entry)
             matched = self.match_terms([entry.original], context=context)
             if in_flight_terms:
+                recall = LiteralTermRecall((entry.original,))
                 for term, translation in in_flight_terms.items():
-                    if valid_term_pair(term, translation) and self._match_key_applies_to_original(
-                        term, entry.original, case_sensitive=False
-                    ):
+                    if valid_term_pair(term, translation) and recall.matches(term, case_sensitive=False):
                         matched.setdefault(term, translation)
             terms_by_entry[ai_entry_key(entry)] = matched
             flat_terms.update(matched)
@@ -856,51 +566,11 @@ class TermDatabaseManager:
 
         匹配到变体时，返回主术语的译文。
         """
-        combined_text = "\n".join(text_batch)
-        combined_lower = combined_text.lower()
-        # 反向匹配仅对长度 >= 4 的原文，避免过短词触发噪音
-        originals_lower = [t.lower() for t in text_batch if len(t) >= 4]
+        recall = LiteralTermRecall(text_batch)
         matched: dict[str, str] = {}
-
-        matcher_map = self._get_term_matcher_map(context)
-
-        for match_key, (main_term, translation, case_sensitive) in matcher_map.items():
-            # 如果主术语已匹配，跳过变体检查
-            if main_term in matched:
-                continue
-
-            mk_lower = match_key.lower()
-
-            # 1. 正向子串
-            if case_sensitive:
-                if match_key in combined_text:
-                    matched[main_term] = translation
-                    continue
-            else:
-                if mk_lower in combined_lower:
-                    matched[main_term] = translation
-                    continue
-
-            # 2. 冠词规范化：术语含冠词前缀，去掉后重试正向子串
-            mk_no_art = _ARTICLE_RE.sub("", mk_lower)
-            if mk_no_art != mk_lower and mk_no_art in combined_lower:
-                matched[main_term] = translation
-                continue
-
-            # 3. 反向前缀：original 是 match_key 的词边界前缀
-            for orig in originals_lower:
-                if mk_lower.startswith(orig) and (len(mk_lower) == len(orig) or mk_lower[len(orig)] == " "):
-                    matched[main_term] = translation
-                    break
-            if main_term in matched:
-                continue
-
-            # 4. 反向后缀：original 是 match_key 的词边界后缀
-            for orig in originals_lower:
-                if mk_lower.endswith(orig) and (len(mk_lower) == len(orig) or mk_lower[-(len(orig) + 1)] == " "):
-                    matched[main_term] = translation
-                    break
-
+        for form, (term, translation, case_sensitive) in self._get_term_matcher_map(context).items():
+            if term not in matched and recall.matches(form, case_sensitive=case_sensitive):
+                matched[term] = translation
         return matched
 
     def exact_match(
@@ -926,49 +596,13 @@ class TermDatabaseManager:
         return self.get_dynamic_db().as_list()
 
     def _load_paratranz(self) -> list[TermEntry]:
-        if not self._paratranz_client or not self._project_id:
-            return []
-        results = []
-        page = 1
-        while True:
-            data = self._paratranz_client.list_terms(self._project_id, page=page, page_size=100)
-            items = []
-            if isinstance(data, dict):
-                items = next(
-                    (data[key] for key in ("results", "terms", "items", "data") if isinstance(data.get(key), list)),
-                    [],
-                )
-            if not items:
-                break
-            for item in items:
-                if isinstance(item, dict):
-                    entry = term_entry_from_mapping(item, source="paratranz")
-                    if entry is not None:
-                        results.append(entry)
-            if len(items) < 100:
-                break
-            page += 1
-        return results
+        return load_paratranz_terms(self._paratranz_client, self._project_id)
 
     def _load_json(self) -> list[TermEntry]:
-        path = self._config.local_json_path
-        if not path or not os.path.exists(path):
-            return []
-        return load_terms_json(path, source="json")
+        return load_local_terms(self._config, "json")
 
     def _load_csv(self) -> list[TermEntry]:
-        path = getattr(self._config, "local_csv_path", "")
-        if not path or not os.path.exists(path):
-            return []
-        return load_terms_csv(path, source="csv")
+        return load_local_terms(self._config, "csv")
 
     def _load_excel(self) -> list[TermEntry]:
-        path = self._config.local_excel_path
-        if not path or not os.path.exists(path):
-            return []
-        return load_terms_excel(
-            path,
-            source="excel",
-            original_column=self._config.excel_original_col,
-            translation_column=self._config.excel_translation_col,
-        )
+        return load_local_terms(self._config, "excel")

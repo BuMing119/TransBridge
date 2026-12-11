@@ -12,7 +12,7 @@ from transbridge.application.io import EntryKey, EntryRevision, SourceNamespace
 from transbridge.application.security import project_business_data
 from transbridge.application.translation.entry_alias import ai_entry_id
 
-from .postprocess import PostProcessCandidate, ReportSnapshot
+from .postprocess_snapshot import PostProcessCandidate, ReportSnapshot
 
 
 class PolishReportEntry(Protocol):

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 
@@ -55,14 +54,7 @@ def _processor(limit: int, llm: _RecordingLLM) -> PostProcessor:
             max_output_tokens=limit,
         )
     )
-    with ExitStack() as stack:
-        for module in ("quality_gate", "llm_refiner", "polisher", "llm_arbiter"):
-            stack.enter_context(
-                patch(
-                    f"transbridge.ai_translator.post_processor.{module}._get_prompts_dir",
-                    return_value=_PROMPTS_DIR,
-                )
-            )
+    with patch("transbridge.ai_translator.prompt_resources.get_prompts_dir", return_value=_PROMPTS_DIR):
         processor.register_default_checkers(llm_client=llm)
     return processor
 

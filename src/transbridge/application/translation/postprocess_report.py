@@ -28,7 +28,7 @@ from transbridge.application.contracts import (
     OperationResult,
 )
 
-from .postprocess import ReportSnapshot
+from .postprocess_snapshot import ReportSnapshot
 from .review_report import add_review_sheet, review_label, style_report_workbook
 
 

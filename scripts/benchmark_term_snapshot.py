@@ -43,14 +43,20 @@ def main() -> None:
     importlib.import_module("transbridge.application.translation")
     import transbridge.ai_translator.shared_term_pool as pool_module
     from transbridge.ai_translator.term_database import TermDatabaseManager
-    from transbridge.ai_translator.translation_request import translation_request
     from transbridge.config.llm import LLMConfig
 
+    # Keep --source comparisons with snapshots from before the package migration.
+    translator = importlib.import_module("transbridge.ai_translator.translator")
+    requests = importlib.import_module(
+        "transbridge.ai_translator.translator.request"
+        if hasattr(translator, "__path__")
+        else "transbridge.ai_translator.translation_request"
+    )
     for module_name in (
         "transbridge.ai_translator.shared_term_pool",
         "transbridge.ai_translator.term_database",
         "transbridge.ai_translator.term_lookup_cache",
-        "transbridge.ai_translator.translation_request",
+        requests.__name__,
     ):
         module = importlib.import_module(module_name)
         assert Path(module.__file__).resolve().is_relative_to(source), module.__file__
@@ -79,12 +85,12 @@ def main() -> None:
             context = manager.lookup_context_for_entry(entries[0])
             originals = [entry.original for entry in entries]
 
-            def build(_entries, _flat, _kind, *, terms_by_entry):
+            def build(_entries, _flat, _kind, *, terms_by_entry, related_terms_by_entry=None):
                 assert all(terms_by_entry[row.key].get(row.original) for row in entries)
                 return []
 
             def finalize():
-                request = translation_request(
+                request = requests.translation_request(
                     manager=manager,
                     builder=SimpleNamespace(build_translation_prompt=build),
                     entries=entries,

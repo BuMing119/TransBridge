@@ -11,7 +11,7 @@ import re
 
 from transbridge.application.io import EntryKey, EntryRevision
 
-from .postprocess import PostProcessCandidate
+from .postprocess_snapshot import PostProcessCandidate
 from .proofread_response import apply_proofread_response
 
 

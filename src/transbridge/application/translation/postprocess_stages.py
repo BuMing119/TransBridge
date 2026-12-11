@@ -33,7 +33,6 @@ from transbridge.infra.llm_structured_outputs import (
 )
 from transbridge.infra.token_counting import TiktokenContentTokenCounter
 
-from .postprocess import PostProcessCandidate, PostProcessStageOutcome
 from .postprocess_review import (
     annotate_review,
     response_reviews,
@@ -42,6 +41,7 @@ from .postprocess_review import (
     review_instruction,
     with_detected_issues,
 )
+from .postprocess_snapshot import PostProcessCandidate, PostProcessStageOutcome
 from .workload_models import canonical_hash
 
 

@@ -15,7 +15,7 @@ from transbridge.application.io import EntryKey
 from transbridge.converter.translation_entry import STAGE_QUESTIONABLE
 from transbridge.infra.structured_validation_details import schema_validation_details
 
-from .postprocess import PostProcessCandidate
+from .postprocess_snapshot import PostProcessCandidate
 from .proofread_advisory import REVIEW_CONTRACT_VERSION, REVIEW_STATUSES
 from .protected_syntax import protected_syntax_matches
 

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from transbridge.application.terminology.identity import normalize_original
 
 from .required_term_matching import match_required_terms
+from .term_database import shared_term_pool_for
 
 if TYPE_CHECKING:
     from .shared_term_pool import SharedTermSnapshot
@@ -26,7 +27,7 @@ def shared_terms_for_entry(
     entry in that scope uses the same committed revision. No embedding work
     or complete legacy-source matching is repeated at admission.
     """
-    pool = getattr(manager, "_shared_term_pool", None)
+    pool = shared_term_pool_for(manager)
     if pool is None or not getattr(manager, "_retrieval_enabled", True):
         return {}
     context = manager.lookup_context_for_entry(entry)

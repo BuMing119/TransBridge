@@ -4,6 +4,7 @@ import json
 
 import pytest
 
+from transbridge.ai_translator.post_processor.arbitration_response import parse_batch_arbitration_response
 from transbridge.ai_translator.post_processor.base import PostProcessIssue
 from transbridge.ai_translator.post_processor.llm_arbiter import ArbiterDecision, ArbitrationContext, LLMArbiter
 from transbridge.ai_translator.post_processor.llm_refiner import RefineResult
@@ -289,7 +290,7 @@ def test_arbitration_filters_quick_decisions_before_token_batching() -> None:
     observed: list[list[str]] = []
 
     class Arbiter:
-        def _quick_decide(self, context):
+        def quick_decide(self, context):
             if context.entry.id != "quick":
                 return None
             return ArbiterDecision("quick", "pass", "规则通过", 1.0, "接受")
@@ -635,12 +636,11 @@ def test_batch_parsers_accept_id_aliases_and_mark_missing_items() -> None:
     assert set(polished) == {"legacy-id", "second-id"}
     assert polished["second-id"].confidence == 0.0
 
-    arbiter = object.__new__(LLMArbiter)
-    arbiter._strict_mode = False
     contexts = [ArbitrationContext(entry=entry) for entry in entries]
-    decisions = arbiter._parse_batch_arbitration_response(
+    decisions = parse_batch_arbitration_response(
         contexts,
         '{"results":[{"entry_id":"legacy-id","verdict":"pass","reason":"ok","confidence":0.9}]}',
+        strict_mode=False,
     )
     assert set(decisions) == {"legacy-id", "second-id"}
     assert decisions["second-id"].verdict == "pending"

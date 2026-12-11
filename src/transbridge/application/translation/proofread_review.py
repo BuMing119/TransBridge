@@ -6,7 +6,7 @@ from dataclasses import replace
 from transbridge.application.contracts import Diagnostic, DiagnosticSeverity, ErrorCategory
 from transbridge.converter.translation_entry import STAGE_QUESTIONABLE
 
-from .postprocess import PostProcessCandidate
+from .postprocess_snapshot import PostProcessCandidate
 
 
 def retain_syntax_questions(

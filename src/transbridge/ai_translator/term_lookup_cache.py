@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from transbridge.application.terminology.identity import normalize_original
 
+from .dynamic_term_db import DynamicTermDatabase, revisioned_dynamic_mutation as revisioned_dynamic_mutation
 from .exact_term_lookup import ExactTermLookup
 from .required_term_matching import MandatoryTermMatcher
 from .shared_term_snapshot import FrozenTermEntry
@@ -122,7 +123,6 @@ class TermLookupCache:
     @staticmethod
     def _owns_database_lock(manager):
         from .shared_term_pool import SharedTermPool
-        from .term_database import DynamicTermDatabase
 
         for database in (getattr(manager, "_dynamic_db", None), getattr(manager, "_local_dynamic_db", None)):
             if isinstance(database, (DynamicTermDatabase, SharedTermPool)):
@@ -157,7 +157,6 @@ class TermLookupCache:
         # Holding the database locks through construction prevents an in-place
         # local update from mixing different revisions in one returned view.
         from .shared_term_pool import SharedTermPool
-        from .term_database import DynamicTermDatabase
 
         with ExitStack() as stack:
             if not getattr(manager, "_retrieval_enabled", True):
@@ -180,10 +179,16 @@ class TermLookupCache:
         bounded scope cache evicts and reconstructs it. A rolled-back revision
         receives a different transaction token when the next publish succeeds.
         """
-        pool = manager._shared_term_pool
+        from .term_database import shared_term_pool_for
+
         plugin = None if context is None else context.plugin_id
         with self._reading(manager):
-            captured = snapshot if snapshot is not None else pool.snapshot(plugin)
+            captured = snapshot
+            if captured is None:
+                pool = shared_term_pool_for(manager)
+                if pool is None:
+                    raise ValueError("A shared terminology snapshot or task pool is required")
+                captured = pool.snapshot(plugin)
             key = captured.cache_identity, context
             if key in self._shared:
                 self._shared.move_to_end(key)
@@ -281,17 +286,3 @@ def invalidate_lookup_load(method: Callable) -> Callable:
             return method(manager, *args, **kwargs)
 
     return load
-
-
-def revisioned_dynamic_mutation(method: Callable) -> Callable:
-    """Version supported local-database writes, including exceptional reloads."""
-
-    @wraps(method)
-    def mutate(database, *args, **kwargs):
-        with database._lock:
-            try:
-                return method(database, *args, **kwargs)
-            finally:
-                database._revision += 1
-
-    return mutate

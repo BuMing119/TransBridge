@@ -65,7 +65,7 @@ def _make_polisher(
     polish_level: str = "moderate",
 ) -> LLMPolisher:
     with patch(
-        "transbridge.ai_translator.post_processor.polisher._get_prompts_dir",
+        "transbridge.ai_translator.prompt_resources.get_prompts_dir",
         return_value=_PROMPTS_DIR,
     ):
         return LLMPolisher(

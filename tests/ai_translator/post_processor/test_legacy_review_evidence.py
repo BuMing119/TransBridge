@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from transbridge.ai_translator.post_processor.arbitration_response import parse_arbitration_response
 from transbridge.ai_translator.post_processor.base import PostProcessIssue, PostProcessResult
 from transbridge.ai_translator.post_processor.llm_arbiter import ArbitrationContext, LLMArbiter
 from transbridge.ai_translator.post_processor.llm_refiner import LLMRefiner
@@ -174,8 +175,7 @@ def test_old_or_incomplete_evidence_is_not_upgraded_by_local_decision_or_project
 def test_failed_later_arbitration_cannot_reuse_earlier_refiner_approval():
     value = entry()
     refined = refine(value)
-    arbiter = LLMArbiter(SimpleNamespace())
-    failed = arbiter._parse_arbitration_response(value.id, "broken response")
+    failed = parse_arbitration_response(value.id, "broken response")
     result = project(value, refined, decision=failed)
     assert result.review_contract_version == 0
     assert result.review_status == "needs_review"

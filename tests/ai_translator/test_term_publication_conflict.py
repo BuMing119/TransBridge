@@ -61,6 +61,16 @@ def test_standalone_writer_can_skip_external_write_conflicts_without_a_shared_po
     assert "保留当前译文和任务参考" in caplog.text
 
 
+def test_writer_uses_injected_public_pool_for_repeated_publication(publication):
+    pool = publication.pool
+    manager = SimpleNamespace(shared_term_pool=pool, get_dynamic_db=lambda: pool)
+    writer = GeneratedTermWriter(manager)
+    terms = [("Sword", "剑", "auto_name", "")]
+    assert writer.save(terms) == 1
+    assert writer.save(terms) == 0
+    assert pool.revision == 1
+
+
 @pytest.mark.parametrize("failure", [RuntimeError("invalid state"), OSError("disk failure")])
 def test_unexpected_write_guard_failures_are_not_downgraded(publication, failure):
     @contextmanager

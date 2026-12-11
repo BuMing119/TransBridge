@@ -18,7 +18,7 @@ import uuid
 from transbridge.application.contracts import Diagnostic, OperationOutcome
 from transbridge.application.io import EntryKey, EntryRevision
 
-from .postprocess import PostProcessCandidate, PostProcessStageOutcome, ReportSnapshot
+from .postprocess_snapshot import PostProcessCandidate, PostProcessStageOutcome, ReportSnapshot
 
 _HISTORY_LOCK = RLock()
 _logger = logging.getLogger(__name__)
