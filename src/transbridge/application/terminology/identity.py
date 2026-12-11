@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import fields, is_dataclass
+from dataclasses import dataclass, fields, is_dataclass
 from enum import Enum
 from functools import lru_cache
 import hashlib
@@ -22,6 +22,15 @@ NORMALIZATION_SCHEMA = "terminology.normalization.v1"
 CANONICAL_SCHEMA = "terminology.canonical-json.v1"
 IDENTITY_SCHEMA = "terminology.identity.v1"
 BUILD_KEY_SCHEMA = "terminology.build-key.v2"
+
+
+@dataclass(frozen=True, slots=True)
+class RelationComponentDigest:
+    component_id: str
+    source_ids: tuple[str, ...]
+    relation_ids: tuple[str, ...]
+    digest: str
+
 
 _VOLATILE_BUILD_FIELDS = frozenset({
     "captured_at",

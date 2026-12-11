@@ -11,6 +11,7 @@ from transbridge.application.ports import IdGeneratorPort
 from .errors import ActiveDraftError, RepositoryConflictError, RevisionConflictError, TerminologyNotFoundError
 from .identity import canonical_digest
 from .models import ConflictGroup, DraftRef, ManualAction, TermDecision, TerminologyDraft
+from .ports import ActiveDraftReader
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,15 +63,13 @@ class DraftWriteExpectation:
         return cls(ref.draft_id, ref.revision, ref.decision_set_digest, line)
 
 
-class DraftTransactionPort(Protocol):
+class DraftTransactionPort(ActiveDraftReader, Protocol):
     """Persistence integration point for guarded, single-transaction writes.
 
     Implementations must compare the complete ``DraftLineState`` with current
     Project/Variant state inside the same transaction as the draft mutation.
     ``save_draft`` persists decisions and appended ManualAction rows atomically.
     """
-
-    def active_draft(self, project_id: str, variant_id: str) -> TerminologyDraft | None: ...
 
     def create_draft(
         self,

@@ -232,7 +232,7 @@ def test_unknown_create_requires_reconcile_and_is_not_retried_blindly() -> None:
     assert unknown_link.common_content_digest is None
 
 
-def test_reconcile_confirms_timeout_after_create_without_repeating_write() -> None:
+def _unknown_create_with_observed_match():
     remote = _Remote(ExternalServiceError(ExternalServiceCategory.TIMEOUT, "timed out"))
     executor, state, plan, fresh = _executor(remote)
     authorized = AuthorizedTerminologySyncPlan(plan, "owner-1", "NOT_REQUIRED")
@@ -256,8 +256,25 @@ def test_reconcile_confirms_timeout_after_create_without_repeating_write() -> No
         baseline=first_commit.baseline,
         item_links=(first_commit.item_links[0].link,),
     )
+    request = ExecuteTerminologyBackupRequest(authorized, "run-2", retry_token=first.retry_token)
+    return executor, state, remote, fresh, request
 
-    reconciled = executor.reconcile(ExecuteTerminologyBackupRequest(authorized, "run-2", retry_token=first.retry_token))
+
+@pytest.mark.parametrize(("project_id", "stable"), [(456, True), (123, False)])
+def test_reconcile_rejects_untrusted_snapshot_even_with_matching_term(project_id, stable):
+    executor, state, remote, fresh, request = _unknown_create_with_observed_match()
+    snapshot = replace(fresh.value.remote_snapshot, project_id=project_id, stable=stable)
+    fresh.value = replace(fresh.value, remote_snapshot=snapshot)
+    with pytest.raises(TerminologySyncPlanStaleError, match="scope changed before reconcile"):
+        executor.reconcile(request)
+    assert remote.create_calls == 1
+    assert len(state.commits) == 1
+    assert state.commits[0].item_links[0].link.last_outcome is TerminologySyncOutcome.UNKNOWN
+
+
+def test_reconcile_confirms_timeout_after_create_without_repeating_write() -> None:
+    executor, state, remote, _, request = _unknown_create_with_observed_match()
+    reconciled = executor.reconcile(request)
 
     assert remote.create_calls == 1
     assert reconciled.outcomes[0].status is TerminologySyncItemStatus.RECONCILED

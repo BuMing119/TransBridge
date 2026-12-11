@@ -6,7 +6,7 @@ from __future__ import annotations
 from enum import StrEnum
 import json
 import sqlite3
-from typing import Any, Protocol
+from typing import Any
 
 from transbridge.application.terminology.errors import CursorStaleError, DigestCollisionError, TerminologyNotFoundError
 from transbridge.application.terminology.models import (
@@ -19,7 +19,12 @@ from transbridge.application.terminology.models import (
     TerminologyReportSnapshotManifest,
     TerminologyReportSnapshotRef,
 )
-from transbridge.application.terminology.ports import Page, PageRequest, SnapshotCursor
+from transbridge.application.terminology.ports import (
+    BuildResultReader as BuildReader,
+    Page,
+    PageRequest,
+    SnapshotCursor,
+)
 from transbridge.application.terminology.reports import build_report_manifest
 
 from .codec import dumps, loads
@@ -29,10 +34,6 @@ class ReportSection(StrEnum):
     TERMS = "terms"
     CONFLICTS = "conflicts"
     MANUAL = "manual"
-
-
-class BuildReader(Protocol):
-    def get_build(self, ref: BuildResultRef) -> BuildResult: ...
 
 
 class SqliteReportSnapshotStore:

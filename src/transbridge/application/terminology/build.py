@@ -28,7 +28,7 @@ from .models import (
     TermCandidate,
     TermDecision,
 )
-from .ports import TerminologyRepositoryPort
+from .ports import BuildResultWriter
 from .reducer import (
     CanonicalTerminologyReducer,
     LogicalTerminologyFragment,
@@ -103,7 +103,7 @@ class TerminologyFullBuilder:
     def __init__(
         self,
         parser: RegisteredSourceParserPort,
-        repository: TerminologyRepositoryPort,
+        repository: BuildResultWriter,
         *,
         assembler: EvidenceAssembler | None = None,
         extraction: TerminologyExtractionService | None = None,

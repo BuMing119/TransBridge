@@ -5,7 +5,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from enum import StrEnum
-from typing import Protocol
 
 from .identity import canonical_digest
 from .models import (
@@ -14,7 +13,7 @@ from .models import (
     ChangeLogDocumentManifest,
     ChangeLogDocumentRef,
 )
-from .ports import Page, PageRequest
+from .ports import ChangeLogQueryPort as ChangeLogQuerySource, Page, PageRequest
 
 
 class ChangeLogSection(StrEnum):
@@ -40,34 +39,6 @@ def build_changelog_manifest(document: ChangeLogDocument) -> ChangeLogDocumentMa
         ),
         tuple((section.value, len(values)) for section, values in sections),
     )
-
-
-class ChangeLogQuerySource(Protocol):
-    def get_changelog_manifest(self, ref: ChangeLogDocumentRef) -> ChangeLogDocumentManifest: ...
-
-    def list_changelog_messages(
-        self, ref: ChangeLogDocumentRef, request: PageRequest = PageRequest()
-    ) -> Page[tuple[str, tuple[str, ...]]]: ...
-
-    def list_changelog_changes(
-        self, ref: ChangeLogDocumentRef, request: PageRequest = PageRequest()
-    ) -> Page[CanonicalChange]: ...
-
-    def list_changelog_diagnostics(
-        self, ref: ChangeLogDocumentRef, request: PageRequest = PageRequest()
-    ) -> Page[str]: ...
-
-    def list_changelog_conflict_group_ids(
-        self, ref: ChangeLogDocumentRef, request: PageRequest = PageRequest()
-    ) -> Page[str]: ...
-
-    def list_changelog_no_evidence_term_ids(
-        self, ref: ChangeLogDocumentRef, request: PageRequest = PageRequest()
-    ) -> Page[str]: ...
-
-    def list_changelog_manual_action_ids(
-        self, ref: ChangeLogDocumentRef, request: PageRequest = PageRequest()
-    ) -> Page[str]: ...
 
 
 class ChangeLogQueryService:

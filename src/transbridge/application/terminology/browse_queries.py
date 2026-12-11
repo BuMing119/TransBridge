@@ -13,7 +13,7 @@ from .browse_index import TermBrowseIndex
 from .effective import EffectiveSnapshotStatus, EffectiveTerminologySnapshot
 from .identity import canonical_digest, normalize_original
 from .models import DecisionStatus, ScopeKind, TermDecision, TerminologyDraft
-from .ports import Page, PageRequest
+from .ports import ActiveDraftReader as DraftBrowsePort, Page, PageRequest
 from .query_control import QueryCancellation
 
 if TYPE_CHECKING:
@@ -125,10 +125,6 @@ class TermBrowseSnapshotPort(Protocol):
     def describe(
         self, project_id: str, variant_id: str, *, cancellation: QueryCancellation | None = None
     ) -> TermBrowseContext: ...
-
-
-class DraftBrowsePort(Protocol):
-    def active_draft(self, project_id: str, variant_id: str) -> TerminologyDraft | None: ...
 
 
 class TerminologyBrowseUnavailableError(RuntimeError):

@@ -27,6 +27,7 @@ from transbridge.application.terminology.publish import AtomicPublishBundle
 from .artifacts import ArtifactLedger
 from .changelog import ChangelogDocumentStore
 from .codec import dumps, loads
+from .version_writes import insert_canonical_diff, insert_version, set_effective_version, version_key_for
 
 if TYPE_CHECKING:
     from .repository import SqliteTerminologyRepository
@@ -119,35 +120,12 @@ class AtomicPublishStore:
             if loads(str(existing["payload_json"]), TerminologyVersion) != version:
                 raise DigestCollisionError(version.ref.version_id)
             raise RepositoryConflictError("terminology version has already been published")
-        parent_key = (
-            None
-            if version.parent_version_id is None
-            else version_key_for(version.ref.variant_id, version.parent_version_id)
-        )
-        self._connection.execute(
-            "INSERT INTO versions(version_key, version_id, project_id, variant_id, content_digest, "
-            "parent_version_key, build_key, published_at, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                version_key,
-                version.ref.version_id,
-                version.ref.project_id,
-                version.ref.variant_id,
-                version.ref.content_digest,
-                parent_key,
-                version.build_ref.build_key,
-                version.published_at,
-                dumps(version),
-            ),
-        )
-        self._children("version_terms", version_key, version.decisions, "term_id")
+        insert_version(self._connection, version_key, version)
         self._children("version_conflicts", version_key, version.conflicts, "conflict_group_id")
         self._children("version_manual_actions", version_key, version.manual_actions, "action_id")
         self._fault(fault_injector, "version_membership_written")
 
-        self._connection.execute(
-            "INSERT INTO canonical_diffs(version_key, content_digest, payload_json) VALUES (?, ?, ?)",
-            (version_key, version.canonical_diff.content_digest, dumps(version.canonical_diff)),
-        )
+        insert_canonical_diff(self._connection, version_key, version)
         self._fault(fault_injector, "canonical_diff_written")
         changelog = bundle.changelog
         if changelog.version_ref != version.ref or changelog.ref != version.changelog_ref:
@@ -173,11 +151,7 @@ class AtomicPublishStore:
             if self._connection.execute("SELECT changes()").fetchone()[0] != 1:
                 raise RepositoryConflictError("reviewed draft changed during publication")
         self._fault(fault_injector, "draft_consumed")
-        self._connection.execute(
-            "INSERT INTO effective_versions(project_id, variant_id, version_key) VALUES (?, ?, ?) "
-            "ON CONFLICT(project_id, variant_id) DO UPDATE SET version_key=excluded.version_key",
-            (version.ref.project_id, version.ref.variant_id, version_key),
-        )
+        set_effective_version(self._connection, version_key, version)
         self._fault(fault_injector, "effective_pointer_moved")
 
     def _validate_build(self, bundle: AtomicPublishBundle) -> None:
@@ -242,10 +216,6 @@ class AtomicPublishStore:
     def _fault(injector: Callable[[str], None] | None, step: str) -> None:
         if injector is not None:
             injector(step)
-
-
-def version_key_for(variant_id: str, version_id: str) -> str:
-    return f"{len(variant_id)}:{variant_id}{version_id}"
 
 
 __all__ = ["AtomicPublishStore", "SqlitePublishRepository", "version_key_for"]

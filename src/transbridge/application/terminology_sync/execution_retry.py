@@ -54,6 +54,21 @@ def validate_retry_token(token: TerminologySyncRetryToken, authorized: Authorize
         raise ValueError("retry token does not belong to the authorized terminology sync plan")
 
 
+def recovery_snapshot_matches(
+    plan: TerminologySyncPlan, inputs: TerminologySyncPlannerInput, token: TerminologySyncRetryToken
+) -> bool:
+    """Bind recovery evidence to the authorized line, local version and stable remote project."""
+    return (
+        inputs.line.line_id == plan.line_id
+        and inputs.line.target.target_id == plan.target_identity
+        and inputs.local_snapshot.version_id == plan.local_version_id
+        and inputs.local_snapshot.content_digest == plan.local_content_digest
+        and inputs.remote_snapshot.stable
+        and inputs.remote_snapshot.project_id == inputs.line.target.remote_project_id
+        and (None if inputs.baseline is None else inputs.baseline.revision) == token.baseline_revision
+    )
+
+
 def validate_retry_inputs(
     plan: TerminologySyncPlan,
     inputs: TerminologySyncPlannerInput,
@@ -62,9 +77,8 @@ def validate_retry_inputs(
 ) -> None:
     """Allow this attempt's durable progress while rejecting changed pending work."""
     if (
-        not inputs.line.active
-        or inputs.line.line_id != plan.line_id
-        or inputs.line.target.target_id != plan.target_identity
+        not recovery_snapshot_matches(plan, inputs, token)
+        or not inputs.line.active
         or inputs.binding_revision != plan.binding_revision
         or inputs.profile.line_id != plan.line_id
         or inputs.profile.mode is not plan.mode
@@ -72,12 +86,7 @@ def validate_retry_inputs(
         or inputs.local_snapshot.local_project_id != plan.local_project_id
         or inputs.local_snapshot.local_variant_id != plan.local_variant_id
         or inputs.local_snapshot.status is not EffectiveSnapshotStatus.READY
-        or inputs.local_snapshot.version_id != plan.local_version_id
-        or inputs.local_snapshot.content_digest != plan.local_content_digest
-        or not inputs.remote_snapshot.stable
-        or inputs.remote_snapshot.project_id != inputs.line.target.remote_project_id
         or inputs.variant_mapping_conflict
-        or (None if inputs.baseline is None else inputs.baseline.revision) != token.baseline_revision
     ):
         raise TerminologySyncPlanStaleError("terminology sync scope changed before retry")
 
@@ -115,4 +124,4 @@ def validate_retry_inputs(
             raise TerminologySyncPlanStaleError("an unconfirmed remote item changed before retry")
 
 
-__all__ = ["build_retry_token", "validate_retry_inputs", "validate_retry_token"]
+__all__ = ["build_retry_token", "recovery_snapshot_matches", "validate_retry_inputs", "validate_retry_token"]

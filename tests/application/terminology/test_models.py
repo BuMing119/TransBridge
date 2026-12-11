@@ -8,12 +8,17 @@ from transbridge.application.terminology.models import (
     BuildResult,
     BuildResultRef,
     BuildSummary,
+    ChangeLogDocumentManifest,
+    ChangeLogDocumentRef,
     DecisionStatus,
     DraftRef,
     ManualAction,
     ManualActionType,
     TermDecision,
     TerminologyDraft,
+    TerminologyReportSnapshotManifest,
+    TerminologyReportSnapshotRef,
+    TerminologyVersionRef,
     TermScope,
 )
 
@@ -106,3 +111,28 @@ def test_scope_distinguishes_project_and_plugin_lines() -> None:
     assert TermScope.plugin("Skyrim.esm").canonical_key == "plugin:Skyrim.esm"
     with pytest.raises(ValueError, match="plugin ID"):
         TermScope.plugin(" ")
+
+
+@pytest.mark.parametrize(
+    ("model", "identity", "kind"),
+    [
+        (
+            TerminologyReportSnapshotManifest,
+            (TerminologyReportSnapshotRef("report", "r"), BuildResultRef("build", "b"), "draft"),
+            "report",
+        ),
+        (
+            ChangeLogDocumentManifest,
+            (ChangeLogDocumentRef("log", "c"), TerminologyVersionRef("v", "p", "line", "v1"), "en", "1", "t"),
+            "changelog",
+        ),
+    ],
+)
+def test_manifest_sections_share_order_and_preserve_diagnostics(model, identity, kind):
+    manifest = model(*identity, ((" z ", "2"), ("a", "1")), (("a", 0), ("z", 1)))
+    assert manifest.section_digests == (("a", "1"), ("z", "2"))
+    assert manifest.section_count("z") == 1
+    with pytest.raises(ValueError, match=f"{kind} manifest section names must be unique"):
+        model(*identity, (("a", "1"), (" a", "2")), (("a", 0),))
+    with pytest.raises(ValueError, match=f"{kind} manifest digest and count sections must match"):
+        model(*identity, (("a", "1"),), (("b", 0),))

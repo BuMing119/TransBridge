@@ -11,11 +11,9 @@ from typing import TYPE_CHECKING, Any
 from transbridge.application.terminology.conflict_queries import ConflictFilter
 from transbridge.application.terminology.errors import (
     CursorStaleError,
-    DigestCollisionError,
     RepositoryConflictError,
     TerminologyNotFoundError,
 )
-from transbridge.application.terminology.identity import canonical_digest
 from transbridge.application.terminology.models import (
     ArtifactLedgerEntry,
     ArtifactStatus,
@@ -37,13 +35,13 @@ from transbridge.application.terminology.models import (
     TerminologyVersion,
     TerminologyVersionRef,
 )
-from transbridge.application.terminology.ports import Page, PageRequest, SnapshotCursor
+from transbridge.application.terminology.ports import Page, PageRequest
 
 from .artifacts import ArtifactLedger
 from .builds import BuildStore
 from .cache import TerminologyCache
 from .changelog import ChangelogDocumentStore
-from .codec import dumps, loads
+from .codec import loads
 from .conflict_queries import conflict_page
 from .conflict_reads import ConflictReads
 from .connection import (
@@ -62,6 +60,10 @@ from .publish import SqlitePublishRepository
 from .queries import keyset_page
 from .report_snapshot import SqliteReportSnapshotStore
 from .sync_state import SqliteTerminologySyncState
+from .version_writes import (
+    version_key_for as _version_key,
+)
+from .versions import VersionStore
 
 if TYPE_CHECKING:
     from .draft_transactions import DraftLineStateReader, SqliteDraftTransactionAdapter
@@ -108,6 +110,12 @@ class SqliteTerminologyRepository:
         self._connection = ProjectTerminologyConnection(
             opened, reopen=lambda: factory.open(project_id, writable=writable), lock=self._lock
         )
+        self._versions = VersionStore(
+            self._connection,
+            require_project=self._require_project,
+            decode=self._decode,
+            mark_corrupt=self._mark_corrupt,
+        )
         self._builds = BuildStore(self._connection, project_id, self._decode)
         self.conflict_reads = ConflictReads(self)
         self._draft_browse = DraftBrowsePages(self)
@@ -124,7 +132,7 @@ class SqliteTerminologyRepository:
             self._connection,
             project_id,
             decode=self._decode,
-            effective_ref=self._effective_ref,
+            effective_ref=self._versions.effective_ref,
         )
         self.publisher = SqlitePublishRepository(self)
 
@@ -216,7 +224,7 @@ class SqliteTerminologyRepository:
     def effective_ref(self, project_id: str, variant_id: str) -> TerminologyVersionRef | None:
         self._require_project(project_id)
         with self._lock:
-            return self._effective_ref(project_id, variant_id)
+            return self._versions.effective_ref(project_id, variant_id)
 
     def workbench_status(self, project_id: str, variant_id: str):
         from .workbench_status import read_workbench_status
@@ -262,128 +270,28 @@ class SqliteTerminologyRepository:
     ) -> TerminologyVersionRef:
         self._require_project(version.ref.project_id)
         with self._lock, self.transaction():
-            build_row = self._connection.execute(
-                "SELECT payload_json FROM builds WHERE build_key = ? AND content_digest = ?",
-                (version.build_ref.build_key, version.build_ref.content_digest),
-            ).fetchone()
-            if build_row is None:
-                raise TerminologyNotFoundError("build result was not found")
-            self._decode(str(build_row["payload_json"]), BuildResult).require_publishable()
-            effective = self._effective_ref(version.ref.project_id, version.ref.variant_id)
-            actual_id = None if effective is None else effective.version_id
-            if actual_id != expected_effective_version_id:
-                raise RepositoryConflictError(
-                    f"expected effective version {expected_effective_version_id!r}, found {actual_id!r}"
-                )
-            if version.parent_version_id != actual_id:
-                raise RepositoryConflictError("published version parent must be the current effective version")
-            key = _version_key(version.ref.variant_id, version.ref.version_id)
-            row = self._connection.execute(
-                "SELECT payload_json FROM versions WHERE version_key = ?",
-                (key,),
-            ).fetchone()
-            if row is not None:
-                existing = self._decode(str(row["payload_json"]), TerminologyVersion)
-                if existing != version:
-                    raise DigestCollisionError(version.ref.version_id)
-            else:
-                parent_key = (
-                    None
-                    if version.parent_version_id is None
-                    else _version_key(version.ref.variant_id, version.parent_version_id)
-                )
-                self._connection.execute(
-                    "INSERT INTO versions(version_key, version_id, project_id, variant_id, content_digest, "
-                    "parent_version_key, build_key, published_at, payload_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        key,
-                        version.ref.version_id,
-                        version.ref.project_id,
-                        version.ref.variant_id,
-                        version.ref.content_digest,
-                        parent_key,
-                        version.build_ref.build_key,
-                        version.published_at,
-                        dumps(version),
-                    ),
-                )
-                self._insert_children("version_terms", key, version.decisions, "term_id", owner_column="version_key")
-                self._connection.execute(
-                    "INSERT INTO canonical_diffs(version_key, content_digest, payload_json) VALUES (?, ?, ?)",
-                    (key, version.canonical_diff.content_digest, dumps(version.canonical_diff)),
-                )
-            self._connection.execute(
-                "INSERT INTO effective_versions(project_id, variant_id, version_key) VALUES (?, ?, ?) "
-                "ON CONFLICT(project_id, variant_id) DO UPDATE SET version_key=excluded.version_key",
-                (version.ref.project_id, version.ref.variant_id, key),
-            )
-        return version.ref
+            return self._versions.publish_version(version, expected_effective_version_id=expected_effective_version_id)
 
     def get_version(self, ref: TerminologyVersionRef) -> TerminologyVersion:
-        self._require_project(ref.project_id)
         with self._lock:
-            row = self._connection.execute(
-                "SELECT content_digest, payload_json FROM versions WHERE version_key = ?",
-                (_version_key(ref.variant_id, ref.version_id),),
-            ).fetchone()
-            if row is None or str(row["content_digest"]) != ref.content_digest:
-                raise TerminologyNotFoundError("terminology version was not found")
-            version = self._decode(str(row["payload_json"]), TerminologyVersion)
-            if version.ref != ref:
-                raise TerminologyNotFoundError("terminology version content digest is inconsistent")
-            return version
+            return self._versions.get_version(ref)
 
     def effective_version(self, project_id: str, variant_id: str) -> TerminologyVersion | None:
-        self._require_project(project_id)
         with self._lock:
-            ref = self._effective_ref(project_id, variant_id)
-            return None if ref is None else self.get_version(ref)
+            return self._versions.effective_version(project_id, variant_id)
 
     def effective_version_ref(self, project_id: str, variant_id: str) -> TerminologyVersionRef | None:
         """Return the effective scalar reference without decoding its full membership."""
 
-        self._require_project(project_id)
-        with self._lock:
-            return self._effective_ref(project_id, variant_id)
+        return self.effective_ref(project_id, variant_id)
 
     def direct_canonical_diff(
         self,
         parent_ref: TerminologyVersionRef,
         target_ref: TerminologyVersionRef,
     ) -> CanonicalDiff | None:
-        """Load the persisted diff when ``parent_ref`` directly precedes ``target_ref``.
-
-        Early schema-v2 assets may not have the separately indexed diff row because the
-        pre-production ``publish_version`` path only embedded it in the version payload.
-        Those assets retain a read-compatible fallback through ``get_version``.
-        """
-
-        if (parent_ref.project_id, parent_ref.variant_id) != (target_ref.project_id, target_ref.variant_id):
-            raise RepositoryConflictError("terminology versions belong to different Project/Variant lines")
-        self._require_project(parent_ref.project_id)
         with self._lock:
-            self._require_version_ref(parent_ref)
-            self._require_version_ref(target_ref)
-            row = self._connection.execute(
-                "SELECT v.parent_version_key, d.content_digest AS diff_digest, d.payload_json AS diff_payload "
-                "FROM versions v LEFT JOIN canonical_diffs d ON d.version_key = v.version_key "
-                "WHERE v.version_key = ?",
-                (_version_key(target_ref.variant_id, target_ref.version_id),),
-            ).fetchone()
-            if row is None:  # pragma: no cover - reference validation above establishes the row
-                raise TerminologyNotFoundError("terminology version was not found")
-            if row["parent_version_key"] != _version_key(parent_ref.variant_id, parent_ref.version_id):
-                return None
-            if row["diff_payload"] is None:
-                return self.get_version(target_ref).canonical_diff
-            diff = self._decode(str(row["diff_payload"]), CanonicalDiff)
-            if (
-                diff.parent_version_id != parent_ref.version_id
-                or diff.target_version_id != target_ref.version_id
-                or diff.content_digest != str(row["diff_digest"])
-            ):
-                self._mark_corrupt("canonical diff binding is inconsistent")
-            return diff
+            return self._versions.direct_canonical_diff(parent_ref, target_ref)
 
     def put_report_snapshot(self, snapshot: TerminologyReportSnapshot) -> TerminologyReportSnapshotRef:
         with self._lock, self.transaction():
@@ -454,17 +362,8 @@ class SqliteTerminologyRepository:
         return self.conflict_reads.page(ref, request, filters)
 
     def list_terms(self, ref: TerminologyVersionRef, request: PageRequest = PageRequest()) -> Page[TermDecision]:
-        self._require_version_ref(ref)
         with self._lock:
-            return keyset_page(
-                self._connection,
-                table="version_terms",
-                owner_column="version_key",
-                owner_value=_version_key(ref.variant_id, ref.version_id),
-                snapshot_digest=ref.content_digest,
-                request=request,
-                decode=lambda payload: self._decode(payload, TermDecision),
-            )
+            return self._versions.list_terms(ref, request)
 
     def list_manual_actions(self, ref: DraftRef, request: PageRequest = PageRequest()) -> Page[ManualAction]:
         with self._lock:
@@ -498,38 +397,8 @@ class SqliteTerminologyRepository:
         variant_id: str,
         request: PageRequest = PageRequest(),
     ) -> Page[TerminologyVersionRef]:
-        self._require_project(project_id)
         with self._lock:
-            rows = self._connection.execute(
-                "SELECT version_id, content_digest FROM versions "
-                "WHERE project_id = ? AND variant_id = ? ORDER BY version_id",
-                (project_id, variant_id),
-            ).fetchall()
-            refs = tuple(
-                TerminologyVersionRef(
-                    version_id=str(row["version_id"]),
-                    project_id=project_id,
-                    variant_id=variant_id,
-                    content_digest=str(row["content_digest"]),
-                )
-                for row in rows
-            )
-            snapshot = canonical_digest(refs, namespace="terminology.version-list.v1")
-            cursor = request.cursor
-            if cursor is not None and (
-                cursor.snapshot_digest != snapshot or cursor.query_fingerprint != request.query_fingerprint
-            ):
-                raise CursorStaleError("cursor does not belong to this snapshot and query")
-            if cursor is not None and cursor.sort_values != (cursor.stable_id,):
-                raise CursorStaleError("cursor sort key does not match the stable keyset order")
-            after = None if cursor is None else cursor.stable_id
-            eligible = tuple(ref for ref in refs if after is None or ref.version_id > after)
-            items = eligible[: request.limit]
-            next_cursor = None
-            if len(eligible) > len(items) and items:
-                last = items[-1].version_id
-                next_cursor = SnapshotCursor(snapshot, request.query_fingerprint, (last,), last)
-            return Page(items, snapshot, next_cursor, len(refs))
+            return self._versions.list_versions(project_id, variant_id, request)
 
     def _page_build(self, table: str, ref: BuildResultRef, request: PageRequest, expected_type: type[Any]) -> Page[Any]:
         with self._lock:
@@ -552,52 +421,6 @@ class SqliteTerminologyRepository:
             if row is None or str(row["content_digest"]) != ref.content_digest:
                 raise TerminologyNotFoundError("build result was not found")
             self._require_project(str(row["project_id"]))
-
-    def _require_version_ref(self, ref: TerminologyVersionRef) -> None:
-        self._require_project(ref.project_id)
-        with self._lock:
-            row = self._connection.execute(
-                "SELECT content_digest, project_id FROM versions WHERE version_key = ?",
-                (_version_key(ref.variant_id, ref.version_id),),
-            ).fetchone()
-            if (
-                row is None
-                or str(row["content_digest"]) != ref.content_digest
-                or str(row["project_id"]) != ref.project_id
-            ):
-                raise TerminologyNotFoundError("terminology version was not found")
-
-    def _insert_children(
-        self,
-        table: str,
-        owner: str,
-        items: tuple[Any, ...],
-        id_attribute: str,
-        *,
-        owner_column: str = "build_key",
-    ) -> None:
-        self._connection.executemany(
-            f"INSERT INTO {table}({owner_column}, stable_id, payload_json) VALUES (?, ?, ?)",
-            ((owner, getattr(item, id_attribute), dumps(item)) for item in items),
-        )
-
-    def _effective_ref(self, project_id: str, variant_id: str) -> TerminologyVersionRef | None:
-        row = self._connection.execute(
-            "SELECT v.version_id, v.content_digest FROM effective_versions e "
-            "JOIN versions v ON v.version_key = e.version_key "
-            "WHERE e.project_id = ? AND e.variant_id = ?",
-            (project_id, variant_id),
-        ).fetchone()
-        return (
-            None
-            if row is None
-            else TerminologyVersionRef(
-                version_id=str(row["version_id"]),
-                project_id=project_id,
-                variant_id=variant_id,
-                content_digest=str(row["content_digest"]),
-            )
-        )
 
     def _decode(self, payload: str, expected_type: type[Any]) -> Any:
         try:
@@ -625,10 +448,6 @@ class SqliteTerminologyRepository:
     def _require_project(self, project_id: str) -> None:
         if project_id != self.project_id:
             raise RepositoryConflictError("terminology object belongs to another Project database")
-
-
-def _version_key(variant_id: str, version_id: str) -> str:
-    return f"{len(variant_id)}:{variant_id}{version_id}"
 
 
 __all__ = ["SqliteTerminologyRepository", "SqliteTerminologyTransaction"]
