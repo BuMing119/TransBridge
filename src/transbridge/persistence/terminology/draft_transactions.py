@@ -161,7 +161,7 @@ class SqliteDraftTransactionAdapter:
             expected.project_id,
             expected.variant_id,
         )
-        effective = self._repository._effective_ref(expected.project_id, expected.variant_id)
+        effective = self._repository.effective_ref(expected.project_id, expected.variant_id)
         effective_identity = None if effective is None else effective.version_id
         effective_digest_matches = effective is None or effective.content_digest == expected.effective_content_digest
         if actual != expected or effective_identity != expected.effective_version_id or not effective_digest_matches:

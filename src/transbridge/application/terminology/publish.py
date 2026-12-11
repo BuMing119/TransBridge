@@ -15,15 +15,14 @@ from .models import (
     ArtifactKind,
     ArtifactLedgerEntry,
     ArtifactStatus,
-    BuildResult,
     BuildResultRef,
     ChangeLogDocument,
     DraftRef,
-    TerminologyDraft,
     TerminologyVersion,
     TerminologyVersionRef,
 )
 from .narrative import ChangeNarrativeProjector
+from .ports import ActiveDraftReader, ArtifactUpdatePort, BuildResultReader, TerminologyVersionReader
 from .versions import VersionMaterializer
 from .workloads import TerminologyExpectedState
 
@@ -85,15 +84,9 @@ class PublishRunPermitPort(Protocol):
     def is_permitted(self) -> bool: ...
 
 
-class PublishRepositoryPort(Protocol):
-    def get_build(self, ref: BuildResultRef) -> BuildResult: ...
-
-    def active_draft(self, project_id: str, variant_id: str) -> TerminologyDraft | None: ...
-
-    def effective_version(self, project_id: str, variant_id: str) -> TerminologyVersion | None: ...
-
-    def get_version(self, ref: TerminologyVersionRef) -> TerminologyVersion: ...
-
+class PublishRepositoryPort(
+    BuildResultReader, ActiveDraftReader, TerminologyVersionReader, ArtifactUpdatePort, Protocol
+):
     def publish_version_atomically(
         self,
         bundle: AtomicPublishBundle,
@@ -101,16 +94,6 @@ class PublishRepositoryPort(Protocol):
         business_guard: Callable[[], bool],
         fault_injector: Callable[[str], None] | None = None,
     ) -> TerminologyVersionRef: ...
-
-    def get_artifact(self, artifact_id: str) -> ArtifactLedgerEntry | None: ...
-
-    def update_artifact(
-        self,
-        entry: ArtifactLedgerEntry,
-        *,
-        expected_status: ArtifactStatus,
-        expected_revision: int,
-    ) -> ArtifactLedgerEntry: ...
 
 
 def terminology_version_content_digest(version: TerminologyVersion) -> str:

@@ -3,8 +3,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 import hashlib
 from typing import Protocol
@@ -30,9 +30,9 @@ from .execution_models import (
     TerminologySyncItemStatus,
     TerminologySyncRetryToken,
 )
-from .execution_retry import build_retry_token, validate_retry_inputs, validate_retry_token
+from .execution_retry import build_retry_token, recovery_snapshot_matches, validate_retry_inputs, validate_retry_token
 from .inbound import InboundChangeSetStorePort, InboundTerminologyChangeSet, build_inbound_change_set
-from .mapping import content_equal, remote_content
+from .link_updates import confirmed_link_update, unknown_link_update
 from .models import (
     TerminologySyncBaseline,
     TerminologySyncCommit,
@@ -40,14 +40,13 @@ from .models import (
     TerminologySyncItemLinkUpdate,
     TerminologySyncItemOutcomeRecord,
     TerminologySyncOutcome,
-    TerminologySyncOwnership,
     TerminologySyncRunOutcome,
     TerminologySyncRunRecord,
-    TerminologySyncTombstone,
 )
 from .plan_models import TerminologySyncAction, TerminologySyncMode, TerminologySyncPlan, TerminologySyncPlanItem
 from .planner import TerminologySyncPlanner, TerminologySyncPlannerInput
 from .ports import TerminologySyncStatePort, TerminologySyncTargetBindingPort
+from .reconciliation import reconcile_remote_writes
 from .use_case import AuthorizedTerminologySyncPlan, TerminologySyncPlanStaleError
 
 
@@ -139,9 +138,9 @@ class TerminologyBackupExecutor:
             outcome = self._execute_item(current_inputs, item, request.cancellation)
             outcomes.append(outcome)
             if outcome.status is TerminologySyncItemStatus.SUCCEEDED:
-                updates.append(self._confirmed_link_update(plan, item, outcome, links.get(item.item_id)))
+                updates.append(confirmed_link_update(plan, item, outcome, links.get(item.item_id)))
             elif outcome.status is TerminologySyncItemStatus.UNKNOWN:
-                updates.append(self._unknown_link_update(plan, item, outcome, links.get(item.item_id)))
+                updates.append(unknown_link_update(plan, item, outcome, links.get(item.item_id)))
             elif outcome.code in {
                 "REMOTE_AUTHENTICATION",
                 "REMOTE_AUTHORIZATION",
@@ -195,26 +194,18 @@ class TerminologyBackupExecutor:
         self._require_current_binding(plan)
         inputs = self._fresh_inputs.load_for_plan(plan.plan_hash)
         current_baseline_revision = None if inputs.baseline is None else inputs.baseline.revision
-        baseline_mismatch = current_baseline_revision != token.baseline_revision
-        if (
-            inputs.line.line_id != plan.line_id
-            or inputs.line.target.target_id != plan.target_identity
-            or inputs.local_snapshot.version_id != plan.local_version_id
-            or inputs.local_snapshot.content_digest != plan.local_content_digest
-            or baseline_mismatch
-        ):
+        if not recovery_snapshot_matches(plan, inputs, token):
             raise TerminologySyncPlanStaleError("terminology sync scope changed before reconcile")
         started_at = self._clock()
         links = {item.item_id: item for item in inputs.item_links}
         plan_items = {item.item_id: item for item in plan.items}
-        outcomes: list[TerminologySyncItemOutcome] = []
-        updates: list[TerminologySyncItemLinkUpdate] = []
-        for item_id in token.unknown_item_ids:
-            item = plan_items[item_id]
-            outcome = self._reconcile_item(inputs, item)
-            outcomes.append(outcome)
-            if outcome.status is TerminologySyncItemStatus.RECONCILED:
-                updates.append(self._confirmed_link_update(plan, item, outcome, links.get(item.item_id)))
+        unknown_items = tuple(plan_items[item_id] for item_id in token.unknown_item_ids)
+        outcomes = reconcile_remote_writes(unknown_items, inputs.remote_snapshot)
+        updates = [
+            confirmed_link_update(plan, item, outcome, links.get(item.item_id))
+            for item, outcome in zip(unknown_items, outcomes, strict=True)
+            if outcome.status is TerminologySyncItemStatus.RECONCILED
+        ]
         completed_at = self._clock()
         remaining = tuple(item.item_id for item in outcomes if item.status is TerminologySyncItemStatus.UNKNOWN)
         confirmed = tuple(
@@ -251,91 +242,6 @@ class TerminologyBackupExecutor:
             retry_token=next_token,
             reconcile_required=bool(remaining),
         )
-
-    def _reconcile_item(
-        self,
-        inputs: TerminologySyncPlannerInput,
-        item: TerminologySyncPlanItem,
-    ) -> TerminologySyncItemOutcome:
-        remote_by_id = {term.remote_id: term for term in inputs.remote_snapshot.items}
-        matched = None
-        if item.action is TerminologySyncAction.CREATE_REMOTE and item.local is not None:
-            candidates = tuple(
-                term for term in inputs.remote_snapshot.items if content_equal(item.local, remote_content(term.entry))
-            )
-            if len(candidates) == 1:
-                matched = candidates[0]
-        elif item.action is TerminologySyncAction.UPDATE_REMOTE and item.remote_id is not None:
-            candidate = remote_by_id.get(item.remote_id)
-            if (
-                candidate is not None
-                and item.local is not None
-                and content_equal(item.local, remote_content(candidate.entry))
-            ):
-                matched = candidate
-        elif item.action is TerminologySyncAction.DELETE_REMOTE and item.remote_id not in remote_by_id:
-            return TerminologySyncItemOutcome(
-                item.item_id,
-                item.action,
-                TerminologySyncItemStatus.RECONCILED,
-                "REMOTE_DELETE_RECONCILED",
-                "fresh remote snapshot confirms the managed term is absent",
-                remote_id=item.remote_id,
-            )
-        if matched is not None:
-            return TerminologySyncItemOutcome(
-                item.item_id,
-                item.action,
-                TerminologySyncItemStatus.RECONCILED,
-                "REMOTE_WRITE_RECONCILED",
-                "fresh remote snapshot confirms the intended terminology content",
-                remote_id=matched.remote_id,
-                remote_revision=matched.server_revision,
-                remote_observed_digest=matched.observed_digest,
-            )
-        return TerminologySyncItemOutcome(
-            item.item_id,
-            item.action,
-            TerminologySyncItemStatus.UNKNOWN,
-            "REMOTE_OUTCOME_STILL_UNKNOWN",
-            "fresh remote snapshot cannot uniquely prove the previous write outcome",
-            remote_id=item.remote_id,
-        )
-
-    def _unknown_link_update(
-        self,
-        plan: TerminologySyncPlan,
-        item: TerminologySyncPlanItem,
-        outcome: TerminologySyncItemOutcome,
-        previous: TerminologySyncItemLink | None,
-    ) -> TerminologySyncItemLinkUpdate:
-        if previous is not None:
-            link = replace(
-                previous,
-                revision=previous.revision + 1,
-                remote_revision=outcome.remote_revision or previous.remote_revision,
-                remote_observed_digest=outcome.remote_observed_digest or previous.remote_observed_digest,
-                last_outcome=TerminologySyncOutcome.UNKNOWN,
-            )
-            return TerminologySyncItemLinkUpdate(link, previous.revision)
-        if item.local is None or item.local_term_id is None:
-            raise ValueError("an unknown first write requires a stable local terminology anchor")
-        link = TerminologySyncItemLink(
-            line_id=plan.line_id,
-            item_id=item.item_id,
-            revision=0,
-            local_term_id=item.local_term_id,
-            local_version_id=plan.local_version_id,
-            local_content_digest=item.local.digest,
-            remote_id=outcome.remote_id or item.remote_id,
-            remote_revision=outcome.remote_revision,
-            remote_observed_digest=outcome.remote_observed_digest,
-            common_content_digest=None,
-            scope=item.local.scope,
-            ownership=TerminologySyncOwnership.MANAGED,
-            last_outcome=TerminologySyncOutcome.UNKNOWN,
-        )
-        return TerminologySyncItemLinkUpdate(link, None)
 
     def _execute_item(
         self,
@@ -427,52 +333,11 @@ class TerminologyBackupExecutor:
         ):
             raise TerminologySyncPlanStaleError("terminology sync target binding changed before execution")
 
-    def _confirmed_link_update(
-        self,
-        plan: TerminologySyncPlan,
-        item: TerminologySyncPlanItem,
-        outcome: TerminologySyncItemOutcome,
-        previous: TerminologySyncItemLink | None,
-    ) -> TerminologySyncItemLinkUpdate:
-        if item.action is TerminologySyncAction.DELETE_REMOTE:
-            if previous is None:
-                raise ValueError("managed delete requires an existing sync item link")
-            link = replace(
-                previous,
-                revision=previous.revision + 1,
-                remote_revision=outcome.remote_revision or previous.remote_revision,
-                remote_observed_digest=outcome.remote_observed_digest or previous.remote_observed_digest,
-                tombstone=TerminologySyncTombstone.BOTH_DELETED,
-                last_outcome=TerminologySyncOutcome.CONFIRMED,
-            )
-            return TerminologySyncItemLinkUpdate(link, previous.revision)
-        assert item.local is not None
-        remote_id = outcome.remote_id or item.remote_id
-        assert remote_id is not None
-        revision = 0 if previous is None else previous.revision + 1
-        link = TerminologySyncItemLink(
-            line_id=plan.line_id,
-            item_id=item.item_id,
-            revision=revision,
-            local_term_id=item.local_term_id,
-            local_version_id=plan.local_version_id,
-            local_content_digest=item.local.digest,
-            remote_id=remote_id,
-            remote_revision=outcome.remote_revision,
-            remote_observed_digest=outcome.remote_observed_digest or item.local.digest,
-            common_content_digest=item.local.digest,
-            scope=item.local.scope,
-            ownership=TerminologySyncOwnership.MANAGED,
-            tombstone=TerminologySyncTombstone.LIVE,
-            last_outcome=TerminologySyncOutcome.CONFIRMED,
-        )
-        return TerminologySyncItemLinkUpdate(link, None if previous is None else previous.revision)
-
     def _commit(
         self,
         request: ExecuteTerminologyBackupRequest,
         inputs: TerminologySyncPlannerInput,
-        outcomes: list[TerminologySyncItemOutcome],
+        outcomes: Sequence[TerminologySyncItemOutcome],
         updates: list[TerminologySyncItemLinkUpdate],
         run_outcome: TerminologySyncRunOutcome,
         started_at: datetime,

@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
 
 from .identity import canonical_digest
 from .models import (
@@ -19,6 +18,7 @@ from .models import (
     TerminologyReportSnapshotManifest,
     TerminologyReportSnapshotRef,
 )
+from .ports import BuildResultReader as ReportFactReader, ReportSnapshotWriter
 
 NO_DRAFT_DECISION_SET_DIGEST = "no-draft"
 
@@ -51,14 +51,6 @@ class NoDraftIdentity:
     @property
     def token(self) -> str:
         return canonical_digest(self, namespace="terminology.no-draft-identity.v1")
-
-
-class ReportFactReader(Protocol):
-    def get_build(self, ref: BuildResultRef) -> BuildResult: ...
-
-
-class ReportSnapshotWriter(Protocol):
-    def put_report_snapshot(self, snapshot: TerminologyReportSnapshot) -> TerminologyReportSnapshotRef: ...
 
 
 def build_report_manifest(snapshot: TerminologyReportSnapshot) -> TerminologyReportSnapshotManifest:

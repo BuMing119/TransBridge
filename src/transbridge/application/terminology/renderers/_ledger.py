@@ -5,25 +5,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import replace
-from typing import Protocol
 
 from ..identity import canonical_digest
 from ..models import ArtifactKind, ArtifactLedgerEntry, ArtifactStatus
+from ..ports import ArtifactLedgerPort
 from ._manifest import RenderedArtifact
-
-
-class ArtifactLedgerPort(Protocol):
-    def get_artifact(self, artifact_id: str) -> ArtifactLedgerEntry | None: ...
-
-    def put_artifact(self, entry: ArtifactLedgerEntry) -> ArtifactLedgerEntry: ...
-
-    def update_artifact(
-        self,
-        entry: ArtifactLedgerEntry,
-        *,
-        expected_status: ArtifactStatus,
-        expected_revision: int,
-    ) -> ArtifactLedgerEntry: ...
 
 
 class ArtifactRenderError(RuntimeError):

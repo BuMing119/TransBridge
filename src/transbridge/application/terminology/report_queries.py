@@ -5,34 +5,29 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Protocol
 
 from .errors import CursorStaleError
 from .models import (
-    BuildResult,
+    BuildResultRef,
     BuildSummary,
     ConflictGroup,
     ManualAction,
     TermDecision,
     TerminologyReportSnapshot,
-    TerminologyReportSnapshotManifest,
     TerminologyReportSnapshotRef,
 )
-from .ports import Page, PageRequest, SnapshotCursor
+from .ports import BuildResultReader, Page, PageRequest, ReportManifestReader, SnapshotCursor
 
 
-class ReportSnapshotReader(Protocol):
-    def get_report_snapshot(self, ref: TerminologyReportSnapshotRef) -> TerminologyReportSnapshot: ...
-
-    def get_report_manifest(self, ref: TerminologyReportSnapshotRef) -> TerminologyReportSnapshotManifest: ...
-
-    def get_build(self, ref: Any) -> BuildResult: ...
+class ReportSnapshotReader(ReportManifestReader, BuildResultReader, Protocol):
+    """Read report facts together with their pinned build."""
 
 
 @dataclass(frozen=True, slots=True)
 class ReportSnapshotSummary:
     snapshot_ref: TerminologyReportSnapshotRef
-    build_ref: Any
+    build_ref: BuildResultRef
     build_summary: BuildSummary
     project_id: str
     variant_id: str

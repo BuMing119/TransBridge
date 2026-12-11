@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 import threading
 from types import SimpleNamespace
@@ -34,6 +34,7 @@ from transbridge.application.terminology_sync.models import (
     TerminologySyncRunRecord,
     TerminologySyncTarget,
 )
+from transbridge.application.translation.terminology_run_snapshot import TerminologyRunSnapshotFactory
 from transbridge.bootstrap.terminology import ProductionTerminologyComposition
 from transbridge.persistence.terminology import SqliteEffectiveTerminologySnapshotPort, SqliteTerminologyRepository
 from transbridge.ui.tools.ai_translator.run_controller import RunController
@@ -238,16 +239,43 @@ def test_production_sqlite_composition_filters_exact_echo_and_preserves_independ
             "c" * 64,
             run.run_id,
         )
+        remote_only = replace(
+            link,
+            item_id=sync_item_id(line_id=line_id, remote_id=11),
+            remote_id=11,
+            local_term_id=None,
+            local_version_id=None,
+            local_content_digest=None,
+            common_content_digest=None,
+        )
         repository.sync_state.commit_run(
-            TerminologySyncCommit(run, (), baseline, (TerminologySyncItemLinkUpdate(link, None),)),
+            TerminologySyncCommit(
+                run, (), baseline, tuple(TerminologySyncItemLinkUpdate(item, None) for item in (link, remote_only))
+            ),
             expected_baseline_revision=None,
         )
+        cursors = []
+        list_page = repository.sync_state.list_item_links
+
+        def one_link_per_page(line_id, request):
+            cursors.append(request.cursor)
+            return list_page(line_id, replace(request, limit=1))
+
+        monkeypatch.setattr(repository.sync_state, "list_item_links", one_link_per_page)
         remote_binding = SimpleNamespace(endpoint=target.endpoint, account_user_id=7, project_id=41)
         monkeypatch.setattr(
             "transbridge.application.projects.project_paratranz_binding",
             lambda _project: remote_binding,
         )
         composition = _ProductionEffectiveSeam(repository)
+        # A mapped line with a baseline for another digest disables the remote
+        # source before ever reading decision membership or link pages.
+        stale = TerminologyRunSnapshotFactory(_MutableSnapshotSource(_snapshot(snapshot.version_id, "stale", "旧剑")))
+        with monkeypatch.context() as patch:
+            patch.setattr(SqliteEffectiveTerminologySnapshotPort, "snapshot", lambda *_: pytest.fail("stale read"))
+            unavailable = composition.freeze_echo_links(stale.freeze("project-1", "variant-1").ref)
+        assert not unavailable.available and unavailable.revision == str(baseline.revision)
+        assert not cursors
         frozen = freeze_project_terminology(
             SimpleNamespace(
                 active_version_identity=("project-1", "variant-1"),
@@ -262,6 +290,42 @@ def test_production_sqlite_composition_filters_exact_echo_and_preserves_independ
         assert frozen.legacy_term_filter.filter_entries("json", (echo, independent)) == (echo, independent)
         assert frozen.snapshot_ref.version_id == "version-1"
         assert frozen.snapshot_ref.content_digest == snapshot.content_digest
+        assert len(cursors) == 2 and cursors[0] is None and cursors[1] is not None
+    finally:
+        repository.close()
+
+
+def test_missing_line_and_unverified_baseline_do_not_read_echo_inputs(tmp_path, monkeypatch):
+    repository = SqliteTerminologyRepository.open(str(tmp_path), "project-1")
+    try:
+        _publish(repository)
+        ref = (
+            TerminologyRunSnapshotFactory(SqliteEffectiveTerminologySnapshotPort(repository))
+            .freeze("project-1", "variant-1")
+            .ref
+        )
+        target = TerminologySyncTarget("https://paratranz.cn", 7, 41)
+        monkeypatch.setattr(
+            "transbridge.application.projects.project_paratranz_binding",
+            lambda _project: SimpleNamespace(endpoint=target.endpoint, account_user_id=7, project_id=41),
+        )
+        composition = _ProductionEffectiveSeam(repository)
+
+        def unexpected_read(*_args):
+            pytest.fail("unverified baseline must skip version decisions and item pages")
+
+        monkeypatch.setattr(SqliteEffectiveTerminologySnapshotPort, "snapshot", unexpected_read)
+        monkeypatch.setattr(repository.sync_state, "list_item_links", unexpected_read)
+        assert composition.freeze_echo_links(ref) is None
+
+        line_id = sync_line_id(
+            project_id="project-1", variant_id="variant-1", target_identity=target.target_id, profile_revision=1
+        )
+        line = TerminologySyncLine(line_id, "project-1", "variant-1", target, 1, "2026-08-30T00:00:00+00:00")
+        repository.sync_state.activate_line(line, TerminologySyncProfile(line_id, 1))
+        unavailable = composition.freeze_echo_links(ref)
+        assert not unavailable.available and unavailable.revision == "unavailable"
+        assert unavailable.remote_target_id == target.target_id
     finally:
         repository.close()
 

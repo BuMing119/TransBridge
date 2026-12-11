@@ -117,19 +117,33 @@ class ClockPort(Protocol):
     def now(self) -> datetime: ...
 
 
-class TerminologyRepositoryPort(Protocol):
-    def put_build(self, result: BuildResult) -> BuildResultRef: ...
-
+class BuildResultReader(Protocol):
     def get_build(self, ref: BuildResultRef) -> BuildResult: ...
 
+
+class BuildResultWriter(Protocol):
+    def put_build(self, result: BuildResult) -> BuildResultRef: ...
+
+
+class ActiveDraftReader(Protocol):
+    def active_draft(self, project_id: str, variant_id: str) -> TerminologyDraft | None: ...
+
+
+class TerminologyDraftStorePort(ActiveDraftReader, Protocol):
     def create_draft(self, draft: TerminologyDraft) -> DraftRef: ...
 
     def update_draft(self, draft: TerminologyDraft, *, expected_revision: int) -> DraftRef: ...
 
-    def active_draft(self, project_id: str, variant_id: str) -> TerminologyDraft | None: ...
-
     def discard_draft(self, project_id: str, variant_id: str, *, expected_revision: int) -> None: ...
 
+
+class TerminologyVersionReader(Protocol):
+    def get_version(self, ref: TerminologyVersionRef) -> TerminologyVersion: ...
+
+    def effective_version(self, project_id: str, variant_id: str) -> TerminologyVersion | None: ...
+
+
+class TerminologyVersionStorePort(TerminologyVersionReader, Protocol):
     def publish_version(
         self,
         version: TerminologyVersion,
@@ -137,22 +151,24 @@ class TerminologyRepositoryPort(Protocol):
         expected_effective_version_id: str | None,
     ) -> TerminologyVersionRef: ...
 
-    def get_version(self, ref: TerminologyVersionRef) -> TerminologyVersion: ...
 
-    def effective_version(self, project_id: str, variant_id: str) -> TerminologyVersion | None: ...
-
+class ReportSnapshotWriter(Protocol):
     def put_report_snapshot(self, snapshot: TerminologyReportSnapshot) -> TerminologyReportSnapshotRef: ...
 
+
+class ReportManifestReader(Protocol):
     def get_report_snapshot(self, ref: TerminologyReportSnapshotRef) -> TerminologyReportSnapshot: ...
 
     def get_report_manifest(self, ref: TerminologyReportSnapshotRef) -> TerminologyReportSnapshotManifest: ...
 
+
+class TerminologyChangelogStorePort(Protocol):
     def put_changelog(self, document: ChangeLogDocument) -> ChangeLogDocumentRef: ...
 
     def get_changelog(self, ref: ChangeLogDocumentRef) -> ChangeLogDocument: ...
 
-    def put_artifact(self, entry: ArtifactLedgerEntry) -> ArtifactLedgerEntry: ...
 
+class ArtifactUpdatePort(Protocol):
     def get_artifact(self, artifact_id: str) -> ArtifactLedgerEntry | None: ...
 
     def update_artifact(
@@ -162,6 +178,24 @@ class TerminologyRepositoryPort(Protocol):
         expected_status: ArtifactStatus,
         expected_revision: int,
     ) -> ArtifactLedgerEntry: ...
+
+
+class ArtifactLedgerPort(ArtifactUpdatePort, Protocol):
+    def put_artifact(self, entry: ArtifactLedgerEntry) -> ArtifactLedgerEntry: ...
+
+
+class TerminologyRepositoryPort(
+    BuildResultReader,
+    BuildResultWriter,
+    TerminologyDraftStorePort,
+    TerminologyVersionStorePort,
+    ReportSnapshotWriter,
+    ReportManifestReader,
+    TerminologyChangelogStorePort,
+    ArtifactLedgerPort,
+    Protocol,
+):
+    """Combined storage contract for integrations that supply the entire repository."""
 
 
 class TerminologyQueryPort(Protocol):
@@ -223,6 +257,17 @@ class ChangeLogQueryPort(Protocol):
 
 
 __all__ = [
+    "ActiveDraftReader",
+    "ArtifactLedgerPort",
+    "ArtifactUpdatePort",
+    "BuildResultReader",
+    "BuildResultWriter",
+    "ReportManifestReader",
+    "ReportSnapshotWriter",
+    "TerminologyChangelogStorePort",
+    "TerminologyDraftStorePort",
+    "TerminologyVersionReader",
+    "TerminologyVersionStorePort",
     "ClockPort",
     "ChangeLogQueryPort",
     "Page",
