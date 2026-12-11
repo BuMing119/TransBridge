@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 
 from PyQt6.QtCore import QEvent, QItemSelection, QItemSelectionModel, QModelIndex, Qt, pyqtSignal
-from PyQt6.QtWidgets import QAbstractItemView, QHeaderView, QMenu, QTableView
+from PyQt6.QtWidgets import QAbstractItemView, QTableView
 
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
@@ -29,6 +29,7 @@ from .translation_table_columns import (
     NUM_COLUMNS,
 )
 from .translation_table_delegate import TranslationThemeDelegate
+from .translation_table_header import TranslationTableHeader
 from .translation_table_sorting import TranslationTableSorting
 
 
@@ -58,9 +59,6 @@ class TranslationTable(QTableView):
         self._selected_logical_ids: dict[int, str] = {}
         self._closed = False
         self._editable_entry_keys = frozenset()
-        self._user_resized_index = False
-        self._resizing_index = False
-        self._user_toggled_columns: set[int] = set()
         self._translation_model = TranslationTableModel(self, is_row_selected=self._is_row_selected)
         self.setModel(self._translation_model)
         self._translation_model.translation_edit_requested.connect(self.translation_edit_requested)
@@ -97,27 +95,7 @@ class TranslationTable(QTableView):
         self.setAccessibleDescription(
             "点击表头仅改变显示顺序；双击词条（复选框除外）弹出编辑窗口；F2 支持译文行内编辑。"
         )
-        header = self.horizontalHeader()
-        header.setMinimumSectionSize(28)
-        header.setSectionResizeMode(COL_CHECK, QHeaderView.ResizeMode.Fixed)
-        self.setColumnWidth(COL_CHECK, 32)
-        header.setSectionResizeMode(COL_INDEX, QHeaderView.ResizeMode.Interactive)
-        self._resizing_index = True
-        try:
-            self.setColumnWidth(COL_INDEX, 64)
-        finally:
-            self._resizing_index = False
-        header.setSectionResizeMode(COL_MARK, QHeaderView.ResizeMode.Interactive)
-        self.setColumnWidth(COL_MARK, 48)
-        header.setSectionResizeMode(COL_KEY, QHeaderView.ResizeMode.Interactive)
-        self.setColumnWidth(COL_KEY, 180)
-        header.setSectionResizeMode(COL_CONTEXT, QHeaderView.ResizeMode.Interactive)
-        self.setColumnWidth(COL_CONTEXT, 104)
-        header.setSectionResizeMode(COL_ORIGINAL, QHeaderView.ResizeMode.Stretch)
-        header.setSectionResizeMode(COL_TRANSLATION, QHeaderView.ResizeMode.Stretch)
-        header.sectionResized.connect(self._on_header_section_resized)
-        header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        header.customContextMenuRequested.connect(self._on_header_context_menu)
+        self._columns = TranslationTableHeader(self.horizontalHeader())
         self.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked | QAbstractItemView.EditTrigger.EditKeyPressed)
         self.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
@@ -171,48 +149,7 @@ class TranslationTable(QTableView):
         super().mouseDoubleClickEvent(event)
 
     def set_labels_column_visible(self, visible: bool) -> None:
-        if COL_MARK not in self._user_toggled_columns:
-            self.setColumnHidden(COL_MARK, not visible)
-
-    def _sync_index_column_width(self, total_rows: int) -> None:
-        if self._user_resized_index:
-            return
-        sample = str(max(1, total_rows))
-        target = max(56, self.fontMetrics().horizontalAdvance(sample) + 24)
-        if self.columnWidth(COL_INDEX) == target:
-            return
-        self._resizing_index = True
-        try:
-            self.setColumnWidth(COL_INDEX, target)
-        finally:
-            self._resizing_index = False
-
-    def _on_header_section_resized(self, logical_index: int, _old_size: int, _new_size: int) -> None:
-        if logical_index == COL_INDEX and not self._resizing_index:
-            self._user_resized_index = True
-
-    def _on_header_context_menu(self, pos) -> None:
-        header = self.horizontalHeader()
-        menu = QMenu(self)
-        columns = (
-            (COL_INDEX, "显示序号 (#)"),
-            (COL_MARK, "显示标签列"),
-            (COL_KEY, "显示 Key 列"),
-            (COL_CONTEXT, "显示字段列"),
-        )
-        for col, title in columns:
-            action = menu.addAction(title)
-            action.setCheckable(True)
-            action.setChecked(not self.isColumnHidden(col))
-            action.toggled.connect(lambda checked, column=col: self._toggle_optional_column(column, checked))
-        try:
-            menu.exec(header.mapToGlobal(pos))
-        finally:
-            menu.deleteLater()
-
-    def _toggle_optional_column(self, column: int, visible: bool) -> None:
-        self._user_toggled_columns.add(column)
-        self.setColumnHidden(column, not visible)
+        self._columns.set_labels_visible(visible)
 
     def start_render(self, session, entry_labels, label_library, *, preserve_scroll=True) -> None:
         selected, current, top, scroll = (
@@ -235,7 +172,7 @@ class TranslationTable(QTableView):
                 selected, current, top if preserve_scroll else None, scroll if preserve_scroll else 0
             )
         total = len(session.entries)
-        self._sync_index_column_width(total)
+        self._columns.sync_index_width(total, self.fontMetrics())
         self._on_progress(total, total)
         self._on_batch()
 
@@ -266,7 +203,7 @@ class TranslationTable(QTableView):
         self._label_keys, self._display_order = (), ()
         if model.install_logical(session, total, rows, entry_labels, label_library, editing_row=editing_row):
             self.scrollToTop()
-        self._sync_index_column_width(total)
+        self._columns.sync_index_width(total, self.fontMetrics())
         self._on_progress(total, total)
         self._on_batch()
 
@@ -482,4 +419,14 @@ class TranslationTable(QTableView):
             self.verticalScrollBar().setValue(min(scroll, self.verticalScrollBar().maximum()))
 
 
-__all__ = ["TranslationTable"]
+__all__ = [
+    "TranslationTable",
+    "COL_CHECK",
+    "COL_CONTEXT",
+    "COL_INDEX",
+    "COL_KEY",
+    "COL_MARK",
+    "COL_ORIGINAL",
+    "COL_TRANSLATION",
+    "NUM_COLUMNS",
+]

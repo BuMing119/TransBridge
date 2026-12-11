@@ -78,30 +78,30 @@ class CurrentDictionaryView(QWidget):
         layout.setSpacing(10)
         query = QHBoxLayout()
         query.setSpacing(8)
-        self._search = QLineEdit(self)
-        ComponentStyle.apply_static(self._search, ComponentKind.INPUT)
-        self._search.setClearButtonEnabled(True)
-        self._search.setPlaceholderText("搜索当前词典中的原文或译文…")
-        self._search.setAccessibleName(self._search.placeholderText())
-        query.addWidget(self._search, 1)
+        self.search_input = QLineEdit(self)
+        ComponentStyle.apply_static(self.search_input, ComponentKind.INPUT)
+        self.search_input.setClearButtonEnabled(True)
+        self.search_input.setPlaceholderText("搜索当前词典中的原文或译文…")
+        self.search_input.setAccessibleName(self.search_input.placeholderText())
+        query.addWidget(self.search_input, 1)
 
         query.addWidget(QLabel("所属库", self))
-        self._library_combo = QComboBox(self)
-        ComponentStyle.apply_static(self._library_combo, ComponentKind.INPUT)
-        self._library_combo.setAccessibleName("所属库筛选")
-        self._library_combo.addItem("全部库", None)
-        self._library_combo.addItem("个人库", "")
-        self._library_combo.currentIndexChanged.connect(self._apply_library_filter)
-        query.addWidget(self._library_combo)
+        self.library_combo = QComboBox(self)
+        ComponentStyle.apply_static(self.library_combo, ComponentKind.INPUT)
+        self.library_combo.setAccessibleName("所属库筛选")
+        self.library_combo.addItem("全部库", None)
+        self.library_combo.addItem("个人库", "")
+        self.library_combo.currentIndexChanged.connect(self._apply_library_filter)
+        query.addWidget(self.library_combo)
 
-        self._count = QLabel(self)
-        self._count.setProperty("tbCountBadge", True)
-        query.addWidget(self._count)
+        self.result_count = QLabel(self)
+        self.result_count.setProperty("tbCountBadge", True)
+        query.addWidget(self.result_count)
         layout.addLayout(query)
 
         self._content_stack = QStackedWidget(self)
-        self._table = DictionaryResultsTable(self._content_stack)
-        self._content_stack.addWidget(wrap_table_surface(self._table, self._content_stack))
+        self.results_table = DictionaryResultsTable(self._content_stack)
+        self._content_stack.addWidget(wrap_table_surface(self.results_table, self._content_stack))
 
         empty_surface = QFrame(self._content_stack)
         empty_surface.setProperty("tbEmptySurface", True)
@@ -121,23 +121,23 @@ class CurrentDictionaryView(QWidget):
         self._content_stack.addWidget(empty_surface)
         layout.addWidget(self._content_stack, 1)
 
-        self._table.selectionModel().selectionChanged.connect(self._sync_copy_state)
-        self._table.doubleClicked.connect(lambda _index: self.copy_selected_translation())
+        self.results_table.selectionModel().selectionChanged.connect(self._sync_copy_state)
+        self.results_table.doubleClicked.connect(lambda _index: self.copy_selected_translation())
 
         self._status = QLabel(self)
         self._status.setWordWrap(True)
-        self._copy_btn = QPushButton("复制译文", self)
-        self._copy_btn.setEnabled(False)
-        self._copy_btn.setAutoDefault(False)
-        ComponentStyle.apply_static(self._copy_btn, ComponentKind.BUTTON)
-        ComponentStyle.apply_state(self._copy_btn, SemanticState.PRIMARY)
-        self._copy_btn.clicked.connect(self.copy_selected_translation)
+        self.copy_button = QPushButton("复制译文", self)
+        self.copy_button.setEnabled(False)
+        self.copy_button.setAutoDefault(False)
+        ComponentStyle.apply_static(self.copy_button, ComponentKind.BUTTON)
+        ComponentStyle.apply_state(self.copy_button, SemanticState.PRIMARY)
+        self.copy_button.clicked.connect(self.copy_selected_translation)
         if show_footer:
             footer = QHBoxLayout()
             self.attach_footer(footer)
             layout.addLayout(footer)
 
-        self._search.textChanged.connect(self._filter.set_query)
+        self.search_input.textChanged.connect(self._filter.set_query)
         self._filter.matches_changed.connect(self._show_matches)
         self._filter.status_changed.connect(self._search_status)
 
@@ -149,18 +149,22 @@ class CurrentDictionaryView(QWidget):
         dictionary_events().libraries_changed.connect(self.refresh_scope)
         self.refresh_scope()
 
+    @property
+    def lookup_pending(self) -> bool:
+        return self._worker is not None or self._filter.is_pending
+
     def attach_footer(self, layout: QHBoxLayout) -> None:
         layout.addWidget(self._status, 1)
-        layout.addWidget(self._copy_btn)
+        layout.addWidget(self.copy_button)
 
     def focus_query(self, text: str | None = None) -> None:
         if text is not None:
-            self._search.setText(text)
-        self._search.setFocus()
-        self._search.selectAll()
+            self.search_input.setText(text)
+        self.search_input.setFocus()
+        self.search_input.selectAll()
 
     def copy_selected_translation(self) -> None:
-        row = self._table.selected_row()
+        row = self.results_table.selected_row()
         application = QApplication.instance()
         if row is None or application is None:
             return
@@ -169,7 +173,7 @@ class CurrentDictionaryView(QWidget):
         self._status.setText("译文已复制到剪贴板。")
 
     def _sync_copy_state(self) -> None:
-        self._copy_btn.setEnabled(self._table.selected_row() is not None)
+        self.copy_button.setEnabled(self.results_table.selected_row() is not None)
 
     @property
     def current_scope_text(self) -> str:
@@ -199,11 +203,11 @@ class CurrentDictionaryView(QWidget):
         self._rows = ()
         self._loaded_once = False
         self._filter.set_rows((), _search_document)
-        self._count.clear()
+        self.result_count.clear()
         self._status.clear()
         self._content_stack.setCurrentIndex(0)
         ComponentStyle.apply_state(self._status, SemanticState.INFO)
-        self._copy_btn.setEnabled(False)
+        self.copy_button.setEnabled(False)
         try:
             library = dictionary_library(self._ctx, self._base_dir)
             self._set_scope_text(f"当前范围：{library.game} · {library.source_locale} → {library.target_locale}")
@@ -253,9 +257,9 @@ class CurrentDictionaryView(QWidget):
     def _show_read_error(self, message: str) -> None:
         self._all_rows = ()
         self._rows = ()
-        self._table.replace_results((), self._search.text().strip())
-        self._count.clear()
-        self._copy_btn.setEnabled(False)
+        self.results_table.replace_results((), self.search_input.text().strip())
+        self.result_count.clear()
+        self.copy_button.setEnabled(False)
         unsupported = "不支持的词典文件" in message
         text = "检测到不支持的词典文件，无法读取。" if unsupported else (message.strip() or "无法读取词典。")
         self._empty_title.setText("无法读取词典")
@@ -269,24 +273,24 @@ class CurrentDictionaryView(QWidget):
             QMessageBox.warning(self, "不支持的词典文件" if unsupported else "词典读取失败", text)
 
     def _rebuild_library_choices(self, rows: tuple[_RawRow, ...], mains: tuple[str, ...]) -> None:
-        selected = self._library_combo.currentData()
+        selected = self.library_combo.currentData()
         names = list(dict.fromkeys([*mains, *(row[2] for row in rows if row[2])]))
-        previous = self._library_combo.blockSignals(True)
+        previous = self.library_combo.blockSignals(True)
         try:
-            self._library_combo.clear()
-            self._library_combo.addItem("全部库", None)
-            self._library_combo.addItem("个人库", "")
+            self.library_combo.clear()
+            self.library_combo.addItem("全部库", None)
+            self.library_combo.addItem("个人库", "")
             for name in names:
-                self._library_combo.addItem(f"主库：{name}", name)
-            idx = self._library_combo.findData(selected)
-            self._library_combo.setCurrentIndex(idx if idx >= 0 else 0)
+                self.library_combo.addItem(f"主库：{name}", name)
+            idx = self.library_combo.findData(selected)
+            self.library_combo.setCurrentIndex(idx if idx >= 0 else 0)
         finally:
-            self._library_combo.blockSignals(previous)
+            self.library_combo.blockSignals(previous)
 
     def _apply_library_filter(self) -> None:
         if self._closed:
             return
-        selected = self._library_combo.currentData()
+        selected = self.library_combo.currentData()
         filtered = (row for row in self._all_rows if selected is None or row[2] == selected)
         self._rows = tuple(
             (original, translation, _format_library_label(lib_name), source_mod)
@@ -300,14 +304,14 @@ class CurrentDictionaryView(QWidget):
             self._worker = None
 
     def _show_matches(self, matches: RowMatches) -> None:
-        query = self._search.text().strip()
+        query = self.search_input.text().strip()
         rows = (
             self._rows
             if isinstance(matches.rows, range) and len(matches.rows) == len(self._rows)
             else tuple(self._rows[i] for i in matches.rows)
         )
-        self._table.replace_results(rows, query)
-        self._count.setText(f"{len(rows)} 条结果")
+        self.results_table.replace_results(rows, query)
+        self.result_count.setText(f"{len(rows)} 条结果")
         if rows:
             self._content_stack.setCurrentIndex(0)
         elif self._loaded_once:
@@ -324,9 +328,9 @@ class CurrentDictionaryView(QWidget):
 
     def _search_status(self, pending: bool, error: str) -> None:
         if pending or error:
-            self._table.replace_results((), self._search.text().strip())
-            self._count.clear()
-            self._copy_btn.setEnabled(False)
+            self.results_table.replace_results((), self.search_input.text().strip())
+            self.result_count.clear()
+            self.copy_button.setEnabled(False)
         if error:
             _logger.warning("词典查询失败：%s", error)
 
@@ -364,35 +368,7 @@ class DictionaryLookupDialog(QDialog):
         self.view = CurrentDictionaryView(ctx, self, base_dir=base_dir)
         layout.addWidget(self.view, 1)
         self.finished.connect(self.view.close_view)
-        self.view._search.setFocus()
-
-    @property
-    def _search(self) -> QLineEdit:
-        return self.view._search
-
-    @property
-    def _library_combo(self) -> QComboBox:
-        return self.view._library_combo
-
-    @property
-    def _table(self) -> DictionaryResultsTable:
-        return self.view._table
-
-    @property
-    def _count(self) -> QLabel:
-        return self.view._count
-
-    @property
-    def _copy_btn(self) -> QPushButton:
-        return self.view._copy_btn
-
-    @property
-    def _worker(self) -> ApiWorker | None:
-        return self.view._worker
-
-    @property
-    def _filter(self) -> AsyncRowFilter:
-        return self.view._filter
+        self.view.focus_query()
 
     def focus_query(self, text: str | None = None) -> None:
         self.view.focus_query(text)

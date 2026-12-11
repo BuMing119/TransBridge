@@ -9,7 +9,7 @@ from PyQt6.QtWidgets import QMessageBox
 import pytest
 
 from tests.ui import test_ai_task_shutdown, test_inline_edit_recovery
-from transbridge.ui.shell import window_lifecycle
+from transbridge.ui.shell.window_lifecycle import lifecycle as window_lifecycle
 from transbridge.ui.workbench.translation_table_columns import COL_TRANSLATION
 
 qapp = test_ai_task_shutdown.qapp

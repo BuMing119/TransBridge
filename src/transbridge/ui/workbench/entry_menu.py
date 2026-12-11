@@ -4,11 +4,15 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING
 
 from PyQt6.QtGui import QActionGroup
 from PyQt6.QtWidgets import QMenu, QWidget
 
-from transbridge.converter.translation_entry import STAGE_LABELS
+from transbridge.converter.translation_entry import STAGE_LABELS, TranslationEntry
+
+if TYPE_CHECKING:
+    from .translation_reset import TranslationResetAction
 
 
 def populate_label_menu(
@@ -36,6 +40,36 @@ def populate_label_menu(
     label_menu.addSeparator()
     label_menu.addAction("管理标签…", on_manage_labels)
     label_menu.addAction("+ 新建标签…", on_create_label).setEnabled(not label_error)
+
+
+def build_preview_entry_menu(
+    *,
+    parent: QWidget,
+    clicked_entry: TranslationEntry,
+    reset: TranslationResetAction,
+    after_reset: Callable[[], None],
+    terminology_active: bool,
+    label_options: dict,
+    on_stage_change: Callable[[int], None],
+    on_dictionary_lookup: Callable[[str], None],
+) -> QMenu:
+    """Derive all preview menu choices from the same captured row selection."""
+    stages = {entry.stage for entry in reset.scope}
+
+    def cancel_translation() -> None:
+        if reset.run():
+            after_reset()
+
+    return build_entry_menu(
+        parent=parent,
+        current_stage=next(iter(stages)) if len(stages) == 1 else None,
+        on_stage_change=on_stage_change,
+        on_cancel_translation=cancel_translation,
+        cancel_translation_enabled=reset.enabled and not terminology_active,
+        on_dictionary_lookup=lambda: on_dictionary_lookup(clicked_entry.original),
+        dictionary_lookup_enabled=bool(clicked_entry.original.strip()),
+        **label_options,
+    )
 
 
 def build_entry_menu(

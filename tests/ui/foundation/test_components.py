@@ -24,6 +24,17 @@ def qapp():
     return QApplication.instance() or QApplication([])
 
 
+def test_tooltip_preserves_literal_markup_when_qtcore_loaded_before_gui(qapp, monkeypatch):
+    from PyQt6.QtGui import QTextDocumentFragment
+
+    from transbridge.ui.foundation.components import review
+
+    monkeypatch.setattr(review, "Qt", object())
+    assert review.literal_tooltip("Plain & simple") == "Plain & simple"
+    text = "<b>source</b> & target\n  <img src='missing'>"
+    assert QTextDocumentFragment.fromHtml(review.literal_tooltip(text)).toPlainText() == text
+
+
 def test_structure_styles_cover_the_component_contract_without_theme_colours() -> None:
     assert set(STATIC_STRUCTURE_STYLES) == set(ComponentKind)
     forbidden = re.compile(r"#|\brgba?\s*\(|\b(?:background-)?color\s*:|gradient|url\s*\(", re.IGNORECASE)

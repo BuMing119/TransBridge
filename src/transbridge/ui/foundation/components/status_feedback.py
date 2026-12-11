@@ -4,8 +4,10 @@
 from PyQt6.QtCore import QEvent, Qt, pyqtSignal
 from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QHBoxLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
-from . import ComponentDensity, ComponentKind, ComponentStyle, ElidedLabel, configure_dialog, reserve_text_width
+from .component_style import ComponentDensity, ComponentKind, ComponentStyle
+from .elided_label import ElidedLabel, reserve_text_width
 from .review import literal_tooltip, style_dialog_buttons
+from .surfaces import configure_dialog
 from .text_comparison import ReviewText
 
 

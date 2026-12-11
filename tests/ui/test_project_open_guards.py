@@ -74,7 +74,8 @@ def test_source_update_and_recovery_avoid_querying_lifecycle_during_open():
 def test_close_waits_until_gui_installation_finishes(monkeypatch):
     scheduled = []
     monkeypatch.setattr(
-        "transbridge.ui.shell.window_lifecycle.QTimer.singleShot", lambda interval, callback: scheduled.append(interval)
+        "transbridge.ui.shell.window_lifecycle.lifecycle.QTimer.singleShot",
+        lambda interval, callback: scheduled.append(interval),
     )
     lifecycle = WindowLifecycle.__new__(WindowLifecycle)
     lifecycle._attempt_id = 1

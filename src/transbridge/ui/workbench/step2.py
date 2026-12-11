@@ -23,8 +23,7 @@ from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 from transbridge.ui.project_labels import entry_label_key
 from transbridge.ui.shell.action_catalog import IntentId
 from transbridge.ui.workbench.dialogue_reading_order import DialogueReadingOrderCoordinator
-from transbridge.ui.workbench.entry_action_scope import resolve_entry_action_scope
-from transbridge.ui.workbench.entry_menu import build_entry_menu
+from transbridge.ui.workbench.entry_menu import build_preview_entry_menu
 from transbridge.ui.workbench.entry_refresh import prepare_entry_refresh
 from transbridge.ui.workbench.filters_presenter import (
     FiltersPresenter,
@@ -85,11 +84,7 @@ class Step2PreviewWidget(QWidget):
         self._ctx = ctx
         self._theme_view = theme_view
         self._entries: list[TranslationEntry] = []  # 全部词条
-        self._category_filters: set[str] = set()  # 多选分类标签
-        self._stage_filters: set[int] = set()  # 多选翻译状态标签（0=未翻译,1=有疑问,2=已翻译）
         self._labeled_count = 0
-        self._label_filters: set[str] = set()  # 标签筛选
-        self._focus_labeled: bool = False  # 只看有标签条目
         self._filtered_total = 0
         self._pending_locate_entry_id: str | None = None
         self._filter_scope: tuple[object, ...] | None = None
@@ -191,19 +186,6 @@ class Step2PreviewWidget(QWidget):
             theme_view=self._theme_view,
         )
         outer.addWidget(self._filters_view)
-        # Compatibility aliases while external consumers migrate to the public
-        # filter/selection ports.
-        self._category_filters = self._filters_view.category_filters
-        self._stage_filters = self._filters_view.stage_filters
-        self._label_filters = self._filters_view.label_filters
-        self._search_key = self._filters_view.search_key
-        self._search_orig = self._filters_view.search_original
-        self._search_trans = self._filters_view.search_translation
-        self._focus_btn = self._filters_view.focus_button
-        self._tags_widget = self._filters_view.category_widget
-        self._stage_tags_widget = self._filters_view.stage_widget
-        self._mark_tags_widget = self._filters_view.label_widget
-        self._search_widget = self._filters_view.search_widget
 
         # 词条表格（标记列 + 行背景色）
         self._table = TranslationTable(
@@ -351,9 +333,7 @@ class Step2PreviewWidget(QWidget):
             return
         self._summary = statistics.summary
         self._summary_view.set_summary(self._summary)
-        self._build_category_tags(statistics)
-        self._build_stage_tags(statistics)
-        self._build_label_tags(statistics)
+        self._refresh_filter_tags(statistics)
         self._update_count_label()
         self._update_workflow_actions()
 
@@ -407,20 +387,11 @@ class Step2PreviewWidget(QWidget):
             self._summary_view.set_summary(self._summary)
             self._entries = []
             self._dialogue_reading_order.set_entries(())
-            self._category_filters.clear()
-            self._stage_filters.clear()
+            self._filters_view.reset_source_tags(clear_focus=True)
             self._summary_view.set_stage_filter(frozenset())
             self._labels.load_page({})
             self._labeled_count = 0
-            self._label_filters.clear()
-            self._focus_labeled = False
-            self._filters_view.focus_labeled = False
             self._ctx.filter_state = self.get_filter_state()
-            self._filters_view.sync_focus_style()
-            self._focus_btn.setEnabled(False)
-            self._tags_widget.hide()
-            self._stage_tags_widget.hide()
-            self._mark_tags_widget.hide()
             self._filters_view.set_content_visible(False)
             self._filtered_total = 0
             self._terminology_preview.set_entries(())
@@ -440,57 +411,34 @@ class Step2PreviewWidget(QWidget):
         self._summary = statistics.summary
         self._summary_view.set_summary(self._summary)
         if content_changed:
-            self._category_filters.clear()
-            self._stage_filters.clear()
-
+            self._filters_view.reset_source_tags()
         self._labels.retain_entries(collection)
-        if content_changed:
-            self._label_filters.clear()
 
-        self._build_category_tags(statistics)
-        self._build_stage_tags(statistics)
-        self._build_label_tags(statistics)
+        self._refresh_filter_tags(statistics)
         self._filters_view.set_content_visible(True)
         self._populate_table()
 
-    # ── 表格填充 ──────────────────────────────────────────────────────────────
+    def _refresh_filter_tags(self, statistics):
+        self._labeled_count = self._filters_view.build_tags(
+            self._entries, statistics, label_library=self._labels.library, entry_labels=self._labels.assignments
+        )
+        self._summary_view.set_stage_filter(frozenset(self._filters_view.stage_filters))
+        self._table.set_labels_column_visible(self._labeled_count > 0)
 
-    # ── 标签样式 ────────────────────────────────────────────────────────────
-
-    # ── 分类筛选标签 ────────────────────────────────────────────────────────
-
-    def _build_category_tags(self, stats=None):
-        if stats is None:
-            stats = self._paging.statistics
-        self._filters_view.build_categories(self._entries, counts=None if stats is None else stats.categories)
-
-    def _on_category_tag_clicked(self, category: str | None):
-        self._filters_view.toggle_category(category)
-
-    # ── 翻译状态标签 ────────────────────────────────────────────────────────
-
-    # STAGE_LABELS 从 translation_entry 导入，不再本地定义
-
-    def _build_stage_tags(self, stats=None):
-        if stats is None:
-            stats = self._paging.statistics
+    def _build_stage_tags(self):
+        stats = self._paging.statistics
         self._filters_view.build_stages(self._entries, counts=None if stats is None else stats.stages)
-        self._summary_view.set_stage_filter(frozenset(self._stage_filters))
+        self._summary_view.set_stage_filter(frozenset(self._filters_view.stage_filters))
 
-    def _on_stage_tag_clicked(self, stage: int | None):
-        self._filters_view.toggle_stage(stage)
-
-    # ── 标签筛选与管理 ─────────────────────────────────────────────────────
-
-    def _build_label_tags(self, stats=None):
+    def _build_label_tags(self) -> None:
+        stats = (
+            self._paging.statistics
+            if self._paging.collection is not None
+            else self._ctx.workbench_statistics(self._entries)
+        )
         if stats is None:
-            if self._paging.collection is not None:
-                stats = self._paging.statistics
-                if stats is None:
-                    self._labeled_count = self._filters_view.build_labels((), {}, {}, counts={}, labeled_count=0)
-                    return
-            else:
-                stats = self._ctx.workbench_statistics(self._entries)
+            self._labeled_count = self._filters_view.build_labels((), {}, {}, counts={}, labeled_count=0)
+            return
         self._labeled_count = self._filters_view.build_labels(
             self._entries,
             self._labels.library,
@@ -498,27 +446,17 @@ class Step2PreviewWidget(QWidget):
             counts=stats.labels,
             labeled_count=stats.labeled,
         )
-        self._focus_labeled = self._filters_view.focus_labeled
         self._table.set_labels_column_visible(self._labeled_count > 0)
 
-    def _on_label_tag_clicked(self, lid: str | None):
-        self._filters_view.toggle_label(lid)
-
-    def _on_focus_toggle(self):
-        self._filters_view.toggle_focus()
-
     def _on_filters_changed(self) -> None:
-        self._focus_labeled = self._filters_view.focus_labeled
         self._ctx.filter_state = self.get_filter_state()
         if self._paging.collection is not None:
             self._filters_view.refresh_active_summary()
-            self._summary_view.set_stage_filter(frozenset(self._stage_filters))
+            self._summary_view.set_stage_filter(frozenset(self._filters_view.stage_filters))
             self._paging.request_query()
             return
         statistics = self._ctx.workbench_statistics(self._entries)
-        self._build_category_tags(statistics)
-        self._build_stage_tags(statistics)
-        self._build_label_tags(statistics)
+        self._refresh_filter_tags(statistics)
         self._populate_table()
 
     # ── 表格填充 ──────────────────────────────────────────────────────────────
@@ -673,29 +611,27 @@ class Step2PreviewWidget(QWidget):
         selected_ids = tuple(selected.identity for selected in self._row_selection.entries())
         entries = self._paging.selection_entries(self._entries)
         reset = TranslationResetAction(self._ctx, entry, entries=entries, selected_ids=selected_ids, parent=self)
-        scope = resolve_entry_action_scope(entry, entries, selected_ids)
-        stages = {selected.stage for selected in scope}
-        current_stage = next(iter(stages)) if len(stages) == 1 else None
-
-        def cancel_translation():
-            if reset.run():
-                self._summary = StatisticsSummary.from_entries(self._entries)
-                self._summary_view.set_summary(self._summary)
-                self._build_stage_tags()
-                self._populate_table()
-
-        return build_entry_menu(
-            current_stage=current_stage,
-            **self._labels.menu_options(scope, self._entries),
+        return build_preview_entry_menu(
+            parent=self,
+            clicked_entry=entry,
+            reset=reset,
+            after_reset=self._refresh_after_reset,
+            terminology_active=self._table.terminology_profile_active,
+            label_options=self._labels.menu_options(reset.scope, self._entries),
             on_stage_change=lambda stage: self._on_stage_change(
                 entry, stage, selected_ids=selected_ids, preferred_row=row
             ),
-            parent=self,
-            on_cancel_translation=cancel_translation,
-            cancel_translation_enabled=reset.enabled and not self._table.terminology_profile_active,
-            on_dictionary_lookup=lambda: self.dictionary_lookup_requested.emit(entry.original),
-            dictionary_lookup_enabled=bool(entry.original.strip()),
+            on_dictionary_lookup=self.dictionary_lookup_requested.emit,
         )
+
+    def _refresh_stage_summary(self) -> None:
+        self._summary = StatisticsSummary.from_entries(self._entries)
+        self._summary_view.set_summary(self._summary)
+        self._build_stage_tags()
+
+    def _refresh_after_reset(self) -> None:
+        self._refresh_stage_summary()
+        self._populate_table()
 
     def _on_bulk_stage_change(self, stage_val: int) -> None:
         def apply() -> None:
@@ -743,12 +679,9 @@ class Step2PreviewWidget(QWidget):
                 old_stage=change.previous_stage,
             )
             return
-        self._summary = StatisticsSummary.from_entries(self._entries)
-        self._summary_view.set_summary(self._summary)
-        self._build_stage_tags()
-        if self._stage_filters and any(
-            (change.previous_stage in self._stage_filters) != (change.entry.stage in self._stage_filters)
-            for change in changes
+        self._refresh_stage_summary()
+        if any(
+            self._filters_view.stage_membership_changed(change.previous_stage, change.entry.stage) for change in changes
         ):
             self._populate_table()
             return
@@ -767,15 +700,13 @@ class Step2PreviewWidget(QWidget):
     ) -> None:
         """Refresh counters and one row; re-filter only when membership may change."""
 
-        self._summary = StatisticsSummary.from_entries(self._entries)
-        self._summary_view.set_summary(self._summary)
-        self._build_stage_tags()
-        stage_membership_changed = bool(self._stage_filters) and (
-            (old_stage in self._stage_filters) != (entry.stage in self._stage_filters)
-        )
+        self._refresh_stage_summary()
+        stage_membership_changed = self._filters_view.stage_membership_changed(old_stage, entry.stage)
         needs_refilter = stage_membership_changed or (
             translation_filter_may_change
-            and bool(self._search_trans.text().strip() or self._filters_view.search_all.text().strip())
+            and bool(
+                self._filters_view.search_translation.text().strip() or self._filters_view.search_all.text().strip()
+            )
         )
         if needs_refilter:
             self._populate_table()
@@ -821,8 +752,6 @@ class Step2PreviewWidget(QWidget):
         """在表格中定位到指定条目（清除筛选，滚动到行并选中）。"""
         # 清除所有筛选以便目标行可见
         self._filters_view.apply_state(FilterState())
-        self._focus_labeled = False
-        self._filters_view.sync_focus_style()
         if self._paging.collection is not None:
             self._summary_view.set_stage_filter(frozenset())
             self._paging.request_query()
@@ -831,9 +760,7 @@ class Step2PreviewWidget(QWidget):
 
         # 更新标签UI
         statistics = self._ctx.workbench_statistics(self._entries)
-        self._build_category_tags(statistics)
-        self._build_stage_tags(statistics)
-        self._build_label_tags(statistics)
+        self._refresh_filter_tags(statistics)
 
         # 刷新表格
         self._pending_locate_entry_id = entry_id

@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from . import ComponentKind, ComponentStyle
+from .component_style import ComponentKind, ComponentStyle
 from .review import style_readonly_field
 
 

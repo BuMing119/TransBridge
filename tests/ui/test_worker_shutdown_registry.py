@@ -13,9 +13,8 @@ from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox, QStackedWidget, 
 import pytest
 
 from transbridge.ui.paratranz import project_panel
-from transbridge.ui.shell import window_lifecycle
 from transbridge.ui.shell.close_input_guard import CloseInputGuard
-from transbridge.ui.shell.window_lifecycle import WindowLifecycle
+from transbridge.ui.shell.window_lifecycle import WindowLifecycle, lifecycle as window_lifecycle
 from transbridge.ui.worker_registry import get_api_worker_registry
 from transbridge.ui.workers import ApiWorker
 

@@ -294,14 +294,14 @@ def test_scope_badge_updates_when_language_partition_changes(qapp, tmp_path) -> 
     try:
         view = window._dictionary_view
         assert view is not None
-        _wait_until(lambda: view._worker is None and view._table.model().rowCount() == 1)
+        _wait_until(lambda: not view.lookup_pending and view.results_table.model().rowCount() == 1)
         assert "en → zh" in window._scope_badge.text()
-        assert view._table.model().index(0, 1).data() == "你好"
+        assert view.results_table.model().index(0, 1).data() == "你好"
 
         encodings = TextEncodings(target_language="french")
         ctx.text_encodings_changed.emit()
-        _wait_until(lambda: view._worker is None and view._table.model().rowCount() == 1)
-        assert view._table.model().index(0, 1).data() == "Bonjour"
+        _wait_until(lambda: not view.lookup_pending and view.results_table.model().rowCount() == 1)
+        assert view.results_table.model().index(0, 1).data() == "Bonjour"
         assert "en → fr" in window._scope_badge.text()
     finally:
         window.close()
@@ -320,7 +320,7 @@ def test_ctrl_tab_shortcuts_switch_dual_views_from_focused_input(qapp, tmp_path)
         window.show()
         window.activateWindow()
         qapp.processEvents()
-        search_input = window._dictionary_view._search
+        search_input = window._dictionary_view.search_input
         search_input.setFocus()
         qapp.processEvents()
 

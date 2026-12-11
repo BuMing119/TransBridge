@@ -16,7 +16,8 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from . import ComponentDensity, ComponentKind, ComponentStyle, ElidedLabel
+from .component_style import ComponentDensity, ComponentKind, ComponentStyle
+from .elided_label import ElidedLabel
 
 
 class SelectionFooterBar(QFrame):

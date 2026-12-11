@@ -1,6 +1,8 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Shared surfaces and action hierarchy for previews shown before a write."""
 
+from html import escape
+
 from PyQt6.QtCore import QModelIndex, QSize, Qt
 from PyQt6.QtWidgets import (
     QDialogButtonBox,
@@ -18,12 +20,17 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from . import ComponentKind, ComponentStyle, SemanticState
+from .component_style import ComponentKind, ComponentStyle, SemanticState
 
 
 def literal_tooltip(text: str) -> str:
     """Keep tags from user content visible in Qt's auto-formatting tooltips."""
-    return Qt.convertFromPlainText(text) if Qt.mightBeRichText(text) else text
+    # Resolving a QtCore enum before QtGui loads can omit both text helpers.
+    if hasattr(Qt, "mightBeRichText") and hasattr(Qt, "convertFromPlainText"):
+        return Qt.convertFromPlainText(text) if Qt.mightBeRichText(text) else text
+    if "<" not in text and "&lt;" not in text:
+        return text
+    return f'<p style="white-space: pre-wrap">{escape(text)}</p>'
 
 
 def wrap_review_table(table: QTableView | QTreeView, parent: QWidget | None = None) -> QFrame:

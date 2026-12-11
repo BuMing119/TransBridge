@@ -187,15 +187,18 @@ def test_field_column_order_formatting_flat_rows_and_header_menu() -> None:
 
         def capture_menu(self_menu, *_args, **_kwargs):
             seen_titles.extend(action.text() for action in self_menu.actions())
+            next(action for action in self_menu.actions() if action.text() == "显示标签列").setChecked(False)
             return None
 
         QMenu.exec = capture_menu
         try:
-            table._on_header_context_menu(QPoint(5, 5))
+            table.horizontalHeader().customContextMenuRequested.emit(QPoint(5, 5))
         finally:
             QMenu.exec = original_exec
         assert "显示字段列" in seen_titles
         assert "显示类型 / 状态列" not in seen_titles
+        table.set_labels_column_visible(True)
+        assert table.isColumnHidden(COL_MARK)
     finally:
         table.close()
 
