@@ -1,11 +1,31 @@
 """The start-page directory searches real rows and retains the native opening flow."""
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QCoreApplication, QEvent, Qt
 from PyQt6.QtTest import QTest
 
 from tests.ui.responsive_layout_support import settle_layout, themed_layout_app as themed_layout_app
 from transbridge.ui.shell.start_center import RecentProjectViewState
 from transbridge.ui.shell.start_center_projects import StartCenterProjectsPanel
+
+
+def test_replacing_project_dialog_before_deferred_deletion_keeps_the_new_dialog(layout_app):
+    panel = StartCenterProjectsPanel()
+    panel.render((RecentProjectViewState("a", "城镇", "/a", True),), current=True)
+    item = panel.project_list.item(0)
+    try:
+        panel.project_list.project_invoked.emit(item)
+        first = panel._project_dialog
+        panel.project_list.project_invoked.emit(item)
+        current = panel._project_dialog
+        assert current is not None and current is not first
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert panel._project_dialog is current
+        current.close()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert panel._project_dialog is None
+    finally:
+        panel.close()
+        panel.deleteLater()
 
 
 def test_search_matches_source_or_name_and_opens_filtered_project(layout_app):

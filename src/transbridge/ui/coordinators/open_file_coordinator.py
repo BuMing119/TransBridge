@@ -8,7 +8,11 @@ from pathlib import Path
 
 from PyQt6.QtCore import Qt
 
-from transbridge.application.io.open_translation_file import prepare_open_file, register_opened_source
+from transbridge.application.io.open_translation_file import (
+    apply_open_file_dictionary,
+    prepare_open_file,
+    register_opened_source,
+)
 from transbridge.application.projects.dictionary_apply import automatic_dictionary_library
 from transbridge.application.projects.provisioning_models import PreparedSourceHydration
 from transbridge.ui.projection_types import CollectionSlot
@@ -49,7 +53,8 @@ class OpenFileCoordinator:
 
     def __init__(self, host, parser):
         self._host = host
-        self._parser = parser
+        self._capture_target = parser.capture_authoritative_target
+        self._can_publish = parser.can_publish_authoritative_source
         self._dialogs = set()
         self._running = False
 
@@ -60,7 +65,7 @@ class OpenFileCoordinator:
             self._host.show_message("正在打开文件，请等待当前任务完成。")
             return None
         context = self._host.context
-        authority = self._parser._capture_authoritative_target()
+        authority = self._capture_target()
         dialog = OpenFileDialog(parent=self._host)
         dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self._dialogs.add(dialog)
@@ -82,7 +87,7 @@ class OpenFileCoordinator:
         return dialog
 
     def _is_current(self, context, authority):
-        return self._host.context is context and self._parser._can_publish_authoritative_source(authority)
+        return self._host.context is context and self._can_publish(authority)
 
     def start(self, options, *, context, authority):
         if self._running:
@@ -106,8 +111,6 @@ class OpenFileCoordinator:
         commands = context.project_commands
 
         def prepare():
-            from .parse_coordinator import _apply_dictionary_to_collection
-
             encodings = effective_text_encodings(
                 runtime_context, context.project_text_encodings, context.text_encoding_defaults
             )
@@ -130,7 +133,7 @@ class OpenFileCoordinator:
                         options,
                         runtime_context,
                         apply_dictionary=partial(
-                            _apply_dictionary_to_collection,
+                            apply_open_file_dictionary,
                             library=library,
                             mod_file_id=Path(path).stem,
                             plugin_scope=Path(path).name,

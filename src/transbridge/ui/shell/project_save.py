@@ -13,9 +13,12 @@ _logger = logging.getLogger(__name__)
 
 
 class ProjectSaveCoordinator(QObject):
-    def __init__(self, host):
+    def __init__(self, host, *, save, on_save_result=None):
         super().__init__(host if isinstance(host, QObject) else None)
         self._host = host
+        self._save = save
+        self._callbacks = []
+        self._on_save_result = on_save_result
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._try_start)
@@ -31,30 +34,30 @@ class ProjectSaveCoordinator(QObject):
             host.destroyed.connect(self.close)
 
     def _identity(self):
-        return self._host._ctx.active_version_identity
+        return self._host.context.active_version_identity
 
     def _refresh_dictionary(self):
         if not self._closed:
             self._host.tool_windows.refresh_open_dictionary()
 
     def request(self, *, automatic, on_finished, worker_factory, include_dictionary=False, dictionary_source_key=None):
-        host, context = self._host, self._host._ctx
+        host, context = self._host, self._host.context
         if self._closed:
             if on_finished is not None:
                 QTimer.singleShot(0, lambda: on_finished(False))
             return True
         if getattr(context, "project_view_failed", False):
-            safe = getattr(host, "_close_pending", False) and not context.dirty
+            safe = getattr(host, "close_pending", False) and not context.dirty
             if not automatic and not safe:
                 host.show_message("工作台未能加载，请重新打开工程后再保存。")
             if on_finished is not None:
                 QTimer.singleShot(0, lambda: on_finished(safe))
             return True
-        if host._foreground_worker is not None and host._foreground_worker.isRunning():
+        if host.foreground_worker is not None and host.foreground_worker.isRunning():
             if not automatic:
                 host.show_message("另一项后台操作仍在进行，请稍候。")
             return False
-        if host._project_open_worker is not None or getattr(context, "project_opening", False):
+        if host.project_open_worker is not None or getattr(context, "project_opening", False):
             if not automatic:
                 host.show_message("项目仍在打开，请稍候。")
             return False
@@ -68,8 +71,8 @@ class ProjectSaveCoordinator(QObject):
             except Exception:
                 _logger.exception("无法准备当前来源的词典条目")
         if on_finished is not None:
-            host._save_callbacks.append(on_finished)
-        if host._save_worker is not None:
+            self._callbacks.append(on_finished)
+        if host.save_worker is not None:
             return True
         if self._waiting:
             if not automatic and self._automatic:
@@ -83,7 +86,7 @@ class ProjectSaveCoordinator(QObject):
         return True
 
     def _show_saving(self, automatic):
-        workbench = self._host._workbench
+        workbench = self._host.workbench
         if not automatic:
             workbench.show_step2_progress(0, "正在保存项目…")
             workbench.setEnabled(False)
@@ -94,20 +97,20 @@ class ProjectSaveCoordinator(QObject):
     def _try_start(self):
         if not self._waiting or self._closed:
             return
-        host, context = self._host, self._host._ctx
+        host, context = self._host, self._host.context
         if self._identity() != self._target:
             self._finish(False, context, self._automatic, cancelled=True)
             return
         if (
             self._dictionary_writer.busy
-            or host._project_open_worker is not None
+            or host.project_open_worker is not None
             or getattr(context, "project_opening", False)
-            or (host._foreground_worker is not None and host._foreground_worker.isRunning())
+            or (host.foreground_worker is not None and host.foreground_worker.isRunning())
         ):
             self._timer.start(25)
             return
         self._waiting = False
-        self._launch(host._save_current_project, context, self._automatic)
+        self._launch(self._save, context, self._automatic)
 
     def _launch(self, operation, context, automatic):
         host, worker, succeeded, incomplete = self._host, None, False, None
@@ -127,15 +130,15 @@ class ProjectSaveCoordinator(QObject):
             receipt = getattr(result, "value", None)
 
         def finished():
-            if host._save_worker is worker:
-                host._save_worker = None
+            if host.save_worker is worker:
+                host.save_worker = None
             if receipt:
                 self._dictionary_writer.submit(self._dictionary_sources.values(), receipt)
             self._finish(succeeded, context, automatic, incomplete=incomplete)
 
         try:
             worker = self._worker_factory(operation, route_http_errors=False)
-            host._save_worker = worker
+            host.save_worker = worker
             worker.result.connect(saved)
             worker.error.connect(self._error)
             worker.finished.connect(finished)
@@ -147,12 +150,12 @@ class ProjectSaveCoordinator(QObject):
             if worker is not None:
                 worker.deleteLater()
             return
-        host._workers.append(worker)
+        host.workers.append(worker)
 
     def _error(self, message, *, display=None):
         if self._closed:
             return
-        failed = getattr(self._host._workbench.project_bar, "set_save_failed", None)
+        failed = getattr(self._host.workbench.project_bar, "set_save_failed", None)
         if failed is not None:
             failed(message if display is None else display)
         self._host.show_message(f"保存失败：{message}" if display is None else message, error=True)
@@ -164,33 +167,32 @@ class ProjectSaveCoordinator(QObject):
             self._timer.stop()
         host = self._host
         current = False
-        callbacks, host._save_callbacks = host._save_callbacks, []
+        callbacks, self._callbacks = self._callbacks, []
         try:
             if not self._closed:
                 cancelled = cancelled or self._identity() != self._target
                 dirty = bool(context.dirty)
                 current = succeeded and not dirty and not cancelled
-                auto_saver = getattr(host, "_auto_saver", None)
-                if auto_saver is not None and not cancelled:
-                    auto_saver.record_save_result(succeeded)
+                if self._on_save_result is not None and not cancelled:
+                    self._on_save_result(succeeded)
                 if incomplete is not None and not cancelled:
                     if dirty:
-                        host._workbench.project_bar.set_save_completed(dirty=True)
+                        host.workbench.project_bar.set_save_completed(dirty=True)
                     else:
-                        host._workbench.project_bar.set_save_incomplete(incomplete)
+                        host.workbench.project_bar.set_save_incomplete(incomplete)
                     host.show_message(incomplete)
                 elif succeeded or cancelled:
-                    host._workbench.project_bar.set_save_completed(dirty=dirty)
+                    host.workbench.project_bar.set_save_completed(dirty=dirty)
                 if succeeded and incomplete is None and not automatic and not cancelled:
                     if current:
-                        host._workbench.project_bar.flash_saved()
+                        host.workbench.project_bar.flash_saved()
                         host.show_message("项目已保存")
                     else:
                         host.show_message("保存完成，但仍有新的更改待保存")
-                if not automatic and host._foreground_worker is None:
-                    host._workbench.hide_step2_progress()
-                if not automatic and not host._close_pending:
-                    host._workbench.setEnabled(True)
+                if not automatic and host.foreground_worker is None:
+                    host.workbench.hide_step2_progress()
+                if not automatic and not host.close_pending:
+                    host.workbench.setEnabled(True)
         except Exception:
             _logger.exception("Cannot acknowledge project save; current changes remain unsaved")
             current = False
@@ -205,4 +207,4 @@ class ProjectSaveCoordinator(QObject):
         self._closed = True
         self._timer.stop()
         if self._waiting:
-            self._finish(False, self._host._ctx, self._automatic, cancelled=True)
+            self._finish(False, self._host.context, self._automatic, cancelled=True)

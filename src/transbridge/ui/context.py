@@ -17,7 +17,8 @@ from transbridge.application.workbench_statistics import scope_statistics
 from transbridge.config.dictionary_preferences import DictionaryPreferences
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 from transbridge.paratranz.config_manager import ParatranzConfig
-from transbridge.ui.project_labels import entry_label_key, exact_label_key
+from transbridge.ui.paratranz_browsing import ParaTranzBrowsingState
+from transbridge.ui.project_labels import entry_label_key, exact_label_key, prepare_label_replacement
 from transbridge.ui.project_rows import ProjectRowsCollection
 from transbridge.ui.project_view_binding import ProjectViewBinding
 from transbridge.ui.projection_types import CollectionSlot, projected_variant_name
@@ -73,15 +74,11 @@ class AppContext(QObject):
         task_store=None,
     ):
         super().__init__(parent)
-        self._config: ParatranzConfig = ParatranzConfig.create_or_load()
-        self._current_user: dict | None = None
-        self._current_project: dict | None = None
+        self._browsing = ParaTranzBrowsingState(ParatranzConfig.create_or_load())
 
         # 多集合注册表
         self._slots: dict[str, CollectionSlot] = {}  # key = esp/eet 全路径
         self._active_key: str | None = None
-
-        self.mine_project_ids: set = set()  # 「我参与的」视图最近一次加载的项目 ID 集合
 
         # 持久化相关（ADR-006）
         self._workspace: WorkspaceState | None = None
@@ -216,55 +213,73 @@ class AppContext(QObject):
         self.workbench_row_selection.apply(entry_ids, action)
         return len(self.selected_entries)
 
-    # ── config ────────────────────────────────────────────────
+    # ── ParaTranz 浏览状态 ──────────────────────────────────────
 
     @property
     def config(self) -> ParatranzConfig:
-        return self._config
+        return self._browsing.config
 
     @config.setter
     def config(self, v: ParatranzConfig) -> None:
-        previous = self._config
-        self._config = v
-        user_id = getattr(v, "user_id", None)
-        if (
-            getattr(previous, "base_url", None) != getattr(v, "base_url", None)
-            or getattr(previous, "token", None) != getattr(v, "token", None)
-            or getattr(previous, "user_id", None) != user_id
-            or (self.current_user and self.current_user.get("id") != user_id)
-        ):
-            self.clear_paratranz_browsing()
+        if self._browsing.replace_config(v):
+            self._notify_browsing_cleared()
         self.config_changed.emit(v)
 
     def clear_paratranz_browsing(self) -> None:
-        self.mine_project_ids.clear()
-        self.current_project = None
-        self.current_user = None
+        self._browsing.clear()
+        self._notify_browsing_cleared()
 
-    # ── current_user ──────────────────────────────────────────
+    def _notify_browsing_cleared(self) -> None:
+        self.project_selected.emit(None)
+        self.user_changed.emit(None)
+        self.paratranz_permissions_changed.emit()
+
+    @property
+    def mine_project_ids(self) -> set[int]:
+        return self._browsing.mine_project_ids
+
+    @mine_project_ids.setter
+    def mine_project_ids(self, ids: set[int]) -> None:
+        self._browsing.mine_project_ids = ids
 
     @property
     def current_user(self) -> dict | None:
-        return self._current_user
+        return self._browsing.user
 
     @current_user.setter
     def current_user(self, v: dict | None) -> None:
-        self._current_user = v
+        self._browsing.user = v
         self.user_changed.emit(v)
         self.paratranz_permissions_changed.emit()
 
-    # ── current_project ───────────────────────────────────────
-
     @property
     def current_project(self) -> dict | None:
-        return self._current_project
+        return self._browsing.project
 
     @current_project.setter
     def current_project(self, v: dict | None) -> None:
-        self._current_project = v
+        self._browsing.project = v
         self.project_selected.emit(v)
 
+    def update_paratranz_members(self, project_id: int, members: list[dict]) -> None:
+        if self._browsing.update_members(project_id, members):
+            self.paratranz_permissions_changed.emit()
+
+    def paratranz_member_permission(self) -> int:
+        return self._browsing.member_permission()
+
+    def is_admin(self) -> bool:
+        return self.paratranz_member_permission() >= 3
+
+    def is_member(self) -> bool:
+        return self.paratranz_member_permission() >= 1
+
     # ── 多集合管理 ─────────────────────────────────────────────
+
+    def install_project_slots(self, slots: dict[str, CollectionSlot], *, initial_key: str | None) -> None:
+        """Install the validated slot projection before the project binding publishes its signals."""
+        self._slots = slots
+        self._active_key = initial_key if initial_key in slots else next(reversed(slots), None)
 
     def add_slot(self, key: str, slot: CollectionSlot) -> None:
         """注册或覆盖一个槽位，并激活它。"""
@@ -447,18 +462,13 @@ class AppContext(QObject):
     ):
         from transbridge.application.projects import ParaTranzTargetResolver
 
-        user_id = None
-        if self._current_user is not None:
-            user_id = self._current_user.get("id")
-        if user_id is None:
-            user_id = getattr(self._config, "user_id", None)
         return ParaTranzTargetResolver().resolve(
             binding=self._project_view.state.binding,
             binding_revision=self._project_view.state.project_revision,
             explicit_project_id=explicit_project_id,
             explicit_project_name=explicit_project_name,
-            endpoint=str(getattr(self._config, "base_url", "")),
-            account_user_id=user_id,
+            endpoint=str(getattr(self.config, "base_url", "")),
+            account_user_id=self._browsing.account_user_id,
             explicit_verified=explicit_verified,
         )
 
@@ -589,28 +599,10 @@ class AppContext(QObject):
         rejected = self._project_view.edit_rejection()
         if rejected is not None:
             return rejected
-        collection = self.collection
-        if exact_changes is not None:
-            exact_labels = exact_changes
-        elif isinstance(collection, ProjectRowsCollection):
-            exact_labels = collection.label_changes(
-                entry_labels, label_library, removing_library_labels=bool(self._label_library.keys() - label_library)
-            )
-        elif collection is None:
-            exact_labels = entry_labels
-        else:
-            exact_labels = {}
-            for entry in collection:
-                keys = (
-                    (entry.identity.serialize(),)
-                    if entry.requires_original_match
-                    else (entry.id, entry.identity.serialize(), entry.key)
-                )
-                labels = next((entry_labels[key] for key in keys if key in entry_labels), ())
-                exact_labels[entry.identity] = set(labels)
-        expected = (
-            {"only_listed": True} if exact_changes is not None or isinstance(collection, ProjectRowsCollection) else {}
+        exact_labels, only_listed = prepare_label_replacement(
+            self.collection, entry_labels, label_library, self._label_library, exact_changes=exact_changes
         )
+        expected = {"only_listed": True} if only_listed else {}
         if expected_project_revision is not None:
             expected["expected_project_revision"] = expected_project_revision
         if expected_variant_revision is not None:
@@ -683,35 +675,3 @@ class AppContext(QObject):
         当从 ThreadPoolExecutor 工作线程调用时，回调自动排队到主线程事件循环。
         """
         self.mutation_requested.emit(callback)
-
-    # ── helpers ───────────────────────────────────────────────
-
-    def update_paratranz_members(self, project_id: int, members: list[dict]) -> None:
-        """Apply a member response only to its project and notify permission views."""
-        if self._current_project is None or self._current_project.get("id") != project_id:
-            return
-        self._current_project["_members"] = list(members)
-        self.paratranz_permissions_changed.emit()
-
-    def paratranz_member_permission(self) -> int:
-        """Return the current account's verified project permission, or zero for a nonmember."""
-        if not self._current_project or not self._current_user:
-            return 0
-        uid = self._current_user.get("id")
-        if type(uid) is not int or uid <= 0:
-            return 0
-        if self._current_project.get("uid") == uid:
-            return 10
-        for m in self._current_project.get("_members", []):
-            if m.get("uid") == uid:
-                permission = m.get("permission", 1)
-                return permission if type(permission) is int and permission in (1, 2, 3, 10) else 0
-        return 0
-
-    def is_admin(self) -> bool:
-        """当前用户是否为当前项目的管理员或所有者。"""
-        return self.paratranz_member_permission() >= 3
-
-    def is_member(self) -> bool:
-        """当前用户是否为当前项目的成员（含所有者）。"""
-        return self.paratranz_member_permission() >= 1

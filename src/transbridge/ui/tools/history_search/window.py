@@ -122,8 +122,7 @@ class HistorySearchWindow(QDialog):
             dict_layout = QHBoxLayout(dict_bar)
             dict_layout.setContentsMargins(0, 0, 0, 0)
             dict_layout.setSpacing(8)
-            dict_layout.addWidget(self._dictionary_view._status, 1)
-            dict_layout.addWidget(self._dictionary_view._copy_btn)
+            self._dictionary_view.attach_footer(dict_layout)
             self._footer_stack.addWidget(dict_bar)
 
             hist_bar = QWidget(self._footer_stack)
@@ -258,42 +257,11 @@ class HistorySearchWindow(QDialog):
     def copy_button(self):
         return self._history_view.copy_button
 
-    @property
-    def _generation(self) -> int:
-        return self._history_view._generation
-
-    @_generation.setter
-    def _generation(self, value: int) -> None:
-        self._history_view._generation = value
-
-    @property
-    def _pool(self):
-        return self._history_view._pool
-
-    @_pool.setter
-    def _pool(self, value) -> None:
-        self._history_view._pool = value
-
     def copy_translation(self) -> None:
         self._history_view.copy_translation()
 
     def refresh_index(self) -> None:
         self._history_view.refresh_index()
-
-    def _start_query(self) -> None:
-        self._history_view._start_query()
-
-    def _schedule_query(self) -> None:
-        self._history_view._schedule_query()
-
-    def _accept_query(self, generation: int, page) -> None:
-        self._history_view._accept_query(generation, page)
-
-    def _reject_query(self, generation: int, error: object) -> None:
-        self._history_view._reject_query(generation, error)
-
-    def _finish_snapshot(self, snapshot) -> None:
-        self._history_view._finish_snapshot(snapshot)
 
     def _prepare_taskbar_identity(self) -> None:
         if self._taskbar_identity_applied or not self._taskbar_app_user_model_id:

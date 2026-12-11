@@ -3,7 +3,6 @@ from threading import Event, Lock
 from types import SimpleNamespace
 
 from transbridge.ai_translator.shared_term_pool import SharedTermPool
-from transbridge.ai_translator.term_database import TermDatabaseManager
 from transbridge.application.translation.task_scope import SourceTask
 from transbridge.config.llm import EmbeddingConfig, LLMConfig
 from transbridge.converter.translation_entry import TranslationEntry
@@ -121,10 +120,10 @@ def test_name_scan_never_initializes_semantic_vectors_or_mutates_run_config(tmp_
     def unexpected(*_):
         raise AssertionError("name planning must only read lexical terminology")
 
-    monkeypatch.setattr(TermDatabaseManager, "_init_vector_index", unexpected)
+    monkeypatch.setattr("transbridge.infra.embedding_client.create_embedding_client", unexpected)
     manager = task_name_preparation._manager(executor, _task(0))
     assert manager._load_completed
-    assert manager._vector_index is None
+    assert manager.semantic_match(["unrelated"]) == {}
     assert executor.config.enable_semantic_match is True
     assert executor.config.embedding.mode == "api"
 

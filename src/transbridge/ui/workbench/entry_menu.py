@@ -11,6 +11,33 @@ from PyQt6.QtWidgets import QMenu, QWidget
 from transbridge.converter.translation_entry import STAGE_LABELS
 
 
+def populate_label_menu(
+    label_menu,
+    *,
+    label_library,
+    assigned_labels,
+    label_error,
+    on_label_toggle,
+    on_manage_labels,
+    on_create_label,
+    hide_unavailable=False,
+) -> None:
+    if label_error:
+        label_menu.addAction(label_error).setEnabled(False)
+    if not label_error or not hide_unavailable:
+        if not label_library:
+            label_menu.addAction("暂无标签，请先创建").setEnabled(False)
+        for label_id, info in label_library.items():
+            action = label_menu.addAction(f"● {info['name']}")
+            action.setCheckable(True)
+            action.setChecked(label_id in assigned_labels)
+            action.setEnabled(not label_error)
+            action.toggled.connect(lambda checked, value=label_id: on_label_toggle(value, checked))
+    label_menu.addSeparator()
+    label_menu.addAction("管理标签…", on_manage_labels)
+    label_menu.addAction("+ 新建标签…", on_create_label).setEnabled(not label_error)
+
+
 def build_entry_menu(
     *,
     current_stage: int | None,
@@ -30,21 +57,15 @@ def build_entry_menu(
     """Build a stateless menu that emits intents through explicit callbacks."""
     menu = QMenu(parent)
     label_menu = menu.addMenu("标签")
-    if label_error:
-        label_menu.addAction(label_error).setEnabled(False)
-    if not label_library:
-        no_label = label_menu.addAction("暂无标签，请先创建")
-        no_label.setEnabled(False)
-    else:
-        for label_id, info in label_library.items():
-            action = label_menu.addAction(f"● {info['name']}")
-            action.setCheckable(True)
-            action.setChecked(label_id in assigned_labels)
-            action.setEnabled(not label_error)
-            action.toggled.connect(lambda checked, value=label_id: on_label_toggle(value, checked))
-    label_menu.addSeparator()
-    label_menu.addAction("管理标签…", on_manage_labels)
-    label_menu.addAction("+ 新建标签…", on_create_label).setEnabled(not label_error)
+    populate_label_menu(
+        label_menu,
+        label_library=label_library,
+        assigned_labels=assigned_labels,
+        label_error=label_error,
+        on_label_toggle=on_label_toggle,
+        on_manage_labels=on_manage_labels,
+        on_create_label=on_create_label,
+    )
 
     stage_menu = menu.addMenu("翻译状态")
     stage_group = QActionGroup(stage_menu)

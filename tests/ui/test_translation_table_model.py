@@ -12,9 +12,17 @@ from PyQt6.QtWidgets import QApplication, QTableView, QTableWidget
 import pytest
 
 from transbridge.converter.translation_entry import TranslationEntry
+from transbridge.ui.project_labels import entry_label_key
 from transbridge.ui.workbench.table_presenter import RenderSession
+from transbridge.ui.workbench.translation_model import LABEL_COLOR_ROLE
 from transbridge.ui.workbench.translation_table import TranslationTable
-from transbridge.ui.workbench.translation_table_columns import COL_CHECK, COL_KEY, COL_TRANSLATION, NUM_COLUMNS
+from transbridge.ui.workbench.translation_table_columns import (
+    COL_CHECK,
+    COL_KEY,
+    COL_MARK,
+    COL_TRANSLATION,
+    NUM_COLUMNS,
+)
 
 
 @pytest.fixture
@@ -32,6 +40,19 @@ def _entries(count):
     return tuple(
         TranslationEntry(str(i), f"key-{i}", f"Original {i}", f"Translation {i}", 1, None) for i in range(count)
     )
+
+
+def test_label_colour_follows_the_current_rows_and_library(table):
+    entries = _entries(2)
+    labels = {entry_label_key(entries[0]): {"review"}}
+    table.start_render(RenderSession(1, 1, entries), labels, {"review": {"color": "#112233", "name": "Review"}})
+    model = table.model()
+    assert model.index(0, COL_MARK).data(LABEL_COLOR_ROLE) == "#112233"
+    assert model.index(1, COL_MARK).data(LABEL_COLOR_ROLE) is None
+
+    table.start_logical_range(RenderSession(2, 2, ()), 5, {3: entries[0]}, labels, {})
+    assert model.index(0, COL_MARK).data(LABEL_COLOR_ROLE) is None
+    assert model.index(3, COL_MARK).data(LABEL_COLOR_ROLE) == ""
 
 
 def test_twenty_thousand_rows_replace_atomically_without_item_allocation(table):

@@ -157,6 +157,23 @@ def test_timeout_only_keeps_browsed_project_and_permissions(qapp, tmp_path, monk
     selection_changed.assert_not_called()
 
 
+def test_connection_change_clears_the_whole_browsing_state_before_first_notification(qapp, monkeypatch):
+    config = SimpleNamespace(base_url="old.example", token="old", user_id=7)
+    monkeypatch.setattr(ParatranzConfig, "create_or_load", lambda: config)
+    context = AppContext()
+    context.current_user = {"id": 7}
+    context.current_project = {"id": 21, "uid": 7}
+    context.mine_project_ids = {21}
+    observed = []
+    context.project_selected.connect(
+        lambda value: observed.append((value, context.current_user, set(context.mine_project_ids), context.is_admin()))
+    )
+    context.config = SimpleNamespace(base_url="new.example", token="new", user_id=8)
+    assert observed == [(None, None, set(), False)]
+    context.update_paratranz_members(21, [{"uid": 7, "permission": 3}])
+    assert context.current_project is None
+
+
 def test_verification_discovering_another_account_invalidates_old_permissions(qapp, tmp_path, monkeypatch):
     config = ParatranzConfig(
         token="token", user_id=7, environment={}, credential_store=MemoryStore(), config_path=tmp_path / "ui.ini"

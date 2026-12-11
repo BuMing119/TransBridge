@@ -5,8 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from transbridge.ai_translator import translator as translator_module
-from transbridge.ai_translator.translator import AutoTranslator, _CancelledByStop
+from transbridge.ai_translator.translator import monitored_request as requests
 from transbridge.application.translation.ai_request_budget import AiRequestBudget
 from transbridge.infra.limited_llm_client import LimitedLLMClient
 from transbridge.ui.tools.ai_translator.source_execution import SourceOutcome
@@ -25,9 +24,7 @@ def test_cancel_keeps_worker_and_request_resources_alive_until_provider_exits(mo
             # the old abandoned-request bug. Unbounded waits retain semantics.
             return super().wait(None if timeout is None else min(timeout, 0.02))
 
-    monkeypatch.setattr(
-        translator_module, "threading", SimpleNamespace(Event=FastDeadlineEvent, Thread=threading.Thread)
-    )
+    monkeypatch.setattr(requests, "threading", SimpleNamespace(Event=FastDeadlineEvent, Thread=threading.Thread))
 
     class Client:
         def chat(self, _messages, _tokens):
@@ -48,11 +45,10 @@ def test_cancel_keeps_worker_and_request_resources_alive_until_provider_exits(mo
             self.pause = pause_event
 
         def execute(self, task):
-            translator = AutoTranslator.__new__(AutoTranslator)
-            translator._llm = LimitedLLMClient(Client(), budget, cancel_event=self.stop)
+            client = LimitedLLMClient(Client(), budget, cancel_event=self.stop)
             try:
-                translator._monitored_chat([], 0, self.pause, self.stop)
-            except _CancelledByStop:
+                requests.monitored_chat(client, [], 0, self.pause, self.stop)
+            except requests.TranslationRequestStopped:
                 return SourceOutcome(task, cancelled=True)
             finally:
                 resources_closed.set()

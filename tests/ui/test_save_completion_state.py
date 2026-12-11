@@ -10,6 +10,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtWidgets import QApplication  # noqa: E402
 import pytest  # noqa: E402
 
+from tests.ui.fixtures.save_window import SaveWindowHost  # noqa: E402
 from transbridge.application.contracts import Diagnostic, OperationCounts, OperationResult  # noqa: E402
 from transbridge.ui.main_window import MainWindow  # noqa: E402
 from transbridge.ui.workbench._project_bar import ProjectBar  # noqa: E402
@@ -45,12 +46,11 @@ def save_host():
     )
     bar = ProjectBar(context)
     bar.refresh()
-    host = SimpleNamespace(
+    host = SaveWindowHost(
         _ctx=context,
         _foreground_worker=None,
         _project_open_worker=None,
         _save_worker=None,
-        _save_callbacks=[],
         _workers=[],
         _close_pending=False,
         _workbench=SimpleNamespace(

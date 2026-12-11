@@ -12,21 +12,7 @@ from transbridge.application.translation.task_config_snapshot import execution_s
 from transbridge.application.translation.task_recovery import TaskRecoveryStore
 from transbridge.application.translation.task_scope import SourceTask
 
-from .task_recovery_persistence import RecoveryInitialization, RecoverySource, RecoveryUpdate
-
-_STATES = frozenset({
-    "preparing",
-    "running",
-    "applying",
-    "pending_confirmation",
-    "partial",
-    "failed",
-    "completed",
-    "cancelled",
-    "cancelling",
-    "interrupted",
-    "error",
-})
+from .task_recovery_persistence import SUPPORTED_STATES, RecoveryInitialization, RecoverySource, RecoveryUpdate
 
 
 def configure_recovery(window, record, restart=False):
@@ -233,7 +219,7 @@ class TaskRecoveryBinding(QObject):
         if self.store is None:
             return
         state = run.state
-        if state not in _STATES:
+        if state not in SUPPORTED_STATES:
             raise ValueError(f"无法记录未知任务状态：{state}")
         if getattr(run, "user_cancelled", False):
             state = "cancelled"

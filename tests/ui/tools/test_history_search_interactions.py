@@ -30,10 +30,11 @@ class _RefreshTasks(_Tasks):
 def _window(app):
     tasks = _RefreshTasks()
     window = HistorySearchWindow(_Index(), tasks, OwnerRef("owner", "history-search"))
-    window._pool.waitForDone(3000)
+    history = window._history_view
+    history._pool.waitForDone(3000)
     window.show()
     settle_layout(app)
-    window._pool = _QueuedPool()
+    history._pool = _QueuedPool()
     return window, tasks
 
 
@@ -44,9 +45,10 @@ def test_enter_in_search_submits_one_query_without_triggering_index_refresh(layo
         QTest.keyClicks(window.search_edit, "Dragon")
         QTest.keyClick(window.search_edit, Qt.Key.Key_Return)
         assert tasks.refresh_count == 0
-        assert len(window._pool.requests) == 1
+        history = window._history_view
+        assert len(history._pool.requests) == 1
         QTest.qWait(300)
-        assert len(window._pool.requests) == 1
+        assert len(history._pool.requests) == 1
     finally:
         window.close()
 
@@ -56,7 +58,8 @@ def test_results_keep_full_values_when_the_neutral_table_elides_long_text(layout
     try:
         translation = "<全文>\n" + "相同前缀" * 100 + "可复制的末尾"
         hit = _hit(translation)
-        window._accept_query(window._generation, HistorySearchPage((hit,), 1))
+        history = window._history_view
+        history._accept_query(history._generation, HistorySearchPage((hit,), 1))
         assert window.results.parentWidget().objectName() == "tbTableSurface"
         assert not window.results.showGrid() and not window.results.alternatingRowColors()
         assert window.results.verticalHeader().isHidden()
@@ -73,8 +76,9 @@ def test_results_keep_full_values_when_the_neutral_table_elides_long_text(layout
 def test_changed_or_failed_query_cannot_copy_old_rows_and_retry_restores_selection(layout_app, changed):
     window, _tasks = _window(layout_app)
     try:
-        original_generation = window._generation
-        window._accept_query(original_generation, HistorySearchPage((_hit("previous translation"),), 1))
+        history = window._history_view
+        original_generation = history._generation
+        history._accept_query(original_generation, HistorySearchPage((_hit("previous translation"),), 1))
         assert window.copy_button.isEnabled()
         layout_app.clipboard().setText("untouched")
         if changed == "keyword":
@@ -86,14 +90,14 @@ def test_changed_or_failed_query_cannot_copy_old_rows_and_retry_restores_selecti
         assert window.sources.count() == 0
         window.copy_translation()
         assert layout_app.clipboard().text() == "untouched"
-        window._accept_query(original_generation, HistorySearchPage((_hit("late translation"),), 1))
+        history._accept_query(original_generation, HistorySearchPage((_hit("late translation"),), 1))
         assert window.results.rowCount() == 0
         QTest.keyClick(window.search_edit, Qt.Key.Key_Return)
-        window._reject_query(window._generation, RuntimeError("synthetic failure"))
+        history._reject_query(history._generation, RuntimeError("synthetic failure"))
         assert not window.copy_button.isEnabled()
         assert "失败" in window.status_label.text()
         QTest.keyClick(window.search_edit, Qt.Key.Key_Return)
-        window._accept_query(window._generation, HistorySearchPage((_hit("current translation"),), 1))
+        history._accept_query(history._generation, HistorySearchPage((_hit("current translation"),), 1))
         assert window.copy_button.isEnabled()
         QTest.mouseClick(window.copy_button, Qt.MouseButton.LeftButton)
         assert layout_app.clipboard().text() == "current translation"

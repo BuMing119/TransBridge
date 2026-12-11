@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from threading import Event
+from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
@@ -21,15 +23,32 @@ from transbridge.ui.workbench.resident_rows import (
 )
 from transbridge.ui.workers import ApiWorker
 
+if TYPE_CHECKING:
+    from transbridge.ui.workbench.translation_table import TranslationTable
+
 _DEFAULT_QUERY = FilterState(), (None, False)
 
 
 class WorkbenchProjectPaging(QObject):
-    statistics_ready = pyqtSignal()
+    page_ready = pyqtSignal(object, object, object, int)
+    statistics_ready = pyqtSignal(object, object)
+    entry_edit_requested = pyqtSignal(object)
+    scope_selection_changed = pyqtSignal()
+    terminology_window_changed = pyqtSignal(object)
+    error_changed = pyqtSignal(str)
 
-    def __init__(self, host) -> None:
-        super().__init__(host)
-        self.host = host
+    def __init__(
+        self,
+        parent: QObject,
+        *,
+        table: TranslationTable,
+        filter_state: Callable[[], FilterState],
+        terminology_active: Callable[[], bool],
+    ) -> None:
+        super().__init__(parent)
+        self._table = table
+        self._filter_state = filter_state
+        self._terminology_active = terminology_active
         self.collection = None
         self.worker = None
         self.sort = (None, False)
@@ -53,14 +72,17 @@ class WorkbenchProjectPaging(QObject):
         self._viewport_timer = QTimer(self)
         self._viewport_timer.setSingleShot(True)
         self._viewport_timer.timeout.connect(self._load_viewport)
-        bar = host._table.verticalScrollBar()
+        bar = table.verticalScrollBar()
         bar.valueChanged.connect(self._queue_viewport)
         bar.rangeChanged.connect(self._queue_viewport)
-        host._table.scope_sort_requested.connect(self._sort_requested)
-        host._table.scope_select_all_requested.connect(self._select_all)
-        host._table.selectionModel().selectionChanged.connect(self._selection_changed)
-        host._ctx.dirty_changed.connect(self._queue_resident)
-        host._ctx.dirty_changed.connect(self._queue_statistics)
+        table.scope_sort_requested.connect(self._sort_requested)
+        table.scope_select_all_requested.connect(self._select_all)
+        table.selectionModel().selectionChanged.connect(self._selection_changed)
+        parent.destroyed.connect(self.close)
+
+    def source_changed(self):
+        self._queue_resident()
+        self._queue_statistics()
 
     def refresh(self, collection) -> bool:
         collection = collection if isinstance(collection, ProjectRowsCollection) else None
@@ -184,7 +206,7 @@ class WorkbenchProjectPaging(QObject):
         return None
 
     def selected_row_entry_ids(self):
-        table = self.host._table
+        table = self._table
         if self.query_ready:
             identities = self.result.identities
             return tuple(key for start, end in table.selected_row_spans() for key in identities[start : end + 1])
@@ -193,20 +215,20 @@ class WorkbenchProjectPaging(QObject):
     def selection_needs_query(self):
         if self.collection is None or self._result_key == self._query_key():
             return False
-        table = self.host._table
+        table = self._table
         return sum(end - start + 1 for start, end in table.selected_row_spans()) > len(table.selected_entry_ids())
 
-    def selection_entries(self):
+    def selection_entries(self, displayed):
         if self.collection is not None and self._result_key == self._query_key():
             return self.result.entries
-        return self.host._entries
+        return displayed
 
-    def selection_labels(self):
+    def selection_labels(self, displayed):
         if self.collection is not None and self._result_key == self._query_key():
             return self.result.labels
-        return self.host._entry_labels
+        return displayed
 
-    def label_target_error(self, targets):
+    def label_target_error(self, targets, displayed_entries):
         if self.collection is not None:
             if self._resident is None:
                 return "请等待完整的工程标签范围准备完成。"
@@ -215,7 +237,7 @@ class WorkbenchProjectPaging(QObject):
                 return ""
             entries = rows.entries
         else:
-            entries = self.host._entries
+            entries = displayed_entries
         from transbridge.application.workbench_filters import entry_label_key
 
         aliases = LabelAliases()
@@ -242,7 +264,7 @@ class WorkbenchProjectPaging(QObject):
         # A task row can navigate its cached relationships immediately. Ordinary
         # rows still need the complete opening filter for previous/next editing.
         if task_entry or self.when_ready(lambda: self.open_entry(key)):
-            self.host.entry_edit_requested.emit(key)
+            self.entry_edit_requested.emit(key)
 
     def locate(self, target, *, select=False):
         if not self.when_ready(lambda: self.locate(target, select=select)):
@@ -252,13 +274,13 @@ class WorkbenchProjectPaging(QObject):
         positions = self.result.rows.positions if isinstance(target, str) else self.result.rows.key_positions
         row = positions.get(target)
         if row is not None:
-            self.host._table.focus_row(row, select=select)
+            self._table.focus_row(row, select=select)
 
     def _select_all(self):
         if self.collection is None or not self.when_ready(self._select_all):
             return
         self._selected_query = self._query_key()
-        self.host._update_workflow_actions()
+        self.scope_selection_changed.emit()
 
     def _selection_changed(self, *_):
         if not self._rendering:
@@ -275,7 +297,7 @@ class WorkbenchProjectPaging(QObject):
         return (
             self.collection,
             self.collection.collection_revision,
-            self.host._filters_view.state(),
+            self._filter_state(),
             self.sort,
         )
 
@@ -292,7 +314,7 @@ class WorkbenchProjectPaging(QObject):
         if (
             self.collection is not None
             and not self._closed.is_set()
-            and (not self.resident_ready or self.host._terminology_preview.profile_label is not None)
+            and (not self.resident_ready or self._terminology_active())
         ):
             self._viewport_timer.start(0)
 
@@ -300,18 +322,17 @@ class WorkbenchProjectPaging(QObject):
         if self.worker is not None or self.collection is None or self._closed.is_set():
             return
         collection = self.collection
-        first, last = self.host._table.viewport_rows()
+        first, last = self._table.viewport_rows()
         if last < first:
             return
         start = first // WORKBENCH_PAGE_SIZE * WORKBENCH_PAGE_SIZE
         requested = tuple(range(start, last + 1, WORKBENCH_PAGE_SIZE))
         if self.resident_ready:
-            if requested != self._terminology_window and self.host._terminology_preview.profile_label is not None:
+            if requested != self._terminology_window and self._terminology_active():
                 self._terminology_window = requested
                 visible = (self.result or self._resident).entries
                 stop = requested[-1] + WORKBENCH_PAGE_SIZE
-                self.host._terminology_preview.set_entries(visible[start:stop], viewport_only=True)
-                self.refresh_terminology_projection()
+                self.terminology_window_changed.emit(visible[start:stop])
             return
         offsets = collection.missing_pages(requested)
         if not offsets:
@@ -354,42 +375,25 @@ class WorkbenchProjectPaging(QObject):
     def _display(self):
         if self.collection is None:
             return
-        host = self.host
         total, rows, _scope = self.table_range()
         if not isinstance(rows, ResidentTableRows):
             labels = self.collection.labels()
             entries = tuple(rows.values())
         else:
             labels = (self.result or self._resident).labels
-            first, last = host._table.viewport_rows()
-            if host._table.render_session.content_scope != _scope:
+            first, last = self._table.viewport_rows()
+            if self._table.render_session.content_scope != _scope:
                 first, last = 0, WORKBENCH_PAGE_SIZE - 1
             start = first // WORKBENCH_PAGE_SIZE * WORKBENCH_PAGE_SIZE
             self._terminology_window = tuple(range(start, last + 1, WORKBENCH_PAGE_SIZE))
             stop = (max(first, last) // WORKBENCH_PAGE_SIZE + 1) * WORKBENCH_PAGE_SIZE
             entries = rows.entries[start:stop]
-        host._entries = list(entries)
-        host._entry_labels = labels
-        host._filters_view.set_content_visible(True)
         self._rendering = True
         try:
-            host._terminology_preview.set_entries(host._entries, viewport_only=True)
-            host._populate_table()
+            self.page_ready.emit(self.collection, entries, labels, total)
         finally:
             self._rendering = False
-        host._filtered_total = total
-        host._update_count_label()
-        host._update_workflow_actions()
         self._queue_viewport()
-
-    def refresh_terminology_projection(self):
-        host = self.host
-        preview = host._terminology_preview
-        host._footer.set_terminology(preview.message)
-        host._table.set_terminology_projection(
-            preview.projection, profile_label=preview.profile_label, pending=preview.pending, error=preview.error
-        )
-        host._table.viewport().update()
 
     def _request_statistics(self):
         collection = self.collection
@@ -398,7 +402,7 @@ class WorkbenchProjectPaging(QObject):
         key = self._read_key()
         if key == self._statistics_key:
             return
-        worker = ApiWorker(lambda: self.host._ctx.workbench_statistics(collection), route_http_errors=False)
+        worker = ApiWorker(collection.workbench_statistics, route_http_errors=False)
         self._statistics_worker = worker
         errors = []
 
@@ -406,14 +410,7 @@ class WorkbenchProjectPaging(QObject):
             if self._read_key() == key and not self._closed.is_set():
                 self.statistics = value
                 self._statistics_key = key
-                self.host._summary = value.summary
-                self.host._summary_view.set_summary(value.summary)
-                self.host._build_category_tags()
-                self.host._build_stage_tags()
-                self.host._build_label_tags()
-                self.host._update_count_label()
-                self.host._update_workflow_actions()
-                self.statistics_ready.emit()
+                self.statistics_ready.emit(collection, value)
 
         def finished():
             self._statistics_worker = None
@@ -439,7 +436,13 @@ class WorkbenchProjectPaging(QObject):
             return self.statistics.stages
         return None
 
+    @property
+    def closed(self) -> bool:
+        return self._closed.is_set()
+
     def close(self):
+        if self._closed.is_set():
+            return
         self._closed.set()
         self._viewport_timer.stop()
         self._resident_cancel.set()
@@ -484,8 +487,8 @@ class WorkbenchProjectPaging(QObject):
 
     def _error(self, error):
         self._error_key = self._read_key()
-        self.host._footer.set_error(f"无法加载当前工程的词条。若未自动恢复，请重新打开工程。\n{error}")
+        self.error_changed.emit(f"无法加载当前工程的词条。若未自动恢复，请重新打开工程。\n{error}")
 
     def _clear_error(self):
         self._error_key = None
-        self.host._footer.set_error("")
+        self.error_changed.emit("")

@@ -5,16 +5,15 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from dataclasses import dataclass, field
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from transbridge.ai_translator.activity import batch_message
 from transbridge.application.security import diagnostic_exception_text
 from transbridge.application.translation.entry_alias import ai_entry_id, ai_entry_key
 from transbridge.application.translation.task_scope import SourceTask
 
+from .source_outcome import SourceOutcome as SourceOutcome
 from .source_reporting import (
     build_source_snapshot as build_source_snapshot,
     build_task_record as build_task_record,
@@ -23,29 +22,6 @@ from .source_reporting import (
 from .workflow_log_store import WorkflowLogStore
 
 logger = logging.getLogger(__name__)
-
-if TYPE_CHECKING:
-    from .result_presenter import PolishApplySummary
-
-
-@dataclass
-class SourceOutcome:
-    task: SourceTask
-    translation: object | None = None
-    polish: dict = field(default_factory=dict)
-    polish_summary: PolishApplySummary | None = None
-    error: str = ""
-    failed_keys: tuple[str, ...] = ()
-    snapshot: object | None = None
-    report: object | None = None
-    log_dir: str = ""
-    diagnostics: tuple = ()
-    cancelled: bool = False
-    record_snapshot: object | None = None
-
-    @property
-    def successful(self) -> bool:
-        return not self.error and not self.failed_keys
 
 
 class SourceExecutor:
@@ -186,7 +162,7 @@ class SourceExecutor:
         from transbridge.ai_translator.translator import AutoTranslator, TranslatorConfig
         from transbridge.application.translation import FilesystemTranslationCheckpointPort
 
-        from .source_terms import source_run_id, source_terminology_path
+        from .source_run_identity import source_run_id, source_terminology_path
         from .task_translation_resume import postprocess_recovery_options
         from .workflow_logging_client import WorkflowLoggingLLMClient
 

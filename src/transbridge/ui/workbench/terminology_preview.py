@@ -15,7 +15,7 @@ from transbridge.application.terminology_profiles.entry_projection import Profil
 from transbridge.application.terminology_profiles.projection import TerminologyProfileProjector
 from transbridge.application.terminology_profiles.transition_projection import same_profile_revision
 
-from .terminology_alignment import AlignmentConsentRequired, AlignmentPreviewCall, PreviewAlignmentCancellation
+from .terminology_alignment_worker import AlignmentConsentRequired, AlignmentPreviewCall, PreviewAlignmentCancellation
 
 
 def profile_snapshot_key(profile, base, source_profile=None):

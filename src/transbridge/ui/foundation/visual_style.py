@@ -12,6 +12,7 @@ from .paratranz_panel_style import compile_paratranz_panel_style
 from .smart_assistant_style import compile_smart_assistant_style
 from .start_center_style import compile_start_center_style
 from .task_visual_style import compile_task_visual_styles
+from .terminology_workbench_style import compile_terminology_workbench_style
 
 if TYPE_CHECKING:
     from .theme_service import ThemeSnapshot
@@ -41,7 +42,6 @@ def compile_application_stylesheet(snapshot: ThemeSnapshot) -> str:
     subtle_border = _CssColor("mid")
     control_hover = _CssColor("light")
     nav_selected = _CssColor("light")
-    row_alternate = _CssColor("alternate-base")
     header_surface = _CssColor("midlight")
     selected_row = _CssColor("highlight")
     selected_row_text = _CssColor("highlighted-text")
@@ -106,125 +106,7 @@ QToolButton[tbNavIntent="true"]:pressed {{
     color: {text.canonical};
 }}
 
-QFrame#terminologyWorkbenchSurface {{
-    color: {text.canonical};
-    background: {window.canonical};
-    border: 0;
-    border-radius: 0;
-}}
-QFrame#terminologyHeader {{
-    background: {surface.canonical};
-    border: 0;
-    border-bottom: 1px solid {subtle_border.canonical};
-}}
-QFrame#terminologyWorkspaceCard {{
-    color: {text.canonical};
-    background: {surface.canonical};
-    border: 1px solid {subtle_border.canonical};
-    border-radius: {radius_large}px;
-}}
-QFrame#terminologyOperationNotice {{
-    color: {text.canonical};
-    background: {surface.canonical};
-    border: 0;
-    border-top: 1px solid {subtle_border.canonical};
-}}
-QPushButton[tbTerminologyMenuButton="true"] {{
-    padding-right: 22px;
-}}
-QPushButton[tbTerminologyMenuButton="true"]::menu-indicator {{
-    subcontrol-origin: padding;
-    subcontrol-position: right center;
-    right: 6px;
-}}
-QLabel[tbTerminologyBrandTitle="true"] {{
-    color: {text.canonical};
-    font-size: 15pt;
-    font-weight: 650;
-}}
-QLabel[tbTerminologyProjectTitle="true"] {{
-    color: {text.canonical};
-    font-size: 12pt;
-    font-weight: 600;
-}}
-QFrame#terminologyTopNavigation {{
-    background: transparent;
-    border: 0;
-}}
-QToolButton[tbTerminologyCompactNav="true"] {{
-    color: {text.canonical};
-    background: transparent;
-    border: 0;
-    border-radius: {radius}px;
-    min-height: 32px;
-    padding: 0 12px;
-    font-size: 10pt;
-}}
-QToolButton[tbTerminologyCompactNav="true"]:hover {{
-    color: {focus.canonical};
-    background: {control_hover.canonical};
-}}
-QToolButton[tbTerminologyCompactNav="true"]:checked {{
-    color: {focus.canonical};
-    background: {nav_selected.canonical};
-    font-weight: 600;
-}}
-QStackedWidget#terminologyObjectPages {{
-    background: {window.canonical};
-    border: 0;
-}}
-QLabel[tbTerminologyPageTitle="true"] {{
-    color: {text.canonical};
-    font-size: 22pt;
-    font-weight: 650;
-}}
-QLabel[tbTerminologySectionTitle="true"] {{
-    color: {text.canonical};
-    font-size: 14pt;
-    font-weight: 600;
-}}
-QLabel[tbTerminologyMetric="true"] {{
-    color: {text.canonical};
-    font-size: 20pt;
-    font-weight: 650;
-}}
-QFrame[tbTerminologyCard="true"] {{
-    color: {text.canonical};
-    background: {surface.canonical};
-    border: 1px solid {subtle_border.canonical};
-    border-radius: {radius_large}px;
-}}
-QFrame[tbTerminologySoftCard="true"] {{
-    color: {text.canonical};
-    background: {row_alternate.canonical};
-    border: 1px solid {subtle_border.canonical};
-    border-radius: {radius_large}px;
-}}
-QFrame[tbTerminologyAlert="true"] {{
-    color: {warning.canonical};
-    background: {header_surface.canonical};
-    border: 1px solid {warning.canonical};
-    border-radius: {radius_large}px;
-}}
-QFrame[tbTerminologyListRow="true"] {{
-    background: transparent;
-    border: 0;
-    border-bottom: 1px solid {header_surface.canonical};
-}}
-QPushButton[tbTerminologyFilter="true"] {{
-    color: {muted.canonical};
-    background: transparent;
-    border: 0;
-    border-bottom: 2px solid transparent;
-    border-radius: 0;
-    min-height: {control_height}px;
-    padding: 0 12px;
-}}
-QPushButton[tbTerminologyFilter="true"]:checked {{
-    color: {focus.canonical};
-    border-bottom-color: {focus.canonical};
-    font-weight: 600;
-}}
+{compile_terminology_workbench_style(radius=radius, radius_large=radius_large, control_height=control_height)}
 QPushButton#tbNavigationUser {{
     color: {text.canonical};
     background: transparent;

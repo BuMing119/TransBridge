@@ -50,6 +50,7 @@ from .string_dialogs import _CreateStringDialog
 from .string_page_query import read_strings_page
 from .string_query_feedback import StringQueryFeedback
 from .string_stage_actions import StringStageActions
+from .strings_table_delegate import ParaTranzStringsDelegate
 
 
 class StringsTab(QWidget):
@@ -80,8 +81,16 @@ class StringsTab(QWidget):
         self._retry_files = False
         self._query_cancel = Event()
         self._user_column_overrides: dict[int, bool] = {}
-        self._stage_actions = StringStageActions(self)
+        self._stage_actions = StringStageActions(
+            ctx,
+            current_query=lambda: (self._project_id, self._strings_gen),
+            start_worker=self._start_worker,
+            parent=self,
+        )
         self._init_ui()
+        self._stage_actions.availability_changed.connect(self._on_selection_changed)
+        self._stage_actions.refresh_requested.connect(self.load_strings)
+        self._stage_actions.status_changed.connect(self._query_status.setText)
         ctx.project_selected.connect(self._on_project_changed)
         ctx.paratranz_permissions_changed.connect(self._refresh_permissions)
 
@@ -130,9 +139,10 @@ class StringsTab(QWidget):
 
         # 词条列表
         self._table = QTableWidget(0, 6)
-        self._delegate = configure_strings_table(
+        self._delegate = ParaTranzStringsDelegate(self._table, domain_brushes=self._domain_brushes)
+        configure_strings_table(
             self._table,
-            domain_brushes=self._domain_brushes,
+            delegate=self._delegate,
             user_column_overrides=self._user_column_overrides,
         )
         self._table.itemSelectionChanged.connect(self._on_selection_changed)
@@ -269,18 +279,29 @@ class StringsTab(QWidget):
         worker.exception.connect(failed)
         self.destroyed.connect(cancel.set)
 
-        def release():
-            self._workers.remove(worker)
+        def disconnect_cancel():
             if not sip.isdeleted(self):
                 self.destroyed.disconnect(cancel.set)
+
+        try:
+            self._start_worker(worker, on_finished=disconnect_cancel)
+        except RuntimeError as exc:
+            failed(exc)
+
+    def _start_worker(self, worker, *, on_finished=None):
+        def release():
+            if worker in self._workers:
+                self._workers.remove(worker)
+                if on_finished is not None:
+                    on_finished()
 
         worker.finished.connect(release)
         self._workers.append(worker)
         try:
             worker.start()
-        except RuntimeError as exc:
+        except RuntimeError:
             release()
-            failed(exc)
+            raise
 
     def _query_options(self) -> dict:
         stage = self._stage_combo.currentData()
@@ -413,10 +434,14 @@ class StringsTab(QWidget):
             apply_stage_brush(self._table, row, stage, self._domain_brushes)
         self._table.viewport().update()
 
+    def _selected_records(self):
+        rows = self._table.selectionModel().selectedRows()
+        return [record for row in rows if isinstance(record := row.data(Qt.ItemDataRole.UserRole), dict)]
+
     def _on_selection_changed(self):
         rows = {i.row() for i in self._table.selectedItems()}
         is_admin = self._ctx.is_admin()
-        self._batch_stage_btn.setEnabled(self._stage_actions.available())
+        self._batch_stage_btn.setEnabled(self._stage_actions.available(self._selected_records()))
         self._batch_del_btn.setEnabled(len(rows) >= 1 and is_admin)
         self._selection_bar.update_selection(len(rows), label=f"已选 {len(rows)} 条词条")
 
@@ -450,15 +475,14 @@ class StringsTab(QWidget):
                 dlg.deleteLater()
 
     def _batch_set_stage(self):
-        self._stage_actions.run()
+        self._stage_actions.run(self._selected_records())
 
     def _run_write_op(self, pid: int | None, op, *, error_title: str) -> None:
         config = self._ctx.config
         w = ApiWorker(ParaTranzOperation(config, lambda: op(ParatranzStringsAPI(token=config.token, config=config))))
         w.result.connect(lambda _: self.load_strings() if self._project_id == pid else None)
         w.error.connect(lambda e: QMessageBox.critical(self, error_title, e) if self._project_id == pid else None)
-        w.start()
-        self._workers.append(w)
+        self._start_worker(w)
 
     def _batch_delete(self):
         pid = self._project_id

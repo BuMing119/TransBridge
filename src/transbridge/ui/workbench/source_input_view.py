@@ -26,6 +26,7 @@ from PyQt6.QtWidgets import (
 )
 
 from transbridge.ui.foundation.components import make_separator
+from transbridge.ui.projection_types import CollectionSlot
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,7 +35,6 @@ class SourceInputCallbacks:
     new_slot: Callable[[], None]
     import_json: Callable[[], None]
     remove_slot: Callable[[], None]
-    source_mode_changed: Callable[[], None]
     apply_migration: Callable[[], None]
     start_parse: Callable[[], None]
 
@@ -46,6 +46,72 @@ class SourceInputView(QWidget):
         super().__init__(parent)
         self._callbacks = callbacks
         self._build()
+
+    def set_locked(self, locked: bool):
+        """已加载集合时锁定所有输入控件；新建模式时解锁。"""
+        enabled = not locked
+        self.esp_radio.setEnabled(enabled)
+        self.eet_only_radio.setEnabled(enabled)
+        self.esp_browse_button.setEnabled(enabled)
+        self.eet_browse_button.setEnabled(enabled)
+        self.eet_clear_button.setEnabled(enabled)
+        self.xt_browse_button.setEnabled(enabled)
+        self.xt_clear_button.setEnabled(enabled)
+        self.translated_plugin_browse_button.setEnabled(enabled)
+        self.translated_plugin_clear_button.setEnabled(enabled)
+        self.sst_browse_button.setEnabled(enabled)
+        self.sst_clear_button.setEnabled(enabled)
+        self.strings_browse_button.setEnabled(enabled)
+        self.strings_clear_button.setEnabled(enabled)
+        self.strings_language.setEnabled(enabled)
+        self.parse_button.setVisible(enabled)
+        self.apply_migration_button.setVisible(not enabled)
+
+    def set_migration_availability(self, slot: CollectionSlot | None):
+        """根据当前slot状态更新迁移源按钮的可用性（每种迁移源只能配置一次）。"""
+        if slot is None:
+            return
+
+        # ESP 路径永远锁定
+        self.esp_browse_button.setEnabled(False)
+
+        # EET: 如果已有eet_path则禁用
+        eet_enabled = slot.eet_path is None
+        self.eet_browse_button.setEnabled(eet_enabled)
+        self.eet_clear_button.setEnabled(False)  # 已加载集合不允许清除
+
+        # XT: 如果已有xt_path则禁用
+        xt_enabled = slot.xt_path is None
+        self.xt_browse_button.setEnabled(xt_enabled)
+        self.xt_clear_button.setEnabled(False)
+
+        # SST: 如果已有sst_path则禁用
+        sst_enabled = getattr(slot, "sst_path", None) is None
+        self.sst_browse_button.setEnabled(sst_enabled)
+        self.sst_clear_button.setEnabled(False)
+
+        # Strings: 如果已有strings_path则禁用
+        strings_enabled = slot.strings_path is None
+        self.strings_browse_button.setEnabled(strings_enabled)
+        self.strings_clear_button.setEnabled(False)
+        self.strings_language.setEnabled(strings_enabled)
+
+        # 检查是否有可配置的迁移源
+        has_available = eet_enabled or xt_enabled or sst_enabled or strings_enabled
+        self.apply_migration_button.setEnabled(has_available)
+
+    def _source_mode_changed(self):
+        esp_mode = self.esp_radio.isChecked()
+        # EET 模式：仅隐藏 ESP 插件行；XT/已翻译插件仍可作为译文更新源
+        self.esp_row_widget.setVisible(esp_mode)
+        # EET 行：ESP 模式为可选（有清除按钮），EET 模式为必填（隐藏清除按钮）
+        self.eet_clear_button.setVisible(esp_mode)
+        if esp_mode:
+            self.eet_input.setPlaceholderText("可选，导入 ESP-ESM Translator 已有译文")
+            self.parse_button.setText("▶ 解析插件")
+        else:
+            self.eet_input.setPlaceholderText("选择 ESP-ESM Translator 文件…")
+            self.parse_button.setText("▶ 解析来源文件")
 
     def _build(self) -> None:
         box = QGroupBox("步骤1：源文件选择")
@@ -88,7 +154,7 @@ class SourceInputView(QWidget):
         source_row.addWidget(self.eet_only_radio)
         source_row.addStretch()
         layout.addLayout(source_row)
-        self.esp_radio.toggled.connect(self._callbacks.source_mode_changed)
+        self.esp_radio.toggled.connect(self._source_mode_changed)
 
         self.form = QFormLayout()
         self.form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)

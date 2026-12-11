@@ -14,7 +14,7 @@ from transbridge.ui.windowing import show_and_activate
 from .presenter import TerminologyPresenter, TerminologyUiServices
 
 if TYPE_CHECKING:
-    from .window import TerminologyWindow
+    from .workbench_window import TerminologyWindow
 
 
 class TerminologyLauncher:
@@ -30,7 +30,7 @@ class TerminologyLauncher:
         return self._window
 
     def open(self) -> TerminologyWindow | None:
-        from .window import TerminologyWindow
+        from .workbench_window import TerminologyWindow
 
         if self._window is not None and not self._window.presenter.closed:
             if self._window.context_is_current:

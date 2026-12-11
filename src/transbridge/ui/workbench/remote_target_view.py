@@ -39,8 +39,8 @@ class _CompactTargetPillButton(QPushButton):
         super().__init__(parent)
         self._preferred_text = ""
         self._status_text = ""
-        self._label_widget: QWidget | None = None
-        self._status_widget: QWidget | None = None
+        self.label = ElidedLabel(parent=self)
+        self.status_label = QLabel(self)
 
     def set_preferred_text(self, text: str) -> None:
         self.set_preferred_content(text)
@@ -77,8 +77,8 @@ class _CompactTargetPillButton(QPushButton):
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
         hint = super().sizeHint()
-        label_metrics = self._label_widget.fontMetrics() if self._label_widget is not None else self.fontMetrics()
-        status_metrics = self._status_widget.fontMetrics() if self._status_widget is not None else self.fontMetrics()
+        label_metrics = self.label.fontMetrics()
+        status_metrics = self.status_label.fontMetrics()
         text_width = label_metrics.horizontalAdvance(self._preferred_text) if self._preferred_text else 0
         status_width = (status_metrics.horizontalAdvance(self._status_text) + 5) if self._status_text else 0
         width = min(max(88, text_width + status_width + 70), 320)
@@ -169,12 +169,12 @@ class RemoteTargetView(QWidget):
             self._pill_icon.setFixedSize(14, 14)
             self._pill_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self._pill_icon.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            self._pill_label = ElidedLabel(parent=self._pill_btn)
+            self._pill_label = self._pill_btn.label
             self._pill_label.setProperty("tbRemoteTargetLabel", True)
             self._pill_label.setTextFormat(Qt.TextFormat.PlainText)
             self._pill_label.setMinimumWidth(40)
             self._pill_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            self._pill_status = QLabel(self._pill_btn)
+            self._pill_status = self._pill_btn.status_label
             self._pill_status.setProperty("tbRemoteTargetStatus", True)
             self._pill_status.setTextFormat(Qt.TextFormat.PlainText)
             self._pill_status.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
@@ -183,8 +183,6 @@ class RemoteTargetView(QWidget):
             self._pill_chevron.setFixedSize(12, 12)
             self._pill_chevron.setAlignment(Qt.AlignmentFlag.AlignCenter)
             self._pill_chevron.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-            self._pill_btn._label_widget = self._pill_label
-            self._pill_btn._status_widget = self._pill_status
             pill_layout.addWidget(self._pill_dot, 0, Qt.AlignmentFlag.AlignVCenter)
             pill_layout.addWidget(self._pill_icon, 0, Qt.AlignmentFlag.AlignVCenter)
             pill_layout.addWidget(self._pill_label, 1, Qt.AlignmentFlag.AlignVCenter)

@@ -24,6 +24,7 @@ from transbridge.parser.strings_file import PluginStringsLookup
 from transbridge.parser.xt import XT_XmlParser
 from transbridge.ui.context import CollectionSlot
 from transbridge.ui.workbench.parse_presenter import MigrationRequest, ParsePresenter
+from transbridge.ui.workbench.plugin_parse_batch import PluginParseBatch
 from transbridge.ui.workbench.source_input_view import (
     SourceInputCallbacks,
     SourceInputView,
@@ -54,7 +55,6 @@ class Step1SourceWidget(QWidget):
                 new_slot=self._on_new_slot,
                 import_json=self._on_import_json,
                 remove_slot=self._on_remove_slot,
-                source_mode_changed=self._on_source_mode_changed,
                 apply_migration=self._apply_migration_sources,
                 start_parse=self._start_parse,
             ),
@@ -107,76 +107,6 @@ class Step1SourceWidget(QWidget):
         self._esp_form_label = "插件文件 *"
         self._eet_form_label = "ESP-ESM Translator 文件"
 
-    # ── 锁定/解锁表单 ─────────────────────────────────────────
-
-    def _set_locked(self, locked: bool):
-        """已加载集合时锁定所有输入控件；新建模式时解锁。"""
-        enabled = not locked
-        self._rb_esp.setEnabled(enabled)
-        self._rb_eet_only.setEnabled(enabled)
-        self._esp_browse_btn.setEnabled(enabled)
-        self._eet_browse_btn.setEnabled(enabled)
-        self._eet_clear_btn.setEnabled(enabled)
-        self._xt_browse_btn.setEnabled(enabled)
-        self._xt_clear_btn.setEnabled(enabled)
-        self._tp_browse_btn.setEnabled(enabled)
-        self._tp_clear_btn.setEnabled(enabled)
-        self._sst_browse_btn.setEnabled(enabled)
-        self._sst_clear_btn.setEnabled(enabled)
-        self._strings_browse_btn.setEnabled(enabled)
-        self._strings_clear_btn.setEnabled(enabled)
-        self._strings_lang.setEnabled(enabled)
-        self._parse_btn.setVisible(enabled)
-        self._apply_migrate_btn.setVisible(not enabled)
-
-    def _update_migration_buttons(self, slot: CollectionSlot | None):
-        """根据当前slot状态更新迁移源按钮的可用性（每种迁移源只能配置一次）。"""
-        if slot is None:
-            return
-
-        # ESP 路径永远锁定
-        self._esp_browse_btn.setEnabled(False)
-
-        # EET: 如果已有eet_path则禁用
-        eet_enabled = slot.eet_path is None
-        self._eet_browse_btn.setEnabled(eet_enabled)
-        self._eet_clear_btn.setEnabled(False)  # 已加载集合不允许清除
-
-        # XT: 如果已有xt_path则禁用
-        xt_enabled = slot.xt_path is None
-        self._xt_browse_btn.setEnabled(xt_enabled)
-        self._xt_clear_btn.setEnabled(False)
-
-        # SST: 如果已有sst_path则禁用
-        sst_enabled = getattr(slot, "sst_path", None) is None
-        self._sst_browse_btn.setEnabled(sst_enabled)
-        self._sst_clear_btn.setEnabled(False)
-
-        # Strings: 如果已有strings_path则禁用
-        strings_enabled = slot.strings_path is None
-        self._strings_browse_btn.setEnabled(strings_enabled)
-        self._strings_clear_btn.setEnabled(False)
-        self._strings_lang.setEnabled(strings_enabled)
-
-        # 检查是否有可配置的迁移源
-        has_available = eet_enabled or xt_enabled or sst_enabled or strings_enabled
-        self._apply_migrate_btn.setEnabled(has_available)
-
-    # ── 来源模式切换 ──────────────────────────────────────────
-
-    def _on_source_mode_changed(self):
-        esp_mode = self._rb_esp.isChecked()
-        # EET 模式：仅隐藏 ESP 插件行；XT/已翻译插件仍可作为译文更新源
-        self._esp_row_widget.setVisible(esp_mode)
-        # EET 行：ESP 模式为可选（有清除按钮），EET 模式为必填（隐藏清除按钮）
-        self._eet_clear_btn.setVisible(esp_mode)
-        if esp_mode:
-            self._eet_input.setPlaceholderText("可选，导入 ESP-ESM Translator 已有译文")
-            self._parse_btn.setText("▶ 解析插件")
-        else:
-            self._eet_input.setPlaceholderText("选择 ESP-ESM Translator 文件…")
-            self._parse_btn.setText("▶ 解析来源文件")
-
     # ── 集合选择栏 ────────────────────────────────────────────
 
     def _refresh_combo(self):
@@ -215,8 +145,8 @@ class Step1SourceWidget(QWidget):
             self._sst_input.setText(getattr(slot, "sst_path", "") or "")
             self._strings_input.setText(slot.strings_path or "")
             self._strings_lang.setCurrentText(slot.strings_lang or "chinese")
-            self._set_locked(True)
-            self._update_migration_buttons(slot)
+            self._source_view.set_locked(True)
+            self._source_view.set_migration_availability(slot)
 
     def _on_new_slot(self):
         """清空所有输入框，解锁表单，准备接受新一次解析。"""
@@ -229,7 +159,7 @@ class Step1SourceWidget(QWidget):
         self._strings_input.clear()
         self._status_lbl.clear()
         self._rb_esp.setChecked(True)
-        self._set_locked(False)
+        self._source_view.set_locked(False)
         if hasattr(self, "_esp_paths"):
             del self._esp_paths
         if hasattr(self._source_view, "esp_paths"):
@@ -258,9 +188,9 @@ class Step1SourceWidget(QWidget):
             self._status_lbl.clear()
             # 若切换到了其他集合则锁定，否则解锁等待新建
             if self._ctx.active_key:
-                self._set_locked(True)
+                self._source_view.set_locked(True)
             else:
-                self._set_locked(False)
+                self._source_view.set_locked(False)
 
     # ── File browser helpers ──────────────────────────────────
 
@@ -296,8 +226,8 @@ class Step1SourceWidget(QWidget):
                     return
             self._ctx.add_slot(path, slot)
             self._ctx.activate_slot(path)
-            self._set_locked(True)
-            self._update_migration_buttons(slot)
+            self._source_view.set_locked(True)
+            self._source_view.set_migration_availability(slot)
             self._status_lbl.setText(f"加载完成，共 {len(collection)} 条词条")
             self.parse_finished.emit(collection)
 
@@ -330,14 +260,7 @@ class Step1SourceWidget(QWidget):
                 getattr(self, "_esp_paths", None),
             )
             if esp_paths and len(esp_paths) > 1:
-                # 批量解析模式
-                eet_path = self._eet_input.text().strip() or None
-                xt_path = self._xt_input.text().strip() or None
-                sst_path = self._sst_input.text().strip() or None
-                tp_path = self._tp_input.text().strip() or None
-                strings_dir = self._strings_input.text().strip() or None
-                strings_lang = self._strings_lang.currentText()
-                self._run_batch_parse_esp(esp_paths, eet_path, xt_path, sst_path, tp_path, strings_dir, strings_lang)
+                self._run_batch_parse_esp(esp_paths, self._strings_lang.currentText())
             else:
                 # 单文件模式
                 esp_path = self._esp_input.text().strip()
@@ -356,118 +279,37 @@ class Step1SourceWidget(QWidget):
                 strings_lang = self._strings_lang.currentText()
                 self._run_parse_esp(esp_path, eet_path, xt_path, sst_path, tp_path, strings_dir, strings_lang)
 
-    def _run_batch_parse_esp(
-        self, esp_paths: list[str], eet_path, xt_path, sst_path, tp_path, strings_dir, strings_lang
-    ):
-        """批量解析多个ESP文件。"""
+    def _run_batch_parse_esp(self, paths, language):
         self._parse_btn.setEnabled(False)
         self._progress.show()
-        self._status_lbl.setText(f"批量解析中 (0/{len(esp_paths)})…")
+        self._show_batch_progress(0, len(paths))
         self.parse_started.emit()
+        batch = PluginParseBatch(paths, language, track_worker=self._parse_presenter.track, parent=self)
+        batch.progress.connect(self._show_batch_progress)
+        batch.completed.connect(self._finish_batch_parse)
+        batch.start()
 
-        self._batch_total = len(esp_paths)
-        self._batch_current = 0
-        self._batch_results = []
-        self._batch_paths = esp_paths
-        self._batch_eet_path = eet_path
-        self._batch_xt_path = xt_path
-        self._batch_sst_path = sst_path
-        self._batch_tp_path = tp_path
-        self._batch_strings_dir = strings_dir
-        self._batch_strings_lang = strings_lang
+    def _show_batch_progress(self, current, total):
+        self._status_lbl.setText(f"批量解析中 ({current}/{total})…")
 
-        self._parse_next_in_batch()
-
-    def _parse_next_in_batch(self):
-        """解析批次中的下一个文件。"""
-        if self._batch_current >= self._batch_total:
-            # 批量解析完成
-            self._finish_batch_parse()
-            return
-
-        esp_path = self._batch_paths[self._batch_current]
-        self._status_lbl.setText(f"批量解析中 ({self._batch_current + 1}/{self._batch_total})…")
-
-        def _do():
-            parser = PluginParser()
-            entries = parser.parse_plugin(Path(esp_path))
-            collection = TranslationEntryCollection(entries)
-            # 批量模式不应用迁移源
-            return collection, 0, parser.get_plugin(), parser.get_strings_lookup()
-
-        def _on_done(result):
-            collection, migrate_count, plugin, strings_lookup = result
-            label = Path(esp_path).stem
-            slot = CollectionSlot(
-                label=label,
-                collection=collection,
-                esp_path=esp_path,
-                eet_path=None,  # 批量模式不预设迁移源
-                xt_path=None,
-                strings_path=None,
-                strings_lang=self._batch_strings_lang,
-                migrate_count=migrate_count,
-                plugin=plugin,
-                strings_lookup=strings_lookup,
-            )
-            self._batch_results.append((esp_path, slot, collection))
-            self._batch_current += 1
-            self._parse_next_in_batch()
-
-        def _on_error(msg: str):
-            # 记录错误但继续下一个
-            self._batch_results.append((self._batch_paths[self._batch_current], None, None))
-            self._batch_current += 1
-            self._parse_next_in_batch()
-
-        w = ApiWorker(_do)
-        w.result.connect(_on_done)
-        w.error.connect(_on_error)
-        w.start()
-        self._parse_presenter.track(w)
-
-    def _finish_batch_parse(self):
-        """完成批量解析，注册所有槽位。"""
+    def _finish_batch_parse(self, slots, fail_count):
         self._parse_btn.setEnabled(True)
         self._progress.hide()
+        for key, slot in slots:
+            self._ctx.add_slot(key, slot)
+        if slots:
+            self._ctx.activate_slot(slots[-1][0])
 
-        success_count = sum(1 for _, slot, _ in self._batch_results if slot is not None)
-        fail_count = self._batch_total - success_count
-
-        # 注册所有成功的槽位
-        for esp_path, slot, collection in self._batch_results:
-            if slot:
-                # 如果key已存在，覆盖
-                self._ctx.add_slot(esp_path, slot)
-
-        # 激活最后一个成功的槽位
-        if self._batch_results:
-            for esp_path, slot, _ in reversed(self._batch_results):
-                if slot:
-                    self._ctx.activate_slot(esp_path)
-                    break
-
-        self._set_locked(True)
+        self._source_view.set_locked(True)
         if self._ctx.active_slot:
-            self._update_migration_buttons(self._ctx.active_slot)
+            self._source_view.set_migration_availability(self._ctx.active_slot)
 
-        msg = f"批量解析完成：成功 {success_count} 个"
+        msg = f"批量解析完成：成功 {len(slots)} 个"
         if fail_count > 0:
             msg += f"，失败 {fail_count} 个"
         self._status_lbl.setText(msg)
         self.parse_finished.emit(self._ctx.collection)
 
-        # 清理批量状态
-        del self._batch_total
-        del self._batch_current
-        del self._batch_results
-        del self._batch_paths
-        del self._batch_eet_path
-        del self._batch_xt_path
-        del self._batch_sst_path
-        del self._batch_tp_path
-        del self._batch_strings_dir
-        del self._batch_strings_lang
         if hasattr(self, "_esp_paths"):
             del self._esp_paths
         if hasattr(self._source_view, "esp_paths"):
@@ -608,7 +450,7 @@ class Step1SourceWidget(QWidget):
                 return
 
         self._ctx.add_slot(key, slot)
-        self._set_locked(True)
+        self._source_view.set_locked(True)
         self._status_lbl.setText(f"解析完成，共 {len(collection)} 条词条")
         self.parse_finished.emit(collection)
 
@@ -678,7 +520,7 @@ class Step1SourceWidget(QWidget):
             else:
                 self._status_lbl.setText(f"迁移完成，新增 {migrate_count} 条译文")
             self._ctx.collection_changed.emit(slot.collection)
-            self._update_migration_buttons(slot)
+            self._source_view.set_migration_availability(slot)
 
         def _on_error(msg: str):
             self._progress.hide()

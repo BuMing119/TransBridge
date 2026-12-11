@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 
 from transbridge.application.translation.task_scope import SourceTask
 
-from .source_execution import SourceOutcome
+from .source_outcome import SourceOutcome
 
 
 @dataclass(frozen=True)

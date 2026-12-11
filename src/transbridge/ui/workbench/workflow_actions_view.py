@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from PyQt6.QtCore import QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
-from PyQt6.QtWidgets import QHBoxLayout, QLabel, QMenu, QPushButton, QToolButton, QWidget
+from PyQt6.QtWidgets import QApplication, QHBoxLayout, QLabel, QMenu, QPushButton, QToolButton, QWidget
 
 from transbridge.converter.translation_entry import STAGE_QUESTIONABLE, STAGE_TRANSLATED
 from transbridge.ui.foundation.components import (
@@ -21,6 +21,7 @@ from transbridge.ui.workbench.stage_row_palette import is_dark_theme_snapshot, s
 from transbridge.ui.workbench.workflow_presenter import (
     ContextActionViewState,
     StatisticsSummary,
+    WorkbenchWorkflowPresenter,
 )
 
 
@@ -221,4 +222,27 @@ class WorkflowActionsView(QWidget):
             self.intent_requested.emit(IntentId.WORKBENCH_MANAGE.value)
 
 
-__all__ = ["StatisticsSummaryView", "WorkflowActionsView"]
+class WorkflowActionBinding:
+    """Keep the Workbench workflow bar and selection bar on the same action state."""
+
+    def __init__(self, context, actions_view, selection_bar, table):
+        self._context = context
+        self._actions_view = actions_view
+        self._selection_bar = selection_bar
+        self._table = table
+
+    def update(self, *, has_entries: bool, visible_entries: int, needs_review: int, selected_count: int) -> None:
+        states = WorkbenchWorkflowPresenter.preview_actions(
+            self._context, has_entries=has_entries, visible_entries=visible_entries, needs_review=needs_review
+        )
+        self._actions_view.set_scope_count(selected_count, filtered_count=visible_entries)
+        self._actions_view.set_actions(states)
+        ai_enabled = any(item.intent_id is IntentId.TRANSLATION_AI and item.enabled for item in states)
+        if not selected_count and self._selection_bar.isAncestorOf(QApplication.focusWidget()):
+            self._table.setFocus(Qt.FocusReason.OtherFocusReason)
+        self._selection_bar.update_selection(
+            selected_count, ai_enabled=ai_enabled, edit_enabled=not self._table.terminology_profile_active
+        )
+
+
+__all__ = ["StatisticsSummaryView", "WorkflowActionBinding", "WorkflowActionsView"]

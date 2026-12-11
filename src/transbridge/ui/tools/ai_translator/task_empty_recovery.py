@@ -16,7 +16,7 @@ class EmptyRecoveryCompletion:
         return self.prepare().commit()
 
     def prepare(self):
-        from .task_recovery_binding import _STATES
+        from .task_recovery_persistence import SUPPORTED_STATES
 
         if self.directory is None:
             raise ValueError("恢复任务的项目目录不可用。")
@@ -32,7 +32,7 @@ class EmptyRecoveryCompletion:
             for key in ("project_id", "variant_id", "mode", "config_digest", "sources")
         ):
             raise ValueError("恢复任务记录已变化，不能结束原任务。")
-        if not record.get("supported", False) or record["state"] not in _STATES:
+        if not record.get("supported", False) or record["state"] not in SUPPORTED_STATES:
             raise ValueError("原任务恢复状态无效或不受支持。")
         if not restart and record["state"] in {"completed", "cancelled"}:
             raise ValueError("原任务已经完成或取消。")

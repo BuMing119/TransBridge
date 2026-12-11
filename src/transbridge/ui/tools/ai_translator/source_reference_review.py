@@ -13,7 +13,7 @@ from transbridge.application.translation.proofread_stage import ProofreadStage
 from transbridge.infra.limited_llm_client import LimitedLLMClient
 from transbridge.infra.llm_client import create_llm_client
 
-from .source_terms import source_run_id
+from .source_run_identity import source_run_id
 from .workflow_log_store import WorkflowLogStore
 from .workflow_logging_client import WorkflowLoggingLLMClient
 

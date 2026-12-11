@@ -30,7 +30,7 @@ class ProfileManagerWorkflows(QObject):
         try:
             content = replace(profile.draft, mappings=self._owner.mapping_table.read_mappings())
         except Exception as exc:  # noqa: BLE001 - invalid editor content remains editable
-            self._owner._show_error(exc)
+            self._owner.show_profile_error(exc)
             return
         self._start(
             lambda: self._service.preview_publication(
@@ -74,14 +74,14 @@ class ProfileManagerWorkflows(QObject):
             if preview.target_variant_id is not None
             else f"已发布“{published.name}”；现有翻译版本保留各自的关联修订。"
         )
-        self._owner._changed(message, select_profile_id=published.profile_id)
+        self._owner.refresh_after_profile_change(message, select_profile_id=published.profile_id)
         if preview.target_variant_id is not None and self._owner.context_active:
             self._owner.preview_requested.emit(published.profile_id)
         if not self._owner.context_active:
             self._owner.close()
 
     def create_from_base(self):
-        if self.active or not self._owner.context_active or not self._owner._guard_unsaved():
+        if self.active or not self._owner.context_active or not self._owner.confirm_pending_edits():
             return
         if self._read_base is None or self._variant_id is None:
             self._owner.status_label.setText("请从项目翻译版本打开方案管理，以便复制当前项目术语。")
@@ -90,7 +90,7 @@ class ProfileManagerWorkflows(QObject):
         if not accepted:
             return
         if not name.strip():
-            self._owner._show_error(ValueError("方案名称不能为空。"))
+            self._owner.show_profile_error(ValueError("方案名称不能为空。"))
             return
         self._start(self._read_base, lambda snapshot: self._base_ready(snapshot, name), "正在读取已发布项目术语…")
 
@@ -106,7 +106,7 @@ class ProfileManagerWorkflows(QObject):
     def _created(self, profile):
         self._settle()
         if self._owner.context_active:
-            self._owner._changed(
+            self._owner.refresh_after_profile_change(
                 f"已复制 {len(profile.draft.mappings)} 条项目术语到“{profile.name}”。修改后发布即可使用。",
                 select_profile_id=profile.profile_id,
             )
@@ -126,7 +126,7 @@ class ProfileManagerWorkflows(QObject):
     def _failed(self, error):
         self.active = False
         self._owner.setEnabled(True)
-        self._owner._show_error(error)
+        self._owner.show_profile_error(error)
         if not self._owner.context_active:
             self._owner.close()
 

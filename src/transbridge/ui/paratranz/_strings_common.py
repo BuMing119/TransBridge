@@ -158,12 +158,10 @@ def show_strings_header_menu(
 def configure_strings_table(
     table: QTableWidget,
     *,
-    domain_brushes,
+    delegate,
     user_column_overrides: dict[int, bool],
 ):
     """Apply Workbench-aligned columns, delegate, accessibility text, and header menu."""
-
-    from .strings_table_delegate import ParaTranzStringsDelegate
 
     table.setHorizontalHeaderLabels(["键名", "原文", "译文", "所属文件", "操作者", "更新时间"])
     style_paratranz_table(
@@ -172,7 +170,6 @@ def configure_strings_table(
         stretch_columns=(COL_ORIGINAL, COL_TRANSLATION),
     )
     table.setWordWrap(False)
-    delegate = ParaTranzStringsDelegate(table, domain_brushes=domain_brushes)
     table.setItemDelegate(delegate)
     table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
     table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -185,4 +182,3 @@ def configure_strings_table(
     header = table.horizontalHeader()
     header.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
     header.customContextMenuRequested.connect(lambda pos: show_strings_header_menu(table, pos, user_column_overrides))
-    return delegate

@@ -5,17 +5,19 @@ from transbridge.application.io.identity import EntryKey
 
 
 class WorkbenchRowSelection:
-    def __init__(self, preview):
-        self.preview = preview
-        preview._ctx.workbench_row_selection = self
-        preview.destroyed.connect(self.close)
+    def __init__(self, context, table, paging, *, is_current):
+        self._context = context
+        self._table = table
+        self._paging = paging
+        self._is_current = is_current
+        context.workbench_row_selection = self
 
     def close(self):
-        if self.preview._ctx.workbench_row_selection is self:
-            self.preview._ctx.workbench_row_selection = None
+        if self._context.workbench_row_selection is self:
+            self._context.workbench_row_selection = None
 
     def entries(self):
-        paging, table = self.preview._paging, self.preview._table
+        paging, table = self._paging, self._table
         if paging.query_ready:
             return tuple(
                 entry for first, last in table.selected_row_spans() for entry in paging.result.entries[first : last + 1]
@@ -28,20 +30,20 @@ class WorkbenchRowSelection:
         )
 
     def is_complete(self):
-        paging = self.preview._paging
-        return paging.collection is None or paging.query_ready or not self.preview._table.selected_row_spans()
+        paging = self._paging
+        return paging.collection is None or paging.query_ready or not self._table.selected_row_spans()
 
     def apply(self, entry_ids, action):
-        preview, table = self.preview, self.preview._table
-        collection = preview._ctx.collection
-        if collection is None or preview._filter_scope != preview._current_filter_scope(collection):
+        table = self._table
+        collection = self._context.collection
+        if collection is None or not self._is_current(collection):
             raise ValueError("活动来源已变化，请等待工作台载入后重新选择。")
         if action == "clear":
             table.clearSelection()
             return
         if action not in {"select", "deselect"}:
             raise ValueError("请选择选中、取消选中或清空表格选区。")
-        paging = preview._paging
+        paging = self._paging
         if paging.collection is not None:
             # Require the projected filter and sort, even for a loaded first page.
             paging.filtered_entries()

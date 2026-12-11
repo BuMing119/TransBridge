@@ -369,7 +369,9 @@ def test_closing_missing_local_model_guide_persists_disabled_mode(monkeypatch) -
     local_index = window._view.controls.embed_provider_combo.findData("local")
     window._view.controls.embed_provider_combo.setCurrentIndex(local_index)
 
-    window._embedding_models.on_mode_activated()
+    from transbridge.ui.tools.ai_translator.embedding_model_controller import EmbeddingWindowCallbacks
+
+    EmbeddingWindowCallbacks(window).on_embedding_mode_activated()
 
     assert window._view.controls.embed_provider_combo.currentData() == "disabled"
     assert window._config_presenter.build().embedding.mode == "disabled"

@@ -13,6 +13,7 @@ from transbridge.ai_translator.project_terminology_adapter import (
 )
 from transbridge.ai_translator.shared_term_pool import SharedTermPool
 from transbridge.ai_translator.term_database import DynamicTermDatabase, TermDatabaseManager
+from transbridge.ai_translator.term_semantic_retriever import TermSemanticRetriever
 from transbridge.application.terminology.effective import (
     EffectiveSnapshotStatus,
     EffectiveTerminologySnapshot,
@@ -111,7 +112,14 @@ def test_conflict_only_persistence_is_owned_even_without_accepted_rows(shared_ta
 def test_generated_revision_and_vector_scope_changes_are_not_published_version_changes(shared_task):
     manager = shared_task.load("one")
     shared_task.save("one", manager, [("Sword", "剑", "auto_name", "")])
-    manager._vector_snapshot_identity = "plugin:one.esp:shared:revision:1"
+
+    class Index:
+        def build_index(self, entries, *, force, snapshot_identity):
+            assert "one.esp" in snapshot_identity
+            return True
+
+    manager._semantic_index = TermSemanticRetriever(manager._snapshot_identity, manager._effective_terms, index=Index())
+    assert manager.rebuild_vector_index(TerminologyLookupContext("project", "variant").for_plugin("one.esp"))
     shared_task.guard.observe_terms("one", "polish", manager)
     shared_task.guard.require_current(shared_task.request)
 

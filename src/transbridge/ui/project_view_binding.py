@@ -321,12 +321,7 @@ class ProjectViewBinding:
             self._applied_sequence = self._sequence
             self._pending = _UNSET
             self.installing = True
-            context._slots = prepared_slots
-            context._active_key = (
-                next_state.initial_source_key
-                if next_state.initial_source_key in prepared_slots
-                else next(reversed(prepared_slots), None)
-            )
+            context.install_project_slots(prepared_slots, initial_key=next_state.initial_source_key)
             self.failed = False
         try:
             self._apply_state(next_state, preserved_slots=preserved)

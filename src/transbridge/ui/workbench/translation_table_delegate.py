@@ -11,11 +11,11 @@ from PyQt6.QtWidgets import QStyle, QStyledItemDelegate, QStyleOptionViewItem
 
 from transbridge.converter.translation_entry import STAGE_HIDDEN, TranslationEntry
 from transbridge.ui.foundation.adapters import DomainBrushes, ThemeView
-from transbridge.ui.project_labels import entry_label_key
 
 from ._theme_support import readable_user_color
 from .stage_row_paint import DelegatePaletteWatch, StagePaintCache, foreground_palette, item_color_group, monospace_font
 from .stage_row_palette import is_dark_theme_snapshot
+from .translation_model import LABEL_COLOR_ROLE
 from .translation_table_columns import COL_CHECK, COL_CONTEXT, COL_KEY, COL_MARK, COL_TRANSLATION
 
 if TYPE_CHECKING:
@@ -128,10 +128,8 @@ class TranslationThemeDelegate(QStyledItemDelegate):
                 option.font.setItalic(True)
                 text_palette = source_palette
         elif index.column() == COL_MARK:
-            table = self.parent()
-            labels = table._entry_labels.get(entry_label_key(entry), set()) if entry.id else set()
-            if labels:
-                raw = table._label_library.get(next(iter(labels)), {}).get("color")
+            raw = index.data(LABEL_COLOR_ROLE)
+            if raw is not None:
                 text_palette = self._label_palette(raw, base, label_palettes)
         if text_palette is not None:
             option.palette = text_palette

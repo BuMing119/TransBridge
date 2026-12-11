@@ -8,7 +8,7 @@ import logging
 from PyQt6.QtCore import QObject, pyqtSignal
 
 from .request_state_presentation import RequestStatePresentation
-from .source_execution import SourceOutcome
+from .source_outcome import SourceOutcome
 from .task_activity import ActivityBatch
 from .task_completion import TaskCompletion
 from .task_progress_presentation import TaskProgressPresentation

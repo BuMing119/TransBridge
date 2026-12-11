@@ -12,7 +12,7 @@ logger = logging.getLogger(__name__)
 
 
 def run_sources(tasks, executor, *, stop_event, pause_event, started, max_concurrent, finished=None):
-    from .source_execution import SourceOutcome
+    from .source_outcome import SourceOutcome
 
     tasks = tuple(tasks)
     results = {}

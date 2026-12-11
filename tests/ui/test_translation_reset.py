@@ -9,7 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QContextMenuEvent
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QInputDialog, QMenu, QMessageBox
+from PyQt6.QtWidgets import QApplication, QDialog, QInputDialog, QMenu, QMessageBox
 import pytest
 
 from tests.ui.fixtures.current_editing import CurrentEditingProject
@@ -139,7 +139,7 @@ def test_stage_change_uses_selected_ids_and_preserves_translations(preview, clic
     table = widget._table
     table.model().setData(table.model().index(0, COL_CHECK), Qt.CheckState.Checked, Qt.ItemDataRole.CheckStateRole)
     table.model().setData(table.model().index(2, COL_CHECK), Qt.CheckState.Checked, Qt.ItemDataRole.CheckStateRole)
-    generation = widget._render_generation
+    generation = widget._table.render_session.generation
 
     _stage_action(widget, 0 if clicked_selected else 1, "已检查").trigger()
 
@@ -147,7 +147,7 @@ def test_stage_change_uses_selected_ids_and_preserves_translations(preview, clic
     for index, entry in enumerate(entries):
         assert entry.translation == f"译文 {index}"
         assert entry.stage == (STAGE_CHECKED if index in affected else STAGE_TRANSLATED)
-    assert widget._render_generation == generation
+    assert widget._table.render_session.generation == generation
 
 
 def test_mixed_stage_selection_can_apply_the_clicked_rows_existing_stage(preview):
@@ -170,18 +170,20 @@ def test_mixed_stage_selection_can_apply_the_clicked_rows_existing_stage(preview
 
 def test_label_toggle_applies_to_the_selected_scope(preview):
     widget, entries, _ = preview
-    widget._label_library = {"review": {"name": "待复核", "color": "#123456"}}
+    widget._editing_project.install(entries, label_library={"review": {"name": "待复核", "color": "#123456"}})
     widget._table.selectAll()
 
     action = _label_action(widget, 0, "● 待复核")
     assert not action.isChecked()
     action.trigger()
 
-    assert all(widget._entry_labels[entry.id] == {"review"} for entry in entries)
+    assignments, _ = widget.collect_labels()
+    assert all(assignments[entry.id] == {"review"} for entry in entries)
     remove_action = _label_action(widget, 0, "● 待复核")
     assert remove_action.isChecked()
     remove_action.trigger()
-    assert all(not widget._entry_labels[entry.id] for entry in entries)
+    assignments, _ = widget.collect_labels()
+    assert all(not assignments[entry.id] for entry in entries)
 
 
 def test_quick_created_label_is_assigned_to_the_selected_scope(preview, monkeypatch):
@@ -191,10 +193,26 @@ def test_quick_created_label_is_assigned_to_the_selected_scope(preview, monkeypa
 
     _label_action(widget, 0, "+ 新建标签…").trigger()
 
-    assert len(widget._label_library) == 1
-    label_id = next(iter(widget._label_library))
-    assert widget._label_library[label_id]["name"] == "新标签"
-    assert all(widget._entry_labels[entry.id] == {label_id} for entry in entries)
+    assignments, library = widget.collect_labels()
+    assert len(library) == 1
+    label_id = next(iter(library))
+    assert library[label_id]["name"] == "新标签"
+    assert all(assignments[entry.id] == {label_id} for entry in entries)
+
+
+def test_label_manager_cannot_apply_changes_to_source_opened_during_dialog(preview, monkeypatch):
+    widget, entries, _ = preview
+    project = widget._editing_project
+    project.install(entries, label_library={"keep": {"name": "Keep", "color": "#123456"}})
+
+    def switch_source(_dialog):
+        project.install(entries, key="second.esp", label_library={"new": {"name": "New", "color": "#abcdef"}})
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr("transbridge.ui.workbench.preview_labels.LabelManagerDialog.exec", switch_source)
+    _label_action(widget, 0, "管理标签…").trigger()
+    assert set(dict(project.aggregate.snapshot().label_library)) == {"new"}
+    assert set(widget.collect_labels()[1]) == {"new"}
 
 
 def test_stage_batch_refreshes_filter_membership_and_statistics(preview):
@@ -215,13 +233,13 @@ def test_declining_cancel_translation_keeps_everything_unchanged(preview, monkey
     widget, entries, _ = preview
     widget._table.selectAll()
     before = [entry.to_dict() for entry in entries]
-    generation = widget._render_generation
+    generation = widget._table.render_session.generation
     monkeypatch.setattr(QMessageBox, "question", lambda *_: QMessageBox.StandardButton.No)
 
     _cancel_action(widget, 0).trigger()
 
     assert [entry.to_dict() for entry in entries] == before
-    assert widget._render_generation == generation
+    assert widget._table.render_session.generation == generation
 
 
 def test_right_click_on_selected_row_keeps_multi_selection(preview, monkeypatch):
@@ -480,7 +498,8 @@ def test_authoritative_label_batch_commits_once_and_keeps_other_sources(preview,
     states = {entry.entry_key: entry for entry in aggregate.snapshot().entries}
     assert states[other_key].labels == ()
     assert all(states[entry.identity].labels == ("keep",) for entry in entries)
-    assert all(widget._entry_labels[entry.id] == {"keep"} for entry in entries)
+    assignments, _ = widget.collect_labels()
+    assert all(assignments[entry.id] == {"keep"} for entry in entries)
     assert not warnings
 
 

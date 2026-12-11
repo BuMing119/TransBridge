@@ -100,12 +100,13 @@ def _hit(translation="天际"):
 def test_window_renders_sources_copies_translation_and_discards_stale_result(qapp) -> None:
     tasks = _Tasks()
     window = HistorySearchWindow(_Index(), tasks, OwnerRef("owner", "history-search"))
-    window._generation = 2
+    history = window._history_view
+    history._generation = 2
 
-    window._accept_query(1, HistorySearchPage((_hit("旧结果"),), 1))
+    history._accept_query(1, HistorySearchPage((_hit("旧结果"),), 1))
     assert window.results.rowCount() == 0
 
-    window._accept_query(2, HistorySearchPage((_hit(),), 300))
+    history._accept_query(2, HistorySearchPage((_hit(),), 300))
     assert window.results.rowCount() == 1
     assert window.results.columnCount() == 5
     assert window.results.item(0, 0).text() == "Skyrim.esm"
@@ -137,7 +138,8 @@ def test_window_defaults_to_all_content_and_keeps_scope_per_window(qapp) -> None
     index = _Index()
     window = HistorySearchWindow(index, _Tasks(), OwnerRef("owner", "history-search"))
     _wait_until(lambda: window.scope_combo.count() == 3)
-    window._pool = _InlinePool()
+    history = window._history_view
+    history._pool = _InlinePool()
 
     assert window.search_edit.text() == ""
     assert window.scope_combo.currentData() is None
@@ -149,7 +151,7 @@ def test_window_defaults_to_all_content_and_keeps_scope_per_window(qapp) -> None
     ]
 
     window.scope_combo.setCurrentIndex(1)
-    window._start_query()
+    history._start_query()
 
     assert any(
         request.keyword == "" and request.scope is not None and request.scope.scope_id == "project-1"
@@ -386,8 +388,9 @@ def test_history_status_localizes_stage_and_term_decision_enums(qapp) -> None:
             DecisionStatus.MANUAL_CONFIRMED.value,
             (HistorySourceRef(HistorySourceType.TERMINOLOGY, "term", "Terminology / Solitude", plugin_id="Mod.esp"),),
         )
-        window._generation += 1
-        window._accept_query(window._generation, HistorySearchPage((hidden_hit, adopted_hit, manual_hit), 3))
+        history = window._history_view
+        history._generation += 1
+        history._accept_query(history._generation, HistorySearchPage((hidden_hit, adopted_hit, manual_hit), 3))
         assert window.results.item(0, 4).text() == "已隐藏"
         assert window.results.item(1, 4).text() == "已采纳"
         assert window.results.item(2, 4).text() == "人工确认"
