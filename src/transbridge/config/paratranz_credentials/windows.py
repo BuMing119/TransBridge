@@ -1,97 +1,12 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""ParaTranz credential capabilities and Windows secure-store adapter.
-
-The configuration file stores only :class:`CredentialRef`; secret material is
-kept in the process for as little time as the legacy facade permits and is
-never included in object representations or diagnostics.
-"""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass
 import os
-from typing import Any, Protocol
 
-from transbridge.application.security import SecretRedactor, SecretValue
+from transbridge.application.security import SecretValue
 
-
-class CredentialStorageError(RuntimeError):
-    """A secure credential operation failed without exposing secret material."""
-
-
-@dataclass(frozen=True, slots=True)
-class CredentialRef:
-    service: str = "TransBridge.ParaTranz"
-    account: str = "default"
-
-    def __post_init__(self) -> None:
-        if not self.service.strip() or not self.account.strip():
-            raise ValueError("credential reference fields must not be empty")
-
-    @property
-    def target_name(self) -> str:
-        return f"{self.service}:{self.account}"
-
-
-@dataclass(frozen=True, slots=True)
-class SecretStoreCapability:
-    available: bool
-    writable: bool
-    degraded: bool = False
-    reason_code: str | None = None
-
-
-class CredentialStore(Protocol):
-    @property
-    def capability(self) -> SecretStoreCapability: ...
-
-    def get(self, reference: CredentialRef) -> SecretValue | None: ...
-
-    def set(self, reference: CredentialRef, value: SecretValue) -> None: ...
-
-    def delete(self, reference: CredentialRef) -> None: ...
-
-
-class EnvironmentCredentialProvider:
-    """Read-only, headless credential override."""
-
-    def __init__(
-        self,
-        environment: Mapping[str, str] | None = None,
-        variable: str = "TRANSBRIDGE_PARATRANZ_TOKEN",
-    ) -> None:
-        self._environment = os.environ if environment is None else environment
-        self.variable = variable
-
-    @property
-    def capability(self) -> SecretStoreCapability:
-        return SecretStoreCapability(available=self.get(CredentialRef()) is not None, writable=False)
-
-    def get(self, reference: CredentialRef) -> SecretValue | None:
-        del reference
-        value = self._environment.get(self.variable, "").strip()
-        return SecretValue(value) if value else None
-
-
-class UnavailableCredentialStore:
-    """Fail-closed store used when the platform has no approved secure backend."""
-
-    @property
-    def capability(self) -> SecretStoreCapability:
-        return SecretStoreCapability(False, False, reason_code="SECURE_STORE_UNAVAILABLE")
-
-    def get(self, reference: CredentialRef) -> SecretValue | None:
-        del reference
-        return None
-
-    def set(self, reference: CredentialRef, value: SecretValue) -> None:
-        del reference, value
-        raise CredentialStorageError("secure credential storage is unavailable")
-
-    def delete(self, reference: CredentialRef) -> None:
-        del reference
-        raise CredentialStorageError("secure credential storage is unavailable")
+from .contract import CredentialRef, CredentialStorageError, SecretStoreCapability
 
 
 class WindowsCredentialStore:
@@ -203,13 +118,3 @@ class WindowsCredentialStore:
         if not api.CredDeleteW(reference.target_name, self._CRED_TYPE_GENERIC, 0):
             if ctypes.get_last_error() != 1168:
                 raise CredentialStorageError("secure credential delete failed")
-
-
-def default_credential_store() -> CredentialStore:
-    return WindowsCredentialStore() if os.name == "nt" else UnavailableCredentialStore()
-
-
-def redact_credential_data(value: Any, *secrets: SecretValue | None) -> Any:
-    """Apply shared structural redaction plus exact known-secret canaries."""
-    literals = tuple(secret._reveal_for_request() for secret in secrets if secret is not None)
-    return SecretRedactor(known_secrets=literals).redact(value)
