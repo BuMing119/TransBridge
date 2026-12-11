@@ -129,6 +129,12 @@ class SourceDescriptor:
     def suffix(self) -> str:
         return Path(self.display_name or self.uri).suffix.lower()
 
+    def local_path(self) -> Path:
+        """Resolve a legacy parser/writer path, rejecting remote URIs."""
+        if "://" in self.uri:
+            raise ValueError("legacy format adapters only accept local paths")
+        return Path(self.uri)
+
 
 @dataclass(frozen=True, slots=True)
 class SourceSnapshot:
@@ -157,6 +163,12 @@ class SourceSnapshot:
             if self.bom and not self.content.startswith(self.bom):
                 raise ValueError("source snapshot BOM does not match content")
 
+    def require_namespace(self, *, missing_message: str = "source snapshot has no valid namespace") -> SourceNamespace:
+        value = dict(self.metadata).get("source_namespace")
+        if not isinstance(value, str):
+            raise ValueError(missing_message)
+        return SourceNamespace(value)
+
     @classmethod
     def from_bytes(
         cls,
@@ -183,6 +195,13 @@ class SourceSnapshot:
 class CancellationToken(Protocol):
     @property
     def is_cancelled(self) -> bool: ...
+
+
+def cancellation_requested(token: CancellationToken | None) -> bool:
+    if token is None:
+        return False
+    state = token.is_cancelled
+    return bool(state() if callable(state) else state)
 
 
 @dataclass(frozen=True, slots=True)

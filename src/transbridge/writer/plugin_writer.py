@@ -131,6 +131,10 @@ class PluginWriter:
     # Write
     # ------------------------------------------------------------------
 
+    @property
+    def has_inline_changes(self) -> bool:
+        return bool(self._inline_count)
+
     def write(self, output_path: str | Path) -> dict:
         """
         将修改后的插件保存到文件。

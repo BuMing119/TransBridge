@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from functools import total_ordering
+import hashlib
 import json
 import math
 import re
@@ -39,6 +41,12 @@ class SourceNamespace:
     @classmethod
     def legacy(cls) -> SourceNamespace:
         return cls("legacy:v1")
+
+    @classmethod
+    def from_locators(cls, source_kind: str, locators: Iterable[str]) -> SourceNamespace:
+        """Identify a source format by its sorted locators, preserving their multiplicities."""
+        material = json.dumps(sorted(locators), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        return cls.from_fingerprint(source_kind, hashlib.sha256(material).hexdigest())
 
     @classmethod
     def from_fingerprint(cls, source_kind: str, sha256: str, *, scope: str | None = None) -> SourceNamespace:

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from transbridge.ai_translator.translator import (
+from transbridge.ai_translator.translator.auto_translator import (
     _select_post_process_candidates,
     _select_stage_candidates,
 )

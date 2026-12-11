@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import copy
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
@@ -21,7 +21,6 @@ from transbridge.application.contracts import OperationOutcome
 from transbridge.application.fomod import (
     FomodPolicies,
     FomodRunSpec,
-    FomodStageId,
     PipelineEngine,
     PipelineResult as TypedPipelineResult,
     StageEventSink,
@@ -29,47 +28,13 @@ from transbridge.application.fomod import (
 from transbridge.application.io.stage_policy import DEFAULT_STAGE_POLICY, Stage
 from transbridge.application.tasks import TaskCancelled
 from transbridge.application.translation.entry_alias import ai_entry_key
+from transbridge.fomod.pipeline_result import PipelineResult, from_stage_report
 from transbridge.fomod.stages import (
     PluginTranslationSummary,
     XmlTranslationSummary,
     default_stages,
 )
 from transbridge.fomod.xml_fidelity import find_fomod_xml_files, process_fomod_xml_file
-
-
-@dataclass
-class PipelineResult:
-    extracted_count: int = 0
-    diff: dict = field(default_factory=dict)
-    inherited: int = 0  # 键对齐继承
-    needs_review: list = field(default_factory=list)
-    dict_applied: int = 0  # 词典套用命中
-    ai_translated: int = 0  # AI 翻译条数
-    plugins_processed: int = 0  # 处理的插件数
-    unresolved: int = 0
-    publish_blockers: list = field(default_factory=list)
-    provenance_sources: dict[str, int] = field(default_factory=dict)
-    kept_count: int = 0
-    stripped_count: int = 0
-    archive_path: str = ""
-
-    def to_dict(self) -> dict:
-        return {
-            "extracted_count": self.extracted_count,
-            "diff": self.diff,
-            "inherited": self.inherited,
-            "needs_review": self.needs_review,
-            "dict_applied": self.dict_applied,
-            "ai_translated": self.ai_translated,
-            "plugins_processed": self.plugins_processed,
-            "unresolved": self.unresolved,
-            "publish_blockers": [item.to_dict() for item in self.publish_blockers],
-            "provenance_sources": dict(self.provenance_sources),
-            "kept_count": self.kept_count,
-            "stripped_count": self.stripped_count,
-            "archive_path": self.archive_path,
-        }
-
 
 _PLUGIN_EXTS = {".esp", ".esm", ".esl"}
 
@@ -165,7 +130,7 @@ class FomodPipeline:
         if report.outcome is OperationOutcome.FAILED:
             codes = ",".join(diagnostic.code for diagnostic in report.diagnostics)
             raise RuntimeError(f"FOMOD_PIPELINE_FAILED:{codes}")
-        return _legacy_result(report)
+        return from_stage_report(report)
 
     # ── 逐插件翻译 ───────────────────────────────────────────────
 
@@ -185,12 +150,11 @@ class FomodPipeline:
             CandidateOrigin,
             CommitFomodCandidates,
             FomodCandidatePlanner,
-            FomodCandidateSet,
-            FomodTranslationCandidate,
         )
-        from transbridge.application.io import EntryKey, Provenance
+        from transbridge.application.io import EntryKey
         from transbridge.config.text_encoding import TextEncodingDefaults
         from transbridge.converter.translation_entry_collection import TranslationEntryCollection
+        from transbridge.fomod.plugin_ai_candidates import accept_ai_translations, prepare_ai_draft
         from transbridge.fomod.plugin_publishing import prepare_plugin_source
         from transbridge.migrator import KeyMigrationPlan, plan_migration
         from transbridge.parser.plugin_parser import PluginParser
@@ -295,21 +259,9 @@ class FomodPipeline:
                 )
                 return
 
-            selected_by_key = {item.entry_key: item for item in planned.selected}
-            working_entries = tuple(
-                replace(
-                    entry,
-                    translation=selected_by_key[entry.identity].translation,
-                    stage=selected_by_key[entry.identity].resulting_stage,
-                )
-                if entry.identity in selected_by_key
-                else replace(entry)
-                for entry in new_entries
-            )
-            working_collection = TranslationEntryCollection(working_entries)
-
-            ai_candidates: list[FomodTranslationCandidate] = []
+            final_candidates = planned
             if ai_enabled and planned.unresolved:
+                working_collection = prepare_ai_draft(new_entries, planned)
                 self._ai_translate(
                     working_collection,
                     esp_path,
@@ -317,32 +269,8 @@ class FomodPipeline:
                     target_locale=target_locale,
                     entry_keys=frozenset(planned.unresolved),
                 )
-                for key in planned.unresolved:
-                    translated = working_collection.get(key)
-                    original = new_collection.get(key)
-                    if translated is None or original is None or not translated.translation:
-                        continue
-                    ai_candidates.append(
-                        FomodTranslationCandidate(
-                            key,
-                            original.revision,
-                            translated.translation,
-                            translated.stage,
-                            CandidateOrigin.AI,
-                            (Provenance(planned.run_id, "fomod-ai", "ai-fallback"),),
-                            ("migration_and_tm_unresolved",),
-                        )
-                    )
+                final_candidates = accept_ai_translations(planned, new_collection, working_collection)
 
-            resolved_ai = {item.entry_key for item in ai_candidates}
-            final_candidates = FomodCandidateSet(
-                planned.run_id,
-                (*planned.selected, *ai_candidates),
-                planned.conflicts,
-                tuple(key for key in planned.unresolved if key not in resolved_ai),
-                planned.blockers,
-                planned.diagnostics,
-            )
             commit = CommitFomodCandidates(new_collection).execute(
                 final_candidates,
                 RequestContext(
@@ -361,7 +289,7 @@ class FomodPipeline:
             result.dict_applied += sum(
                 item.origin is CandidateOrigin.TRANSLATION_MEMORY for item in final_candidates.selected
             )
-            result.ai_translated += len(ai_candidates)
+            result.ai_translated += len(final_candidates.selected) - len(planned.selected)
             result.unresolved += len(final_candidates.unresolved) + len(final_candidates.conflicts)
             for candidate in final_candidates.selected:
                 for provenance in candidate.source_chain:
@@ -529,31 +457,6 @@ class _CancellationEventView:
         if callable(wait):
             return bool(wait(timeout))
         return self.is_set()
-
-
-def _legacy_result(report: TypedPipelineResult) -> PipelineResult:
-    result = PipelineResult(
-        extracted_count=int(report.metric(FomodStageId.EXTRACT, "extracted_count", 0)),
-        inherited=int(report.metric(FomodStageId.TRANSLATE, "inherited", 0)),
-        dict_applied=int(report.metric(FomodStageId.TRANSLATE, "dictionary_applied", 0)),
-        ai_translated=int(report.metric(FomodStageId.TRANSLATE, "ai_translated", 0)),
-        plugins_processed=int(report.metric(FomodStageId.TRANSLATE, "plugins_processed", 0)),
-        unresolved=int(report.metric(FomodStageId.TRANSLATE, "unresolved", 0)),
-        kept_count=int(report.metric(FomodStageId.BUILD, "kept_count", 0)),
-        stripped_count=int(report.metric(FomodStageId.BUILD, "stripped_count", 0)),
-    )
-    by_id = {artifact.artifact_id: artifact for artifact in report.artifacts}
-    diff = by_id.get("diff_report")
-    if diff is not None and not report.metric(FomodStageId.DIFF, "skipped", False):
-        result.diff = json.loads(Path(diff.location).read_text(encoding="utf-8"))
-    translated = by_id.get("translated_root")
-    if translated is not None:
-        result.needs_review = list(json.loads(translated.attribute("needs_review") or "[]"))
-        result.provenance_sources = dict(json.loads(translated.attribute("provenance") or "{}"))
-    published = by_id.get("published_archive")
-    if published is not None:
-        result.archive_path = published.location
-    return result
 
 
 def _hash_file(path: Path) -> str:

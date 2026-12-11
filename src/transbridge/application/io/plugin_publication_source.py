@@ -4,12 +4,17 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from transbridge.config.text_encoding import DEFAULT_SOURCE_LANGUAGE
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.parser.plugin_parser import PluginParser
 from transbridge.writer.plugin_source import capture_plugin_write_source
 
 from .contracts import SourceSnapshot
+from .plugin_localized_sources import snapshot_localized_sources, strings_suffix
+from .text_source_options import snapshot_read_options
 
 
 @dataclass(slots=True)
@@ -48,8 +53,6 @@ def retire_plugin_parsers() -> None:
 
 
 def prepared_plugin_source(snapshot: SourceSnapshot, *, for_write: bool = False) -> PreparedPluginSource:
-    from .plugin_write import _parser_from_snapshot
-
     key = id(snapshot)
     publication = _publication.get()
     if publication is not None and for_write:
@@ -61,7 +64,7 @@ def prepared_plugin_source(snapshot: SourceSnapshot, *, for_write: bool = False)
         publication.rendered.add(key)
     if publication is not None and key in publication.sources:
         return publication.sources[key]
-    parser, entries = _parser_from_snapshot(snapshot)
+    parser, entries = parse_plugin_snapshot(snapshot)
     plugin = parser.get_plugin()
     if plugin is None:
         raise ValueError("plugin parser did not produce a source plugin")
@@ -72,3 +75,32 @@ def prepared_plugin_source(snapshot: SourceSnapshot, *, for_write: bool = False)
     if publication is not None:
         publication.sources[key] = prepared
     return prepared
+
+
+def parse_plugin_snapshot(snapshot: SourceSnapshot):
+    """The parser sees only materialized snapshot bytes, never mutable source paths."""
+    if snapshot.content is None:
+        raise ValueError("plugin writing requires captured source bytes")
+    read_options = snapshot_read_options(snapshot)
+    language = str(dict(snapshot.metadata).get("localized_language", DEFAULT_SOURCE_LANGUAGE))
+    with TemporaryDirectory(prefix="transbridge-plugin-snapshot-") as directory:
+        source = Path(directory) / Path(snapshot.source.uri).name
+        source.write_bytes(snapshot.content)
+        sources = snapshot_localized_sources(snapshot)
+        if sources:
+            strings = source.parent / "Strings"
+            strings.mkdir()
+            for localized_snapshot, _entries in sources:
+                if localized_snapshot.content is None:
+                    raise ValueError("localized writing requires captured source bytes")
+                suffix = strings_suffix(localized_snapshot.format_id)
+                (strings / f"{source.stem}_{language.capitalize()}{suffix}").write_bytes(localized_snapshot.content)
+        parser = PluginParser()
+        entries = parser.parse_plugin(
+            source,
+            language=language,
+            discover_sibling_strings=bool(sources),
+            raise_on_error=True,
+            **read_options,
+        )
+        return parser, entries

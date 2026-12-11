@@ -16,6 +16,7 @@ from transbridge.converter.collection_changes import assign_entry_field
 from transbridge.converter.dsd_metadata import DSD_QUEST_INDEX, DSD_REGION_INDEX
 from transbridge.converter.plugin_entry_metadata import build_plugin_metadata
 from transbridge.parser import EET_Entry
+from transbridge.parser.eet_parser import eet_entry_local_key
 from transbridge.parser.plugin.plugin_string_with_context import PluginStringWithContext
 from transbridge.parser.xt import SST_Entry, XT_Entry
 
@@ -163,12 +164,6 @@ class TranslationEntry:
             raise RuntimeError("TranslationEntry identity was not initialized")
         return self.entry_key
 
-    @staticmethod
-    def _build_eet_id(edid: str | None, form_id: str, index: int, grup: str, champ: str) -> str:
-        """构建 EET 来源条目的唯一 id，格式：{edid|None}:{form_id}|{index}~{grup}:{champ}"""
-        prefix = edid if edid else "None"
-        return f"{prefix}:{form_id}|{index}~{grup}:{champ}"
-
     @classmethod
     def create_from_eet_entry(cls, eet_entry: "EET_Entry") -> "TranslationEntry":
         """
@@ -177,7 +172,7 @@ class TranslationEntry:
         :return: TranslationEntry 实例
         """
         stage = STAGE_TRANSLATED if eet_entry.status == 99 or eet_entry.traduit else STAGE_UNTRANSLATED
-        id_value = cls._build_eet_id(eet_entry.edid, eet_entry.id, eet_entry.index, eet_entry.grup, eet_entry.champ)
+        id_value = eet_entry_local_key(eet_entry)
 
         return cls(
             id=id_value,

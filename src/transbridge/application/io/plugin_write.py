@@ -6,16 +6,13 @@ from __future__ import annotations
 from dataclasses import replace
 import logging
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from transbridge.application.contracts import Diagnostic, OperationCounts, OperationOutcome, OperationResult
-from transbridge.config.text_encoding import DEFAULT_SOURCE_LANGUAGE
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
-from transbridge.parser.plugin_parser import PluginParser
 from transbridge.writer.plugin_writer import PluginWriter
 
-from .contracts import FormatId, SourceDescriptor, SourceSnapshot, WriteRequest
+from .contracts import FormatId, SourceDescriptor, SourceSnapshot, WriteRequest, cancellation_requested
 from .identity import EntryKey
 from .plugin_bsa_output import (
     bsa_output_enabled,
@@ -26,49 +23,37 @@ from .plugin_bsa_output import (
     validate_bsa_destination,
 )
 from .plugin_localized_sources import (
-    _localized_source_snapshots as _localized_source_snapshots,
-    _snapshot_localized_sources,
     localized_entry_identity,
     localized_id_variants,
+    snapshot_localized_sources,
+    strings_suffix,
 )
 from .plugin_publication_source import prepared_plugin_source
 from .stage_policy import DEFAULT_STAGE_POLICY, StageOperation, StagePolicyPort
 from .strings_adapter import LocalizedStringsAdapter
-from .text_source_options import snapshot_read_options
 
 
 def write_plugin(request: WriteRequest, *, copy_source: bool = False) -> OperationResult[tuple[str, ...]]:
-    from .legacy_adapters import (
-        _cancelled,
-        _copy_failure,
-        _failed_diagnostics,
-        _failed_operation,
-        _local_path,
-        _snapshot_namespace,
-    )
-
     snapshot = request.source_snapshot
     if snapshot is None:
-        return _failed_operation(
+        return OperationResult.failed_diagnostics(
             Diagnostic("SOURCE_SNAPSHOT_REQUIRED", "Plugin writes require their source snapshot."),
-            request.context.run_id,
+            run_id=request.context.run_id,
         )
     try:
-        localized_sources = _snapshot_localized_sources(snapshot)
+        localized_sources = snapshot_localized_sources(snapshot)
         if dict(snapshot.metadata).get("localized_lookup_detected") and not localized_sources:
-            return _failed_diagnostics(
-                (
-                    Diagnostic(
-                        "LOCALIZED_SOURCE_SNAPSHOT_UNAVAILABLE",
-                        "插件的本地化字符串快照不完整，无法安全写回。",
-                    ),
+            return OperationResult.failed_diagnostics(
+                Diagnostic(
+                    "LOCALIZED_SOURCE_SNAPSHOT_UNAVAILABLE",
+                    "插件的本地化字符串快照不完整，无法安全写回。",
                 ),
-                request.context.run_id,
+                run_id=request.context.run_id,
             )
         options = dict(request.options)
         options.setdefault("language", dict(snapshot.metadata).get("localized_language", "english"))
         request = replace(request, options=tuple(options.items()))
-        source_path = _local_path(snapshot.source.uri)
+        source_path = snapshot.source.local_path()
         prepared = prepared_plugin_source(snapshot, for_write=True)
         parser, source_entries = prepared.parser, prepared.entries
         if parser is None:
@@ -76,7 +61,7 @@ def write_plugin(request: WriteRequest, *, copy_source: bool = False) -> Operati
         plugin = parser.get_plugin()
         if plugin is None:
             raise ValueError("plugin parser did not produce a source plugin")
-        expected_namespace = _snapshot_namespace(snapshot)
+        expected_namespace = snapshot.require_namespace()
         invalid = tuple(
             (index, getattr(entry, "entry_key", None))
             for index, entry in enumerate(request.entries)
@@ -84,8 +69,8 @@ def write_plugin(request: WriteRequest, *, copy_source: bool = False) -> Operati
             or entry.entry_key.namespace != expected_namespace
         )
         if invalid:
-            return _failed_diagnostics(
-                tuple(
+            return OperationResult.failed_diagnostics(
+                *(
                     Diagnostic(
                         "SOURCE_IDENTITY_CONFLICT",
                         "A plugin entry belongs to a different source snapshot.",
@@ -93,7 +78,7 @@ def write_plugin(request: WriteRequest, *, copy_source: bool = False) -> Operati
                     )
                     for index, entry_key in invalid
                 ),
-                request.context.run_id,
+                run_id=request.context.run_id,
             )
         known = {(entry.key, entry.identity.original): entry for entry in source_entries}
         missing = tuple(
@@ -104,20 +89,18 @@ def write_plugin(request: WriteRequest, *, copy_source: bool = False) -> Operati
             or entry.requires_original_match != known[(entry.key, entry.identity.original)].requires_original_match
         )
         if missing:
-            return _failed_diagnostics(
-                (
-                    Diagnostic(
-                        "SOURCE_LOCATOR_NOT_FOUND",
-                        "One or more plugin entries cannot be uniquely located.",
-                        details=(("locators", missing),),
-                    ),
+            return OperationResult.failed_diagnostics(
+                Diagnostic(
+                    "SOURCE_LOCATOR_NOT_FOUND",
+                    "One or more plugin entries cannot be uniquely located.",
+                    details=(("locators", missing),),
                 ),
-                request.context.run_id,
+                run_id=request.context.run_id,
             )
         if any(entry.string_id != known[(entry.key, entry.identity.original)].string_id for entry in request.entries):
-            return _failed_operation(
+            return OperationResult.failed_diagnostics(
                 Diagnostic("SOURCE_LOCATOR_CONFLICT", "Localized string IDs differ from the confirmed source."),
-                request.context.run_id,
+                run_id=request.context.run_id,
             )
         # Hydrated DTOs do not carry the legacy dsd_type facade. Reuse the
         # library-derived field type from the already-verified source locator.
@@ -132,21 +115,21 @@ def write_plugin(request: WriteRequest, *, copy_source: bool = False) -> Operati
             language=str(options.get("language", "english")),
             output_encoding=str(options.get("output_encoding", "utf-8")),
         )
-        if _cancelled(request.cancellation):
+        if cancellation_requested(request.cancellation):
             return OperationResult.cancelled(run_id=request.context.run_id)
-        target = _local_path(request.target.uri)
+        target = request.target.local_path()
         if copy_source:
             # The publisher has created the private stage directory. Every
             # scheme starts with the same captured bytes used by the parser.
             target.write_bytes(snapshot.content)
         writer.apply_collection(TranslationEntryCollection(projected_entries))
-        if _cancelled(request.cancellation):
+        if cancellation_requested(request.cancellation):
             return OperationResult.cancelled(run_id=request.context.run_id)
         target.parent.mkdir(parents=True, exist_ok=True)
         if localized_sources:
             # Resolve inline layout errors before any companion is replaced,
             # including direct adapter writes outside the staging publisher.
-            inline_plugin = plugin.dump() if writer._inline_count else None
+            inline_plugin = plugin.dump() if writer.has_inline_changes else None
             string_artifacts: list[str] = []
             localized_diagnostics: list[Diagnostic] = []
             packed = bsa_output_enabled(snapshot, request.options)
@@ -160,11 +143,11 @@ def write_plugin(request: WriteRequest, *, copy_source: bool = False) -> Operati
                     (item for item in localized_validations if item.outcome is not OperationOutcome.COMPLETED), None
                 )
                 if failed_validation is not None:
-                    return _copy_failure(failed_validation)
+                    return failed_validation
                 for adapter, localized_request in localized_requests:
                     localized_result = adapter.write(localized_request)
                     if localized_result.outcome is not OperationOutcome.COMPLETED:
-                        return _copy_failure(localized_result)
+                        return localized_result
                     string_artifacts.extend(localized_result.artifact_refs)
                     localized_diagnostics.extend(localized_result.diagnostics)
                 if packed:
@@ -188,7 +171,7 @@ def write_plugin(request: WriteRequest, *, copy_source: bool = False) -> Operati
                 artifact_refs=artifacts,
                 run_id=request.context.run_id,
             )
-        if copy_source and not writer._inline_count:
+        if copy_source and not writer.has_inline_changes:
             artifacts = (str(target),)
         else:
             result = writer.write(target)
@@ -200,9 +183,9 @@ def write_plugin(request: WriteRequest, *, copy_source: bool = False) -> Operati
             raise ValueError("plugin writer produced no artifact")
     except (OSError, TypeError, ValueError) as exc:
         logging.getLogger(__name__).exception("Plugin snapshot rendering failed for %s", snapshot.source.uri)
-        return _failed_operation(
+        return OperationResult.failed_diagnostics(
             Diagnostic("PLUGIN_WRITE_FAILED", f"SSE plugin write failed ({type(exc).__name__}): {exc}"),
-            request.context.run_id,
+            run_id=request.context.run_id,
         )
     return OperationResult.completed(
         artifacts,
@@ -212,7 +195,7 @@ def write_plugin(request: WriteRequest, *, copy_source: bool = False) -> Operati
     )
 
 
-def _blocking_stage_diagnostics(
+def blocking_stage_diagnostics(
     entries: tuple[object, ...],
     policy: StagePolicyPort,
 ) -> tuple[Diagnostic, ...]:
@@ -309,7 +292,7 @@ def _localized_write_requests(
                     stage=plugin_entry.stage,
                 )
             )
-        suffix = _strings_suffix(snapshot.format_id)
+        suffix = strings_suffix(snapshot.format_id)
         target = plugin_target.parent / "Strings" / f"{plugin_target.stem}_{language.capitalize()}{suffix}"
         localized_requests.append((
             adapter,
@@ -335,35 +318,6 @@ def _localized_write_requests(
     return tuple(localized_requests)
 
 
-def _parser_from_snapshot(snapshot: SourceSnapshot):
-    """The parser sees only materialized snapshot bytes, never mutable source paths."""
-    if snapshot.content is None:
-        raise ValueError("plugin writing requires captured source bytes")
-    read_options = snapshot_read_options(snapshot)
-    language = str(dict(snapshot.metadata).get("localized_language", DEFAULT_SOURCE_LANGUAGE))
-    with TemporaryDirectory(prefix="transbridge-plugin-snapshot-") as directory:
-        source = Path(directory) / Path(snapshot.source.uri).name
-        source.write_bytes(snapshot.content)
-        sources = _snapshot_localized_sources(snapshot)
-        if sources:
-            strings = source.parent / "Strings"
-            strings.mkdir()
-            for localized_snapshot, _entries in sources:
-                if localized_snapshot.content is None:
-                    raise ValueError("localized writing requires captured source bytes")
-                suffix = _strings_suffix(localized_snapshot.format_id)
-                (strings / f"{source.stem}_{language.capitalize()}{suffix}").write_bytes(localized_snapshot.content)
-        parser = PluginParser()
-        entries = parser.parse_plugin(
-            source,
-            language=language,
-            discover_sibling_strings=bool(sources),
-            raise_on_error=True,
-            **read_options,
-        )
-        return parser, entries
-
-
 def plugin_artifact_paths(snapshot: SourceSnapshot, target: str, options=()) -> tuple[str, ...]:
     """Enumerate final outputs before any staging or overwrite can begin."""
     if snapshot.format_id is not FormatId.PLUGIN_SSE:
@@ -377,7 +331,7 @@ def plugin_artifact_paths(snapshot: SourceSnapshot, target: str, options=()) -> 
 def localized_write_requests(request: WriteRequest):
     if request.source_snapshot is None:
         return ()
-    sources = _snapshot_localized_sources(request.source_snapshot)
+    sources = snapshot_localized_sources(request.source_snapshot)
     variants = localized_id_variants(sources)
     if any(
         entry.string_id is not None and len(variants.get(entry.string_id, ())) > 1 and not entry.dsd_type
@@ -399,7 +353,3 @@ def _source_typed_request(request, known):
             replace(entry, dsd_type=known[(entry.key, entry.identity.original)].dsd_type) for entry in request.entries
         ),
     )
-
-
-def _strings_suffix(format_id: FormatId) -> str:
-    return {FormatId.STRINGS: ".strings", FormatId.DLSTRINGS: ".dlstrings", FormatId.ILSTRINGS: ".ilstrings"}[format_id]

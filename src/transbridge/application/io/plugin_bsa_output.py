@@ -13,9 +13,7 @@ from sse_bsa import BSAArchive
 from transbridge.parser.localized_resources import candidate_input_paths
 
 from .contracts import FormatId, SourceDescriptor
-from .plugin_localized_sources import _snapshot_localized_sources, localized_physical_inputs
-
-_SUFFIXES = {FormatId.STRINGS: ".strings", FormatId.DLSTRINGS: ".dlstrings", FormatId.ILSTRINGS: ".ilstrings"}
+from .plugin_localized_sources import localized_physical_inputs, snapshot_localized_sources, strings_suffix
 
 
 def bsa_output_enabled(snapshot, options=()) -> bool:
@@ -23,7 +21,7 @@ def bsa_output_enabled(snapshot, options=()) -> bool:
         snapshot is not None
         and snapshot.format_id is FormatId.PLUGIN_SSE
         and dict(options).get("pack_bsa", False) is True
-        and bool(_snapshot_localized_sources(snapshot))
+        and bool(snapshot_localized_sources(snapshot))
     )
 
 
@@ -33,8 +31,8 @@ def localized_loose_paths(snapshot, target: str, options=()) -> tuple[str, ...]:
         raise ValueError("localized output language must be a filename component")
     plugin = Path(target)
     paths = tuple(
-        str(plugin.parent / "Strings" / f"{plugin.stem}_{language.capitalize()}{_SUFFIXES[source.format_id]}")
-        for source, _entries in _snapshot_localized_sources(snapshot)
+        str(plugin.parent / "Strings" / f"{plugin.stem}_{language.capitalize()}{strings_suffix(source.format_id)}")
+        for source, _entries in snapshot_localized_sources(snapshot)
     )
     if len(set(paths)) != len(paths):
         raise ValueError("localized outputs must have unique filenames")

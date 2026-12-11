@@ -9,7 +9,7 @@ from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.writer.plugin_source import capture_plugin_write_source
 
 from .contracts import SourceSnapshot
-from .plugin_write import _parser_from_snapshot
+from .plugin_publication_source import parse_plugin_snapshot
 from .stage_policy import DEFAULT_STAGE_POLICY, StageOperation
 
 
@@ -134,7 +134,7 @@ def match_plugin_translations(
 
 
 def _physical_entries(snapshot: SourceSnapshot) -> tuple[TranslationEntry, ...]:
-    parser, _entries = _parser_from_snapshot(snapshot)
+    parser, _entries = parse_plugin_snapshot(snapshot)
     plugin = parser.get_plugin()
     if plugin is None:
         raise ValueError("plugin snapshot could not be parsed")

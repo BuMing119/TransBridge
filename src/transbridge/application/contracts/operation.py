@@ -181,13 +181,18 @@ class OperationResult[T]:
         return cls(OperationOutcome.PARTIAL, value, diagnostics, counts, artifact_refs, run_id)
 
     @classmethod
-    def failed(cls, error: DomainError, *, run_id: str | None = None) -> OperationResult[T]:
+    def failed_diagnostics(cls, *diagnostics: Diagnostic, run_id: str | None = None) -> OperationResult[T]:
+        """Return one failed unit per supplied diagnostic."""
         return cls(
             OperationOutcome.FAILED,
-            diagnostics=(Diagnostic.from_error(error),),
-            counts=OperationCounts(failed=1),
+            diagnostics=diagnostics,
+            counts=OperationCounts(failed=len(diagnostics)),
             run_id=run_id,
         )
+
+    @classmethod
+    def failed(cls, error: DomainError, *, run_id: str | None = None) -> OperationResult[T]:
+        return cls.failed_diagnostics(Diagnostic.from_error(error), run_id=run_id)
 
     @classmethod
     def cancelled(

@@ -42,7 +42,7 @@ def parse_eet_source(
     The returned format_id and snapshot retain the actual independent format.
     """
     from .eet_adapter import EetAdapter
-    from .legacy_adapters import EetXmlAdapter
+    from .xml_adapters import EetXmlAdapter
 
     source = SourceDescriptor(str(path), Path(path).name)
     format_id = FormatId.BINARY_EET

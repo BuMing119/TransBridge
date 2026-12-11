@@ -5,7 +5,6 @@ from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from dataclasses import replace
 import json
-import logging
 from pathlib import Path
 from threading import RLock
 from typing import Any
@@ -22,11 +21,16 @@ from transbridge.application.io.mutation import (
     MutationStatus,
 )
 from transbridge.converter.collection_changes import CollectionChangeJournal
-from transbridge.converter.translation_entry import (
-    STAGE_TRANSLATED,
-    TranslationEntry,
+from transbridge.converter.collection_json import dsd_records, read_dsd_entries, read_translation_entries
+from transbridge.converter.collection_patches import prepare_entry_patches
+from transbridge.converter.translation_entry import TranslationEntry
+from transbridge.converter.translation_import_matching import (
+    match_eet_updates,
+    match_plugin_updates,
+    match_strings_updates,
+    match_xt_updates,
+    translated_plugin_texts,
 )
-from transbridge.converter.translation_import_matching import match_eet_updates, match_strings_updates, match_xt_updates
 from transbridge.parser.eet_parser import EET_XmlParser
 from transbridge.parser.plugin_parser import PluginParser
 from transbridge.parser.strings_file import PluginStringsLookup
@@ -282,74 +286,10 @@ class TranslationEntryCollection:
 
         with self._lock:
             previous_revision = self._collection_revision
-            context_error = self._validate_mutation_context(change_set, context)
-            if context_error is not None:
-                return MutationResult(
-                    MutationStatus.REJECTED,
-                    change_set.run_id,
-                    previous_revision,
-                    previous_revision,
-                    diagnostics=(context_error,),
-                )
-
-            projected = dict(self._entries)
-            changed: list[TranslationEntry] = []
-            expected_revisions = dict(change_set.expected_revisions)
-            for patch in change_set.patches:
-                storage_key = patch.entry_key.serialize()
-                entry = projected.get(storage_key)
-                if entry is None:
-                    return self._mutation_conflict(
-                        change_set,
-                        previous_revision,
-                        "ENTRY_NOT_FOUND",
-                        "The entry does not exist in this collection.",
-                        patch.entry_key,
-                    )
-                expected = expected_revisions[patch.entry_key]
-                if entry.revision != expected:
-                    return self._mutation_conflict(
-                        change_set,
-                        previous_revision,
-                        "ENTRY_REVISION_CONFLICT",
-                        "The entry revision changed before the ChangeSet was applied.",
-                        patch.entry_key,
-                    )
-                missing_permissions = patch.missing_permissions(context.permissions)
-                if missing_permissions:
-                    return MutationResult(
-                        MutationStatus.REJECTED,
-                        change_set.run_id,
-                        previous_revision,
-                        previous_revision,
-                        diagnostics=(
-                            Diagnostic(
-                                "ENTRY_FIELD_PERMISSION_DENIED",
-                                "The trusted request context does not grant all requested entry fields.",
-                                details=(
-                                    ("entry_key", patch.entry_key.serialize()),
-                                    ("missing_permissions", missing_permissions),
-                                ),
-                            ),
-                        ),
-                    )
-                if entry.requires_original_match and patch.as_dict().get("original", entry.original) != entry.original:
-                    return self._mutation_conflict(
-                        change_set,
-                        previous_revision,
-                        "ENTRY_ORIGINAL_IDENTITY_IMMUTABLE",
-                        "该词条使用原文定位，不能修改原文；请仅编辑译文。",
-                        patch.entry_key,
-                    )
-                updated = replace(
-                    entry,
-                    **patch.as_dict(),
-                    revision=entry.revision.next(),
-                    provenance=(*entry.provenance, change_set.provenance),
-                )
-                projected[storage_key] = updated
-                changed.append(updated)
-
+            prepared = prepare_entry_patches(self._entries, previous_revision, change_set, context)
+            if isinstance(prepared, MutationResult):
+                return prepared
+            projected, changed = prepared.entries, prepared.changed
             external_index, conflicts = self._build_external_index(projected)
             if conflicts:
                 return MutationResult(
@@ -378,36 +318,6 @@ class TranslationEntryCollection:
                 changed_keys=tuple(entry.identity for entry in changed),
                 snapshots=tuple(entry.snapshot() for entry in changed),
             )
-
-    @staticmethod
-    def _validate_mutation_context(change_set: ChangeSet, context: RequestContext) -> Diagnostic | None:
-        if context.run_id != change_set.run_id:
-            return Diagnostic(
-                "CHANGESET_RUN_CONTEXT_MISMATCH",
-                "The ChangeSet run_id must match the trusted request context.",
-            )
-        if context.owner_id != change_set.provenance.actor:
-            return Diagnostic(
-                "CHANGESET_ACTOR_CONTEXT_MISMATCH",
-                "The provenance actor must match the trusted request owner.",
-            )
-        return None
-
-    @staticmethod
-    def _mutation_conflict(
-        change_set: ChangeSet,
-        revision: EntryRevision,
-        code: str,
-        message: str,
-        entry_key: EntryKey,
-    ) -> MutationResult:
-        return MutationResult(
-            MutationStatus.CONFLICT,
-            change_set.run_id,
-            revision,
-            revision,
-            diagnostics=(Diagnostic(code, message, details=(("entry_key", entry_key.serialize()),)),),
-        )
 
     def legacy_mapping_report(self) -> LegacyMappingReport:
         """Return a read-only V1 id/key to EntryKey mapping and all ambiguity."""
@@ -475,17 +385,6 @@ class TranslationEntryCollection:
             collection.add(entry, overwrite=overwrite)
 
         return collection
-
-    @staticmethod
-    def _type_field_base(context: str) -> str:
-        """从 context 提取基础 TYPE:FIELD（去掉 INFO/DIAL 的 |quest_formid 后缀）。"""
-        return context.split("|")[0] if context else ""
-
-    @staticmethod
-    def _form_id_from_entry_id(entry_id: str) -> str:
-        """从 entry.id 提取 form_id（冒号与竖线之间的部分）。"""
-        _, _, rest = entry_id.partition(":")
-        return rest.partition("|")[0]
 
     def update_from_eet_xml(
         self,
@@ -576,54 +475,11 @@ class TranslationEntryCollection:
         :return: 实际发生更新的条目数量
         :raises ValueError: 来源或目标的 id 匹配存在歧义
         """
-        translated_entries = PluginParser().parse_plugin(Path(path))
-        translated_lookup: dict[str, str] = {}
-        for translated in translated_entries:
-            if translated.requires_original_match:
-                logging.getLogger(__name__).warning(
-                    "SOURCE_ORIGINAL_MATCH_REQUIRED: 已翻译插件词条 %s 无法证明原文，已跳过。", translated.key
-                )
-                continue
-            if not translated.original.strip():
-                continue
-            previous = translated_lookup.get(translated.id)
-            if previous is not None and previous != translated.original:
-                raise ValueError(f"已翻译插件存在同一词条的冲突文本：{translated.id}")
-            translated_lookup[translated.id] = translated.original
-
-        entries = list(self._entries.values())
-        matched_ids: set[str] = set()
-        for entry in entries:
-            if entry.requires_original_match:
-                continue
-            if entry.id not in translated_lookup:
-                continue
-            if entry.id in matched_ids:
-                raise ValueError(f"已翻译插件词条对应多个目标词条：{entry.id}")
-            matched_ids.add(entry.id)
-
-        updated_count = 0
-        for entry in entries:
-            if entry.requires_original_match:
-                if entry.id in translated_lookup:
-                    logging.getLogger(__name__).warning(
-                        "SOURCE_ORIGINAL_MATCH_REQUIRED: 目标词条 %s 需要原文匹配，已跳过。", entry.key
-                    )
-                continue
-            translated_text = translated_lookup.get(entry.id)
-            if translated_text is None:
-                continue
-            if translated_text in (entry.original, entry.translation):
-                continue
-            if entry.translation and not overwrite:
-                continue
-            self.add(
-                replace(entry, translation=translated_text, stage=STAGE_TRANSLATED),
-                overwrite=True,
+        texts = translated_plugin_texts(PluginParser().parse_plugin(Path(path)))
+        with self._lock:
+            return self._replace_import_entries(
+                match_plugin_updates(self._entries.values(), texts, overwrite=overwrite)
             )
-            updated_count += 1
-
-        return updated_count
 
     def update_from_strings_lookup(
         self,
@@ -673,12 +529,7 @@ class TranslationEntryCollection:
         格式：[{"form_id": "...", "type": "...", "string": "..."}, ...]
         包含有译文的条目和来源明确指定的空字符串替换。
         """
-        result = []
-        for e in self._entries.values():
-            dsd_dict = e.to_dsd_dict()
-            if dsd_dict:
-                result.append(dsd_dict)
-        return result
+        return dsd_records(self._entries.values())
 
     def to_json(
         self,
@@ -687,11 +538,7 @@ class TranslationEntryCollection:
         indent: int = 2,
     ) -> str:
         """导出为 JSON 字符串。"""
-        return json.dumps(
-            self.to_dict(),
-            ensure_ascii=ensure_ascii,
-            indent=indent,
-        )
+        return json.dumps(self.to_dict(), ensure_ascii=ensure_ascii, indent=indent)
 
     def to_export_json(
         self,
@@ -700,11 +547,7 @@ class TranslationEntryCollection:
         indent: int = 2,
     ) -> str:
         """导出为简化格式的 JSON 字符串，用于外部工具兼容。"""
-        return json.dumps(
-            self.to_export_dict(),
-            ensure_ascii=ensure_ascii,
-            indent=indent,
-        )
+        return json.dumps(self.to_export_dict(), ensure_ascii=ensure_ascii, indent=indent)
 
     def to_json_file(
         self,
@@ -714,11 +557,7 @@ class TranslationEntryCollection:
         indent: int = 2,
     ) -> None:
         """保存为 JSON 文件。"""
-        path = Path(path)
-        path.write_text(
-            self.to_json(ensure_ascii=ensure_ascii, indent=indent),
-            encoding="utf-8",
-        )
+        Path(path).write_text(self.to_json(ensure_ascii=ensure_ascii, indent=indent), encoding="utf-8")
 
     def to_export_json_file(
         self,
@@ -728,11 +567,7 @@ class TranslationEntryCollection:
         indent: int = 2,
     ) -> None:
         """保存为简化格式的 JSON 文件，用于外部工具兼容。"""
-        path = Path(path)
-        path.write_text(
-            self.to_export_json(ensure_ascii=ensure_ascii, indent=indent),
-            encoding="utf-8",
-        )
+        Path(path).write_text(self.to_export_json(ensure_ascii=ensure_ascii, indent=indent), encoding="utf-8")
 
     @classmethod
     def from_json_file(
@@ -745,18 +580,9 @@ class TranslationEntryCollection:
         从 JSON 文件加载数据并创建 TranslationEntryCollection 实例。
         JSON 格式应为简单的条目数组，不包含嵌套结构。
         """
-        path = Path(path)
-        data = json.loads(path.read_text(encoding="utf-8"))
-
         collection = cls()
-
-        if not isinstance(data, list):
-            raise ValueError("无效的 JSON 格式：应该是一个条目数组")
-
-        for entry_data in data:
-            entry = TranslationEntry.from_dict(entry_data)
+        for entry in read_translation_entries(path):
             collection.add(entry, overwrite=overwrite)
-
         return collection
 
     # ==================== DSD 格式导入/导出 ====================
@@ -768,11 +594,7 @@ class TranslationEntryCollection:
         indent: int = 2,
     ) -> str:
         """导出为 DSD 格式的 JSON 字符串。"""
-        return json.dumps(
-            self.to_export_dict(),
-            ensure_ascii=ensure_ascii,
-            indent=indent,
-        )
+        return json.dumps(self.to_export_dict(), ensure_ascii=ensure_ascii, indent=indent)
 
     def to_dsd_json_file(
         self,
@@ -782,11 +604,7 @@ class TranslationEntryCollection:
         indent: int = 2,
     ) -> None:
         """导出为 DSD 格式的 JSON 文件，用于 xEdit 脚本等外部工具。"""
-        path = Path(path)
-        path.write_text(
-            self.to_dsd_json(ensure_ascii=ensure_ascii, indent=indent),
-            encoding="utf-8",
-        )
+        Path(path).write_text(self.to_dsd_json(ensure_ascii=ensure_ascii, indent=indent), encoding="utf-8")
 
     @classmethod
     def from_dsd_json_file(
@@ -798,12 +616,4 @@ class TranslationEntryCollection:
         """
         从 DSD 格式的 JSON 文件导入翻译条目。
         """
-        path = Path(path)
-        data = json.loads(path.read_text(encoding="utf-8"))
-
-        if not isinstance(data, list):
-            raise ValueError("无效的 DSD JSON 格式：应该是一个条目数组")
-
-        from transbridge.converter.dsd_entries import parse_dsd_entries
-
-        return cls(parse_dsd_entries(data))
+        return cls(read_dsd_entries(path))

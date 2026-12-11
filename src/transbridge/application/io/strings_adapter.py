@@ -333,7 +333,10 @@ def strings_write_plan(request: WriteRequest) -> Iterator[tuple[LocalizedStringR
     if snapshot is None:
         raise ValueError("localized strings writes require a source snapshot")
     records = _snapshot_records(snapshot)
-    entries = _index_write_entries(request.entries, _snapshot_namespace(snapshot))
+    entries = _index_write_entries(
+        request.entries,
+        snapshot.require_namespace(missing_message="localized strings snapshot namespace is unavailable"),
+    )
     policy = request.stage_policy or DEFAULT_STAGE_POLICY
     for record in records:
         entry = entries.pop(record.string_id, None)
@@ -398,13 +401,6 @@ def _snapshot_records(snapshot: SourceSnapshot) -> tuple[LocalizedStringRecord, 
     if not isinstance(value, tuple) or not all(isinstance(record, LocalizedStringRecord) for record in value):
         raise ValueError("localized strings snapshot records are unavailable")
     return value
-
-
-def _snapshot_namespace(snapshot: SourceSnapshot) -> SourceNamespace:
-    value = dict(snapshot.metadata).get("source_namespace")
-    if not isinstance(value, str):
-        raise ValueError("localized strings snapshot namespace is unavailable")
-    return SourceNamespace(value)
 
 
 def _index_write_entries(entries: tuple[object, ...], namespace: SourceNamespace) -> dict[int, object]:

@@ -14,10 +14,10 @@ from transbridge.parser.xt import XT_XmlParser
 
 from .catalog import FormatCatalog
 from .contracts import FormatId, ParseRequest, ProbeRequest, ProbeStatus, SourceDescriptor
-from .legacy_adapters import EetXmlAdapter, XtXmlAdapter
 from .migration_import import MigrationImportError
 from .migration_snapshot import detached_entries
 from .strings_adapter import LocalizedStringsAdapter
+from .xml_adapters import EetXmlAdapter, XtXmlAdapter
 
 
 @dataclass(frozen=True)

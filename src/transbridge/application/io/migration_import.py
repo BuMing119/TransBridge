@@ -196,7 +196,7 @@ def _parse_plugin(
     *,
     cancellation: object | None = None,
 ) -> tuple[tuple[_ImportedEntry, ...], int]:
-    from .legacy_adapters import SsePluginAdapter
+    from .sse_plugin_adapter import SsePluginAdapter
 
     _check_cancelled(cancellation)
     try:

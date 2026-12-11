@@ -10,7 +10,7 @@ from tests.bsa_fixtures import write_bsa
 from tests.integration.publish.test_bsa_localized_write import _field, _group, _record, _strings
 from transbridge.application.contracts import OperationOutcome, RequestContext
 from transbridge.application.io import FormatId, ParseRequest, SourceDescriptor, SsePluginAdapter, WriteRequest
-from transbridge.application.io.plugin_localized_sources import _localized_source_snapshots
+from transbridge.application.io.plugin_localized_sources import capture_localized_sources
 from transbridge.parser.plugin_parser import PluginParser
 
 
@@ -195,11 +195,11 @@ def test_cancellation_during_localized_capture_is_reported_as_cancelled(tmp_path
     request = _request(path)
 
     def cancelled_capture(*args, **kwargs):
-        return _localized_source_snapshots(
+        return capture_localized_sources(
             path, "english", replace(request, cancellation=SimpleNamespace(is_cancelled=True))
         )
 
-    monkeypatch.setattr("transbridge.application.io.legacy_adapters._localized_source_snapshots", cancelled_capture)
+    monkeypatch.setattr("transbridge.application.io.sse_plugin_adapter.capture_localized_sources", cancelled_capture)
 
     parsed = SsePluginAdapter().parse(request)
 

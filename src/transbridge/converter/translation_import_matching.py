@@ -7,7 +7,7 @@ from dataclasses import replace
 import logging
 
 from transbridge.converter.translation_entry import STAGE_TRANSLATED, TranslationEntry, _normalize_text
-from transbridge.parser.eet_parser import EET_Entry
+from transbridge.parser.eet_parser import EET_Entry, eet_entry_local_key
 from transbridge.parser.strings_file import PluginStringsLookup
 from transbridge.parser.xt import XT_Entry
 
@@ -21,8 +21,7 @@ def match_eet_updates(entries: Iterable[TranslationEntry], source: Iterable[EET_
     all_eet = list(source)
     eet_by_id: dict[str, list[EET_Entry]] = defaultdict(list)
     for item in all_eet:
-        entry_id = TranslationEntry._build_eet_id(item.edid, item.id, item.index, item.grup, item.champ)
-        eet_by_id[entry_id].append(item)
+        eet_by_id[eet_entry_local_key(item)].append(item)
     unmatched = []
     for entry in entries:
         if entry.requires_original_match:
@@ -114,5 +113,44 @@ def match_strings_updates(
             continue
         text = lookup.get(entry.string_id)
         if text is None or text == entry.original:
+            continue
+        yield replace(entry, translation=text, stage=STAGE_TRANSLATED)
+
+
+def translated_plugin_texts(source: Iterable[TranslationEntry]) -> dict[str, str]:
+    """Index usable translated plugin text before acquiring the target collection lock."""
+    texts: dict[str, str] = {}
+    for entry in source:
+        if entry.requires_original_match:
+            logging.getLogger(__name__).warning(
+                "SOURCE_ORIGINAL_MATCH_REQUIRED: 已翻译插件词条 %s 无法证明原文，已跳过。", entry.key
+            )
+            continue
+        if not entry.original.strip():
+            continue
+        previous = texts.setdefault(entry.id, entry.original)
+        if previous != entry.original:
+            raise ValueError(f"已翻译插件存在同一词条的冲突文本：{entry.id}")
+    return texts
+
+
+def match_plugin_updates(
+    entries: Iterable[TranslationEntry], texts: dict[str, str], *, overwrite: bool
+) -> Iterator[TranslationEntry]:
+    """Match exact plugin ids; the caller commits only after exhausting the iterator."""
+    matched_ids: set[str] = set()
+    for entry in entries:
+        text = texts.get(entry.id)
+        if text is None:
+            continue
+        if entry.requires_original_match:
+            logging.getLogger(__name__).warning(
+                "SOURCE_ORIGINAL_MATCH_REQUIRED: 目标词条 %s 需要原文匹配，已跳过。", entry.key
+            )
+            continue
+        if entry.id in matched_ids:
+            raise ValueError(f"已翻译插件词条对应多个目标词条：{entry.id}")
+        matched_ids.add(entry.id)
+        if text in (entry.original, entry.translation) or (entry.translation and not overwrite):
             continue
         yield replace(entry, translation=text, stage=STAGE_TRANSLATED)

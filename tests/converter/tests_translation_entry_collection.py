@@ -1,6 +1,8 @@
 import json
 from unittest.mock import MagicMock, mock_open, patch
 
+import pytest
+
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 from transbridge.parser.xt import XT_Entry
@@ -8,6 +10,30 @@ from transbridge.parser.xt import XT_Entry
 
 class TestTranslationEntryCollection:
     """测试 TranslationEntryCollection 类"""
+
+    @pytest.mark.parametrize("overwrite, expected", [(False, "一"), (True, "二")])
+    def test_native_json_duplicate_respects_overwrite(self, tmp_path, overwrite, expected):
+        path = tmp_path / "entries.json"
+        records = [TranslationEntry("id", "key", "source", value, 1, None).to_dict() for value in ("一", "二")]
+        path.write_text(json.dumps(records, ensure_ascii=False), encoding="utf-8")
+
+        collection = TranslationEntryCollection.from_json_file(path, overwrite=overwrite)
+
+        assert [entry.translation for entry in collection] == [expected]
+        assert collection.collection_revision.value == (2 if overwrite else 1)
+
+    @pytest.mark.parametrize(
+        "read, expected",
+        [
+            (TranslationEntryCollection.from_json_file, "JSON"),
+            (TranslationEntryCollection.from_dsd_json_file, "DSD JSON"),
+        ],
+    )
+    def test_file_read_reports_the_requested_array_format(self, tmp_path, read, expected):
+        path = tmp_path / "entries.json"
+        path.write_text("{}", encoding="utf-8")
+        with pytest.raises(ValueError, match=f"无效的 {expected} 格式：应该是一个条目数组"):
+            read(path)
 
     def test_init_empty(self):
         """测试空集合初始化"""

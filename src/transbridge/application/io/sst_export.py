@@ -219,14 +219,12 @@ def build_sst_from_plugin(request: WriteRequest) -> SstDocument:
     Skyrim plugin export, not a generic text-to-SST generator. VMAD property
     entries and field definitions outside the verified Skyrim mapping are rejected.
     """
-    from .legacy_adapters import _snapshot_namespace
-
     _cancel(request)
     snapshot = request.source_snapshot
     if request.format_id is not FormatId.SST_SSU9 or snapshot is None or snapshot.format_id is not FormatId.PLUGIN_SSE:
         raise SstExportError("SST_EXPORT_SOURCE_REQUIRED", "新建 SSU9 需要对应插件的已保存来源快照。")
     if snapshot.content is None:
-        return _build_from_saved_entries(request, _snapshot_namespace(snapshot))
+        return _build_from_saved_entries(request, snapshot.require_namespace())
     masters = _masters(snapshot.content, Path(snapshot.source.display_name or snapshot.source.uri).name)
     # Publication retires parsed plugins between render and fidelity validation.
     # Request a fresh source when this is a repeated build in the same scope.
@@ -234,7 +232,7 @@ def build_sst_from_plugin(request: WriteRequest) -> SstDocument:
     if prepared.parser is None or prepared.parser.get_plugin() is None:
         raise SstExportError("SST_EXPORT_SOURCE_REQUIRED", "插件快照无法提供完整解析结果。")
     plugin = prepared.parser.get_plugin()
-    namespace = _snapshot_namespace(snapshot)
+    namespace = snapshot.require_namespace()
     known = {(entry.key, entry.identity.original): entry for entry in prepared.entries}
     physical = defaultdict(list)
     for source, field in capture_plugin_write_source(plugin, prepared.parser.get_strings_lookup()):
