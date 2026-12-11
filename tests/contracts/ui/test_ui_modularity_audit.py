@@ -74,6 +74,66 @@ def test_audit_paths_flags_relative_ui_import_cycle(tmp_path) -> None:
     assert any(finding.rule == "import-cycle" for finding in findings)
 
 
+def test_host_attribute_visibility_does_not_hide_private_access(tmp_path):
+    target = tmp_path / "panel.py"
+    target.write_text(
+        "class Panel:\n    def update(self):\n        self.preview._rows = []\n        self.parent()._reload()\n",
+        encoding="utf-8",
+    )
+    assert [(f.rule, f.line) for f in audit.audit_file(target, root=tmp_path)] == [
+        ("private-host-access", 3),
+        ("private-host-access", 4),
+    ]
+
+
+def test_cycle_report_identifies_each_runtime_edge_including_new_edges(tmp_path) -> None:
+    root = tmp_path / "ui"
+    package = root / "example"
+    package.mkdir(parents=True)
+    init = package / "__init__.py"
+    first = package / "first.py"
+    second = package / "second.py"
+    init.write_text("from . import first\n", encoding="utf-8")
+    first.write_text("import transbridge.ui.example.second\n", encoding="utf-8")
+    second.write_text(
+        "from typing import TYPE_CHECKING\n"
+        "if TYPE_CHECKING:\n    from .first import First\n"
+        "else:\n    import transbridge.ui.example\n",
+        encoding="utf-8",
+    )
+    paths = [first, init, second]
+    before = audit.audit_paths(paths, root=root)
+    assert before == audit.audit_paths(list(reversed(paths)), root=root)
+    prefix = "transbridge.ui.example"
+    assert {finding.message for finding in before} == {
+        f"{prefix} -> {prefix}.first",
+        f"{prefix}.first -> {prefix}.second",
+        f"{prefix}.second -> {prefix}",
+    }
+
+    with second.open("a", encoding="utf-8") as handle:
+        handle.write("from .first import First\n")
+    after = audit.audit_paths(paths, root=root)
+    assert {f.message for f in after} - {f.message for f in before} == {f"{prefix}.second -> {prefix}.first"}
+
+
+def test_cli_size_is_informational_and_structural_findings_fail(tmp_path, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(audit, "UI_ROOT", tmp_path)
+    target = tmp_path / "example.py"
+    target.write_text(
+        "class Example:\n" + "".join(f"    def m{i}(self): pass\n" for i in range(41)) + "# pad\n" * 710,
+        encoding="utf-8",
+    )
+    assert audit.main([str(target)]) == 0
+    output = capsys.readouterr().out
+    assert "class-methods" in output and "module-size" in output
+
+    with target.open("a", encoding="utf-8") as handle:
+        handle.write("def _find_main_window(): pass\n")
+    assert audit.main([str(target)]) == 1
+    assert "parent-lookup" in capsys.readouterr().out
+
+
 def test_audit_accepts_small_feature_local_view(tmp_path) -> None:
     root = tmp_path / "ui"
     target = root / "feature" / "example_view.py"
