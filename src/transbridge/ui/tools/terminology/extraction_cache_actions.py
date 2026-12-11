@@ -10,10 +10,11 @@ from .async_actions import AsyncActionRunner
 
 
 class ExtractionCacheActions:
-    def __init__(self, window):
+    def __init__(self, window, *, task_busy):
+        self._is_task_busy = task_busy
         self.window = window
         self._busy = False
-        self._task_busy = window._workflow.task_busy
+        self._task_busy = task_busy()
         options = window.build_view.extraction_options
         divider = QFrame(options)
         divider.setProperty("tbSectionDivider", True)
@@ -46,7 +47,7 @@ class ExtractionCacheActions:
     def clear(self):
         if self._busy or not self.window.context_is_current:
             return
-        if self._task_busy or self.window._workflow.task_busy:
+        if self._task_busy or self._is_task_busy():
             self._message("请等待当前术语任务完成后再清理提取缓存。")
             return
         self._busy = True

@@ -27,7 +27,7 @@ class DraftBrowsePages:
         repo = self.repository
         if query.project_id != repo.project_id:
             raise ValueError("draft browse belongs to another Project")
-        with repo._lock:
+        with repo.session.read():
             for _ in range(3):
                 self._check(cancellation)
                 token = repo.read_cache_token()
@@ -47,7 +47,7 @@ class DraftBrowsePages:
                     result = self._page(index, digest, token, query, request, cancellation)
                 except sqlite3.OperationalError as exc:
                     if "malformed JSON" in str(exc):
-                        repo._mark_corrupt("invalid draft browse payload", cause=exc)
+                        repo.session.mark_corrupt("invalid draft browse payload", cause=exc)
                     raise
                 if token == repo.read_cache_token() and ref == repo.active_ref(query.project_id, query.variant_id):
                     return result
@@ -56,7 +56,7 @@ class DraftBrowsePages:
     def _index(self, query, ref, cancellation):
         rows = []
         if ref is not None:
-            cursor = self.repository._connection.execute(
+            cursor = self.repository.session.connection.execute(
                 "SELECT entry.value, json_extract(entry.value,'$.fields.term_id'), "
                 "json_extract(entry.value,'$.fields.original'), "
                 "json_extract(entry.value,'$.fields.normalized_original'), "

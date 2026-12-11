@@ -40,6 +40,22 @@ _NOW = datetime(2026, 8, 30, 12, 0, tzinfo=UTC)
 _REMOTE_DIGEST = "a" * 64
 
 
+def test_inbound_facts_reject_foreign_and_finished_transactions(tmp_path):
+    repo = SqliteTerminologyRepository.open(tmp_path, "project-1")
+    other = SqliteTerminologyRepository.open(tmp_path, "project-2")
+    try:
+        changes = _change_set(_line()[0])
+        with other.session.write() as foreign, pytest.raises(RuntimeError, match="active transaction"):
+            repo.inbound_reviews.save_in_transaction(foreign, changes)
+        with repo.session.write() as finished:
+            pass
+        with repo.session.write(), pytest.raises(RuntimeError, match="active transaction"):
+            repo.inbound_reviews.save_in_transaction(finished, changes)
+    finally:
+        other.close()
+        repo.close()
+
+
 def _line(project_id="project-1", variant_id="variant-1") -> tuple[TerminologySyncLine, TerminologySyncProfile]:
     target = TerminologySyncTarget("https://example.com/api", 7, 41)
     line_id = sync_line_id(

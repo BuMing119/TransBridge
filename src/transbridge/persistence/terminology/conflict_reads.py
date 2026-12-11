@@ -21,12 +21,14 @@ from .read_cancellation import cancellable_read, checked_rows
 
 
 class ConflictReads:
-    def __init__(self, repository):
-        self.repository = repository
-        self.connection = repository._connection
+    def __init__(self, session, *, require_build, latest_build):
+        self._session = session
+        self.connection = session.connection
+        self._require_build = require_build
+        self._latest_build = latest_build
 
     def _line(self, ref):
-        self.repository._require_build_ref(ref)
+        self._require_build(ref)
         row = self.connection.execute(
             "SELECT project_id, variant_id FROM builds WHERE build_key = ?", (ref.build_key,)
         ).fetchone()
@@ -35,7 +37,7 @@ class ConflictReads:
     def _records(self, table, ref, identities, kind, cancellation=None):
         # JSON's table function avoids SQLite's bound-variable limit for large groups.
         return tuple(
-            self.repository._decode(row[0], kind)
+            self._session.decode(row[0], kind)
             for row in checked_rows(
                 self.connection.execute(
                     f"SELECT payload_json FROM {table} WHERE build_key = ? "
@@ -47,19 +49,19 @@ class ConflictReads:
         )
 
     def latest_conflicts(self, project, variant):
-        with self.repository._lock:
-            ref = self.repository.latest_build_ref(project, variant)
+        with self._session.read():
+            ref = self._latest_build(project, variant)
             if ref is None:
                 return ()
             return tuple(
-                self.repository._decode(row[0], ConflictGroup)
+                self._session.decode(row[0], ConflictGroup)
                 for row in self.connection.execute(
                     "SELECT payload_json FROM build_conflicts WHERE build_key = ? ORDER BY stable_id", (ref.build_key,)
                 )
             )
 
     def evidence(self, ref, conflict, *, cancellation=None):
-        with self.repository._lock, cancellable_read(self.connection, cancellation):
+        with self._session.read(), cancellable_read(self.connection, cancellation):
             self._line(ref)
             return self._records(
                 "build_evidence",
@@ -70,7 +72,7 @@ class ConflictReads:
             )
 
     def usage_counts(self, ref, conflicts, *, cancellation=None):
-        with self.repository._lock, cancellable_read(self.connection, cancellation):
+        with self._session.read(), cancellable_read(self.connection, cancellation):
             self._line(ref)
             ids = {identity for group in conflicts for variant in group.variants for identity in variant.evidence_ids}
             rows = self.connection.execute(
@@ -104,16 +106,16 @@ class ConflictReads:
         if row is None:
             return None
         return SimpleNamespace(
-            ref=self.repository._decode(row[0], DraftRef),
+            ref=self._session.decode(row[0], DraftRef),
             conflict_resolutions=tuple(
-                self.repository._decode(json.dumps(item), ConflictGroup) for item in json.loads(row[1] or "[]")
+                self._session.decode(json.dumps(item), ConflictGroup) for item in json.loads(row[1] or "[]")
             ),
         )
 
     def page(self, ref, request, filters):
-        with self.repository._lock:
+        with self._session.read():
             project, variant = self._line(ref)
-            if self.repository.latest_build_ref(project, variant) != ref:
+            if self._latest_build(project, variant) != ref:
                 raise CursorStaleError("术语构建已变化，请刷新异译列表")
             draft = self._draft_overlay(project, variant)
             effective = None
@@ -127,19 +129,19 @@ class ConflictReads:
                 ).fetchone()
                 if row is not None:
                     conflicts = tuple(
-                        self.repository._decode(json.dumps(item), ConflictGroup) for item in json.loads(row[2] or "[]")
+                        self._session.decode(json.dumps(item), ConflictGroup) for item in json.loads(row[2] or "[]")
                     )
                     effective = SimpleNamespace(
-                        ref=self.repository._decode(row[1], TerminologyVersionRef), build_ref=ref, conflicts=conflicts
+                        ref=self._session.decode(row[1], TerminologyVersionRef), build_ref=ref, conflicts=conflicts
                     )
             return review_conflict_page(self.connection, SimpleNamespace(ref=ref), draft, effective, request, filters)
 
     def details(self, conflict, project, variant, *, cancellation=None):
-        with self.repository._lock, cancellable_read(self.connection, cancellation):
-            self.repository._require_project(project)
+        with self._session.read(), cancellable_read(self.connection, cancellation):
+            self._session.require_project(project)
             if (conflict.project_id, conflict.variant_id) != (project, variant):
                 raise PermissionError("异译不属于当前工程和翻译版本")
-            ref = self.repository.latest_build_ref(project, variant)
+            ref = self._latest_build(project, variant)
             pinned = (
                 ()
                 if ref is None
@@ -170,7 +172,7 @@ class ConflictReads:
                 cancellation,
             )
             decisions = tuple(
-                self.repository._decode(row[0], TermDecision)
+                self._session.decode(row[0], TermDecision)
                 for row in checked_rows(
                     self.connection.execute(
                         "SELECT item.value FROM drafts d, "

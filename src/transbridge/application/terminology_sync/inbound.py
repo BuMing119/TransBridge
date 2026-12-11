@@ -12,27 +12,13 @@ from transbridge.application.ports.paratranz_terms import ParaTranzTermSnapshot
 from transbridge.application.terminology.identity import canonical_digest
 from transbridge.application.terminology.models import DraftRef
 
+from .inbound_actions import InboundChangeKind, InboundProposedEffect, inbound_effect
 from .models import TerminologySyncMode, TerminologySyncRunOutcome
 from .plan_models import (
     TerminologyContentSummary,
-    TerminologySyncAction,
     TerminologySyncPlan,
     TerminologySyncPlanItem,
 )
-
-
-class InboundChangeKind(StrEnum):
-    REMOTE_ADD = "remote_add"
-    REMOTE_UPDATE = "remote_update"
-    REMOTE_DELETE = "remote_delete"
-    REMOTE_CONFLICT = "remote_conflict"
-
-
-class InboundProposedEffect(StrEnum):
-    ADD = "add"
-    UPDATE = "update"
-    SUPPRESS = "suppress"
-    CONFLICT = "conflict"
 
 
 class InboundReviewStatus(StrEnum):
@@ -349,16 +335,9 @@ def build_inbound_change_set(
     created_at = _aware(created_at, "change set created_at").astimezone(UTC)
     remote_by_id = {item.remote_id: item for item in remote_snapshot.items}
     items = tuple(
-        _inbound_item(item, remote_by_id.get(item.remote_id))
+        _inbound_item(item, remote_by_id.get(item.remote_id), effect)
         for item in plan.items
-        if item.action
-        in {
-            TerminologySyncAction.PROPOSE_LOCAL_ADD,
-            TerminologySyncAction.PROPOSE_LOCAL_UPDATE,
-            TerminologySyncAction.PROPOSE_LOCAL_SUPPRESSION,
-            TerminologySyncAction.CONFLICT,
-        }
-        and item.remote_id is not None
+        if item.remote_id is not None and (effect := inbound_effect(item.action)) is not None
     )
     if not items:
         raise ValueError("bidirectional plan contains no inbound review items")
@@ -408,18 +387,14 @@ def build_inbound_change_set(
     )
 
 
-def _inbound_item(plan_item: TerminologySyncPlanItem, remote_term: object | None) -> InboundTerminologyChange:
+def _inbound_item(
+    plan_item: TerminologySyncPlanItem,
+    remote_term: object | None,
+    classification: tuple[InboundChangeKind, InboundProposedEffect],
+) -> InboundTerminologyChange:
     from transbridge.application.ports.paratranz_terms import ParaTranzTerm
 
-    kind, effect = {
-        TerminologySyncAction.PROPOSE_LOCAL_ADD: (InboundChangeKind.REMOTE_ADD, InboundProposedEffect.ADD),
-        TerminologySyncAction.PROPOSE_LOCAL_UPDATE: (InboundChangeKind.REMOTE_UPDATE, InboundProposedEffect.UPDATE),
-        TerminologySyncAction.PROPOSE_LOCAL_SUPPRESSION: (
-            InboundChangeKind.REMOTE_DELETE,
-            InboundProposedEffect.SUPPRESS,
-        ),
-        TerminologySyncAction.CONFLICT: (InboundChangeKind.REMOTE_CONFLICT, InboundProposedEffect.CONFLICT),
-    }[plan_item.action]
+    kind, effect = classification
     if plan_item.remote_id is None:
         raise ValueError("inbound plan item requires a remote ID")
     remote = remote_term if isinstance(remote_term, ParaTranzTerm) else None

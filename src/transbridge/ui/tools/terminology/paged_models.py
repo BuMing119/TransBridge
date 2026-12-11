@@ -100,6 +100,10 @@ class KeysetPagedTableModel(QAbstractTableModel):
         return self._dispatch.closed
 
     @property
+    def current_query(self) -> PageQuery | None:
+        return self._query
+
+    @property
     def pagination(self) -> PaginationState:
         window = self._window
         ready = not self.closed and not self._loading

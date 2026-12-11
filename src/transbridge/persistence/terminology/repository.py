@@ -3,15 +3,12 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
-import sqlite3
 from threading import RLock
 from typing import TYPE_CHECKING, Any
 
 from transbridge.application.terminology.conflict_queries import ConflictFilter
 from transbridge.application.terminology.errors import (
     CursorStaleError,
-    RepositoryConflictError,
     TerminologyNotFoundError,
 )
 from transbridge.application.terminology.models import (
@@ -41,15 +38,11 @@ from .artifacts import ArtifactLedger
 from .builds import BuildStore
 from .cache import TerminologyCache
 from .changelog import ChangelogDocumentStore
-from .codec import loads
 from .conflict_queries import conflict_page
 from .conflict_reads import ConflictReads
 from .connection import (
-    StorageMode,
     TerminologyConnectionFactory,
-    TerminologyStorageError,
-    TerminologyStorageReadOnlyError,
-    translate_sqlite_error,
+    TerminologyStorageState,
 )
 from .connection_lifecycle import ProjectTerminologyConnection
 from .draft_browse_pages import DraftBrowsePages
@@ -59,43 +52,16 @@ from .paths import TerminologyPaths
 from .publish import SqlitePublishRepository
 from .queries import keyset_page
 from .report_snapshot import SqliteReportSnapshotStore
+from .session import TerminologySession
 from .sync_state import SqliteTerminologySyncState
+from .transaction import SqliteTerminologyTransaction
 from .version_writes import (
     version_key_for as _version_key,
 )
 from .versions import VersionStore
 
 if TYPE_CHECKING:
-    from .draft_transactions import DraftLineStateReader, SqliteDraftTransactionAdapter
-
-
-class SqliteTerminologyTransaction:
-    """Short ``BEGIN IMMEDIATE`` unit used by repository mutations."""
-
-    def __init__(self, repository: SqliteTerminologyRepository) -> None:
-        self._repository = repository
-        self.connection = repository._connection
-
-    def __enter__(self) -> SqliteTerminologyTransaction:
-        self._repository._ensure_writable()
-        try:
-            self.connection.execute("BEGIN IMMEDIATE")
-        except sqlite3.Error as exc:
-            raise translate_sqlite_error(exc, self._repository.storage_state) from exc
-        return self
-
-    def __exit__(self, exc_type: type[BaseException] | None, exc: BaseException | None, traceback: Any) -> bool:
-        if exc is None:
-            try:
-                self.connection.commit()
-            except sqlite3.Error as commit_error:
-                self.connection.rollback()
-                raise translate_sqlite_error(commit_error, self._repository.storage_state) from commit_error
-            return False
-        self.connection.rollback()
-        if isinstance(exc, sqlite3.Error):
-            raise translate_sqlite_error(exc, self._repository.storage_state) from exc
-        return False
+    from .draft_transactions import DraftAccess, DraftLineStateReader, SqliteDraftTransactionAdapter
 
 
 class SqliteTerminologyRepository:
@@ -105,36 +71,50 @@ class SqliteTerminologyRepository:
         opened = factory.open(project_id, writable=writable)
         self.project_id = project_id
         self.path = opened.path
-        self.storage_state = opened.state
         self._lock = RLock()
         self._connection = ProjectTerminologyConnection(
             opened, reopen=lambda: factory.open(project_id, writable=writable), lock=self._lock
         )
+        self.session = TerminologySession(
+            project_id, self._connection, opened.state, lock=self._lock, transaction=self.transaction
+        )
         self._versions = VersionStore(
             self._connection,
-            require_project=self._require_project,
-            decode=self._decode,
-            mark_corrupt=self._mark_corrupt,
+            require_project=self.session.require_project,
+            decode=self.session.decode,
+            mark_corrupt=self.session.mark_corrupt,
         )
-        self._builds = BuildStore(self._connection, project_id, self._decode)
-        self.conflict_reads = ConflictReads(self)
+        self._builds = BuildStore(self._connection, project_id, self.session.decode)
+        self.conflict_reads = ConflictReads(
+            self.session, require_build=self._require_build_ref, latest_build=self.latest_build_ref
+        )
         self._draft_browse = DraftBrowsePages(self)
         self.cache = TerminologyCache(self._connection)
         self.artifacts = ArtifactLedger(self._connection)
         self.changelogs = ChangelogDocumentStore(self._connection)
         self.report_snapshots = SqliteReportSnapshotStore(self._connection, build_reader=self)
-        self.sync_state = SqliteTerminologySyncState(self)
         self.inbound_reviews = SqliteInboundReviewStore(self)
+        self.sync_state = SqliteTerminologySyncState(self)
         from .profiles import SqliteTerminologyProfileRepository
 
         self.localization_profiles = SqliteTerminologyProfileRepository(self._connection, lock=self._lock)
         self._drafts = DraftStore(
             self._connection,
             project_id,
-            decode=self._decode,
+            decode=self.session.decode,
             effective_ref=self._versions.effective_ref,
         )
         self.publisher = SqlitePublishRepository(self)
+
+    @property
+    def storage_state(self) -> TerminologyStorageState:
+        return self.session.storage_state
+
+    @property
+    def draft_access(self) -> DraftAccess:
+        from .draft_transactions import DraftAccess
+
+        return DraftAccess(self._drafts, self._builds.put, self.effective_ref)
 
     @classmethod
     def open(
@@ -179,7 +159,7 @@ class SqliteTerminologyRepository:
         return SqliteDraftTransactionAdapter(self, line_reader, build=build)
 
     def put_build(self, result: BuildResult) -> BuildResultRef:
-        with self._lock, self.transaction():
+        with self.session.write():
             return self._builds.put(result)
 
     def get_build(self, ref: BuildResultRef) -> BuildResult:
@@ -190,8 +170,8 @@ class SqliteTerminologyRepository:
             ).fetchone()
             if row is None or str(row["content_digest"]) != ref.content_digest:
                 raise TerminologyNotFoundError("build result was not found")
-            self._require_project(str(row["project_id"]))
-            result = self._decode(str(row["payload_json"]), BuildResult)
+            self.session.require_project(str(row["project_id"]))
+            result = self.session.decode(str(row["payload_json"]), BuildResult)
             if result.ref != ref:
                 raise TerminologyNotFoundError("build result content digest is inconsistent")
             return result
@@ -203,16 +183,16 @@ class SqliteTerminologyRepository:
         returned immutable BuildResult remains digest-addressed.
         """
 
-        self._require_project(project_id)
+        self.session.require_project(project_id)
         with self._lock:
             row = self._connection.execute(
                 "SELECT payload_json FROM builds WHERE project_id = ? AND variant_id = ? ORDER BY rowid DESC LIMIT 1",
                 (project_id, variant_id),
             ).fetchone()
-            return None if row is None else self._decode(str(row["payload_json"]), BuildResult)
+            return None if row is None else self.session.decode(str(row["payload_json"]), BuildResult)
 
     def latest_build_ref(self, project_id: str, variant_id: str) -> BuildResultRef | None:
-        self._require_project(project_id)
+        self.session.require_project(project_id)
         with self._lock:
             row = self._connection.execute(
                 "SELECT build_key, content_digest FROM builds WHERE project_id = ? AND variant_id = ? "
@@ -222,14 +202,14 @@ class SqliteTerminologyRepository:
             return None if row is None else BuildResultRef(row[0], row[1])
 
     def effective_ref(self, project_id: str, variant_id: str) -> TerminologyVersionRef | None:
-        self._require_project(project_id)
+        self.session.require_project(project_id)
         with self._lock:
             return self._versions.effective_ref(project_id, variant_id)
 
     def workbench_status(self, project_id: str, variant_id: str):
         from .workbench_status import read_workbench_status
 
-        self._require_project(project_id)
+        self.session.require_project(project_id)
         with self._lock:
             for _ in range(3):
                 before = self.read_cache_token()
@@ -239,11 +219,11 @@ class SqliteTerminologyRepository:
             raise CursorStaleError("术语状态在读取期间发生变化，请刷新重试")
 
     def create_draft(self, draft: TerminologyDraft) -> DraftRef:
-        with self._lock, self.transaction():
+        with self.session.write():
             return self._drafts.create(draft)
 
     def update_draft(self, draft: TerminologyDraft, *, expected_revision: int) -> DraftRef:
-        with self._lock, self.transaction():
+        with self.session.write():
             return self._drafts.update(draft, expected_revision=expected_revision)
 
     def active_draft(self, project_id: str, variant_id: str) -> TerminologyDraft | None:
@@ -259,7 +239,7 @@ class SqliteTerminologyRepository:
         return self._draft_browse.page(query, request, cancellation=cancellation)
 
     def discard_draft(self, project_id: str, variant_id: str, *, expected_revision: int) -> None:
-        with self._lock, self.transaction():
+        with self.session.write():
             self._drafts.discard(project_id, variant_id, expected_revision=expected_revision)
 
     def publish_version(
@@ -268,8 +248,8 @@ class SqliteTerminologyRepository:
         *,
         expected_effective_version_id: str | None,
     ) -> TerminologyVersionRef:
-        self._require_project(version.ref.project_id)
-        with self._lock, self.transaction():
+        self.session.require_project(version.ref.project_id)
+        with self.session.write():
             return self._versions.publish_version(version, expected_effective_version_id=expected_effective_version_id)
 
     def get_version(self, ref: TerminologyVersionRef) -> TerminologyVersion:
@@ -294,7 +274,7 @@ class SqliteTerminologyRepository:
             return self._versions.direct_canonical_diff(parent_ref, target_ref)
 
     def put_report_snapshot(self, snapshot: TerminologyReportSnapshot) -> TerminologyReportSnapshotRef:
-        with self._lock, self.transaction():
+        with self.session.write():
             self.get_build(snapshot.build_ref)
             return self.report_snapshots.put_report_snapshot(snapshot)
 
@@ -307,8 +287,8 @@ class SqliteTerminologyRepository:
             return self.report_snapshots.get_report_manifest(ref)
 
     def put_changelog(self, document: ChangeLogDocument) -> ChangeLogDocumentRef:
-        self._require_project(document.version_ref.project_id)
-        with self._lock, self.transaction():
+        self.session.require_project(document.version_ref.project_id)
+        with self.session.write():
             self.get_version(document.version_ref)
             return self.changelogs.put(
                 document,
@@ -320,7 +300,7 @@ class SqliteTerminologyRepository:
             return self.changelogs.get(ref)
 
     def put_artifact(self, entry: ArtifactLedgerEntry) -> ArtifactLedgerEntry:
-        with self._lock, self.transaction():
+        with self.session.write():
             return self.artifacts.put(entry)
 
     def get_artifact(self, artifact_id: str) -> ArtifactLedgerEntry | None:
@@ -334,7 +314,7 @@ class SqliteTerminologyRepository:
         expected_status: ArtifactStatus,
         expected_revision: int,
     ) -> ArtifactLedgerEntry:
-        with self._lock, self.transaction():
+        with self.session.write():
             return self.artifacts.update(
                 entry,
                 expected_status=expected_status,
@@ -409,7 +389,7 @@ class SqliteTerminologyRepository:
                 owner_value=ref.build_key,
                 snapshot_digest=ref.content_digest,
                 request=request,
-                decode=lambda payload: self._decode(payload, expected_type),
+                decode=lambda payload: self.session.decode(payload, expected_type),
             )
 
     def _require_build_ref(self, ref: BuildResultRef) -> None:
@@ -420,34 +400,7 @@ class SqliteTerminologyRepository:
             ).fetchone()
             if row is None or str(row["content_digest"]) != ref.content_digest:
                 raise TerminologyNotFoundError("build result was not found")
-            self._require_project(str(row["project_id"]))
-
-    def _decode(self, payload: str, expected_type: type[Any]) -> Any:
-        try:
-            return loads(payload, expected_type)
-        except ValueError as exc:
-            self._mark_corrupt("invalid canonical payload", cause=exc)
-
-    def _mark_corrupt(self, diagnostic: str, *, cause: BaseException | None = None) -> None:
-        self.storage_state = replace(
-            self.storage_state,
-            mode=StorageMode.READ_ONLY,
-            integrity_ok=False,
-            diagnostic=diagnostic,
-        )
-        self._connection.execute("PRAGMA query_only = ON")
-        error = TerminologyStorageError("terminology payload is corrupt", self.storage_state)
-        if cause is None:
-            raise error
-        raise error from cause
-
-    def _ensure_writable(self) -> None:
-        if self.storage_state.mode is StorageMode.READ_ONLY:
-            raise TerminologyStorageReadOnlyError("terminology repository is read-only", self.storage_state)
-
-    def _require_project(self, project_id: str) -> None:
-        if project_id != self.project_id:
-            raise RepositoryConflictError("terminology object belongs to another Project database")
+            self.session.require_project(str(row["project_id"]))
 
 
 __all__ = ["SqliteTerminologyRepository", "SqliteTerminologyTransaction"]

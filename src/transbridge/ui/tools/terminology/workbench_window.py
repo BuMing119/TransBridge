@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from PyQt6.QtCore import QSignalBlocker, Qt, pyqtSignal
 from PyQt6.QtWidgets import QVBoxLayout, QWidget
 
@@ -100,7 +102,6 @@ class TerminologyWindow(QWidget):
             self, presenter, self._run_read, self._run_command, self._bind_existing_assets
         )
         self._init_ui()
-        self._exports = TerminologyExportController(self)
         self._asset_view = WorkbenchAssetPresentation(self)
         self._asset_refresh = AssetRefreshCoordinator(
             self,
@@ -116,10 +117,25 @@ class TerminologyWindow(QWidget):
             on_saved=self._draft_saved,
             on_error=self._show_command_error,
         )
-        self._workflow = TerminologyWorkflowController(self)
-        self._extraction_cache = ExtractionCacheActions(self)
+        self._workflow = TerminologyWorkflowController(
+            self,
+            drafts=self._draft_actions,
+            writes=self._draft_writes,
+            profiles=lambda: self._profile_controller,
+            refresh_assets=self._bind_existing_assets,
+            start_build=self._start_build,
+        )
+        self._exports = TerminologyExportController(
+            self,
+            conflicts_busy=lambda: bool(self._draft_writes.pending_count or self._workflow.task_busy),
+            profiles=lambda: self._profile_controller,
+        )
+        self.schemes_view.export_requested.connect(self._exports.main_button.click)
+        self._extraction_cache = ExtractionCacheActions(self, task_busy=lambda: self._workflow.task_busy)
         self._save_close = DraftSaveCloseGuard(self, self._draft_writes)
-        self._conflict_review = ConflictReviewController(self)
+        self._conflict_review = ConflictReviewController(
+            self, submit=self._run_draft_command, set_anchor=self._set_conflict_anchor
+        )
         self._context_binding.invalidated.connect(self.invalidate_context)
         self.task_changed.connect(self._on_task_change, Qt.ConnectionType.QueuedConnection)
         presenter.bind_tasks(self.task_changed.emit)
@@ -172,10 +188,15 @@ class TerminologyWindow(QWidget):
         self.build_view.extraction_options.changed.connect(self.extraction_options_changed)
         self.build_view.build_requested.connect(self._start_build)
         self.build_view.cancel_requested.connect(lambda: self._cancel_run(self._displayed_run_id))
-        self.build_view.terms_requested.connect(lambda: self.terms_view._set_page(0))
         self.build_view.versions_requested.connect(lambda: self.workspace.set_current_area(TerminologyArea.VERSIONS))
         self.terms_view = TermsView(
             self.draft_view, self.conflicts_view, self.build_view, self, effective=self.effective_view
+        )
+        self.build_view.terms_requested.connect(self.terms_view.show_effective)
+        self.terms_view.workflow.publish_requested.connect(self._publish)
+        self.terms_view.discard_button.clicked.connect(self._version_actions.discard)
+        self.terms_view.extract_dialog.opened.connect(
+            lambda: None if self._preflight_started else self.run_preflight(repair=False, refresh_assets=False)
         )
         self.terms_view.progress_card.cancel_requested.connect(lambda: self._cancel_run(self._displayed_build_run_id))
         self.schemes_view = TerminologySchemesView(self)
@@ -268,7 +289,7 @@ class TerminologyWindow(QWidget):
         if section == "conflicts":
             snapshot_ref = ConflictQuery(snapshot_ref, self._conflict_filter)
         model = models[section]
-        current = getattr(model, "_query", None)
+        current = model.current_query
         if (
             current is not None
             and current.snapshot_ref == snapshot_ref
@@ -504,6 +525,11 @@ class TerminologyWindow(QWidget):
         if code == "CHANGELOG_RENDER_FAILED":
             self.reports_view.set_notice(business_diagnostic(code, reason or ""))
 
+    def _set_conflict_anchor(self, anchor: str | None) -> None:
+        self._conflict_filter = replace(self._conflict_filter, start_at=anchor)
+        if anchor is not None:
+            self.conflicts_view.resume_at(anchor)
+
     def _replace_conflict_query(self, search: str, risk: str) -> None:
         if hasattr(self, "_conflict_review") and not self._conflict_review.allow_leave():
             view = self.conflicts_view
@@ -517,7 +543,7 @@ class TerminologyWindow(QWidget):
         self._conflict_filter = ConflictFilter(
             search, None if risk == "all" else risk, review_state=self.conflicts_view.review_state
         )
-        query = getattr(self.conflicts_model, "_query", None)
+        query = self.conflicts_model.current_query
         if query is None:
             return
         ref = query.snapshot_ref

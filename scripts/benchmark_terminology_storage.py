@@ -59,7 +59,7 @@ from transbridge.application.terminology_profiles.service import TerminologyProf
 from transbridge.bootstrap.adapters import SystemClock, UuidGenerator  # noqa: E402
 from transbridge.bootstrap.terminology_storage import ProductionState  # noqa: E402
 from transbridge.bootstrap.terminology_workloads import ProductionTerminologyCommands  # noqa: E402
-from transbridge.persistence.terminology import drafts as draft_storage, repository as repository_module  # noqa: E402
+from transbridge.persistence.terminology import drafts as draft_storage, session as session_module  # noqa: E402
 from transbridge.persistence.terminology.effective import SqliteEffectiveTerminologySnapshotPort  # noqa: E402
 from transbridge.persistence.terminology.paths import TerminologyPaths  # noqa: E402
 from transbridge.persistence.terminology.repository import SqliteTerminologyRepository  # noqa: E402
@@ -356,7 +356,7 @@ def measure_read_counts(path: Path):
     repository, _, _, browsing = open_browse(path)
     commands, context = commands_for(repository)
     counts, reads = Counter(), Counter()
-    loads, dumps = repository_module.loads, draft_storage.dumps
+    loads, dumps = session_module.loads, draft_storage.dumps
 
     def decode(payload, expected_type):
         counts[f"decode:{expected_type.__name__}"] += 1
@@ -382,11 +382,11 @@ def measure_read_counts(path: Path):
     results = {}
     try:
         with ExitStack() as stack:
-            stack.enter_context(patch.object(repository_module, "loads", decode))
+            stack.enter_context(patch.object(session_module, "loads", decode))
             stack.enter_context(patch.object(draft_storage, "dumps", encode))
             for module in (decision_module, draft_module):
                 stack.enter_context(patch.object(module, "canonical_digest", counted_digest(module.canonical_digest)))
-            repository._connection.set_trace_callback(trace)
+            repository.session.connection.set_trace_callback(trace)
             actions = {
                 "change_one_translation": lambda: commands.apply_decision(
                     "change_translation", context, term_id="term-0", translation="巨龙"
@@ -410,7 +410,7 @@ def measure_read_counts(path: Path):
                     assert result.total == 0 and result.items == ()
         return results
     finally:
-        repository._connection.set_trace_callback(None)
+        repository.session.connection.set_trace_callback(None)
         repository.close()
 
 

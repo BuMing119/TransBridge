@@ -7,7 +7,7 @@ from tests.integration.bootstrap.test_terminology_build_review import _Harness
 from transbridge.application.terminology.drafts import DraftWriteExpectation, revised_draft
 from transbridge.application.terminology.identity import canonical_digest
 from transbridge.application.terminology.models import DecisionStatus, TerminologyDraft, TerminologyVersion
-from transbridge.persistence.terminology import SqliteTerminologyRepository, repository as repository_module
+from transbridge.persistence.terminology import SqliteTerminologyRepository, session as session_module
 
 pytestmark = pytest.mark.integration
 
@@ -21,14 +21,14 @@ def test_single_term_save_reuses_snapshots_without_changing_audit_or_digest(tmp_
         before = harness.build()
         term = before.decisions[0]
         counts = Counter()
-        original_loads = repository_module.loads
+        original_loads = session_module.loads
 
         def record_decode(payload, expected_type):
             counts[expected_type] += 1
             return original_loads(payload, expected_type)
 
         with monkeypatch.context() as patch:
-            patch.setattr(repository_module, "loads", record_decode)
+            patch.setattr(session_module, "loads", record_decode)
             saved = harness.commands.apply_decision(
                 "change_translation", harness.context, term_id=term.term_id, translation="巨龙"
             )

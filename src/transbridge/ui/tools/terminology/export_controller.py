@@ -17,8 +17,10 @@ from .async_actions import AsyncActionRunner
 
 
 class TerminologyExportController(QObject):
-    def __init__(self, window):
+    def __init__(self, window, *, conflicts_busy, profiles):
         super().__init__(window)
+        self._conflicts_busy = conflicts_busy
+        self._profiles = profiles
         self.window = window
         self._busy = False
         self._cancellation = QueryCancellation()
@@ -75,7 +77,7 @@ class TerminologyExportController(QObject):
     def start(self, kind):
         if self._busy or not self.window.context_is_current:
             return
-        if kind != "terms" and (self.window._draft_writes.pending_count or self.window._workflow.task_busy):
+        if kind != "terms" and self._conflicts_busy():
             self._failed(ValueError("请等待术语任务和处理决定保存完成后，再导出冲突清单。"))
             return
         context = self.window.presenter.context
@@ -117,7 +119,7 @@ class TerminologyExportController(QObject):
         self._runner.run_read(read, lambda snapshot: self._choose_path(snapshot, profile))
 
     def _profile_identity(self):
-        profiles = self.window._profile_controller
+        profiles = self._profiles()
         if profiles is None:
             return None
         state = profiles.state

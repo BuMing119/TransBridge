@@ -97,7 +97,7 @@ def test_warm_effective_profile_and_draft_reads_do_not_decode_again(storage, mon
     def forbid_decode(*args):
         pytest.fail("warm reads must not deserialize the unchanged full assets")
 
-    monkeypatch.setattr(storage, "_decode", forbid_decode)
+    monkeypatch.setattr(storage.session, "decode", forbid_decode)
     monkeypatch.setattr(storage._drafts, "_decode", forbid_decode)
     monkeypatch.setattr(storage.localization_profiles._reads, "_decode", forbid_decode)
     assert browsing.list_effective_terms(query) == effective

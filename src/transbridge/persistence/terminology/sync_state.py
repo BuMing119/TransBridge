@@ -44,8 +44,9 @@ class SqliteTerminologySyncState:
     """Narrow adapter composed into the project-isolated terminology repository."""
 
     def __init__(self, repository: SqliteTerminologyRepository) -> None:
-        self._repository = repository
-        self._connection = repository._connection
+        self._session = repository.session
+        self._save_inbound = repository.inbound_reviews.save_in_transaction
+        self._connection = self._session.connection
 
     def resolve_line(
         self,
@@ -53,13 +54,10 @@ class SqliteTerminologySyncState:
         variant_id: str,
         target: TerminologySyncTarget,
     ) -> TerminologySyncLineState:
-        self._repository._require_project(project_id)
-        if (
-            self._repository.storage_state.schema_version != SCHEMA_VERSION
-            or not self._repository.storage_state.integrity_ok
-        ):
+        self._session.require_project(project_id)
+        if self._session.storage_state.schema_version != SCHEMA_VERSION or not self._session.storage_state.integrity_ok:
             return TerminologySyncLineState(None, None, None, False, SYNC_STORAGE_UNAVAILABLE)
-        with self._repository._lock:
+        with self._session.read():
             row = self._connection.execute(
                 "SELECT payload_json FROM terminology_sync_lines "
                 "WHERE project_id = ? AND target_id = ? AND retired_at IS NULL",
@@ -82,7 +80,7 @@ class SqliteTerminologySyncState:
         profile: TerminologySyncProfile,
     ) -> TerminologySyncLineState:
         self._validate_line_and_profile(line, profile)
-        with self._repository._lock, self._repository.transaction():
+        with self._session.write():
             active = self._active_line(line.target.target_id)
             if active is not None and active.line_id != line.line_id:
                 return TerminologySyncLineState(
@@ -112,7 +110,7 @@ class SqliteTerminologySyncState:
         self._validate_line_and_profile(line, profile)
         if profile.mapping_revision != expected_mapping_revision + 1:
             raise RevisionConflictError(expected_mapping_revision + 1, profile.mapping_revision)
-        with self._repository._lock, self._repository.transaction():
+        with self._session.write():
             active = self._active_line(line.target.target_id)
             if active is None:
                 raise RevisionConflictError(expected_mapping_revision, None)
@@ -141,8 +139,8 @@ class SqliteTerminologySyncState:
         *,
         expected_revision: int,
     ) -> TerminologySyncProfile:
-        self._repository._ensure_writable()
-        with self._repository._lock, self._repository.transaction():
+        self._session.ensure_writable()
+        with self._session.write():
             current = self._profile(profile.line_id)
             if current is None:
                 raise TerminologyNotFoundError("sync profile was not found")
@@ -162,7 +160,7 @@ class SqliteTerminologySyncState:
         return profile
 
     def get_baseline(self, line_id: str) -> TerminologySyncBaseline | None:
-        with self._repository._lock:
+        with self._session.read():
             self._require_readable_sync_schema()
             return self._baseline(line_id)
 
@@ -171,7 +169,7 @@ class SqliteTerminologySyncState:
         line_id: str,
         request: PageRequest = PageRequest(),
     ) -> Page[TerminologySyncItemLink]:
-        with self._repository._lock:
+        with self._session.read():
             self._require_readable_sync_schema()
             self._require_line(line_id)
             return self._page(
@@ -189,7 +187,7 @@ class SqliteTerminologySyncState:
         run_id: str,
         request: PageRequest = PageRequest(),
     ) -> Page[TerminologySyncItemOutcomeRecord]:
-        with self._repository._lock:
+        with self._session.read():
             self._require_readable_sync_schema()
             return self._page(
                 table="terminology_sync_outcomes",
@@ -207,8 +205,8 @@ class SqliteTerminologySyncState:
         *,
         expected_baseline_revision: int | None,
     ) -> TerminologySyncBaseline:
-        self._repository._ensure_writable()
-        with self._repository._lock, self._repository.transaction():
+        self._session.ensure_writable()
+        with self._session.write():
             self._commit_run_unlocked(commit, expected_baseline_revision=expected_baseline_revision)
         return commit.baseline
 
@@ -221,10 +219,10 @@ class SqliteTerminologySyncState:
     ) -> TerminologySyncBaseline:
         """Commit a bidirectional run and its immutable inbound facts atomically."""
 
-        self._repository._ensure_writable()
-        with self._repository._lock, self._repository.transaction():
+        self._session.ensure_writable()
+        with self._session.write() as tx:
             self._commit_run_unlocked(commit, expected_baseline_revision=expected_baseline_revision)
-            self._repository.inbound_reviews._save_change_set_unlocked(change_set)
+            self._save_inbound(tx, change_set)
         return commit.baseline
 
     def _commit_run_unlocked(
@@ -293,8 +291,8 @@ class SqliteTerminologySyncState:
                 raise RevisionConflictError(expected_baseline_revision, self._baseline(line.line_id).revision)
 
     def _validate_line_and_profile(self, line: TerminologySyncLine, profile: TerminologySyncProfile) -> None:
-        self._repository._require_project(line.project_id)
-        self._repository._ensure_writable()
+        self._session.require_project(line.project_id)
+        self._session.ensure_writable()
         if not line.active:
             raise RepositoryConflictError("a new active sync line cannot already be retired")
         if profile.line_id != line.line_id:
@@ -398,7 +396,7 @@ class SqliteTerminologySyncState:
                 raise RevisionConflictError(expected_revision, actual_revision)
 
     def _read_diagnostic(self, target: TerminologySyncTarget) -> str | None:
-        if self._repository.storage_state.mode is StorageMode.READ_ONLY:
+        if self._session.storage_state.mode is StorageMode.READ_ONLY:
             return SYNC_STORAGE_UNAVAILABLE
         if not target.verified:
             return TARGET_UNVERIFIED
@@ -408,7 +406,7 @@ class SqliteTerminologySyncState:
         row = self._connection.execute(
             "SELECT payload_json FROM terminology_sync_lines "
             "WHERE project_id = ? AND target_id = ? AND retired_at IS NULL",
-            (self._repository.project_id, target_identity),
+            (self._session.project_id, target_identity),
         ).fetchone()
         return None if row is None else self._decode(str(row["payload_json"]), TerminologySyncLine)
 
@@ -422,7 +420,7 @@ class SqliteTerminologySyncState:
         line = self._line(line_id)
         if line is None:
             raise TerminologyNotFoundError("sync line was not found")
-        self._repository._require_project(line.project_id)
+        self._session.require_project(line.project_id)
         return line
 
     def _profile(self, line_id: str) -> TerminologySyncProfile | None:
@@ -442,17 +440,14 @@ class SqliteTerminologySyncState:
             raise RepositoryConflictError("sync run records are append-only")
 
     def _require_readable_sync_schema(self) -> None:
-        if (
-            self._repository.storage_state.schema_version != SCHEMA_VERSION
-            or not self._repository.storage_state.integrity_ok
-        ):
+        if self._session.storage_state.schema_version != SCHEMA_VERSION or not self._session.storage_state.integrity_ok:
             raise RepositoryConflictError(SYNC_STORAGE_UNAVAILABLE)
 
     def _decode[T](self, payload: str, expected_type: type[T]) -> T:
         try:
             return loads_sync(payload, expected_type)
         except ValueError as exc:
-            self._repository._mark_corrupt("invalid terminology sync payload", cause=exc)
+            self._session.mark_corrupt("invalid terminology sync payload", cause=exc)
 
     def _page[T](
         self,
