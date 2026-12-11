@@ -18,6 +18,7 @@ import hashlib
 import logging
 from string import Template
 from typing import Literal
+import warnings
 
 from transbridge.ai_translator.structured_schemas import (
     ARBITRATION_BATCH_OUTPUT_SCHEMA,
@@ -45,7 +46,7 @@ PostProcessStage = Literal[
 PromptShape = Literal["single", "batch"]
 
 # SYSTEM 只允许稳定变量；动态内容（条目、术语、问题、置信度、运行设置）不得进入 System。
-_SYSTEM_ALLOWED_VARIABLES = frozenset({"game_name", "source_lang", "target_lang"})
+SYSTEM_VARIABLES = frozenset({"game_name", "source_lang", "target_lang"})
 
 _OUTPUT_SCHEMAS = {
     ("quality_gate", "single"): QUALITY_GATE_SINGLE_OUTPUT_SCHEMA,
@@ -88,6 +89,67 @@ def validate_prompt_template(
     missing = set(required_variables) - ids
     if missing:
         raise PromptTemplateContractError(f"{name}: 模板缺少 required 变量 {sorted(missing)}")
+
+
+def resolve_template(
+    *,
+    name: str,
+    template: str,
+    default: str,
+    allowed_variables: Set[str],
+    required_variables: Set[str],
+    empty_uses_default: bool = True,
+) -> str:
+    """Quality and refinement treat empty overrides as absent. Other stages diagnose them."""
+    candidate = (template or default) if empty_uses_default else template
+    try:
+        validate_prompt_template(
+            name=name, template=candidate, allowed_variables=allowed_variables, required_variables=required_variables
+        )
+    except PromptTemplateContractError as exc:
+        message = (
+            f"{name} 违反提示词契约，回退到内置默认模板：{exc}"
+            if empty_uses_default
+            else f"{name}: {exc}；使用内置默认模板"
+        )
+        warnings.warn(message, stacklevel=2)
+        return default
+    return candidate
+
+
+def resolve_review_prompts(
+    stage: Literal["arbitration", "polish"],
+    config: Mapping[str, str],
+    ctx: Mapping[str, object],
+    *,
+    system: str,
+    batch_system: str,
+    user: str,
+    required: Set[str],
+) -> dict:
+    """Validate review templates and render only the two stable system prompts."""
+    prompts = {"ctx": ctx}
+    for key, fallback in (("system", system), ("batch_system", batch_system)):
+        name = f"{stage}.{key}"
+        template = resolve_template(
+            name=name,
+            template=config.get(key, fallback),
+            default=fallback,
+            allowed_variables=SYSTEM_VARIABLES,
+            required_variables=SYSTEM_VARIABLES,
+            empty_uses_default=False,
+        )
+        prompts[key] = template
+        prompts[key + "_rendered"] = render_prompt_template(name=name, template=template, values=ctx)
+    prompts["user"] = resolve_template(
+        name=f"{stage}.user",
+        template=config.get("user", user),
+        default=user,
+        allowed_variables=SYSTEM_VARIABLES | required,
+        required_variables=required,
+        empty_uses_default=False,
+    )
+    return prompts
 
 
 def render_prompt_template(

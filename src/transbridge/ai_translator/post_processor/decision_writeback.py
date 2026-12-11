@@ -59,3 +59,32 @@ def apply_decisions(
             counts.pending += 1
             result.needs_review.append(entry_id)
     return counts
+
+
+def finalize_review(entries, result, *, evidence, refine_results, polish_results, decisions, apply_changes, progress):
+    """Guard incomplete evidence before writeback, including in preview reports."""
+    evidence.check_issues(result.issues)
+    decisions = evidence.guard_decisions(decisions)
+    progress("execute", 0, len(entries), "执行裁决结果...")
+
+    execution_result = apply_decisions(
+        entries,
+        refine_results,
+        polish_results,
+        decisions,
+        result,
+        apply_changes=apply_changes,
+    )
+
+    progress(
+        "execute",
+        len(entries),
+        len(entries),
+        f"执行完成：通过 {execution_result.passed}，打回 {execution_result.rejected}，待审 {execution_result.pending}",
+    )
+
+    result.execution_result = execution_result
+
+    result.refine_results = refine_results if refine_results else None
+    result.polish_results = polish_results if polish_results else None
+    result.decisions = decisions if decisions else None

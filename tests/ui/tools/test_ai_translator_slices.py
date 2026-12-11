@@ -317,8 +317,10 @@ def test_term_column_conversion_and_facade_dependency_boundary() -> None:
     for progress_name in ("task_progress.py",):
         progress_source = facade_path.with_name(progress_name).read_text(encoding="utf-8")
         assert "_find_main_window" not in progress_source
-    for view_name in ("config_view.py", "scope_view.py", "postprocess_view.py"):
-        view_source = facade_path.with_name(view_name).read_text(encoding="utf-8")
+    config_views = tuple(facade_path.with_name("config_view").glob("*.py"))
+    assert config_views
+    for path in (*config_views, facade_path.with_name("scope_view.py"), facade_path.with_name("postprocess_view.py")):
+        view_source = path.read_text(encoding="utf-8")
         assert "from typing import Any" not in view_source
         assert "apply_rules" not in view_source
         assert "BatchPlanner" not in view_source

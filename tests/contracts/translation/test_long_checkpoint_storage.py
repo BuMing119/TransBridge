@@ -54,7 +54,7 @@ def test_long_path_existing_snapshot_keeps_identity_and_supports_update(tmp_path
 
 
 def test_phase_checkpoint_cleans_failed_temporary_and_preserves_previous_value(tmp_path, monkeypatch):
-    from transbridge.application.translation import postprocess_checkpoint as module
+    from transbridge.application.translation.postprocess_checkpoint import filesystem
 
     port = FilesystemPostProcessCheckpointPort(deep_directory(tmp_path, 265))
     saved = PostProcessCheckpoint("run", "owner", "a" * 64, revision=1)
@@ -63,7 +63,7 @@ def test_phase_checkpoint_cleans_failed_temporary_and_preserves_previous_value(t
     def fail_replace(*args):
         raise OSError("replace failed")
 
-    monkeypatch.setattr(module.os, "replace", fail_replace)
+    monkeypatch.setattr(filesystem.os, "replace", fail_replace)
     with pytest.raises(OSError, match="replace failed"):
         port.save(replace(saved, revision=2))
     assert port.load("run") == saved

@@ -3,21 +3,40 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
+
 from PyQt6.QtCore import QObject, QTimer, pyqtSlot
 
 from .task_activity import ActivityBatch
 from .task_run_presentation import concise_event, source_label
 
 
+@dataclass(frozen=True, slots=True)
+class TaskWorkerEvents:
+    source_started: Callable
+    progress: Callable
+    project_name_progress: Callable
+    source_finished: Callable
+    source_log: Callable
+    emit_log: Callable
+    log_ready: Callable
+    pause_changed: Callable
+    completed: Callable
+    worker_finished: Callable
+
+
 class TaskWorkerBinding(QObject):
     """Keep high-frequency worker events separate from task lifecycle ownership."""
 
-    def __init__(self, run, worker):
-        super().__init__(run)
-        self.run = run
+    def __init__(self, parent, worker, *, tasks, is_current, accepting_logs, events: TaskWorkerEvents):
+        super().__init__(parent)
+        self._is_current = is_current
+        self._accepting_logs = accepting_logs
+        self.events = events
         self.worker = worker
         self._timer = None
-        self._labels = {task.key: source_label(run.session.tasks, task.key) for task in run.session.tasks}
+        self._labels = {task.key: source_label(tasks, task.key) for task in tasks}
         worker.source_started.connect(self._source_started)
         worker.progress.connect(self._progress)
         for name, slot in (
@@ -50,36 +69,36 @@ class TaskWorkerBinding(QObject):
 
     @property
     def _current(self):
-        return self.run.worker is self.worker
+        return self._is_current(self.worker)
 
     @pyqtSlot(str)
     def _source_started(self, key):
         if self._current:
-            self.run._source_started(key)
+            self.events.source_started(key)
 
     @pyqtSlot(str, str, int, int, str)
     def _progress(self, key, stage, current, total, message):
         if self._current:
-            self.run._progress(key, stage, current, total, message)
+            self.events.progress(key, stage, current, total, message)
 
     @pyqtSlot(object)
     def _project_names(self, event):
         if self._current:
-            self.run._project_name_progress(event)
+            self.events.project_name_progress(event)
 
     @pyqtSlot(str)
     def _source_finished(self, key):
         if self._current:
-            self.run._source_finished(key)
+            self.events.source_finished(key)
 
     @pyqtSlot(str, str)
     def _log(self, key, text):
         if self._current:
-            self.run._source_log(key, text)
+            self.events.source_log(key, text)
 
     @pyqtSlot(object)
     def _logs(self, events):
-        if not self._current or self.run.completion_received:
+        if not self._current or not self._accepting_logs():
             return
         events = [
             (self._labels.get(key, "处理来源"), event)
@@ -87,22 +106,22 @@ class TaskWorkerBinding(QObject):
             if (event := concise_event(text)) is not None
         ]
         if events:
-            self.run.logged.emit(ActivityBatch(events))
+            self.events.emit_log(ActivityBatch(events))
 
     @pyqtSlot(str, str)
     def _log_ready(self, key, path):
         if self._current:
-            self.run._log_ready(key, path)
+            self.events.log_ready(key, path)
 
     @pyqtSlot(str)
     def _pause_changed(self, state):
         if self._current:
-            self.run._pause_changed(state)
+            self.events.pause_changed(state)
 
     @pyqtSlot(object)
     def _completed(self, outcomes):
         if self._current:
-            self.run._completed(outcomes)
+            self.events.completed(outcomes)
 
     @pyqtSlot()
     def _finished(self):
@@ -110,5 +129,5 @@ class TaskWorkerBinding(QObject):
             self._timer.stop()
             if self._current:
                 self.worker.poll_feedback(all_pending=True)
-        self.run._worker_finished(self.worker)
+        self.events.worker_finished(self.worker)
         self.deleteLater()

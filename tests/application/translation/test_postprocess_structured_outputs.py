@@ -90,7 +90,9 @@ def test_raw_openai_postprocess_port_sends_responses_schema(monkeypatch) -> None
         captured_payload.update(json.loads(http_request.data.decode()))
         return Response()
 
-    monkeypatch.setattr("transbridge.application.translation.postprocess_stages.request.urlopen", fake_urlopen)
+    monkeypatch.setattr(
+        "transbridge.application.translation.postprocess_stages.http_port.request.urlopen", fake_urlopen
+    )
 
     response = OpenAiPostProcessHttpPort().apply(PostProcessLlmPhase.REFINE, postprocess_request)
 
@@ -134,7 +136,9 @@ def test_raw_deepseek_postprocess_port_uses_responses_schema(monkeypatch) -> Non
         captured_payload.update(json.loads(http_request.data.decode()))
         return Response()
 
-    monkeypatch.setattr("transbridge.application.translation.postprocess_stages.request.urlopen", fake_urlopen)
+    monkeypatch.setattr(
+        "transbridge.application.translation.postprocess_stages.http_port.request.urlopen", fake_urlopen
+    )
 
     response = OpenAiPostProcessHttpPort().apply(PostProcessLlmPhase.REFINE, postprocess_request)
 

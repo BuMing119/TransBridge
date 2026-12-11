@@ -19,7 +19,7 @@ from .task_result_preparation import TaskResultPreparation
 from .task_run_presentation import concise_event, source_label
 from .task_runtime_binding import AiTaskRuntimeBinding
 from .task_worker import AiTaskWorker
-from .task_worker_binding import TaskWorkerBinding
+from .task_worker_binding import TaskWorkerBinding, TaskWorkerEvents
 
 logger = logging.getLogger(__name__)
 
@@ -164,7 +164,25 @@ class AiTaskRun(QObject):
         self.progress_view.reset(tasks)
         self.progress = self.progress_view.progress
         self.pause_state = "running"
-        self.worker_binding = TaskWorkerBinding(self, worker)
+        self.worker_binding = TaskWorkerBinding(
+            self,
+            worker,
+            tasks=self.session.tasks,
+            is_current=lambda candidate: self.worker is candidate,
+            accepting_logs=lambda: not self.completion_received,
+            events=TaskWorkerEvents(
+                source_started=self._source_started,
+                progress=self._progress,
+                project_name_progress=self._project_name_progress,
+                source_finished=self._source_finished,
+                source_log=self._source_log,
+                emit_log=self.logged.emit,
+                log_ready=self._log_ready,
+                pause_changed=self._pause_changed,
+                completed=self._completed,
+                worker_finished=self._worker_finished,
+            ),
+        )
         self.activity.bind_worker(worker)
         self._record()
         worker.start()

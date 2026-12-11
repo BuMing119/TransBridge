@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 
 from transbridge.application.security.diagnostic_logging import client_diagnostic_redactor, diagnostic_exception_text
 from transbridge.application.translation.batch_execution import wait_until_runnable
-from transbridge.application.translation.entry_alias import ai_entry_id, ai_entry_key
+from transbridge.application.translation.entry_alias import ai_entry_id
 from transbridge.infra.token_counting import TiktokenContentTokenCounter
 
 from ..activity import ActivityKind, ActivityMessage
@@ -28,11 +28,12 @@ from .base import BaseChecker, PostProcessIssue, PostProcessResult
 from .batch_execution import run_review_batches
 from .config import PostProcessorConfig as PostProcessorConfig
 from .consistency_checker import ConsistencyChecker
-from .decision_writeback import PostProcessExecutionResult as PostProcessExecutionResult, apply_decisions
+from .decision_writeback import PostProcessExecutionResult as PostProcessExecutionResult, finalize_review
 from .format_validator import FormatValidator
 from .quality_gate import QualityGateChecker
 from .review_batches import ReviewBatchPlanner
 from .review_decision import ArbitrationContext, substantive_errors
+from .review_inputs import ReviewInputs, partition_arbitration, refined_polish_inputs
 from .strict_execution_evidence import StrictExecutionEvidence
 
 if TYPE_CHECKING:
@@ -202,18 +203,7 @@ class PostProcessor:
         result = PostProcessResult(total_checked=len(entries))
         evidence = StrictExecutionEvidence(entries)
         finished = False
-        entry_id_by_alias = {
-            alias: ai_entry_id(entry)
-            for entry in entries
-            for alias in {str(ai_entry_id(entry)), str(ai_entry_key(entry))}
-        }
-
-        def _canonical_issue(issue: PostProcessIssue) -> PostProcessIssue:
-            entry_id = entry_id_by_alias.get(str(issue.entry_id), str(issue.entry_id))
-            return issue if issue.entry_id == entry_id else replace(issue, entry_id=entry_id)
-
-        def _canonical_results(values: dict) -> dict:
-            return {entry_id_by_alias.get(str(entry_id), str(entry_id)): value for entry_id, value in values.items()}
+        inputs = ReviewInputs(entries)
 
         def _progress(phase: str, current: int, total: int, message: str = ""):
             if progress_callback:
@@ -288,7 +278,7 @@ class PostProcessor:
                         break
 
                 for issue in issues:
-                    result.add_issue(_canonical_issue(issue))
+                    result.add_issue(inputs.canonical_issue(issue))
 
             # QualityGate 并发执行
             qg_checker = None
@@ -307,7 +297,7 @@ class PostProcessor:
                     nonlocal qg_completed
                     evidence.complete("quality_gate", batch)
                     for issue in issues:
-                        result.add_issue(_canonical_issue(issue))
+                        result.add_issue(inputs.canonical_issue(issue))
                     qg_completed += len(batch)
                     _progress("detect", qg_completed, len(entries), f"质量检测 {qg_completed}/{len(entries)}")
 
@@ -346,7 +336,7 @@ class PostProcessor:
 
                     def accept_refinement(batch, values):
                         nonlocal refined_count
-                        values = _canonical_results(values)
+                        values = inputs.canonical_results(values)
                         refine_results.update(values)
                         evidence.accept_results("refine", values, "refined_translation")
                         refined_count += len(batch)
@@ -365,20 +355,12 @@ class PostProcessor:
             polish_results: dict[str, PolishResult] = {}
 
             if self._config.enable_polish:
-                entries_to_polish = self._select_entries_for_polish(entries, issues_by_entry, refine_results)
+                entries_to_polish = inputs.polish_candidates(self._config.polish_scope, issues_by_entry, refine_results)
                 evidence.require("polish", entries_to_polish)
             evidence.accept_results("polish", polish_results, "polished_translation")
 
             if self._polisher and self._config.enable_polish and not _should_stop():
-                entries_to_polish = [
-                    replace(
-                        entry,
-                        translation=refine_results[ai_entry_id(entry)].refined_translation,
-                    )
-                    if ai_entry_id(entry) in refine_results and refine_results[ai_entry_id(entry)].refined_translation
-                    else entry
-                    for entry in entries_to_polish
-                ]
+                entries_to_polish = refined_polish_inputs(entries_to_polish, refine_results)
                 total = len(entries_to_polish)
 
                 if total > 0:
@@ -395,7 +377,7 @@ class PostProcessor:
 
                     def accept_polish(batch, values):
                         nonlocal polished_count
-                        values = _canonical_results(values)
+                        values = inputs.canonical_results(values)
                         polish_results.update(values)
                         evidence.accept_results("polish", values, "polished_translation")
                         polished_count += len(batch)
@@ -425,16 +407,10 @@ class PostProcessor:
                 total = len(entries)
                 _progress("arbitrate", 0, total, "开始裁决...")
 
-                quick_decide = getattr(self._arbiter, "quick_decide", None)
-                needs_llm = []
-                quick_decisions = {}
-                for context in contexts:
-                    quick = quick_decide(context) if callable(quick_decide) else None
-                    if quick is None:
-                        needs_llm.append(context)
-                    else:
-                        quick_decisions[ai_entry_key(context.entry)] = quick
-                quick_decisions = _canonical_results(quick_decisions)
+                quick_decisions, needs_llm = partition_arbitration(
+                    contexts, getattr(self._arbiter, "quick_decide", None)
+                )
+                quick_decisions = inputs.canonical_results(quick_decisions)
                 decisions.update(quick_decisions)
                 evidence.accept_results("arbitrate", quick_decisions)
                 batches = self._batch_planner.arbitration(needs_llm)
@@ -444,7 +420,7 @@ class PostProcessor:
 
                 def accept_arbitration(batch, values):
                     nonlocal arbitrate_count
-                    values = _canonical_results(values)
+                    values = inputs.canonical_results(values)
                     decisions.update(values)
                     evidence.accept_results("arbitrate", values)
                     arbitrate_count += len(batch)
@@ -467,34 +443,16 @@ class PostProcessor:
                 return result
 
             # ── 阶段4: 执行 ────────────────────────────────────────────────────
-            evidence.check_issues(result.issues)
-            decisions = evidence.guard_decisions(decisions)
-            _progress("execute", 0, len(entries), "执行裁决结果...")
-
-            execution_result = apply_decisions(
+            finalize_review(
                 entries,
-                refine_results,
-                polish_results,
-                decisions,
                 result,
+                evidence=evidence,
+                refine_results=refine_results,
+                polish_results=polish_results,
+                decisions=decisions,
                 apply_changes=apply_changes,
+                progress=_progress,
             )
-
-            _progress(
-                "execute",
-                len(entries),
-                len(entries),
-                "执行完成："
-                f"通过 {execution_result.passed}，打回 {execution_result.rejected}，"
-                f"待审 {execution_result.pending}",
-            )
-
-            result.execution_result = execution_result
-
-            # ── 保存中间数据到 result，供报告生成使用 ──
-            result.refine_results = refine_results if refine_results else None
-            result.polish_results = polish_results if polish_results else None
-            result.decisions = decisions if decisions else None
             finished = True
 
             return result
@@ -512,42 +470,6 @@ class PostProcessor:
                 result[issue.entry_id] = []
             result[issue.entry_id].append(issue)
         return result
-
-    def _select_entries_for_polish(
-        self,
-        entries: list["TranslationEntry"],
-        issues_by_entry: dict[str, list[PostProcessIssue]],
-        refine_results: dict[str, "RefineResult"],
-    ) -> list["TranslationEntry"]:
-        """
-        根据 polish_scope 配置选择需要润色的条目。
-
-        Args:
-            entries: 所有条目
-            issues_by_entry: 问题分组
-            refine_results: 修复结果
-
-        Returns:
-            需要润色的条目列表
-        """
-        scope = self._config.polish_scope
-
-        if scope == "all":
-            # 润色所有条目
-            return [e for e in entries if e.translation]
-        elif scope == "passed":
-            # 只润色无问题的条目
-            return [e for e in entries if e.translation and ai_entry_id(e) not in issues_by_entry]
-        elif scope == "has_issues":
-            # 只润色有问题的条目（修复后润色）
-            return [
-                e
-                for e in entries
-                if e.translation and ai_entry_id(e) in issues_by_entry and ai_entry_id(e) in refine_results
-            ]
-        else:
-            # 默认润色所有
-            return [e for e in entries if e.translation]
 
     # ── 向后兼容的方法 ────────────────────────────────────────────────────
 

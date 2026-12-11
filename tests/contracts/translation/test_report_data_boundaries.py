@@ -22,7 +22,7 @@ from transbridge.application.translation.postprocess_checkpoint import (
     checkpoint_entry_from_candidate,
     restore_candidates_from_checkpoint,
 )
-from transbridge.application.translation.postprocess_stages import _EntryView
+from transbridge.application.translation.postprocess_stages.checker import _EntryView
 from transbridge.application.translation.task_history import restore_report_snapshot
 from transbridge.application.translation.workload_models import TranslationInput
 

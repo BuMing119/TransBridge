@@ -12,13 +12,12 @@
 build_postprocess_messages 组装为 SYSTEM(FINAL) -> USER 并计算阶段独立 cache key。
 """
 
-from collections.abc import Mapping, Set
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 import json
 import re
 from typing import TYPE_CHECKING
-import warnings
 
 from transbridge.ai_translator.prompt_resources import load_review_prompts
 from transbridge.application.security.diagnostic_logging import client_diagnostic_redactor, diagnostic_exception_text
@@ -31,10 +30,10 @@ from .base import (
     validate_max_output_tokens,
 )
 from .prompt_contract import (
-    PromptTemplateContractError,
+    SYSTEM_VARIABLES,
     build_postprocess_messages,
     render_prompt_template,
-    validate_prompt_template,
+    resolve_template,
 )
 
 if TYPE_CHECKING:
@@ -43,8 +42,6 @@ if TYPE_CHECKING:
 
 
 # SYSTEM 只允许稳定变量；动态内容不得进入 System。
-_SYSTEM_ALLOWED_VARIABLES = frozenset({"game_name", "source_lang", "target_lang"})
-_SYSTEM_REQUIRED_VARIABLES = _SYSTEM_ALLOWED_VARIABLES
 # 单条 User 允许并必需的动态变量。
 _SINGLE_USER_ALLOWED_VARIABLES = frozenset({"original", "translation", "context", "terms"})
 _SINGLE_USER_REQUIRED_VARIABLES = frozenset({"original", "translation", "context", "terms"})
@@ -120,32 +117,6 @@ A reference mismatch alone is not an error. Judge the meaning in context; never 
 )
 
 
-def _resolve_template(
-    *,
-    name: str,
-    template: str,
-    default: str,
-    allowed_variables: Set[str],
-    required_variables: Set[str],
-) -> str:
-    """校验候选模板契约；违规时记录 warning 并回退到内置默认模板。
-
-    内置默认模板必须通过同一契约（开发错误不再静默回退）。
-    """
-    candidate = template or default
-    try:
-        validate_prompt_template(
-            name=name,
-            template=candidate,
-            allowed_variables=allowed_variables,
-            required_variables=required_variables,
-        )
-        return candidate
-    except PromptTemplateContractError as e:
-        warnings.warn(f"{name} 违反提示词契约，回退到内置默认模板：{e}")
-        return default
-
-
 class QualityGateChecker(BaseChecker):
     """
     质量关卡检测器。
@@ -195,26 +166,26 @@ class QualityGateChecker(BaseChecker):
         single_cfg = qg_data.get("single_check", {})
         batch_cfg = qg_data.get("batch_check", {})
 
-        single_system = _resolve_template(
+        single_system = resolve_template(
             name="quality_gate.single.system",
             template=single_cfg.get("system", ""),
             default=_DEFAULT_SINGLE_SYSTEM,
-            allowed_variables=_SYSTEM_ALLOWED_VARIABLES,
-            required_variables=_SYSTEM_REQUIRED_VARIABLES,
+            allowed_variables=SYSTEM_VARIABLES,
+            required_variables=SYSTEM_VARIABLES,
         )
-        single_user = _resolve_template(
+        single_user = resolve_template(
             name="quality_gate.single.user",
             template=single_cfg.get("user", ""),
             default=_DEFAULT_SINGLE_USER,
             allowed_variables=_SINGLE_USER_ALLOWED_VARIABLES,
             required_variables=_SINGLE_USER_REQUIRED_VARIABLES,
         )
-        batch_system = _resolve_template(
+        batch_system = resolve_template(
             name="quality_gate.batch.system",
             template=batch_cfg.get("system", ""),
             default=_DEFAULT_BATCH_SYSTEM,
-            allowed_variables=_SYSTEM_ALLOWED_VARIABLES,
-            required_variables=_SYSTEM_REQUIRED_VARIABLES,
+            allowed_variables=SYSTEM_VARIABLES,
+            required_variables=SYSTEM_VARIABLES,
         )
 
         return {

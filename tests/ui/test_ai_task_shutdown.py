@@ -10,8 +10,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMessageBox
 import pytest
 
-from transbridge.ui.shell import window_lifecycle
-from transbridge.ui.shell.window_lifecycle import WindowLifecycle
+from transbridge.ui.shell.window_lifecycle import WindowLifecycle, lifecycle as window_lifecycle
 from transbridge.ui.worker_registry import get_api_worker_registry
 
 

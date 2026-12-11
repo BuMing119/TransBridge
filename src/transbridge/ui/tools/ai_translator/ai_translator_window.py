@@ -70,7 +70,7 @@ class AITranslatorWindow(QWidget):
         self._ctx = ctx
         self._step2 = step2
         self._task_runtime = task_runtime
-        self._theme_view = theme_view
+        self.theme_view = theme_view
         self._settings_requested = settings_requested
         self._terminology_workbench_requested = terminology_workbench_requested
         self.on_open_settings = lambda: open_settings_from_window(self)
@@ -130,7 +130,7 @@ class AITranslatorWindow(QWidget):
             self,
             refresh_callback=self.request_task_refresh,
         )
-        self._run_controller = RunController(task_runtime=task_runtime)
+        self.run_controller = RunController(task_runtime=task_runtime)
         self._theme_binding = AiThemeBinding(self, theme_view, lambda binding: apply_window_theme(self, binding))
         self._config_presenter.load()
         self._project_terminology = ProjectTerminologyController(
@@ -291,7 +291,7 @@ class AITranslatorWindow(QWidget):
         if not hasattr(self, "_custom_profiles"):
             return
         self._task_refresh_timer.stop()
-        if getattr(self, "_task_launch", None) is not None:
+        if self.run_controller.pending_launch is not None:
             self.request_task_refresh()
             return
         if self._source_tags_dirty:
@@ -325,7 +325,7 @@ class AITranslatorWindow(QWidget):
             return
         controls = self._view.controls
         controls.start_btn.setEnabled(False)
-        if getattr(self, "_task_launch", None) is not None:
+        if self.run_controller.pending_launch is not None:
             self._task_refresh_timer.stop()
             controls.preflight_label.set_full_text("正在准备 AI 任务…")
             return
@@ -432,10 +432,10 @@ class AITranslatorWindow(QWidget):
     def on_open_history(self):
         from .result_view import open_report_history
 
-        open_report_history(self, self._theme_view)
+        open_report_history(self, self.theme_view)
 
     def closeEvent(self, event):
-        launch = getattr(self, "_task_launch", None)
+        launch = self.run_controller.pending_launch
         if launch is not None:
             launch.cancel()
         self._task_refresh_timer.stop()
@@ -443,6 +443,6 @@ class AITranslatorWindow(QWidget):
         self._config_binding.close()
         self._embedding_connection.close()
         self._llm_connection.close()
-        self._run_controller.close()
+        self.run_controller.close()
         self._theme_binding.close()
         super().closeEvent(event)

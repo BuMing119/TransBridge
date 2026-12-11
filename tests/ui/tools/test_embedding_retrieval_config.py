@@ -13,9 +13,13 @@ import pytest
 
 from transbridge.config.language_profiles import LanguageProfile
 from transbridge.config.llm import EmbeddingConfig, LLMConfig
-from transbridge.ui.tools.ai_translator import config_presenter as config_module, config_view as config_view_module
+from transbridge.ui.tools.ai_translator import config_presenter as config_module
 from transbridge.ui.tools.ai_translator.config_presenter import ConfigPresenter, ConnectionTestResult
-from transbridge.ui.tools.ai_translator.config_view import AITranslatorView, WindowConfigView
+from transbridge.ui.tools.ai_translator.config_view import (
+    AITranslatorView,
+    WindowConfigView,
+    translator_view as config_view_module,
+)
 from transbridge.ui.tools.ai_translator.embedding_connection_controller import EmbeddingConnectionController
 from transbridge.ui.tools.ai_translator.embedding_model_controller import EmbeddingModelController
 from transbridge.ui.tools.ai_translator.view_state import TranslatorViewPort

@@ -21,8 +21,7 @@ launch = support.launch
 
 
 def test_completed_recovery_releases_launch_if_window_refresh_fails(launch, monkeypatch):
-    active = task_launch.TaskLaunch(launch.window)
-    launch.window._task_launch = active
+    active = task_runtime.register_launch(launch.window)
     task_launch._ACTIVE_LAUNCHES.add(active)
 
     def fail_refresh(_window):
@@ -31,9 +30,21 @@ def test_completed_recovery_releases_launch_if_window_refresh_fails(launch, monk
     monkeypatch.setattr(task_empty_recovery, "publish_empty_recovery", fail_refresh)
     active._empty_completed({"state": "completed"})
     assert active.finished and active not in task_launch._ACTIVE_LAUNCHES
-    assert launch.window._task_launch is None
+    assert launch.window.run_controller.pending_launch is None
     assert launch.messages == [("任务已完成", "任务记录已完成，界面刷新失败：history refresh failed")]
     assert not launch.progress
+
+
+def test_late_finish_keeps_newer_launch_registered(launch):
+    older = task_runtime.register_launch(launch.window)
+    assert launch.controller.release_launch(older)
+    newer = task_runtime.register_launch(launch.window)
+    try:
+        older.cancel()
+        assert launch.window.run_controller.pending_launch is newer
+    finally:
+        newer.cancel()
+    assert launch.window.run_controller.pending_launch is None
 
 
 def block_stage(monkeypatch, phase):
@@ -96,13 +107,13 @@ def test_continue_recovery_keeps_real_window_alive_until_async_launch_finishes(l
     entered, release, _ = block_stage(monkeypatch, "inspect")
     try:
         task_recovery_binding.open_recovery(owner, {"task_id": "original-task", "mode": "translate"})
-        active = owner._task_launch
+        active = owner.run_controller.pending_launch
         assert active is not None and not active.cancelled
         assert not closed and owner.isVisible()
         launch.wait(entered.is_set)
         assert active.worker.busy and not launch.progress and not closed
         release.set()
-        launch.wait(lambda: owner._task_launch is None)
+        launch.wait(lambda: owner.run_controller.pending_launch is None)
         if blocked:
             assert not closed and owner.isVisible() and not launch.progress
             assert launch.messages == [("AI 任务未启动", "恢复任务运行条件已变化")]
@@ -114,7 +125,7 @@ def test_continue_recovery_keeps_real_window_alive_until_async_launch_finishes(l
         assert active.finished and active not in task_launch._ACTIVE_LAUNCHES
     finally:
         release.set()
-        launch.wait(lambda: getattr(owner, "_task_launch", None) is None)
+        launch.wait(lambda: owner.run_controller.pending_launch is None)
         owner.close()
         owner.deleteLater()
 
@@ -129,7 +140,7 @@ def test_slow_launch_keeps_gui_heartbeat_and_publishes_only_after_preparation(la
     timer.setInterval(1)
     timer.timeout.connect(lambda: ticks.append(get_ident()))
     task_runtime.start_task(launch.window)
-    active = launch.window._task_launch
+    active = launch.window.run_controller.pending_launch
     try:
         launch.wait(entered.is_set)
         timer.start()
@@ -141,7 +152,7 @@ def test_slow_launch_keeps_gui_heartbeat_and_publishes_only_after_preparation(la
     finally:
         timer.stop()
         release.set()
-        launch.wait(lambda: launch.window._task_launch is None)
+        launch.wait(lambda: launch.window.run_controller.pending_launch is None)
     assert published == [get_ident()]
     assert launch.progress[0].running
     assert not launch.messages and active not in task_launch._ACTIVE_LAUNCHES
@@ -151,16 +162,16 @@ def test_slow_launch_keeps_gui_heartbeat_and_publishes_only_after_preparation(la
 def test_cancelled_launch_retains_worker_then_discards_its_late_result(launch, monkeypatch, phase):
     entered, release, _ = block_stage(monkeypatch, phase)
     task_runtime.start_task(launch.window)
-    active = launch.window._task_launch
+    active = launch.window.run_controller.pending_launch
     try:
         launch.wait(entered.is_set)
         active.cancel()
         assert active.cancelled and not active.finished
         assert active in task_launch._ACTIVE_LAUNCHES and active.worker.busy
-        assert launch.window._task_launch is active
+        assert launch.window.run_controller.pending_launch is active
     finally:
         release.set()
-        launch.wait(lambda: launch.window._task_launch is None)
+        launch.wait(lambda: launch.window.run_controller.pending_launch is None)
     assert not launch.progress and not launch.messages and not launch.controller.is_running
     assert active.finished and active not in task_launch._ACTIVE_LAUNCHES
     assert not any(event[0] in {"prepared", "created"} for event in launch.events)
@@ -177,13 +188,13 @@ def test_cancel_during_session_capture_prevents_file_preflight_and_admission(lau
 
     monkeypatch.setattr(task_session.TaskSession, "create_async", capture)
     task_runtime.start_task(launch.window)
-    active = launch.window._task_launch
+    active = launch.window.run_controller.pending_launch
     launch.wait(lambda: bool(captured))
     active.cancel()
     assert job.cancelled and not active.finished and active in task_launch._ACTIVE_LAUNCHES
     job.busy = False
     captured["on_error"]("AI 任务准备已取消。")
-    launch.wait(lambda: launch.window._task_launch is None)
+    launch.wait(lambda: launch.window.run_controller.pending_launch is None)
     assert not launch.preflighted and not launch.progress and not launch.messages
     assert not launch.controller.is_running
 
@@ -191,7 +202,7 @@ def test_cancel_during_session_capture_prevents_file_preflight_and_admission(lau
 def test_closing_owner_during_launch_cancels_without_starting_progress(launch, monkeypatch):
     entered, release, _ = block_stage(monkeypatch, "consistency")
     task_runtime.start_task(launch.window)
-    active = launch.window._task_launch
+    active = launch.window.run_controller.pending_launch
     try:
         launch.wait(entered.is_set)
         assert launch.controller.is_running
@@ -199,7 +210,7 @@ def test_closing_owner_during_launch_cancels_without_starting_progress(launch, m
         assert active.cancelled and active.worker.busy and not launch.controller.is_running
     finally:
         release.set()
-        launch.wait(lambda: launch.window._task_launch is None)
+        launch.wait(lambda: launch.window.run_controller.pending_launch is None)
     assert not launch.progress and not launch.messages
     assert launch.events == [("window-close", None)]
 
@@ -211,7 +222,7 @@ def test_destroyed_qt_owner_never_receives_late_launch_publication(launch, monke
         if key != "close":
             setattr(owner, key, value)
     task_runtime.start_task(owner)
-    active = owner._task_launch
+    active = owner.run_controller.pending_launch
     try:
         launch.wait(entered.is_set)
         sip.delete(owner)
@@ -221,20 +232,21 @@ def test_destroyed_qt_owner_never_receives_late_launch_publication(launch, monke
         launch.wait(lambda: active.finished)
     assert not launch.progress and not launch.messages and not launch.controller.is_running
     assert active not in task_launch._ACTIVE_LAUNCHES
+    assert launch.controller.pending_launch is None
 
 
 def test_repeated_start_while_preparing_does_not_create_a_second_launch(launch, monkeypatch):
     entered, release, threads = block_stage(monkeypatch, "inspect")
     task_runtime.start_task(launch.window)
-    active = launch.window._task_launch
+    active = launch.window.run_controller.pending_launch
     try:
         launch.wait(entered.is_set)
         task_runtime.start_task(launch.window)
-        assert launch.window._task_launch is active and len(threads) == 1
+        assert launch.window.run_controller.pending_launch is active and len(threads) == 1
         assert launch.messages == [("AI 翻译", "已有任务正在启动。")]
     finally:
         release.set()
-        launch.wait(lambda: launch.window._task_launch is None)
+        launch.wait(lambda: launch.window.run_controller.pending_launch is None)
     assert len(launch.progress) == 1 and launch.progress[0].running
 
 
@@ -247,7 +259,7 @@ def test_version_change_during_preparation_blocks_late_publication(launch, monke
         launch.window._ctx.active_version_identity = ("project", "other-variant")
     finally:
         release.set()
-        launch.wait(lambda: launch.window._task_launch is None)
+        launch.wait(lambda: launch.window.run_controller.pending_launch is None)
     assert not launch.progress and not launch.controller.is_running
     assert launch.messages == [("AI 任务未启动", "活动项目或版本已变化")]
     assert not any(event[0] in {"created", "shown", "prepared", "window-close"} for event in launch.events)
