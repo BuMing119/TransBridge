@@ -9,10 +9,11 @@ from pathlib import Path
 import pytest
 
 from transbridge.application.projects.models import LifecycleActivation
-from transbridge.persistence.v2 import project_activation_journal, project_save_journal, repository
+from transbridge.persistence.v2 import SCHEMA_VERSION, project_activation_journal, project_save_manifest, repository
 from transbridge.persistence.v2.ids import ProjectId, VariantId, VariantRef
 from transbridge.persistence.v2.lifecycle_transactions import ProjectLifecycleTransactionStore
 from transbridge.persistence.v2.models import AtomicWriteError, QuarantineResult, SchemaValidationError
+from transbridge.persistence.v2.repository import json_repository
 from transbridge.persistence.v2.schema import serialize_document
 from transbridge.persistence.v2.validated_reads import ValidatedReads, reuse_validated_reads, validated_read
 
@@ -25,14 +26,14 @@ def records(monkeypatch):
     filesystem = MemoryFilesystem()
     projects, variants = _seed(filesystem)
     validations = Counter()
-    validate = repository.validate_v2
+    validate = json_repository.validate_v2
 
     def counted(document, ref):
         validations[ref, document["revision"]] += 1
         return validate(document, ref)
 
-    monkeypatch.setattr(repository, "validate_v2", counted)
-    monkeypatch.setattr(project_save_journal, "validate_v2", counted)
+    monkeypatch.setattr(json_repository, "validate_v2", counted)
+    monkeypatch.setattr(project_save_manifest, "validate_v2", counted)
     monkeypatch.setattr(project_activation_journal, "validate_v2", counted)
     return filesystem, projects, variants, validations
 
@@ -165,7 +166,7 @@ def test_legacy_snapshot_evidence_does_not_bypass_durable_migration():
         assert loaded.migrated
         assert filesystem.read_bytes(loaded.migration_report.backup_path) == raw
         current = filesystem.read_bytes(path)
-        assert json.loads(current)["schema_version"] == repository.SCHEMA_VERSION
+        assert json.loads(current)["schema_version"] == SCHEMA_VERSION
         assert validated_read(variants, ref, current) is not None
         assert variants.load(ref).value == loaded.value
 

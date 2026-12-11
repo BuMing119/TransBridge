@@ -96,14 +96,14 @@ def test_sparse_edit_reads_only_its_keys_and_not_complete_variant():
 
 
 def test_resident_commit_reuses_its_existing_entry_comparison(monkeypatch):
-    from transbridge.persistence.v2 import variant
+    from transbridge.persistence.v2.variant import aggregate as variant_aggregate
 
     aggregate, rows, _reads = _aggregate()
 
     def unexpected_scan(*_args, **_kwargs):
         raise AssertionError("Resident edits must not add a second full alignment comparison")
 
-    monkeypatch.setattr(variant, "changed_translation_keys", unexpected_scan)
+    monkeypatch.setattr(variant_aggregate, "changed_translation_keys", unexpected_scan)
     _commit(aggregate, (replace(rows[0], translation="B"),))
     assert aggregate.alignment_epochs.stamp(rows[0].entry_key) is not None
 

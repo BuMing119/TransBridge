@@ -6,8 +6,8 @@ from dataclasses import replace
 import pytest
 
 from transbridge.application.contracts import DomainError
-from transbridge.persistence.v2 import repository
 from transbridge.persistence.v2.lifecycle_transactions import ProjectLifecycleTransactionStore
+from transbridge.persistence.v2.repository import json_repository
 from transbridge.persistence.v2.schema import serialize_document
 from transbridge.persistence.v2.variant import VariantSnapshot
 
@@ -20,14 +20,14 @@ def test_single_document_save_validates_old_variant_once_and_verifies_published_
     projects, variants = _seed(filesystem)
     store = ProjectLifecycleTransactionStore(ROOT, filesystem, projects, variants)
     validations = Counter()
-    validate = repository.validate_v2
+    validate = json_repository.validate_v2
 
     def counted(document, ref):
         if ref == VARIANT_REF:
             validations[document["revision"]] += 1
         return validate(document, ref)
 
-    monkeypatch.setattr(repository, "validate_v2", counted)
+    monkeypatch.setattr(json_repository, "validate_v2", counted)
     before = len(filesystem.calls)
     _commit(store, "validation-cost", _save(project_revision=3))
 
@@ -65,7 +65,7 @@ def test_validation_cache_does_not_cross_save_transactions(monkeypatch):
     projects, variants = _seed(filesystem)
     store = ProjectLifecycleTransactionStore(ROOT, filesystem, projects, variants)
     _commit(store, "first-save", _save(project_revision=3))
-    validate = repository.validate_v2
+    validate = json_repository.validate_v2
     validated = []
 
     def counted(document, ref):
@@ -73,7 +73,7 @@ def test_validation_cache_does_not_cross_save_transactions(monkeypatch):
             validated.append(document["revision"])
         return validate(document, ref)
 
-    monkeypatch.setattr(repository, "validate_v2", counted)
+    monkeypatch.setattr(json_repository, "validate_v2", counted)
     _commit(store, "second-save", _save(project_revision=3, variant_revision=4, expected_variant_revision=3))
     assert validated == [3, 4]
 

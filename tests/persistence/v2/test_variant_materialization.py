@@ -66,6 +66,16 @@ def _context(ref: VariantRef) -> RequestContext:
     )
 
 
+def test_variant_entry_points_share_snapshot_types_and_materialization_contracts():
+    from transbridge.persistence import v2
+    from transbridge.persistence.v2 import variant, variant_snapshot
+
+    for name in variant.__all__:
+        assert getattr(variant, name) is getattr(v2, name)
+    for name in variant_snapshot.__all__:
+        assert getattr(variant_snapshot, name) is getattr(variant, name)
+
+
 def test_aggregate_reuses_immutable_snapshot_until_a_successful_commit():
     namespace, fingerprint = _source("esp", "a" * 64)
     initial = VariantSnapshot(_ref(), (fingerprint,), (_state(namespace, "one"), _state(namespace, "two")))
