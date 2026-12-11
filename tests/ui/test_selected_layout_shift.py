@@ -117,6 +117,28 @@ def test_collapsed_project_configuration_keeps_badge_and_content_rect(layout_app
         assert _geometry(layout_app, root, *targets) == before
 
 
+def test_draft_filters_wrap_and_return_to_one_row(layout_app, show):
+    model = KeysetPagedTableModel(
+        lambda _ref, _request: Page((), "snapshot", total=0),
+        (PagedColumn("term", "术语", str),),
+        manual_paging=True,
+        thread_pool=_Pool(),
+    )
+    widget = show(DraftView(model))
+    bar = widget.filters
+    controls = (bar.search, bar.scope, bar.status, bar.apply_button, bar.reset_button, widget.add_button)
+    for width in (1050, 425, 1050):
+        widget.resize(width, widget.height())
+        settle_layout(layout_app)
+        assert all(control.isVisible() and bar.rect().contains(control.geometry()) for control in controls)
+        assert all(
+            not control.geometry().intersects(other.geometry())
+            for index, control in enumerate(controls)
+            for other in controls[index + 1 :]
+        )
+        assert (widget.add_button.y() > bar.search.y()) == (width == 425)
+
+
 @pytest.mark.parametrize("view_type", [DraftView, EffectiveTermsView])
 def test_terminology_selection_keeps_table_rect(layout_app, show, view_type):
     pool = _Pool()

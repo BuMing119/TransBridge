@@ -8,6 +8,7 @@ from transbridge.application.terminology.browse_queries import TermBrowseStatus,
 from transbridge.application.terminology.models import ScopeKind
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 from transbridge.ui.foundation.components.elided_combo_box import ElidedComboBox
+from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
 
 
 class TermFilterBar(QWidget):
@@ -15,7 +16,7 @@ class TermFilterBar(QWidget):
 
     def __init__(self, parent=None, *, draft=False):
         super().__init__(parent)
-        layout = QHBoxLayout(self)
+        layout = FilterFlowLayout(self, stretch_first=True) if draft else QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         self.search = QLineEdit(self)
         self.search.setPlaceholderText("搜索全部原名或译名（Enter 应用）")
@@ -45,7 +46,11 @@ class TermFilterBar(QWidget):
             ComponentStyle.apply_static(button, ComponentKind.BUTTON)
         for widget in (self.search, self.scope, self.status):
             ComponentStyle.apply_static(widget, ComponentKind.INPUT)
-        layout.addWidget(self.search, 1)
+        if draft:
+            layout.setSpacing(6)
+            layout.addWidget(self.search)
+        else:
+            layout.addWidget(self.search, 1)
         layout.addWidget(self.scope)
         layout.addWidget(self.status)
         layout.addWidget(self.apply_button)

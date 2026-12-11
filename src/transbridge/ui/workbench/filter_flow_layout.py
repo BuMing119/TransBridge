@@ -8,8 +8,9 @@ from PyQt6.QtWidgets import QLayout, QLayoutItem
 class FilterFlowLayout(QLayout):
     """Wrap native filter widgets without changing their ownership or tab order."""
 
-    def __init__(self, parent=None) -> None:
+    def __init__(self, parent=None, *, stretch_first: bool = False) -> None:
         super().__init__(parent)
+        self._stretch_first = stretch_first
         self._items: list[QLayoutItem] = []
         self.setContentsMargins(0, 0, 0, 0)
         self.setSpacing(3)
@@ -64,6 +65,12 @@ class FilterFlowLayout(QLayout):
             if item.isEmpty():
                 continue
             size = item.sizeHint().boundedTo(item.maximumSize()).expandedTo(item.minimumSize())
+            if self._stretch_first and item is self._items[0]:
+                # Preserve the expanding search field while the toolbar fits on one line.
+                reserved = sum(other.sizeHint().width() + spacing for other in self._items[1:] if not other.isEmpty())
+                remaining = available.width() - reserved
+                if remaining > size.width():
+                    size.setWidth(min(remaining, item.maximumSize().width()))
             if row_height and x + size.width() > available.right() + 1:
                 x = available.x()
                 y += row_height + spacing
