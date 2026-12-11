@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QPersistentModelIndex, Qt
+from PyQt6.QtCore import QPersistentModelIndex, Qt, QTimer
 from PyQt6.QtWidgets import QApplication
 
 from tests.ui.fixtures.current_editing import CurrentEditingProject
@@ -79,6 +79,27 @@ def test_locate_entry_selects_an_offscreen_model_row(monkeypatch) -> None:
 
     assert widget._table.rowCount() == 1_200
     assert widget._table.currentIndex().row() == 1_199
+
+
+def test_closed_preview_keeps_its_last_rows_when_context_changes(monkeypatch) -> None:
+    app = _application()
+    monkeypatch.setattr(context_module.ParatranzConfig, "create_or_load", lambda: _Config())
+    context = context_module.AppContext()
+    widget = Step2PreviewWidget(context)
+    original = _entries(4)
+    context.collection_changed.emit(original)
+    previous = tuple(widget._entries)
+    assert previous == tuple(original)
+
+    QTimer.singleShot(0, lambda: widget.refresh(None))
+    widget.close()
+    widget.close()
+    context.collection_changed.emit(_entries(2))
+    context.dirty_changed.emit()
+    app.processEvents()
+
+    assert tuple(widget._entries) == previous
+    assert not widget._paging._viewport_timer.isActive()
 
 
 class _RebuildingCommands:
@@ -163,14 +184,14 @@ def test_translation_projection_update_does_not_restart_full_render(monkeypatch)
     widget = Step2PreviewWidget(context)
     widget.refresh(collection)
     app.processEvents()
-    generation = widget._render_generation
+    generation = widget._table.render_session.generation
 
     widget._table.model().setData(
         widget._table.model().index(0, COL_TRANSLATION), "Translated", Qt.ItemDataRole.EditRole
     )
     app.processEvents()
 
-    assert widget._render_generation == generation
+    assert widget._table.render_session.generation == generation
     assert collection.get_by_id("0").translation == "Translated"
     assert collection.get_by_id("0").stage == STAGE_TRANSLATED
     assert widget._table.model().index(0, COL_TRANSLATION).data(Qt.ItemDataRole.DisplayRole) == "Translated"
@@ -189,7 +210,7 @@ def test_stage_change_updates_one_row_without_restarting_render(monkeypatch) -> 
     app.processEvents()
     table = widget._table
     entry = collection.get_by_id("1")
-    generation = widget._render_generation
+    generation = widget._table.render_session.generation
     row_indices = tuple(
         QPersistentModelIndex(table.model().index(1, column)) for column in range(table.model().columnCount())
     )
@@ -200,7 +221,7 @@ def test_stage_change_updates_one_row_without_restarting_render(monkeypatch) -> 
         widget._on_stage_change(entry, STAGE_QUESTIONABLE)
         app.processEvents()
 
-        assert widget._render_generation == generation
+        assert widget._table.render_session.generation == generation
         assert all(index.isValid() for index in row_indices)
         assert tuple(table.model().index(1, column) for column in range(table.model().columnCount())) == row_indices
         assert resets == []

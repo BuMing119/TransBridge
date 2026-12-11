@@ -22,7 +22,7 @@ from transbridge.application.translation.protected_syntax import protected_synta
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 
 from .project_name_progress import ProjectNameProgressReporter
-from .source_terms import source_terminology_path
+from .source_run_identity import source_terminology_path
 from .task_name_reuse import commit_reused_names
 
 logger = logging.getLogger(__name__)

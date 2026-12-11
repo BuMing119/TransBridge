@@ -13,10 +13,10 @@ from tests.ui.responsive_layout_support import (
     themed_layout_app as themed_layout_app,
 )
 from tests.ui.tools.terminology.test_operation_feedback import _window as terminology_window
-from tests.ui.tools.test_history_search_interactions import _window as history_window
-from tests.ui.tools.test_history_search_window import _hit
+from tests.ui.tools.test_history_search_window import _hit, _Index, _Tasks, _wait_until
 from tests.ui.tools.test_terminology_profile_manager import _service
 from transbridge.application.history_search import HistorySearchPage
+from transbridge.application.tasks import OwnerRef
 from transbridge.application.terminology.effective import EffectiveSnapshotStatus, EffectiveTerminologySnapshot
 from transbridge.application.terminology.models import DecisionStatus, TermDecision, TermScope
 from transbridge.application.terminology_profiles import (
@@ -27,6 +27,7 @@ from transbridge.application.terminology_profiles import (
 from transbridge.config.ui_preferences import DEFAULT_THEME_ID, ThemeMode
 from transbridge.ui.foundation.builtins import create_builtin_registry
 from transbridge.ui.foundation.theme_service import ThemeApplyStatus, ThemePreference, ThemeService
+from transbridge.ui.tools.history_search import HistorySearchWindow
 from transbridge.ui.tools.terminology.view_models import TerminologyNotice
 from transbridge.ui.tools.terminology_profiles import TerminologyProfileManagerDialog, TerminologySourceImportDialog
 
@@ -151,8 +152,19 @@ def test_long_import_path_preserves_preview_filter_details_and_cancel(layout_app
 
 
 def test_history_narrow_search_and_long_scope_keep_query_copy_flow(layout_app, theme):
-    view, _tasks = history_window(layout_app)
+    class RetryIndex(_Index):
+        def query(self, request):
+            if request.keyword != "Whiterun":
+                return HistorySearchPage((), 0)
+            self.queries.append(request)
+            if len(self.queries) == 1:
+                raise RuntimeError("synthetic failure")
+            return HistorySearchPage((_hit("Selected translation"),), 1)
+
+    index = RetryIndex()
+    view = HistorySearchWindow(index, _Tasks(), OwnerRef("owner", "history-search"))
     try:
+        _wait_until(lambda: view.scope_combo.count() > 1)
         view.scope_combo.setItemText(1, "项目｜" + "很长的社区翻译项目名称" * 8)
         for mode in (ThemeMode.LIGHT, ThemeMode.DARK):
             _large_narrow(view, theme, layout_app, mode)
@@ -163,11 +175,11 @@ def test_history_narrow_search_and_long_scope_keep_query_copy_flow(layout_app, t
         view.search_edit.setFocus()
         QTest.keyClicks(view.search_edit, "Whiterun")
         QTest.keyClick(view.search_edit, Qt.Key.Key_Return)
-        assert len(view._pool.requests) == 1
-        view._reject_query(view._generation, RuntimeError("synthetic failure"))
+        _wait_until(lambda: "synthetic failure" in view.status_label.text())
         assert not view.copy_button.isEnabled()
         QTest.keyClick(view.search_edit, Qt.Key.Key_Return)
-        view._accept_query(view._generation, HistorySearchPage((_hit("Selected translation"),), 1))
+        _wait_until(view.copy_button.isEnabled)
+        assert [request.keyword for request in index.queries] == ["Whiterun", "Whiterun"]
         view.copy_button.click()
         assert layout_app.clipboard().text() == "Selected translation"
     finally:

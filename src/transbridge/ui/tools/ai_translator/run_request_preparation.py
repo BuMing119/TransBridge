@@ -29,7 +29,7 @@ class PreparedRun:
 
     def execution_request(self):
         """Give a task its own request budget over the already frozen source inputs."""
-        from .run_controller import TranslationRunRequest
+        from .translation_run_request import TranslationRunRequest
 
         return TranslationRunRequest(
             spec=self.spec,

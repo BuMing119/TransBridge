@@ -40,7 +40,9 @@ from transbridge.persistence.v2.deferred_variant_rows import DeferredVariantRows
 from transbridge.ui.context import AppContext
 from transbridge.ui.coordinators.migration_coordinator import run_migration
 from transbridge.ui.coordinators.project_coordinator import ProjectCoordinator
+from transbridge.ui.foundation.components.status_feedback import StatusFeedback
 from transbridge.ui.project_labels import entry_label_key
+from transbridge.ui.project_rows import ProjectRowsCollection
 from transbridge.ui.source_hydration import slot_from_hydration
 from transbridge.ui.workbench.translation_import_dialog import TranslationImportConfig
 from transbridge.ui.workbench.translation_table_columns import COL_INDEX, COL_ORIGINAL, COL_TRANSLATION
@@ -204,7 +206,12 @@ def test_large_workbench_scrolls_full_range_and_edits_the_same_entry_after_far_j
         table = preview._table
         model = table.model()
         assert preview.get_filtered_count() == len(originals)
-        _wait_until(app, lambda: table.entry_at_row(len(originals) - 1) is not None)
+        # Statistics populate the filter chips and can resize the viewport
+        # independently of the resident row delivery.
+        _wait_until(
+            app, lambda: preview._paging.statistics is not None and table.entry_at_row(len(originals) - 1) is not None
+        )
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
         first = QPersistentModelIndex(model.index(0, COL_ORIGINAL))
         _walk_scrollbar(app, table, originals)
         target_row = len(originals) - 1
@@ -654,8 +661,10 @@ def test_workbench_recovers_when_a_project_revision_arrives_after_a_read_conflic
             other = next(key for key, slot in host.context.slots.items() if slot.label == "unloaded.esp")
             host.context.activate_slot(other)
             preview._filters_view.search_original.setText("Other 299")
-            _wait_until(qapp, lambda: preview._project_read_error.isVisible())
-            assert "请重新打开工程" in preview._project_read_error.text()
+            status = preview._footer.findChild(StatusFeedback)
+            assert status is not None
+            _wait_until(qapp, lambda: "请重新打开工程" in status.label.message)
+            assert status.isVisible()
             assert not preview._paging.resident_ready
             (deliver,) = deliveries
             deliver()
@@ -663,7 +672,7 @@ def test_workbench_recovers_when_a_project_revision_arrives_after_a_read_conflic
         table = preview._table
         _wait_until(qapp, lambda: table.model().rowCount() == 1)
         assert table.entry_at_row(0).original == "Other 299"
-        assert preview._project_read_error.isHidden()
+        assert "请重新打开工程" not in status.label.message
 
 
 def test_import_handles_a_save_before_its_workbench_projection_arrives(tmp_path, monkeypatch, qapp):
@@ -810,6 +819,44 @@ def test_resident_workbench_scroll_updates_terminology_without_reinstalling_rows
 
     (stored,) = store.read_entries(variant, (keys[599],))
     assert (stored.snapshot.original, stored.state.translation) == ("Original 599", "Base 599")
+
+
+@pytest.mark.parametrize("action", ["switch", "close"])
+def test_paging_publishes_statistics_only_for_the_active_source(tmp_path, monkeypatch, qapp, action):
+    root = tmp_path / "data"
+    database, _variant = _create_batch_project(root, tmp_path)
+    captured, release = Event(), Event()
+    read_statistics = ProjectRowsCollection.workbench_statistics
+
+    def hold_first_result(collection, **options):
+        statistics = read_statistics(collection, **options)
+        if not captured.is_set():
+            captured.set()
+            assert release.wait(8)
+        return statistics
+
+    monkeypatch.setattr(ProjectRowsCollection, "workbench_statistics", hold_first_result)
+    with _workbench(root, qapp) as (host, coordinator, _services):
+        preview = host.workbench.preview
+        delivered = []
+        preview._paging.statistics_ready.connect(lambda source, stats: delivered.append((source, stats.summary.total)))
+        try:
+            failures = _begin_open(host, coordinator, database)
+            _wait_until(qapp, captured.is_set)
+            assert not failures
+            if action == "switch":
+                second_key = next(key for key, slot in host.context.slots.items() if slot.label == "unloaded.esp")
+                host.context.activate_slot(second_key)
+            else:
+                preview.close()
+        finally:
+            release.set()
+        if action == "switch":
+            _wait_until(qapp, lambda: bool(delivered))
+            assert delivered == [(host.context.collection, 300)]
+        else:
+            _wait_until(qapp, lambda: preview._paging._statistics_worker is None)
+            assert not delivered
 
 
 @pytest.mark.parametrize("during_load", ["save", "direct-save", "switch", "close"])

@@ -54,6 +54,13 @@ class ProjectionConsistency:
         self._visible = {}
         self._mismatches = set()
 
+    def matches_inputs(self, snapshot, slots=None):
+        """Check the authority row identity and, when provided, the visible collection journals."""
+        with self._lock:
+            return self._entries is _snapshot_entries(snapshot) and (
+                slots is None or self._collections.keys() == {slot.collection.change_journal for slot in slots}
+            )
+
     def diverged(self, snapshot, slots):
         collections = {slot.collection.change_journal: slot.collection for slot in slots}
         with self._lock, ExitStack() as locks:
@@ -142,16 +149,12 @@ class PreparedProjectionConsistency:
 
     def acknowledge(self, snapshot, slots):
         """Refresh on the worker if publication produced different authority rows."""
-        if self._consistency._entries is not _snapshot_entries(snapshot):
+        if not self._consistency.matches_inputs(snapshot):
             self._consistency.diverged(snapshot, slots)
 
     def take(self, snapshot, slots):
         consistency, self._consistency = self._consistency, None
-        if (
-            consistency is not None
-            and consistency._entries is _snapshot_entries(snapshot)
-            and consistency._collections.keys() == {slot.collection.change_journal for slot in slots}
-        ):
+        if consistency is not None and consistency.matches_inputs(snapshot, slots):
             # The normal consistency check validates the journal versions under
             # their locks and rechecks nested metadata that bypasses the journal.
             return consistency

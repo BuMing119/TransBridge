@@ -143,7 +143,7 @@ class AiTaskWorker(QThread):
         from transbridge.ai_translator.batch_execution import BatchExecutor
 
         from .source_dispatch import run_sources
-        from .source_execution import SourceOutcome
+        from .source_outcome import SourceOutcome
 
         outcomes = []
         executor = None

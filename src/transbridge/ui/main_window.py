@@ -129,7 +129,6 @@ class MainWindow(QMainWindow):
         self._foreground_worker: ApiWorker | None = None
         self._project_open_worker: ApiWorker | None = None
         self._save_worker: ApiWorker | None = None
-        self._save_callbacks: list = []
         self._close_pending = False
         self._close_ready = False
         self.storage_migration_destination = None
@@ -506,7 +505,12 @@ class MainWindow(QMainWindow):
 
         coordinator = getattr(self, "_project_save_coordinator", None)
         if coordinator is None:
-            coordinator = self._project_save_coordinator = ProjectSaveCoordinator(self)
+            auto_saver = getattr(self, "_auto_saver", None)
+            coordinator = self._project_save_coordinator = ProjectSaveCoordinator(
+                self,
+                save=lambda: self._save_current_project(),
+                on_save_result=auto_saver.record_save_result if auto_saver is not None else None,
+            )
         return coordinator.request(
             automatic=automatic,
             on_finished=on_finished,

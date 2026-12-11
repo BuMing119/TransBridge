@@ -13,6 +13,7 @@ from transbridge.application.translation import (
     ReportSnapshot,
     render_report_bundle,
 )
+from transbridge.application.translation.report_overview import TranslationReportOverview, report_overview
 from transbridge.paratranz.config_manager import LLMConfig
 
 _logger = logging.getLogger(__name__)
@@ -63,28 +64,6 @@ class TranslationReportArtifacts:
     paths: tuple[str, ...]
     excel_path: str | None
     diagnostics: tuple[str, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class TranslationReportOverview:
-    errors: int
-    warnings: int
-    changed: int
-    needs_review: int
-
-
-def report_overview(snapshot: ReportSnapshot | None) -> TranslationReportOverview:
-    if snapshot is None:
-        return TranslationReportOverview(0, 0, 0, 0)
-    errors = sum(1 for item in snapshot.diagnostics if item.severity.value == "error")
-    warnings = sum(1 for item in snapshot.diagnostics if item.severity.value == "warning")
-    changed = sum(1 for item in snapshot.candidates if item.text != item.before_text)
-    needs_review = sum(
-        1
-        for item in snapshot.candidates
-        if not item.accepted or dict(item.report_details).get("review_status") == "needs_review"
-    )
-    return TranslationReportOverview(errors, warnings, changed, needs_review)
 
 
 def render_translation_report(snapshot: ReportSnapshot | None, esp_stem: str) -> TranslationReportArtifacts:

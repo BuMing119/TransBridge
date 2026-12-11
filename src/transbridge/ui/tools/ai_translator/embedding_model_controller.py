@@ -18,25 +18,25 @@ class _ConfigPresenter(Protocol):
 
 
 class EmbeddingWindowCallbacks:
-    """Route Embedding view intents to its controller and all other intents to the window."""
+    """Route embedding signals to their controller and delegate other window actions."""
 
     def __init__(self, window: Any) -> None:
         self._window = window
 
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self._window, name)
-
     def on_embed_provider_changed(self) -> None:
-        self._window._view_port.update_embedding_controls()
+        self._window.embedding_models.on_provider_changed()
 
     def on_embedding_mode_activated(self) -> None:
-        self._window._embedding_models.on_mode_activated()
+        self._window.embedding_models.on_mode_activated()
 
     def on_embedding_api_provider_activated(self, _index: int) -> None:
-        self._window._embedding_models.on_api_provider_activated()
+        self._window.embedding_models.on_api_provider_activated()
 
     def on_manage_embedding_models(self) -> bool:
-        return self._window._embedding_models.manage_models()
+        return self._window.embedding_models.manage_models()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._window, name)
 
 
 class EmbeddingModelController:
@@ -55,6 +55,9 @@ class EmbeddingModelController:
         self._view_port = view_port
         self._config_presenter = config_presenter
         self._update_quick_run = update_quick_run
+
+    def on_provider_changed(self) -> None:
+        self._view_port.update_embedding_controls()
 
     def on_mode_activated(self) -> None:
         if self._view.controls.embed_provider_combo.currentData() == "local":

@@ -108,7 +108,7 @@ class AITranslatorWindow(QWidget):
 
         config_view = WindowConfigView(self._view, self._view_callbacks, lambda: bound_paratranz_project(self._ctx))
         self._config_presenter = ConfigPresenter(config_view, task_draft=True)
-        self._embedding_models = EmbeddingModelController(
+        self.embedding_models = EmbeddingModelController(
             self,
             self._view,
             self._view_port,
@@ -140,7 +140,7 @@ class AITranslatorWindow(QWidget):
             can_open=terminology_workbench_requested is not None,
             profile_controller=terminology_profile_controller,
         )
-        self._embedding_models.restore_managed_path()
+        self.embedding_models.restore_managed_path()
         self._custom_profiles = CustomProfileController(
             self, self._view, self._view_port, self._config_presenter, self.on_mode_changed
         )

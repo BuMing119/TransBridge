@@ -95,7 +95,9 @@ def test_import_preview_abort_never_creates_a_profile(monkeypatch, action):
                 controller.dispose()
             return QDialog.DialogCode.Accepted
 
-    monkeypatch.setattr("transbridge.ui.tools.terminology_profiles.TerminologySourceImportDialog", _Dialog)
+    monkeypatch.setattr(
+        "transbridge.ui.tools.terminology_profiles.import_dialog.TerminologySourceImportDialog", _Dialog
+    )
     controller._source_ready("snapshot")
     assert bool(warnings) == (action == "context_changed")
     parent.close()
@@ -134,7 +136,9 @@ def test_selected_batch_policy_is_frozen_before_read_and_used_for_preview_and_cr
         "transbridge.ui.tools.terminology_profiles.source_import_controller.QThreadPool.globalInstance",
         lambda: SimpleNamespace(start=tasks.append),
     )
-    monkeypatch.setattr("transbridge.ui.tools.terminology_profiles.TerminologySourceImportDialog", _Dialog)
+    monkeypatch.setattr(
+        "transbridge.ui.tools.terminology_profiles.import_dialog.TerminologySourceImportDialog", _Dialog
+    )
     messages = []
     monkeypatch.setattr(QMessageBox, "information", lambda *_args: messages.append(_args[2]))
     parent = QWidget()

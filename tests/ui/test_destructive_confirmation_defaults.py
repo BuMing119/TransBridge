@@ -84,8 +84,7 @@ def command_host(qapp, monkeypatch, tmp_path):
     host._status_lbl = QLabel(host)
     host._progress = QWidget(host)
     host._parse_btn = QPushButton(host)
-    host._set_locked = Mock()
-    host._update_migration_buttons = Mock()
+    host._source_view = SimpleNamespace(set_locked=Mock(), set_migration_availability=Mock())
     host.parse_finished = SimpleNamespace(emit=Mock())
     host._parse_presenter = SimpleNamespace(track=Mock())
     for name in ("_esp_input", "_eet_input", "_xt_input", "_tp_input", "_strings_input"):
@@ -218,7 +217,7 @@ def _command(case, host, original, monkeypatch):
 
     if case == "parse-overwrite":
         coordinator = ParseCoordinator(host)
-        coordinator._can_publish_authoritative_source = lambda _authority: True
+        coordinator.can_publish_authoritative_source = lambda _authority: True
         coordinator._save_source_to_project = Mock()
         return lambda: coordinator._finish_parse("fixture.json", slot, ["new entry"]), changed
     if case == "step-parse-overwrite":

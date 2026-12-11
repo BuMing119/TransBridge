@@ -45,7 +45,7 @@ class ParseCoordinator:
         if not slot:
             self._host.show_message("请先加载集合")
             return
-        authority = self._capture_authoritative_target()
+        authority = self.capture_authoritative_target()
         original_collection = slot.collection
 
         from ..workbench.translation_import_dialog import TranslationImportDialog
@@ -62,7 +62,7 @@ class ParseCoordinator:
             if (
                 self._host.context.active_slot is not slot
                 or slot.collection is not original_collection
-                or not self._can_publish_authoritative_source(authority)
+                or not self.can_publish_authoritative_source(authority)
             ):
                 self._host.show_message("MIGRATION_TARGET_CHANGED: 当前工程版本或翻译内容已变化，请重新打开导入窗口。")
                 return
@@ -103,7 +103,7 @@ class ParseCoordinator:
         from transbridge.parser.plugin_parser import PluginParser
 
         esp_path = cfg.esp_paths[0]
-        authority = self._capture_authoritative_target()
+        authority = self.capture_authoritative_target()
         publication = [authority]
         try:
             encodings = context_text_encodings(self._host.context)
@@ -199,7 +199,7 @@ class ParseCoordinator:
         esp_paths = cfg.esp_paths
         total = len(esp_paths)
         batch_identity = self._host.context.active_version_identity
-        publication = [self._capture_authoritative_target(expected_identity=batch_identity)]
+        publication = [self.capture_authoritative_target(expected_identity=batch_identity)]
         try:
             encodings = context_text_encodings(self._host.context)
             library = automatic_dictionary_library(
@@ -224,9 +224,9 @@ class ParseCoordinator:
                 return
             esp_path = esp_paths[current[0]]
             try:
-                if current[0] and not self._can_publish_authoritative_source(publication[0]):
+                if current[0] and not self.can_publish_authoritative_source(publication[0]):
                     raise RuntimeError("解析期间活动工程版本或修订已变化。")
-                authority = self._capture_authoritative_target(expected_identity=batch_identity)
+                authority = self.capture_authoritative_target(expected_identity=batch_identity)
             except RuntimeError as exc:
                 failures.append(str(exc))
                 results.extend((path, None, None) for path in esp_paths[current[0] :])
@@ -310,7 +310,7 @@ class ParseCoordinator:
         def _finish_batch():
             self._host.workbench.hide_step2_progress()
             self._host.workbench.set_step2_parsing(False)
-            if not self._can_publish_authoritative_source(publication[0]):
+            if not self.can_publish_authoritative_source(publication[0]):
                 self._host.show_message("解析期间活动工程版本或修订已变化，未发布过期集合，请重新加载当前版本。")
                 return
             success_count = sum(1 for _, slot, _ in results if slot is not None)
@@ -351,7 +351,7 @@ class ParseCoordinator:
 
     def _run_parse_eet(self, cfg):
         eet_path = cfg.eet_path
-        authority = self._capture_authoritative_target()
+        authority = self.capture_authoritative_target()
         publication = [authority]
         self._host.workbench.show_step2_progress(0, "解析 ESP-ESM Translator 文件中…")
         self._host.workbench.set_step2_parsing(True)
@@ -417,7 +417,7 @@ class ParseCoordinator:
     def _finish_parse(
         self, key: str, slot: CollectionSlot, collection, *, expected_authority=None, migration_failures=()
     ):
-        if not self._can_publish_authoritative_source(expected_authority):
+        if not self.can_publish_authoritative_source(expected_authority):
             self._host.show_message("解析期间活动工程版本或修订已变化，未发布过期集合，请重新加载当前版本。")
             return
         if key in self._host.context.slots:
@@ -432,7 +432,7 @@ class ParseCoordinator:
                 self._host.show_message("已取消，保留原有集合")
                 return
             # The modal confirmation can process a queued Variant change.
-            if not self._can_publish_authoritative_source(expected_authority):
+            if not self.can_publish_authoritative_source(expected_authority):
                 self._host.show_message("确认期间活动工程版本或修订已变化，未发布过期集合。")
                 return
         self._host.context.add_slot(key, slot)
@@ -505,7 +505,7 @@ class ParseCoordinator:
         )
         return collection_from_hydration(hydration), hydration
 
-    def _can_publish_authoritative_source(self, expected_authority) -> bool:
+    def can_publish_authoritative_source(self, expected_authority) -> bool:
         context = self._host.context
         if expected_authority is None:
             return not context.uses_authoritative_projection
@@ -515,7 +515,7 @@ class ParseCoordinator:
             context.variant_revision,
         )
 
-    def _capture_authoritative_target(self, *, expected_identity=None):
+    def capture_authoritative_target(self, *, expected_identity=None):
         context = self._host.context
         if not context.uses_authoritative_projection:
             return None

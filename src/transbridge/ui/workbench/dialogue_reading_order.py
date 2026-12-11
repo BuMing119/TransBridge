@@ -97,9 +97,11 @@ class _ReadingCall(QRunnable):
 class DialogueReadingOrderCoordinator(QObject):
     """Capture structure in bounded batches and deliver only current display ranks."""
 
-    def __init__(self, preview, *, thread_pool=None, batch_size=256, capture_budget_ms=4):
+    def __init__(self, preview, *, table, context, thread_pool=None, batch_size=256, capture_budget_ms=4):
         super().__init__(preview)
         self.preview = preview
+        self._table = table
+        self._context = context
         self._pool = thread_pool or QThreadPool.globalInstance()
         self._batch_size, self._capture_budget = batch_size, capture_budget_ms / 1000
         self._lifetime = _Lifetime()
@@ -123,13 +125,13 @@ class DialogueReadingOrderCoordinator(QObject):
         self._delivery_timer = QTimer(self)
         self._delivery_timer.setSingleShot(True)
         self._delivery_timer.timeout.connect(self._deliver)
-        preview._table.itemDelegate().closeEditor.connect(self._editor_closed)
+        table.itemDelegate().closeEditor.connect(self._editor_closed)
         self._window = None
         preview.installEventFilter(self)
         self._watch_window()
 
     def _identity(self):
-        context = self.preview._ctx
+        context = self._context
         slot = context.active_slot
         return (
             context.active_version_identity,
@@ -149,14 +151,14 @@ class DialogueReadingOrderCoordinator(QObject):
         self._entries = entries
         self._captured, self._offset = [], 0
         self._same_structure = identity == self._completed_identity and len(entries) == len(self._completed_entries)
-        self.preview._table.set_default_entry_order(
+        self._table.set_default_entry_order(
             self._completed_keys if identity == self._completed_identity else (),
             ranks=self._completed_ranks if identity == self._completed_identity else _SourceOrder.ranks,
             source_keys=self._completed_source_keys if identity == self._completed_identity else None,
             source_rows=self._completed_source_rows if identity == self._completed_identity else None,
             render=False,
         )
-        slot = self.preview._ctx.active_slot
+        slot = self._context.active_slot
         snapshot, plugin = getattr(slot, "source_snapshot", None), getattr(slot, "plugin", None)
         if not entries or (snapshot is None and plugin is None):
             return
@@ -183,7 +185,7 @@ class DialogueReadingOrderCoordinator(QObject):
     def _is_current(self):
         return (
             not self._closed.is_set()
-            and not getattr(self.preview._ctx, "project_installing", False)
+            and not getattr(self._context, "project_installing", False)
             and self._request_identity == self._identity()
         )
 
@@ -216,7 +218,7 @@ class DialogueReadingOrderCoordinator(QObject):
         self._start_worker()
 
     def _start_worker(self):
-        slot = self.preview._ctx.active_slot
+        slot = self._context.active_slot
         self._pool.start(
             _ReadingCall(
                 self._generation,
@@ -244,7 +246,7 @@ class DialogueReadingOrderCoordinator(QObject):
         if generation != self._generation:
             return
         # A delayed result must not reset the model under an uncommitted F2 draft.
-        if self.preview._table.state() == QAbstractItemView.State.EditingState:
+        if self._table.state() == QAbstractItemView.State.EditingState:
             return
         self._pending = None
         self._completed_identity = self._request_identity
@@ -253,7 +255,7 @@ class DialogueReadingOrderCoordinator(QObject):
         self._completed_ranks = result.ranks
         self._completed_source_keys, self._completed_source_rows = result.source_keys, result.source_rows
         self._captured = []
-        self.preview._table.set_default_entry_order(
+        self._table.set_default_entry_order(
             self._completed_keys,
             ranks=self._completed_ranks,
             source_keys=self._completed_source_keys,

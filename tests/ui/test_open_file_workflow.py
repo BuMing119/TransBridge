@@ -25,7 +25,7 @@ _APP = QApplication.instance() or QApplication([])
 @pytest.fixture
 def host(project, monkeypatch):
     monkeypatch.setattr(
-        "transbridge.ui.coordinators.parse_coordinator._apply_dictionary_to_collection",
+        "transbridge.ui.coordinators.open_file_coordinator.apply_open_file_dictionary",
         lambda collection, *a, **kw: (collection, 0),
     )
     widget = QWidget()
@@ -67,7 +67,7 @@ def start(project, host, paths, **options):
     host.opener.start(
         OpenFileOptions(source_paths=tuple(map(str, paths)), **options),
         context=project.ctx,
-        authority=host.parser._capture_authoritative_target(),
+        authority=host.parser.capture_authoritative_target(),
     )
 
 

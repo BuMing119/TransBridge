@@ -56,8 +56,6 @@ class TranslationTable(QTableView):
         self._entry_rows: dict[str, int] = {}
         self._identity_rows = {}
         self._selected_logical_ids: dict[int, str] = {}
-        self._entry_labels: Mapping[str, set[str]] = {}
-        self._label_library: Mapping[str, Mapping[str, str]] = {}
         self._closed = False
         self._editable_entry_keys = frozenset()
         self._user_resized_index = False
@@ -223,7 +221,6 @@ class TranslationTable(QTableView):
         self._selected_logical_ids.clear()
         self._closed = False
         self._session = session
-        self._entry_labels, self._label_library = entry_labels, label_library
         order = self._sorting.order(session.entries, entry_labels)
         source_keys = self._sorting.source_keys
         label_keys = tuple(entry_label_key(entry) for entry in session.entries)
@@ -256,7 +253,6 @@ class TranslationTable(QTableView):
         ):
             editing_row = self.currentIndex().row()
         self._session = session
-        self._entry_labels, self._label_library = entry_labels, label_library
         self._entry_rows = (
             rows.positions
             if isinstance(rows, ResidentTableRows)
@@ -274,6 +270,16 @@ class TranslationTable(QTableView):
         self._on_progress(total, total)
         self._on_batch()
 
+    def accepts_entry_patch(self, patch, entry_labels) -> bool:
+        if self._closed:
+            return False
+        return not self._sorting.ordering_affected(patch.changes, entry_labels) or (
+            self._sorting.order(patch.filtered, entry_labels) == self._display_order
+        )
+
+    def navigation_keys(self):
+        return tuple(self._session.entries[index].identity for index in self._display_order)
+
     def replace_session(self, session: RenderSession) -> None:
         """Install replacement entries while retaining all existing Qt indexes."""
         self._translation_model.replace_session(session)
@@ -284,19 +290,20 @@ class TranslationTable(QTableView):
         self._sorting.set_default_order(keys, ranks=ranks, source_keys=source_keys, source_rows=source_rows)
         self._translation_model.default_ranks = self._sorting.default_ranks
         if render and not self._closed and self._translation_model.logical_count is None:
-            self.start_render(self._session, self._entry_labels, self._label_library)
+            model = self._translation_model
+            self.start_render(self._session, model.entry_labels, model.label_library)
 
-    def _sort_display(self) -> None:
-        if self._translation_model.logical_count is None:
-            self.start_render(self._session, self._entry_labels, self._label_library, preserve_scroll=False)
+    def _sort_display(self, column: int | None, descending: bool) -> None:
+        model = self._translation_model
+        if model.logical_count is None:
+            self.start_render(self._session, model.entry_labels, model.label_library, preserve_scroll=False)
             self.scrollToTop()
-        self.scope_sort_requested.emit(self._sorting._column, self._sorting._descending)
+        self.scope_sort_requested.emit(column, descending)
 
     def close_rendering(self) -> None:
         if self._closed:
             return
         self._closed = True
-        self._entry_labels, self._label_library = {}, {}
         self._display_order = ()
         self._label_keys = ()
         self._sorting.clear()
@@ -359,6 +366,19 @@ class TranslationTable(QTableView):
         row = self.find_entry_row(-1, entry_id)
         if row >= 0:
             self.focus_row(row, select=True)
+
+    def restore_current_entry(self, current) -> None:
+        """Restore the current row without changing selection or scroll position."""
+        if current in self._identity_rows:
+            auto_scroll = self.hasAutoScroll()
+            self.setAutoScroll(False)
+            try:
+                self.selectionModel().setCurrentIndex(
+                    self.model().index(self._identity_rows[current], COL_KEY),
+                    QItemSelectionModel.SelectionFlag.NoUpdate,
+                )
+            finally:
+                self.setAutoScroll(auto_scroll)
 
     def focus_row(self, row, *, select=False):
         index = self.model().index(row, COL_KEY)
@@ -453,16 +473,7 @@ class TranslationTable(QTableView):
 
     def _restore_view_state(self, selected, current, top, scroll):
         self.select_rows(self._identity_rows[key] for key in selected if key in self._identity_rows)
-        if current in self._identity_rows:
-            auto_scroll = self.hasAutoScroll()
-            self.setAutoScroll(False)
-            try:
-                self.selectionModel().setCurrentIndex(
-                    self.model().index(self._identity_rows[current], COL_KEY),
-                    QItemSelectionModel.SelectionFlag.NoUpdate,
-                )
-            finally:
-                self.setAutoScroll(auto_scroll)
+        self.restore_current_entry(current)
         if top in self._identity_rows:
             self.scrollTo(
                 self.model().index(self._identity_rows[top], COL_KEY), QAbstractItemView.ScrollHint.PositionAtTop

@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from threading import RLock
 
+from transbridge.ai_translator.term_database import shared_term_pool_for
 from transbridge.ai_translator.term_formats import load_terms_json
 from transbridge.ai_translator.term_publication_conflict import TermPublicationConflict
 
@@ -84,7 +85,7 @@ class TaskConsistency:
             if self.error:
                 raise RuntimeError(self.error)
             database = manager.get_dynamic_db()
-            pool = getattr(manager, "_shared_term_pool", None)
+            pool = shared_term_pool_for(manager)
             path = Path(database._path).resolve()
             version = self._file_version(path)
             saved = database.as_list()

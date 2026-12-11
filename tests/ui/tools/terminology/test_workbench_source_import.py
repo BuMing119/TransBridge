@@ -98,7 +98,9 @@ def test_real_window_binding_forwards_policy_through_shared_reader_preview_and_p
         def exec(self):
             return QDialog.DialogCode.Accepted
 
-    monkeypatch.setattr("transbridge.ui.tools.terminology_profiles.TerminologySourceImportDialog", ImportDialog)
+    monkeypatch.setattr(
+        "transbridge.ui.tools.terminology_profiles.import_dialog.TerminologySourceImportDialog", ImportDialog
+    )
     monkeypatch.setattr(QMessageBox, "warning", lambda *_args: failures.append(_args[2]))
     monkeypatch.setattr(QMessageBox, "information", lambda *_args: messages.append(_args[2]))
     # Run the actual reader task deterministically; do not bypass the window's

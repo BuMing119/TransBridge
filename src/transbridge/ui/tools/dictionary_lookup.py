@@ -134,8 +134,7 @@ class CurrentDictionaryView(QWidget):
         self._copy_btn.clicked.connect(self.copy_selected_translation)
         if show_footer:
             footer = QHBoxLayout()
-            footer.addWidget(self._status, 1)
-            footer.addWidget(self._copy_btn)
+            self.attach_footer(footer)
             layout.addLayout(footer)
 
         self._search.textChanged.connect(self._filter.set_query)
@@ -149,6 +148,10 @@ class CurrentDictionaryView(QWidget):
             signal.connect(self.refresh_scope)
         dictionary_events().libraries_changed.connect(self.refresh_scope)
         self.refresh_scope()
+
+    def attach_footer(self, layout: QHBoxLayout) -> None:
+        layout.addWidget(self._status, 1)
+        layout.addWidget(self._copy_btn)
 
     def focus_query(self, text: str | None = None) -> None:
         if text is not None:

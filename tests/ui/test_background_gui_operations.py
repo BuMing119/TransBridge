@@ -18,6 +18,7 @@ from PyQt6.QtGui import QCloseEvent
 from PyQt6.QtWidgets import QApplication, QDialog
 import pytest
 
+from tests.ui.fixtures.save_window import SaveWindowHost
 from transbridge.application.contracts import Diagnostic, DiagnosticSeverity, OperationResult
 from transbridge.application.io import FormatId
 from transbridge.application.io.identity import EntryKey, ExternalEntryRef, SourceNamespace
@@ -135,7 +136,7 @@ def test_authoritative_save_runs_off_gui_thread_and_reports_completion() -> None
             release.wait(1)
             return SimpleNamespace(is_success=True)
 
-    harness = SimpleNamespace(
+    harness = SaveWindowHost(
         _ctx=SimpleNamespace(
             uses_authoritative_projection=True, dirty=False, active_version_identity=("project", "variant")
         ),
@@ -144,7 +145,6 @@ def test_authoritative_save_runs_off_gui_thread_and_reports_completion() -> None
         _foreground_worker=None,
         _project_open_worker=None,
         _save_worker=None,
-        _save_callbacks=[],
         _workers=[],
         _close_pending=False,
         _workbench=Workbench(),
@@ -459,7 +459,7 @@ def test_automatic_save_is_silent_and_does_not_disable_workbench() -> None:
             release.wait(1)
             return SimpleNamespace(is_success=True)
 
-    harness = SimpleNamespace(
+    harness = SaveWindowHost(
         _ctx=SimpleNamespace(
             uses_authoritative_projection=True, dirty=False, active_version_identity=("project", "variant")
         ),
@@ -468,7 +468,6 @@ def test_automatic_save_is_silent_and_does_not_disable_workbench() -> None:
         _foreground_worker=None,
         _project_open_worker=None,
         _save_worker=None,
-        _save_callbacks=[],
         _workers=[],
         _close_pending=False,
         _workbench=Workbench(),
@@ -582,7 +581,7 @@ def test_authoritative_save_does_not_report_current_when_new_changes_remain() ->
             assert include_entry_delta
             return SimpleNamespace(is_success=True)
 
-    harness = SimpleNamespace(
+    harness = SaveWindowHost(
         _ctx=SimpleNamespace(
             uses_authoritative_projection=True, dirty=True, active_version_identity=("project", "variant")
         ),
@@ -591,7 +590,6 @@ def test_authoritative_save_does_not_report_current_when_new_changes_remain() ->
         _foreground_worker=None,
         _project_open_worker=None,
         _save_worker=None,
-        _save_callbacks=[],
         _workers=[],
         _close_pending=True,
         _workbench=Workbench(),

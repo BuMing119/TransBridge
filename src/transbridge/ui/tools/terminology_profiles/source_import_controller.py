@@ -16,7 +16,7 @@ class _ReadSignals(QObject):
     failed = pyqtSignal(str)
 
 
-class _ReadTask(QRunnable):
+class SourceReadTask(QRunnable):
     def __init__(self, reader_factory: Callable[[], object], request: object) -> None:
         super().__init__()
         self.signals = _ReadSignals()
@@ -54,7 +54,7 @@ class TerminologySourceImportController(QObject):
         self._reader_factory = reader_factory
         self._idle_button_text = idle_button_text
         self._select_after_create = select_after_create
-        self._active_task: _ReadTask | None = None
+        self._active_task: SourceReadTask | None = None
         self._default_name = ""
         self._policy = TerminologyProfileImportPolicy.KEEP_EXISTING
         self._expected_identity: tuple[str, str] | None = None
@@ -94,7 +94,7 @@ class TerminologySourceImportController(QObject):
         self._policy = TerminologyProfileImportPolicy(policy)
         self._button.setEnabled(False)
         self._button.setText("正在读取外部来源…")
-        task = _ReadTask(reader_factory or self._reader_factory, request)
+        task = SourceReadTask(reader_factory or self._reader_factory, request)
         task.signals.succeeded.connect(self._source_ready)
         task.signals.failed.connect(self._source_failed)
         self._active_task = task
@@ -119,7 +119,7 @@ class TerminologySourceImportController(QObject):
         except Exception as exc:  # noqa: BLE001 - application error belongs in the user flow
             QMessageBox.warning(self._parent, "无法导入术语", str(exc))
             return
-        from transbridge.ui.tools.terminology_profiles import TerminologySourceImportDialog
+        from .import_dialog import TerminologySourceImportDialog
 
         dialog = TerminologySourceImportDialog(
             preview, self._default_name, self._parent, select_after_create=self._select_after_create

@@ -169,6 +169,34 @@ class WorkbenchWorkflowPresenter:
         )
 
     @classmethod
+    def preview_actions(cls, context, *, has_entries: bool, visible_entries: int, needs_review: int):
+        return cls.actions(
+            has_context=bool(getattr(context, "project_name", None) or has_entries),
+            visible_entries=visible_entries,
+            needs_review=needs_review,
+            write_supported=cls.supports_write(cls._current_content_kind(context)),
+            has_ai_content=has_entries or any(bool(slot.collection) for slot in getattr(context, "slots", {}).values()),
+            has_write_content=has_entries,
+        )
+
+    @classmethod
+    def _current_content_kind(cls, context) -> WorkbenchContentKind:
+        sources = getattr(context, "project_sources", ())
+        if sources:
+            source = select_workbench_source(sources)
+            format_id = str(source.get("format_id") or "").lower()
+            return cls.content_kind(format_id)
+        slot = getattr(context, "active_slot", None)
+        if slot is not None:
+            if getattr(slot, "plugin", None) is not None or getattr(slot, "esp_path", None):
+                return WorkbenchContentKind.PLUGIN
+            if getattr(slot, "strings_path", None):
+                return WorkbenchContentKind.LOCALIZED_STRINGS
+            if any(getattr(slot, name, None) for name in ("eet_path", "xt_path", "sst_path")):
+                return WorkbenchContentKind.TRANSLATION_FILE
+        return WorkbenchContentKind.GENERIC
+
+    @classmethod
     def supports_write(cls, kind: WorkbenchContentKind) -> bool:
         return kind is not WorkbenchContentKind.GENERIC
 

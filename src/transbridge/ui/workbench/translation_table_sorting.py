@@ -69,7 +69,7 @@ def ordered_source_rows(
 class TranslationTableSorting:
     """Own the three-state header interaction without enabling Qt item sorting."""
 
-    def __init__(self, table: QTableView, on_changed: Callable[[], None]) -> None:
+    def __init__(self, table: QTableView, on_changed: Callable[[int | None, bool], None]) -> None:
         self._column: int | None = None
         self._descending = False
         self._default_ranks: Mapping[object, int] = {}
@@ -105,7 +105,7 @@ class TranslationTableSorting:
         else:
             self._column, self._descending = None, False
         self._show_indicator()
-        self._on_changed()
+        self._on_changed(self._column, self._descending)
 
     def _show_indicator(self) -> None:
         # QHeaderView may move its arrow even when Qt's item sorting is disabled.

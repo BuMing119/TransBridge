@@ -11,6 +11,20 @@ from transbridge.application.io.identity import EntryKey
 from transbridge.application.translation.proofread_checkpoint import proofread_settings
 from transbridge.application.translation.task_config_snapshot import execution_snapshot
 
+SUPPORTED_STATES = frozenset({
+    "preparing",
+    "running",
+    "applying",
+    "pending_confirmation",
+    "partial",
+    "failed",
+    "completed",
+    "cancelled",
+    "cancelling",
+    "interrupted",
+    "error",
+})
+
 
 @dataclass(frozen=True)
 class RecoverySource:
@@ -52,8 +66,7 @@ class RecoveryInitialization:
     def _execute(self, store, *, previous=None):
         from transbridge.application.translation.task_config_snapshot import execution_signature as signature
 
-        from .source_terms import source_terminology_path
-        from .task_recovery_binding import _STATES
+        from .source_run_identity import source_terminology_path
 
         sources = [
             {
@@ -135,7 +148,7 @@ class RecoveryInitialization:
                 ),
             })
         record = previous
-        if record["state"] not in _STATES or not record.get("supported", False):
+        if record["state"] not in SUPPORTED_STATES or not record.get("supported", False):
             raise ValueError("原任务恢复状态无效或不受支持。")
         if any(record.get(key) != value for key, value in expected.items()):
             raise ValueError("恢复任务身份或配置不匹配，不能覆盖原任务记录。")

@@ -5,7 +5,7 @@ from contextlib import closing
 from copy import copy
 
 from PyQt6 import sip
-from PyQt6.QtCore import QObject, Qt
+from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtWidgets import QMessageBox
 
 from transbridge.converter.translation_entry import STAGE_HIDDEN, STAGE_LABELS, STAGE_LOCKED, STAGE_REVIEWED
@@ -35,10 +35,15 @@ def _editable_ids(records, allowed, target):
 
 
 class StringStageActions(QObject):
-    def __init__(self, tab):
-        super().__init__(tab)
-        self._tab = tab
-        self._ctx = tab._ctx
+    availability_changed = pyqtSignal()
+    refresh_requested = pyqtSignal()
+    status_changed = pyqtSignal(str)
+
+    def __init__(self, context, *, current_query, start_worker, parent):
+        super().__init__(parent)
+        self._ctx = context
+        self._current_query = current_query
+        self._start_worker = start_worker
         self._active = None
         self._generation = 0
         self._account_id = (getattr(self._ctx, "current_user", None) or {}).get("id")
@@ -57,46 +62,46 @@ class StringStageActions(QObject):
             self._account_id = account_id
             self._generation += 1
 
-    def _records(self):
-        rows = self._tab._table.selectionModel().selectedRows()
-        return [record for row in rows if isinstance(record := row.data(Qt.ItemDataRole.UserRole), dict)]
-
     def _targets(self, records):
-        if not self._tab._project_id or not records:
+        project_id, _ = self._current_query()
+        if not project_id or not records:
             return ()
         allowed = _allowed_stages(self._ctx.paratranz_member_permission())
         return tuple(stage for stage in allowed if _editable_ids(records, allowed, stage))
 
-    def available(self):
-        return self._active is None and bool(self._targets(self._records()))
+    def available(self, records):
+        return self._active is None and bool(self._targets(records))
 
-    def run(self):
-        tab = self._tab
-        records = self._records()
+    def run(self, records):
+        tab = self.parent()
         targets = self._targets(records)
         if self._active is not None or not targets:
             return
         config = self._ctx.config
         connection = ParaTranzRequestConnection.capture(config)
         generation = self._generation
-        query_generation = tab._strings_gen
-        project_id = tab._project_id
+        query = self._current_query()
+        project_id, _ = query
 
         def current():
+            visible_project, _ = self._current_query()
             return (
                 self._generation == generation
-                and tab._project_id == project_id
+                and visible_project == project_id
                 and connection.matches(self._ctx.config)
             )
 
         self._active = operation = object()
-        tab._batch_stage_btn.setEnabled(False)
+        self.availability_changed.emit()
         dialog = _BatchStageDialog(len(records), targets, tab)
-        if not dialog.exec():
+        accepted = dialog.exec()
+        if sip.isdeleted(self):
+            return
+        if not accepted:
             self._release(operation)
             return
-        if not current() or tab._strings_gen != query_generation:
-            tab._query_status.setText("项目已切换或账号、查询已变化，请重新选择词条。")
+        if not current() or self._current_query() != query:
+            self.status_changed.emit("项目已切换或账号、查询已变化，请重新选择词条。")
             self._release(operation)
             return
 
@@ -119,7 +124,7 @@ class StringStageActions(QObject):
                 if error:
                     message += f"\n{error}"
                 if ids:
-                    tab.load_strings()
+                    self.refresh_requested.emit()
                 notify = QMessageBox.warning if unconfirmed else QMessageBox.information
                 notify(tab, "批量更新状态", message)
             finally:
@@ -138,16 +143,13 @@ class StringStageActions(QObject):
         worker = ApiWorker(update, route_http_errors=False)
         worker.result.connect(complete)
         worker.error.connect(lambda error: complete(None, error))
-        tab._workers.append(worker)
-        worker.finished.connect(lambda: tab._workers.remove(worker))
         try:
-            worker.start()
+            self._start_worker(worker)
         except RuntimeError as exc:
-            tab._workers.remove(worker)
             complete(None, str(exc))
 
     def _release(self, operation):
         if self._active is operation:
             self._active = None
-            if not sip.isdeleted(self._tab):
-                self._tab._on_selection_changed()
+            if not sip.isdeleted(self):
+                self.availability_changed.emit()

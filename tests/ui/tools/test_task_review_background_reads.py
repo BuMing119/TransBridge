@@ -41,7 +41,7 @@ def case(tmp_path, request):
         variant_revision=token.variant_revision,
         slots={"source": CollectionSlot("Source", collection)},
     )
-    record = {"project_id": project_id.value, "variant_id": variant_id.value}
+    record = {"task_id": "run", "project_id": project_id.value, "variant_id": variant_id.value}
     rows = [{"entry_key": entry.state.entry_key.to_dict()} for entry in entries]
     results = SimpleNamespace(load=lambda _: record, load_results=lambda _: {"rows": rows})
     return SimpleNamespace(

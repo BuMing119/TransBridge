@@ -38,9 +38,13 @@ class _ImmediateWorker:
         self.fn = fn
         self.result = _Signal()
         self.error = _Signal()
+        self.finished = _Signal()
 
     def start(self):
-        self.result.emit(self.fn())
+        try:
+            self.result.emit(self.fn())
+        finally:
+            self.finished.emit()
 
 
 _CASES = (

@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.ui.fixtures.save_window import SaveWindowHost
 from transbridge.ui.coordinators.source_update_coordinator import SourceUpdateCoordinator
 from transbridge.ui.main_window import MainWindow
 from transbridge.ui.shell.action_catalog import IntentId
@@ -44,7 +45,7 @@ def test_failed_view_allows_reopen_but_rejects_writing():
 
 
 def test_finished_worker_with_pending_install_still_blocks_foreground_and_save():
-    host = SimpleNamespace(
+    host = SaveWindowHost(
         _ctx=SimpleNamespace(project_opening=True),
         _foreground_worker=None,
         _save_worker=None,
@@ -114,7 +115,7 @@ def test_cancelling_close_does_not_unlock_a_busy_or_failed_project_view(state):
 def test_failed_view_can_close_only_if_authoritative_state_is_clean(monkeypatch, dirty):
     callbacks, outcomes = [], []
     monkeypatch.setattr("transbridge.ui.main_window.QTimer.singleShot", lambda _, callback: callbacks.append(callback))
-    host = SimpleNamespace(
+    host = SaveWindowHost(
         _ctx=SimpleNamespace(project_view_failed=True, dirty=dirty),
         _close_pending=True,
         show_message=lambda _: None,

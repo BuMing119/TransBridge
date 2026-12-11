@@ -8,7 +8,7 @@ from pathlib import Path
 
 from transbridge.application.io.contracts import FormatId
 from transbridge.application.io.operation_write import HydratedWriteDraft
-from transbridge.application.io.plugin_localized_sources import _snapshot_localized_sources
+from transbridge.application.io.plugin_localized_sources import snapshot_localized_sources
 from transbridge.application.io.plugin_transfer import PluginTransferDraft
 from transbridge.application.io.publish import BackupPolicy, ConflictPolicy as PublishConflictPolicy
 from transbridge.application.io.write_formats import SST_FORMATS, write_artifact_paths
@@ -69,7 +69,7 @@ def _write_plan(value: HydratedWriteDraft | PluginTransferDraft, directory: str 
         "；本地化资源打包为 BSA"
         if request.format_id is FormatId.PLUGIN_SSE and dict(request.options).get("pack_bsa", False)
         else "；本地化资源输出散装 STRINGS"
-        if request.format_id is FormatId.PLUGIN_SSE and _snapshot_localized_sources(request.source_snapshot)
+        if request.format_id is FormatId.PLUGIN_SSE and snapshot_localized_sources(request.source_snapshot)
         else ""
     )
     projection = request.entry_projection
@@ -137,7 +137,7 @@ def _write_plan(value: HydratedWriteDraft | PluginTransferDraft, directory: str 
                     ),
                 )
                 if request.format_id is FormatId.PLUGIN_SSE
-                and (transfer or _snapshot_localized_sources(request.source_snapshot))
+                and (transfer or snapshot_localized_sources(request.source_snapshot))
                 else ()
             ),
             EditableFieldState(

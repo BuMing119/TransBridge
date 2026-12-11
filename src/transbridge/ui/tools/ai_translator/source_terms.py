@@ -4,19 +4,9 @@
 from __future__ import annotations
 
 from copy import copy
-from hashlib import sha256
 from pathlib import Path
 
-
-def source_run_id(run_id: str, source_key: str) -> str:
-    """Distinct sources must not share candidate or postprocess checkpoints."""
-    digest = sha256(source_key.encode()).hexdigest()[:20]
-    return f"{run_id}-{digest}"
-
-
-def source_terminology_path(path: str | None, source_key: str | None) -> str:
-    """Give non-plugin sources a stable, filesystem-safe local cache identity."""
-    return path or f"project-source-{sha256(str(source_key).encode()).hexdigest()[:20]}.esp"
+from .source_run_identity import source_run_id as source_run_id, source_terminology_path as source_terminology_path
 
 
 def project_term_pool(request):

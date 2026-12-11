@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from transbridge.application.translation.entry_alias import ai_entry_id, ai_entry_key
 
 if TYPE_CHECKING:
-    from .source_execution import SourceOutcome
+    from .source_outcome import SourceOutcome
 
 
 def build_source_snapshot(outcome: SourceOutcome, request, *, cancelled: bool = False):

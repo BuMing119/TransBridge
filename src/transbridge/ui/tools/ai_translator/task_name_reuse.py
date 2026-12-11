@@ -12,7 +12,7 @@ from transbridge.application.translation import FilesystemTranslationCheckpointP
 from transbridge.application.translation.draft_reuse import commit_draft_reuse
 from transbridge.application.translation.entry_alias import ai_entry_key
 
-from .source_terms import source_run_id, source_terminology_path
+from .source_run_identity import source_run_id, source_terminology_path
 
 
 def commit_reused_names(executor, tasks, groups, results, managers, *, wait):
@@ -90,7 +90,7 @@ def retain_unfinished_reuse(executor, tasks, outcomes):
     from transbridge.ai_translator.translation_entry_outcomes import TranslationEntryOutcome
     from transbridge.ai_translator.translator import TranslationResult
 
-    from .source_execution import SourceOutcome
+    from .source_outcome import SourceOutcome
 
     by_source = {item.task.key: item for item in outcomes}
     for task in tasks:

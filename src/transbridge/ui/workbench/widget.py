@@ -268,7 +268,7 @@ class WorkbenchWidget(QWidget):
 
             if recovery is None and self.ai_tasks.recovery.reoffer_deferred(reopen):
                 return
-            if not self._step2._paging.when_ready(reopen):
+            if not self._step2.when_filtered_entries_ready(reopen):
                 return
 
             from transbridge.ui.tools.ai_translator.ai_translator_window import AITranslatorWindow

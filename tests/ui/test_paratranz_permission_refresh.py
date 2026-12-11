@@ -10,6 +10,24 @@ from transbridge.ui.paratranz.files_tab import FilesTab
 from transbridge.ui.paratranz.members_tab import MembersTab
 from transbridge.ui.paratranz.overview_tab import OverviewTab
 from transbridge.ui.paratranz.strings_tab import StringsTab
+from transbridge.ui.paratranz_browsing import projected_member_permission
+
+
+@pytest.mark.parametrize(
+    ("project", "user", "expected"),
+    [
+        (None, {"id": 7}, 0),
+        ({"uid": 7}, None, 0),
+        ({"uid": 1}, {"id": True}, 0),
+        ({"uid": 7}, {"id": 7}, 10),
+        ({"_members": [{"uid": 7}]}, {"id": 7}, 1),
+        ({"_members": [{"uid": 7, "permission": True}]}, {"id": 7}, 0),
+        ({"_members": [{"uid": 7, "permission": 4}]}, {"id": 7}, 0),
+        ({"_members": [{"uid": 7, "permission": 3}]}, {"id": 8}, 0),
+    ],
+)
+def test_member_projection_preserves_legacy_defaults_and_rejects_unverified_roles(project, user, expected):
+    assert projected_member_permission(project, user) == expected
 
 
 class ManualWorker(QObject):

@@ -26,8 +26,7 @@ from PyQt6.QtWidgets import (
 )
 
 from transbridge.config.language_profiles import discover_language_profiles
-from transbridge.config.llm import DEFAULT_MAX_CONCURRENT, MAX_CONCURRENT
-from transbridge.infra.llm_request_config import TRANSLATION_OUTPUT_TOKENS
+from transbridge.config.llm import DEFAULT_MAX_CONCURRENT, MAX_CONCURRENT, TRANSLATION_OUTPUT_TOKENS
 from transbridge.ui.foundation.components import (
     ComponentStyle,
     ElidedLabel,

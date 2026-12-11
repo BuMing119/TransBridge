@@ -9,6 +9,7 @@ from PyQt6.QtCore import QPoint, QSize, Qt
 from PyQt6.QtGui import QColor, QFocusEvent, QFont, QFontMetrics, QImage, QPainter, QPalette, QPixmap
 from PyQt6.QtWidgets import QApplication, QHBoxLayout, QLabel, QMessageBox, QStyleOptionViewItem, QWidget
 
+from tests.ui.fixtures.current_editing import CurrentEditingProject
 from transbridge.application.projects import (
     ParaTranzTargetSource,
     ParaTranzTargetStatus,
@@ -327,23 +328,23 @@ def test_summary_pills_display_stage_legend_dots_except_total() -> None:
 
 def test_labels_column_auto_hides_when_unlabeled_and_shows_when_labeled(monkeypatch) -> None:
     monkeypatch.setattr(context_module.ParatranzConfig, "create_or_load", lambda: _Config())
-    ctx = context_module.AppContext()
-    widget = Step2PreviewWidget(ctx)
+    entries = [_entry(1, STAGE_UNTRANSLATED, ""), _entry(2, STAGE_TRANSLATED, "译文")]
+    project = CurrentEditingProject(entries)
+    widget = Step2PreviewWidget(project.context)
     try:
-        entries = [_entry(1, STAGE_UNTRANSLATED, ""), _entry(2, STAGE_TRANSLATED, "译文")]
-        widget.refresh(TranslationEntryCollection(entries))
+        widget.refresh(project.context.collection)
         hint = "双击编辑 · F2 行内编辑 · Ctrl+S 保存"
         assert widget._table.toolTip() == hint
         assert all(label.text() != hint for label in widget.findChildren(QLabel))
         assert widget._table.isColumnHidden(COL_MARK)
 
-        widget._label_library = {"l1": {"name": "待校对", "color": "#ff8800"}}
-        widget._entry_labels = {entries[0].id: {"l1"}}
-        ctx._entry_labels = {entries[0].id: {"l1"}}
-        widget._build_label_tags()
+        project.install(
+            entries, label_library={"l1": {"name": "待校对", "color": "#ff8800"}}, labels={entries[0].id: {"l1"}}
+        )
         assert not widget._table.isColumnHidden(COL_MARK)
     finally:
         widget.close()
+        project.close()
 
 
 def test_selection_actions_bar_toggles_visibility_and_dispatches_bulk_stage(monkeypatch) -> None:

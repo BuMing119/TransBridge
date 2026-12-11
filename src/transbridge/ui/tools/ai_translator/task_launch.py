@@ -19,7 +19,7 @@ from transbridge.ui.windowing import show_and_activate
 from .run_preparation import confirm_optional_retrieval
 from .run_request_preparation import prepare_run_request
 from .run_spec import FrozenExecutionConfig, preflight_ai_run
-from .source_terms import source_terminology_path
+from .source_run_identity import source_terminology_path
 from .task_consistency import TaskConsistency
 from .task_result_preparation import TaskResultPreparation
 from .term_source_inspector import TermSourceInspector

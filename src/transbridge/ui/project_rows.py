@@ -10,12 +10,12 @@ from transbridge.application.dialogue.record_fields import record_identity
 from transbridge.application.io.contracts import FormatId
 from transbridge.application.io.identity import EntryKey, EntryRevision
 from transbridge.application.projections.models import DeferredProjectRows, copy_projection_value
+from transbridge.application.workbench_filters import entry_label_key
 from transbridge.application.workbench_statistics import scope_statistics
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 from transbridge.persistence.project_store.paged_reads import describe_source
 from transbridge.persistence.v2.variant import VariantEntryState
-from transbridge.ui.project_labels import entry_label_key
 from transbridge.ui.projection_types import CollectionSlot
 
 

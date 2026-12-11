@@ -15,7 +15,7 @@ from transbridge.application.io.native_write import (
     retarget_write_batch as retarget_write_batch,
 )
 from transbridge.application.io.operation_write_batch import HydratedWriteBatchWorkload
-from transbridge.application.io.plugin_localized_sources import _snapshot_localized_sources
+from transbridge.application.io.plugin_localized_sources import snapshot_localized_sources
 from transbridge.application.io.publish import ConflictPolicy as PublishConflictPolicy
 from transbridge.ui.text_encoding import TEXT_FORMATS, export_encoding_summary
 
@@ -39,7 +39,7 @@ def _write_batch_plan(request: _HydratedWriteBatch) -> OperationPlanDraft:
         )
         else "；本地化资源输出散装 STRINGS"
         if any(
-            item.format_id is FormatId.PLUGIN_SSE and _snapshot_localized_sources(item.source_snapshot)
+            item.format_id is FormatId.PLUGIN_SSE and snapshot_localized_sources(item.source_snapshot)
             for item in request.drafts
         )
         else ""
@@ -110,7 +110,7 @@ def _write_batch_plan(request: _HydratedWriteBatch) -> OperationPlanDraft:
                     ),
                 )
                 if any(
-                    item.format_id is FormatId.PLUGIN_SSE and _snapshot_localized_sources(item.source_snapshot)
+                    item.format_id is FormatId.PLUGIN_SSE and snapshot_localized_sources(item.source_snapshot)
                     for item in request.drafts
                 )
                 else ()

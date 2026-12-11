@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QSize, Qt, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QKeyEvent, QMouseEvent
 from PyQt6.QtWidgets import (
     QApplication,
@@ -260,17 +260,18 @@ class StartCenterProjectsPanel(QWidget):
         path = str(item.data(PROJECT_PATH_ROLE))
         name = str(item.data(PROJECT_NAME_ROLE))
         if self._project_dialog is not None:
+            self._project_dialog.destroyed.disconnect(self._clear_dialog)
             self._project_dialog.close()
         dialog = ProjectOpenChoiceDialog(name, path, self)
         dialog.current_window_requested.connect(self.open_current_requested)
         dialog.new_window_requested.connect(self.open_new_window_requested)
-        dialog.destroyed.connect(lambda: self._clear_dialog(dialog))
+        dialog.destroyed.connect(self._clear_dialog)
         self._project_dialog = dialog
         dialog.open()
 
-    def _clear_dialog(self, dialog: ProjectOpenChoiceDialog) -> None:
-        if self._project_dialog is dialog:
-            self._project_dialog = None
+    @pyqtSlot()
+    def _clear_dialog(self) -> None:
+        self._project_dialog = None
 
     def _show_project_menu(self, position) -> None:
         item = self.project_list.itemAt(position)

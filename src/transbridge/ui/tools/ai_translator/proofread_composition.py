@@ -32,7 +32,7 @@ def build_proofread_pipeline(
     from transbridge.infra.llm_client import create_llm_client
     from transbridge.infra.llm_reasoning import ReasoningIntent, with_reasoning_intent
 
-    from .source_terms import source_terminology_path
+    from .source_run_identity import source_terminology_path
     from .workflow_logging_client import WorkflowLoggingLLMClient
 
     term_manager = None

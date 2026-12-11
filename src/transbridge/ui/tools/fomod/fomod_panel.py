@@ -388,14 +388,11 @@ class FomodPanel(QDialog):
             self._update_action_state()
 
     def done(self, result):
-        if self._plan_dialog is not None:
-            if self._plan_dialog._execution_running:
-                return
-            self._plan_dialog.close()
-        super().done(result)
+        if self._plan_dialog is None or self._plan_dialog.close():
+            super().done(result)
 
     def closeEvent(self, event):  # noqa: N802 - Qt override
-        if self._plan_dialog is not None and self._plan_dialog._execution_running:
+        if self._plan_dialog is not None and not self._plan_dialog.close():
             event.ignore()
         else:
             super().closeEvent(event)

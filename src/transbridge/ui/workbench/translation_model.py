@@ -27,6 +27,7 @@ from .translation_table_columns import (
 )
 
 _HEADERS = ("", "#", "标签", "Key", "字段", "原文", "译文")
+LABEL_COLOR_ROLE = Qt.ItemDataRole.UserRole + 1
 
 
 class TranslationTableModel(QAbstractTableModel):
@@ -192,6 +193,11 @@ class TranslationTableModel(QAbstractTableModel):
             return None
         if role == Qt.ItemDataRole.UserRole:
             return entry
+        if role == LABEL_COLOR_ROLE and column == COL_MARK:
+            labels = self._labels(entry)
+            if not labels:
+                return None
+            return self.label_library.get(next(iter(labels)), {}).get("color") or ""
         if role == Qt.ItemDataRole.CheckStateRole and column == COL_CHECK:
             return Qt.CheckState.Checked if self._is_row_selected(index.row()) else Qt.CheckState.Unchecked
         if role == Qt.ItemDataRole.TextAlignmentRole:
