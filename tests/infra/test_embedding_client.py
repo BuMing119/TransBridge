@@ -44,18 +44,18 @@ def _make_config(
 class TestCreateEmbeddingClient(unittest.TestCase):
     """create_embedding_client 工厂函数分派逻辑。"""
 
-    @patch("transbridge.infra.embedding_client.LocalSentenceTransformerClient")
+    @patch("transbridge.infra.embedding_client.factory.LocalSentenceTransformerClient")
     def test_local_provider_without_selected_model_does_not_choose_a_default(self, MockLocal):
         client = create_embedding_client(_make_config(provider="local"))
         MockLocal.assert_called_once_with(model_name="")
         self.assertIs(client, MockLocal.return_value)
 
-    @patch("transbridge.infra.embedding_client.LocalSentenceTransformerClient")
+    @patch("transbridge.infra.embedding_client.factory.LocalSentenceTransformerClient")
     def test_legacy_local_path_is_not_loaded_without_a_managed_model_id(self, MockLocal):
         create_embedding_client(_make_config(provider="local", local_model_path="/models/minilm"))
         MockLocal.assert_called_once_with(model_name="")
 
-    @patch("transbridge.infra.embedding_client.LocalSentenceTransformerClient")
+    @patch("transbridge.infra.embedding_client.factory.LocalSentenceTransformerClient")
     def test_managed_local_model_resolves_id_and_passes_versioned_identity(self, MockLocal):
         identity = {
             "model_id": "multilingual-minilm-l12-v2",
@@ -70,7 +70,7 @@ class TestCreateEmbeddingClient(unittest.TestCase):
 
         MockLocal.assert_called_once_with(model_name=str(Path("C:/managed/minilm")), model_identity=identity)
 
-    @patch("transbridge.infra.embedding_client.LocalSentenceTransformerClient")
+    @patch("transbridge.infra.embedding_client.factory.LocalSentenceTransformerClient")
     def test_invalid_model_catalog_fails_closed_without_crashing_client_factory(self, MockLocal):
         with patch(
             "transbridge.infra.embedding_model_store.EmbeddingModelStore", side_effect=ValueError("bad catalog")
@@ -79,7 +79,7 @@ class TestCreateEmbeddingClient(unittest.TestCase):
 
         MockLocal.assert_called_once_with(model_name="")
 
-    @patch("transbridge.infra.embedding_client.OpenAIEmbeddingClient")
+    @patch("transbridge.infra.embedding_client.factory.OpenAIEmbeddingClient")
     def test_openai_provider_full(self, MockOpenAI):
         client = create_embedding_client(
             _make_config(
@@ -96,7 +96,7 @@ class TestCreateEmbeddingClient(unittest.TestCase):
         )
         self.assertIs(client, MockOpenAI.return_value)
 
-    @patch("transbridge.infra.embedding_client.OpenAIEmbeddingClient")
+    @patch("transbridge.infra.embedding_client.factory.OpenAIEmbeddingClient")
     def test_openai_provider_does_not_fall_back_to_llm_credentials(self, MockOpenAI):
         create_embedding_client(_make_config(provider="openai"))
         MockOpenAI.assert_called_once_with(
@@ -116,8 +116,8 @@ class TestCreateEmbeddingClient(unittest.TestCase):
         config.embedding.mode = "disabled"
 
         with (
-            patch("transbridge.infra.embedding_client.LocalSentenceTransformerClient") as local,
-            patch("transbridge.infra.embedding_client.OpenAIEmbeddingClient") as api,
+            patch("transbridge.infra.embedding_client.factory.LocalSentenceTransformerClient") as local,
+            patch("transbridge.infra.embedding_client.factory.OpenAIEmbeddingClient") as api,
         ):
             client = create_embedding_client(config)
 
