@@ -4,9 +4,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 
 from transbridge.application.io import EntryKey, StageOperation, StagePolicy
-from transbridge.converter.translation_entry import TranslationEntry, _normalize_text
+from transbridge.converter.translation_entry import TranslationEntry
 
 from .contracts import (
     TmMatchStatus,
@@ -15,7 +16,7 @@ from .contracts import (
     TranslationMemoryQueryResult,
 )
 from .library import DictionaryLibrary
-from .library_matching import LibraryRecord, _Candidate, _ExactIndex, _local_locator, _plugin_name, locate_entry
+from .library_matching import LibraryMatcher
 
 _LANGUAGE_CODES = {
     "english": "en",
@@ -55,38 +56,41 @@ def normalize_library_locale(value: str) -> str:
     return _LANGUAGE_CODES.get(primary, primary)
 
 
+@dataclass(frozen=True, slots=True)
+class LibrarySnapshot:
+    """One indexed partition for all plugins in a single FOMOD run."""
+
+    source_locale: str
+    target_locale: str
+    active_main: str
+    matcher: LibraryMatcher
+
+    @classmethod
+    def load(cls, library: DictionaryLibrary) -> LibrarySnapshot:
+        personal, main, active_main = library.active_records()
+        matcher = LibraryMatcher(index_text=False)
+        for records, is_main in ((personal, False), (main, True)):
+            for record in records:
+                if record.entry_stage in {1, 3, 5} and record.translation:
+                    matcher.add(record, main=is_main)
+        return cls(library.source_locale, library.target_locale, active_main, matcher)
+
+
 class LibraryTranslationMemoryService:
     """Read-only FOMOD query adapter reading Schema v4 SQLite libraries using exact-record matching only."""
 
     def __init__(
         self,
-        library: DictionaryLibrary,
+        library: DictionaryLibrary | LibrarySnapshot,
         *,
         entries_by_key: Mapping[EntryKey, TranslationEntry],
         mod_file_id: str,
         stage_policy: StagePolicy | None = None,
     ) -> None:
-        self._library = library
+        self._library = library if isinstance(library, LibrarySnapshot) else LibrarySnapshot.load(library)
         self._entries_by_key = dict(entries_by_key)
         self._mod_file_id = mod_file_id
         self._stage_policy = stage_policy or StagePolicy()
-        # Propagates DictionaryLibraryError immediately if the SQLite DB is legacy v1-v3 or unreadable.
-        personal, main, active_main = library.active_records()
-        self._active_main = active_main
-        self._exact = _ExactIndex()
-        self._raw = _ExactIndex()
-        self._index_records(personal, is_main=False)
-        self._index_records(main, is_main=True)
-
-    def _index_records(self, records: list[LibraryRecord], *, is_main: bool) -> None:
-        order = 0 if not is_main else 1_000_000_000
-        for offset, record in enumerate(records):
-            if record.entry_stage not in {1, 3, 5} or not record.translation:
-                continue
-            candidate = _Candidate(record.translation, _plugin_name(record.source_mod), is_main, order + offset)
-            self._raw.add(record.locator, record.original, candidate)
-            if not record.qualifier:
-                self._exact.add(record.locator, _normalize_text(record.original), candidate)
 
     def query(
         self,
@@ -117,12 +121,12 @@ class LibraryTranslationMemoryService:
         if entry is None:
             return TranslationMemoryQueryResult()
 
-        winner = self._match_exact(entry)
+        winner = self._library.matcher.lookup_exact(entry, self._mod_file_id)
         if winner is None:
             return TranslationMemoryQueryResult()
 
         if winner.main:
-            dictionary_id = f"main:{self._active_main}"
+            dictionary_id = f"main:{self._library.active_main}"
             scope = "global"
         else:
             dictionary_id = "personal"
@@ -140,31 +144,6 @@ class LibraryTranslationMemoryService:
         )
         return TranslationMemoryQueryResult(candidates=(candidate,), selected=candidate)
 
-    def _match_exact(self, entry: TranslationEntry) -> _Candidate | None:
-        location = locate_entry(entry, self._mod_file_id)
-        source, owner = _plugin_name(self._mod_file_id), _plugin_name(location.owner)
-        raw = self._raw.candidates(location.locator, entry.original, source, owner)
-        if entry.requires_original_match:
-            return _best_exact(source, owner, *raw)
-        normalized = _normalize_text(entry.original)
-        if not normalized:
-            return None
-        exact = self._exact.candidates(location.locator, normalized, source, owner)
-        local = (
-            self._exact.candidates(_local_locator(self._mod_file_id, entry.key), normalized, source, owner)
-            if location.owner
-            else ()
-        )
-        return _best_exact(source, owner, *raw, *exact, *local)
-
-
-def _best_exact(source: str, owner: str, *candidates: _Candidate | None) -> _Candidate | None:
-    return min(
-        (item for item in candidates if item is not None),
-        key=lambda item: (item.main, item.source != source, item.source != owner, item.order),
-        default=None,
-    )
-
 
 def _cancelled(signal: object | None) -> bool:
     if signal is None:
@@ -176,4 +155,4 @@ def _cancelled(signal: object | None) -> bool:
     return bool(is_set()) if callable(is_set) else False
 
 
-__all__ = ["LibraryTranslationMemoryService", "normalize_library_locale"]
+__all__ = ["LibrarySnapshot", "LibraryTranslationMemoryService", "normalize_library_locale"]

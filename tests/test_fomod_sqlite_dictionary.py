@@ -115,6 +115,44 @@ def test_fomod_uses_sqlite_v4_exact_match_personal_over_main_and_skips_pure_text
     }
 
 
+def test_fomod_uses_one_dictionary_snapshot_for_all_plugins(tmp_path, monkeypatch):
+    library = DictionaryLibrary(tmp_path / "tm")
+    with zipfile.ZipFile(tmp_path / "mod.zip", "w") as archive:
+        archive.writestr("fomod/ModuleConfig.xml", "<config/>")
+        for name in ("First", "Second"):
+            esp = write_plugin(tmp_path / f"{name}.esp", [(0x800, "Greeting", "Hello")])
+            archive.write(esp, arcname=esp.name)
+            for main in ("A", "B"):
+                _save_plugin_records(library, esp, [f"{main}-{name}"], main=main)
+    library.select_main("A")
+    read = DictionaryLibrary.active_records
+    snapshots = []
+
+    def switch_after_read(current):
+        snapshot = read(current)
+        snapshots.append(snapshot[2])
+        library.select_main("B")
+        return snapshot
+
+    monkeypatch.setattr(DictionaryLibrary, "active_records", switch_after_read)
+    pipeline = FomodPipeline(dictionary_base_dir=tmp_path / "tm")
+    for main in ("A", "B"):
+        result = pipeline.run(
+            str(tmp_path / "mod.zip"),
+            str(tmp_path / f"{main}.zip"),
+            work_dir=str(tmp_path / f"work-{main}"),
+            target_lang="zh_CN",
+            ai_enabled=False,
+        )
+        assert result.provenance_sources == {f"dictionary:main:{main}": 2}
+        with zipfile.ZipFile(tmp_path / f"{main}.zip") as archive:
+            for name in ("First", "Second"):
+                output = tmp_path / f"{name}.esp"
+                output.write_bytes(archive.read(output.name))
+                assert PluginParser().parse_plugin(output)[0].original == f"{main}-{name}"
+    assert snapshots == ["A", "B"]
+
+
 def test_fomod_skips_record_when_original_text_changed(tmp_path):
     dict_dir = tmp_path / "tm"
     src_dir = tmp_path / "src"

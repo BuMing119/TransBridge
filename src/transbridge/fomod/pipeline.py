@@ -161,6 +161,7 @@ class FomodPipeline:
         from transbridge.translation_memory import TranslationMemoryQueryService
         from transbridge.translation_memory.library import DictionaryLibrary
         from transbridge.translation_memory.library_tm_adapter import (
+            LibrarySnapshot,
             LibraryTranslationMemoryService,
             normalize_library_locale,
         )
@@ -188,6 +189,7 @@ class FomodPipeline:
             )
         )
 
+        snapshot = None
         plugins = [p for p in new_dir.rglob("*") if p.suffix.lower() in _PLUGIN_EXTS]
         for i, esp_path in enumerate(plugins):
             if _cancelled(stop_event):
@@ -207,9 +209,11 @@ class FomodPipeline:
                 plan_source_locale = "en_US"
             else:
                 assert sqlite_library is not None
+                if snapshot is None:
+                    snapshot = LibrarySnapshot.load(sqlite_library)
                 planner = FomodCandidatePlanner(
                     LibraryTranslationMemoryService(
-                        sqlite_library,
+                        snapshot,
                         entries_by_key={entry.identity: entry for entry in new_entries},
                         mod_file_id=esp_path.stem,
                     )
