@@ -293,7 +293,7 @@ def test_terminology_provider_reads_only_effective_decisions_and_preserves_scope
 
     repository = TerminologyRepository()
     monkeypatch.setattr(
-        "transbridge.bootstrap.history_search.SqliteTerminologyRepository.open",
+        "transbridge.bootstrap.history_search.terminology.SqliteTerminologyRepository.open",
         lambda *_args, **_kwargs: repository,
     )
 

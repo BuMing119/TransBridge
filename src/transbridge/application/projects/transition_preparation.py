@@ -9,11 +9,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from types import EllipsisType
+from typing import TYPE_CHECKING
 
 from transbridge.application.contracts import DomainError, ErrorCategory, RequestContext
 
 from .models import (
     ActiveProject,
+    DirtyDecision,
     LifecycleActivation,
     LifecycleLease,
     PreparedTransition,
@@ -21,6 +24,9 @@ from .models import (
     project_with_active_variant,
 )
 from .ports import CandidateLoaderPort, LifecycleLeasePort
+
+if TYPE_CHECKING:
+    from .provisioning import ProjectProvisioningCommit
 
 type ActiveSignature = tuple[str, int, str | None, int | None] | None
 
@@ -32,6 +38,113 @@ class PreparedState:
     leases: tuple[LifecycleLease, ...]
     old_signature: ActiveSignature
     activation: LifecycleActivation | None = None
+
+
+def resolve_transition_decision(
+    target: TransitionTarget,
+    context: RequestContext,
+    active: ActiveProject | None,
+    *,
+    dirty_decision: DirtyDecision | None,
+    expected_active_signature: ActiveSignature | EllipsisType,
+) -> DirtyDecision | None:
+    """Return the action required before loading a candidate, without changing active state."""
+    if dirty_decision is not None and not isinstance(dirty_decision, DirtyDecision):
+        try:
+            dirty_decision = DirtyDecision(dirty_decision)
+        except ValueError as exc:
+            raise DomainError(
+                ErrorCategory.INPUT, "DIRTY_DECISION_INVALID", "Dirty decision must be save, discard, or cancel."
+            ) from exc
+    if (
+        context.project_id is not None
+        and target.project_ref is not None
+        and context.project_id != target.project_ref.identity.value
+    ):
+        raise DomainError(
+            ErrorCategory.PERMISSION, "PROJECT_CONTEXT_MISMATCH", "The request context targets a different Project."
+        )
+    if (
+        context.variant_id is not None
+        and target.variant_ref is not None
+        and context.variant_id != target.variant_ref.identity.value
+    ):
+        raise DomainError(
+            ErrorCategory.PERMISSION, "VARIANT_CONTEXT_MISMATCH", "The request context targets a different Variant."
+        )
+    if expected_active_signature is not Ellipsis and expected_active_signature != active_signature(active):
+        raise DomainError(
+            ErrorCategory.CONFLICT,
+            "PREPARED_TRANSITION_STALE",
+            "The active lifecycle changed while the target Project was being prepared.",
+        )
+    if active is None or not active.dirty:
+        return None
+    if dirty_decision is None:
+        raise DomainError(
+            ErrorCategory.PREREQUISITE,
+            "DIRTY_DECISION_REQUIRED",
+            "The active Project or Variant has unpersisted changes and requires an explicit decision.",
+        )
+    return dirty_decision
+
+
+def require_owned_transition(prepared: PreparedState | None, context: RequestContext) -> PreparedState:
+    """Both commit and discard must validate ownership before consuming the token."""
+    if prepared is None:
+        raise DomainError(
+            ErrorCategory.CONFLICT,
+            "PREPARED_TRANSITION_INVALID",
+            "The prepared transition is unknown, expired, or already consumed.",
+        )
+    if prepared.public["owner_id"] != context.owner_id:
+        raise DomainError(
+            ErrorCategory.PERMISSION,
+            "PREPARED_TRANSITION_OWNER_MISMATCH",
+            "The prepared transition belongs to another owner.",
+        )
+    return prepared
+
+
+def validate_provisioning_candidate(
+    provisioning: ProjectProvisioningCommit,
+    candidate: ActiveProject,
+    active: ActiveProject | None,
+    *,
+    generation: int,
+    expected_generation: int,
+    expected_active_signature: ActiveSignature,
+) -> None:
+    if expected_generation != generation or expected_active_signature != active_signature(active):
+        raise DomainError(
+            ErrorCategory.CONFLICT,
+            "PROJECT_PROVISIONING_STALE",
+            "The active lifecycle changed after the Project preview was prepared.",
+        )
+    if active is not None and active.dirty:
+        raise DomainError(
+            ErrorCategory.PREREQUISITE,
+            "ACTIVE_SAVE_REQUIRED",
+            "Save or discard the active Project changes before creating another Project.",
+        )
+    if candidate.project_ref != provisioning.project_ref:
+        raise DomainError(
+            ErrorCategory.CONFLICT,
+            "PROJECT_PROVISIONING_CANDIDATE_MISMATCH",
+            "The prepared Project candidate does not match its persistence mutation.",
+        )
+    if candidate.formal_variant_ref != provisioning.variant_ref or candidate.variant is None:
+        raise DomainError(
+            ErrorCategory.CONFLICT,
+            "PROJECT_PROVISIONING_VARIANT_MISMATCH",
+            "The prepared default Variant does not match its persistence mutation.",
+        )
+    if candidate.variant.snapshot() != provisioning.variant:
+        raise DomainError(
+            ErrorCategory.CONFLICT,
+            "PROJECT_PROVISIONING_SNAPSHOT_MISMATCH",
+            "The prepared Variant changed before Project publication.",
+        )
 
 
 def prepare_transition_candidate(
@@ -118,4 +231,13 @@ def active_signature(active: ActiveProject | None) -> ActiveSignature:
     )
 
 
-__all__ = ["ActiveSignature", "PreparedState", "active_signature", "prepare_transition_candidate", "release_leases"]
+__all__ = [
+    "ActiveSignature",
+    "PreparedState",
+    "active_signature",
+    "prepare_transition_candidate",
+    "release_leases",
+    "resolve_transition_decision",
+    "require_owned_transition",
+    "validate_provisioning_candidate",
+]

@@ -92,6 +92,25 @@ def validate_content_edit(
         )
 
 
+def changes_source_inputs(active: ActiveProject, project: ProjectDto, variant: VariantSnapshot) -> bool:
+    """Check whether the edit must reconcile outstanding saves before publication."""
+    return (
+        project.envelope.revision != active.project.envelope.revision
+        or variant.source_fingerprints != active.variant.snapshot().source_fingerprints
+    )
+
+
+def project_update_receipt(active: ActiveProject, project: ProjectDto) -> dict:
+    from .remote_binding import project_paratranz_binding
+
+    binding = project_paratranz_binding(project)
+    return {
+        "project_id": active.project_ref.identity.value,
+        "project_revision": project.envelope.revision,
+        "paratranz_binding": None if binding is None else binding.to_dict(),
+    }
+
+
 def validate_project_update(
     active: ActiveProject | None,
     project: ProjectDto,
