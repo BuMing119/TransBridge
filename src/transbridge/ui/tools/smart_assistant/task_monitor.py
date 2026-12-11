@@ -226,6 +226,9 @@ class TaskMonitorWidget(QWidget):
         self._render()
         self.tasks_changed.emit(tuple(tasks))
 
+    def task_snapshot(self) -> tuple[dict, ...]:
+        return tuple(self._tasks.values())
+
     def set_grouped_tasks(self, task_ids) -> None:
         grouped = set(task_ids)
         if grouped != self._grouped_task_ids:

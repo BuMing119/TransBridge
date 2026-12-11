@@ -116,6 +116,9 @@ class RequestListView(QWidget):
         self.undo_button.setEnabled(available)
         self.undo_changed.emit(message, available)
 
+    def displayed_requests(self):
+        return tuple(self._requests)
+
     def display(self, requests):
         selected_request = self._selected()
         selected_id = selected_request.request_id if selected_request is not None else None

@@ -92,11 +92,11 @@ class ConversationPresentation(QObject):
             binding.view.show()
             binding.view.pending_changed.connect(self._pending)
             self.progress = RequestProgressPresenter(binding, facade._message_list, facade._theme)
-            self.progress.display(binding.view._requests)
+            self.progress.display(binding.view.displayed_requests())
             binding.view.locate.connect(self._locate_source)
             binding.view.review.connect(self.progress.review_result)
             binding.view.requests_changed.connect(self._requests_changed)
-            self._requests_changed(binding.view._requests)
+            self._requests_changed(binding.view.displayed_requests())
         else:
             self.dialog.setWidget(QLabel("发送要求后，可以在这里查看任务进度和结果。"))
         facade._input_view.configure_actions(stop=self.stop, details=self.show_details)
@@ -149,7 +149,7 @@ class ConversationPresentation(QObject):
             selected_count=len(selected),
         )
         self.empty.setVisible(
-            not facade._message_list._owned_widgets
+            not facade._message_list.has_messages()
             and not (
                 self.progress and any(facade._message_list.contains(card) for card in self.progress.cards.values())
             )
@@ -157,7 +157,7 @@ class ConversationPresentation(QObject):
         binding = facade._request_binding
         running = facade._controller.state.value in {"thinking", "executing", "awaiting_task"}
         if binding is not None:
-            running = running or binding._accepting > 0 or binding.admission is not None
+            running = running or binding.is_processing
         facade._input_view.set_running(running)
         monitor = facade._task_monitor
         if monitor is not self._monitor:
@@ -166,7 +166,7 @@ class ConversationPresentation(QObject):
             self._monitor = monitor
             if monitor is not None:
                 monitor.tasks_changed.connect(self._tasks_changed)
-                self._tasks_changed(tuple(monitor._tasks.values()))
+                self._tasks_changed(monitor.task_snapshot())
 
     def _requests_changed(self, requests):
         from .request_progress_view import request_status
@@ -177,14 +177,16 @@ class ConversationPresentation(QObject):
         self._active_count, self._waiting_count = active, waiting
         self._render_task_button()
         if self._monitor is not None:
-            self._tasks_changed(tuple(self._monitor._tasks.values()))
+            self._tasks_changed(self._monitor.task_snapshot())
 
     def _tasks_changed(self, tasks):
         binding = self.facade._request_binding
         if binding is None:
             return
         grouped = {
-            task.get("task_id", "") for request in binding.view._requests for task in related_tasks(request, tasks)
+            task.get("task_id", "")
+            for request in binding.view.displayed_requests()
+            for task in related_tasks(request, tasks)
         }
         self._monitor.set_grouped_tasks(grouped)
         binding.view.set_tasks(tasks)

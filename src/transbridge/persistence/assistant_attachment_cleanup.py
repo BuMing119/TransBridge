@@ -18,7 +18,7 @@ from .v2.filesystem import OsPersistenceFilesystem, RepositoryPaths
 from .v2.ids import SessionId, SessionRef
 from .v2.migration import migrate_to_current
 from .v2.models import SCHEMA_VERSION, BackupVerificationError, PathBoundaryError, SchemaValidationError
-from .v2.repository import _mutation_lock_for
+from .v2.project_write_lock import project_write_lock_for
 from .v2.schema import parse_json_bytes, validate_v2, version_of
 from .v2.session_write_lease import session_write_lease
 
@@ -59,7 +59,7 @@ class AssistantAttachmentCleanup:
     def __init__(self, root, filesystem=None):
         self._filesystem = filesystem or OsPersistenceFilesystem()
         self._paths = RepositoryPaths(str(root), self._filesystem)
-        self._lock = _mutation_lock_for(str(root), self._filesystem)
+        self._lock = project_write_lock_for(str(root), self._filesystem)
         self._store = AssistantTranscriptStore(str(root), self._filesystem)
 
     def collect(self, *, dry_run=True, quiescent=False, retained_manifests=(), retained_artifacts=()):

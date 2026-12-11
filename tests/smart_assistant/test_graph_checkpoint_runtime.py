@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 import threading
 import time
@@ -242,6 +243,106 @@ def test_loop_counter_resumes_after_last_durable_iteration(tmp_path):
     second.execute_graph(graph)
     second.shutdown()
     assert registry.calls == ["tool-body", "tool-body"]
+
+
+@pytest.mark.parametrize(("max_iterations", "exit_condition"), [(1, ""), (3, "result.success")])
+@pytest.mark.parametrize("legacy", [False, True], ids=["current", "earlier-v2"])
+def test_resume_at_loop_exit_returns_last_result_and_runs_successor_once(
+    tmp_path, max_iterations, exit_condition, legacy
+):
+    def fault(stage, _path):
+        if stage == "loop_iteration_completed":
+            raise GraphCheckpointFault("crash before BFS records loop completion")
+
+    graph = GraphSpec(
+        "loop-exit-checkpoint",
+        [
+            LoopNode(
+                "loop",
+                "loop",
+                sub_nodes=[ActionNode("body", "action", tool="tool-body")],
+                max_iterations=max_iterations,
+                exit_condition=exit_condition,
+            ),
+            ActionNode("after", "action", tool="tool-after"),
+        ],
+        [EdgeSpec("loop", "after")],
+        "loop",
+    )
+    registry = Registry()
+
+    class EarlierV2Writer(CheckpointManager):
+        def save_record(self, record):
+            super().save_record(
+                replace(record, graph_results=tuple(pair for pair in record.graph_results if pair[0] != "loop"))
+            )
+
+    writer = EarlierV2Writer if legacy else CheckpointManager
+    first = executor(registry, writer(tmp_path, fault_injector=fault))
+    try:
+        with pytest.raises(GraphCheckpointFault):
+            first.execute_graph(graph)
+    finally:
+        first.shutdown()
+
+    for _ in range(2):
+        resumed = executor(registry, CheckpointManager(tmp_path))
+        try:
+            assert [result.tool for result in resumed.execute_graph(graph)] == ["tool-body", "tool-after"]
+        finally:
+            resumed.shutdown()
+    assert registry.calls == ["tool-body", "tool-after"]
+
+
+def test_parallel_loop_cannot_invalidate_checkpoint_during_result_serialization(tmp_path, monkeypatch):
+    saving_a = threading.Event()
+    b_started = threading.Event()
+    b_has_published = threading.Event()
+    serialize = CheckpointManager.serialize_step_result
+
+    def serialize_result(result):
+        if result.tool == "tool-a" and not saving_a.is_set():
+            saving_a.set()
+            b_has_published.wait(0.25)
+        return serialize(result)
+
+    monkeypatch.setattr(CheckpointManager, "serialize_step_result", staticmethod(serialize_result))
+    graph = GraphSpec(
+        "concurrent-loops",
+        [
+            ActionNode("start", "action", tool="__builtin__noop"),
+            LoopNode("a", "loop", sub_nodes=[ActionNode("a1", "action", tool="tool-a")], max_iterations=1),
+            LoopNode(
+                "b",
+                "loop",
+                sub_nodes=[ActionNode("b1", "action", tool="tool-b1"), ActionNode("b2", "action", tool="tool-b2")],
+                max_iterations=1,
+            ),
+        ],
+        [EdgeSpec("start", "a"), EdgeSpec("start", "b")],
+        "start",
+    )
+    value = executor(Registry(), CheckpointManager(tmp_path))
+
+    def coordinate_workers(_step_id, tool):
+        if tool == "tool-a":
+            b_started.wait(5)
+        elif tool == "tool-b1":
+            b_started.set()
+            saving_a.wait(5)
+        elif tool == "tool-b2":
+            b_has_published.set()
+
+    value.on_step_started(coordinate_workers)
+    try:
+        results = value.execute_graph(graph)
+    finally:
+        value.shutdown()
+    assert [(result.tool, result.success) for result in results] == [
+        ("__builtin__noop", True),
+        ("tool-a", True),
+        ("tool-b2", True),
+    ]
 
 
 def test_graph_workload_never_writes_task_runtime_terminal_state(tmp_path):

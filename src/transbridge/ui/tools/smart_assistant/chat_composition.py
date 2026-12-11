@@ -227,7 +227,7 @@ def initialize_message_area(facade) -> None:
         system_message=facade.add_system_message,
         controller=lambda: facade._controller,
         sanitize_error=sanitize_error_message,
-        scope=facade._session_runtime.scope,
+        scope=facade.task_scope,
         on_lifecycle_changed=lambda: facade._session_binding.auto_save(),
     )
     if facade._task_monitor is not None:
@@ -260,7 +260,9 @@ def initialize_message_area(facade) -> None:
     if getattr(facade, "_assistant_request_service", None) is not None:
         from .request_binding import RequestBinding
 
-        facade._request_binding = RequestBinding(facade, facade._assistant_request_service)
+        facade._request_binding = RequestBinding(
+            facade, facade._assistant_request_service, model_budget=facade._orchestrator.model_budget
+        )
         from .result_review import RequestResultReviewBinding
 
         facade._request_binding.result_review = RequestResultReviewBinding(

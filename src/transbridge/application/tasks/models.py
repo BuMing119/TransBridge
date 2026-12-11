@@ -6,6 +6,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+import math
 
 from transbridge.application.contracts import JobRef
 
@@ -21,6 +22,21 @@ class JobState(StrEnum):
 
 
 TERMINAL_STATES = frozenset({JobState.CANCELLED, JobState.COMPLETED, JobState.FAILED})
+
+
+def validate_progress(progress: dict[str, object]) -> dict[str, object]:
+    if not isinstance(progress, dict):
+        raise TypeError("progress must be a flat dictionary")
+    normalized: dict[str, object] = {}
+    for key, value in progress.items():
+        if not isinstance(key, str) or not key.strip():
+            raise ValueError("progress keys must be non-empty strings")
+        if not isinstance(value, (str, int, float, bool, type(None))):
+            raise TypeError("progress values must be JSON-safe scalars")
+        if isinstance(value, float) and not math.isfinite(value):
+            raise ValueError("progress numbers must be finite")
+        normalized[key] = value
+    return normalized
 
 
 @dataclass(frozen=True, slots=True)

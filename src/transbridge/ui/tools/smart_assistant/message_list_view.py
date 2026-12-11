@@ -97,6 +97,9 @@ class MessageListView(QObject):
             if apply_theme is not None:
                 apply_theme(theme)
 
+    def has_messages(self) -> bool:
+        return bool(self._owned_widgets)
+
     def contains(self, widget: QWidget) -> bool:
         return not self._closed and (widget in self._owned_widgets or self._layout.indexOf(widget) >= 0)
 

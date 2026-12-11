@@ -29,6 +29,7 @@ from transbridge.application.tasks import (
     job_snapshot_to_view,
 )
 
+from .task_listeners import TaskListeners, dispatch_callbacks
 from .task_runtime_bridge import BRIDGE_JOB_METADATA, TaskRuntimeBridge
 
 logger = logging.getLogger(__name__)
@@ -106,14 +107,7 @@ class TaskManager:
                     instance._owns_runtime = True
                     instance._refs = {}
                     instance._owners = {}
-                    instance._listener_wrappers = {}
-                    instance._listeners: dict[str, list] = {
-                        "completed": [],
-                        "failed": [],
-                        "finished": [],
-                        "terminal": [],
-                        "updated": [],
-                    }
+                    instance._listeners = TaskListeners()
                     cls._instance = instance
         return cls._instance
 
@@ -181,12 +175,12 @@ class TaskManager:
     def on_finished(self, callback: Callable) -> None:
         """注册任务完成/失败统一回调。callback(task_id, success, message, data)。"""
         with self._lock:
-            self._listeners["finished"].append(callback)
+            self._listeners.add("finished", callback)
 
     def on_terminal(self, callback: Callable) -> None:
         """Subscribe with the event-time snapshot: callback(snapshot, success, message, data)."""
         with self._lock:
-            self._listeners["terminal"].append(callback)
+            self._listeners.add("terminal", callback)
 
     def on_updated(self, callback: Callable[[str], None]) -> None:
         """Register a task snapshot/progress listener.
@@ -195,7 +189,7 @@ class TaskManager:
         GUI consumers can subscribe without polling or touching worker threads.
         """
         with self._lock:
-            self._listeners["updated"].append(callback)
+            self._listeners.add("updated", callback)
 
     def on_completed(self, callback) -> None:
         """[Deprecated] 注册任务完成回调。请使用 on_finished。
@@ -203,13 +197,8 @@ class TaskManager:
         callback(task_id, result_dict)
         """
 
-        def _wrapper(task_id, success, message, data):
-            if success:
-                callback(task_id, data or {})
-
         with self._lock:
-            self._listener_wrappers.setdefault(callback, []).append(_wrapper)
-        self.on_finished(_wrapper)
+            self._listeners.add_legacy(callback, success=True)
 
     def on_failed(self, callback) -> None:
         """[Deprecated] 注册任务失败回调。请使用 on_finished。
@@ -217,27 +206,18 @@ class TaskManager:
         callback(task_id, error_message)
         """
 
-        def _wrapper(task_id, success, message, data):
-            if not success:
-                callback(task_id, message)
-
         with self._lock:
-            self._listener_wrappers.setdefault(callback, []).append(_wrapper)
-        self.on_finished(_wrapper)
+            self._listeners.add_legacy(callback, success=False)
 
     def remove_listener(self, callback) -> None:
         """移除已注册的回调（从 completed、failed 和 finished 列表中都尝试移除）。"""
         with self._lock:
-            callbacks = [callback, *self._listener_wrappers.pop(callback, [])]
-            for key in ("completed", "failed", "finished", "terminal", "updated"):
-                self._listeners[key] = [item for item in self._listeners[key] if item not in callbacks]
+            self._listeners.remove(callback)
 
     def _notify_updated(self, task_id: str) -> None:
         with self._lock:
-            listeners = list(self._listeners.get("updated", []))
-        dispatch = TaskManager._dispatcher
-        for callback in listeners:
-            dispatch(lambda c=callback, t=task_id: self._safe_callback(c, t))
+            listeners = self._listeners.snapshot("updated")
+        dispatch_callbacks(TaskManager._dispatcher, listeners, task_id)
 
     # ── 公开 API ──────────────────────────────────────────────
 
@@ -489,9 +469,8 @@ class TaskManager:
                 handle.result = data
                 handle.message = message
                 handle.notified = True
-            finished = list(self._listeners.get("finished", []))
-            terminal = list(self._listeners.get("terminal", []))
-            legacy = list(self._listeners.get("completed" if success else "failed", []))
+            finished = self._listeners.snapshot("finished")
+            terminal = self._listeners.snapshot("terminal")
         execution = handle.execution if handle is not None else None
         gate = execution.assistant_gate if execution is not None else None
         if not success and message and gate is not None:
@@ -506,16 +485,8 @@ class TaskManager:
                     logger.exception("Could not deliver task failure diagnostic for %s", task_id)
         event_snapshot = self.get_status(task_id)
         dispatch = TaskManager._dispatcher
-        for cb in terminal:
-            dispatch(lambda c=cb, v=event_snapshot, s=success, m=message, d=data: self._safe_callback(c, v, s, m, d))
-        for cb in finished:
-            dispatch(lambda c=cb, t=task_id, s=success, m=message, d=data: self._safe_callback(c, t, s, m, d))
-        if success:
-            for cb in legacy:
-                dispatch(lambda c=cb, t=task_id, d=data or {}: self._safe_callback(c, t, d))
-        else:
-            for cb in legacy:
-                dispatch(lambda c=cb, t=task_id, m=message: self._safe_callback(c, t, m))
+        dispatch_callbacks(dispatch, terminal, event_snapshot, success, message, data)
+        dispatch_callbacks(dispatch, finished, task_id, success, message, data)
 
     def notify_completed(self, task_id: str, result: dict) -> None:
         """[Deprecated] 通知任务成功完成。请使用 notify_finished。"""
@@ -524,14 +495,6 @@ class TaskManager:
     def notify_failed(self, task_id: str, error: str) -> None:
         """[Deprecated] 通知任务失败/取消。请使用 notify_finished。"""
         self.notify_finished(task_id, False, error)
-
-    @staticmethod
-    def _safe_callback(cb, *args) -> None:
-        """在回调外层包装 try/except，隔离单回调异常。"""
-        try:
-            cb(*args)
-        except Exception as exc:
-            logger.warning("TaskManager 回调异常: %s", exc)
 
     def cleanup(self, task_id: str) -> None:
         """移除已完成/已取消的任务句柄。确保线程 join。(O9)"""
@@ -601,12 +564,8 @@ class TaskManager:
                 for tid in instance.list_all():
                     instance.cleanup(tid)
                 # Phase 1: 清理回调列表，防止悬空引用
-                cls._instance._listeners["completed"].clear()
-                cls._instance._listeners["failed"].clear()
-                cls._instance._listeners["finished"].clear()
-                cls._instance._listeners["terminal"].clear()
-                cls._instance._listeners["updated"].clear()
-                cls._instance._listener_wrappers.clear()
+                with instance._lock:
+                    instance._listeners.clear()
                 cls._instance._refs.clear()
                 cls._instance._owners.clear()
                 if cls._instance._owns_runtime:

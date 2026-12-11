@@ -7,8 +7,7 @@
 
 from collections.abc import Callable
 from copy import deepcopy
-from dataclasses import dataclass, replace
-import json
+from dataclasses import dataclass
 import logging
 import time
 
@@ -17,6 +16,7 @@ from transbridge.application.tools.contracts import ToolInvocation
 from transbridge.smart_assistant.reflexion.retry_executor import ToolRetryExecutor
 from transbridge.smart_assistant.reflexion.retry_handler import RetryHandler
 from transbridge.smart_assistant.step_execution import execute_retrying_step, reject_step
+from transbridge.smart_assistant.tool_observation_publisher import ToolObservationPublisher
 from transbridge.smart_assistant.tools.base import ToolResult
 
 logger = logging.getLogger(__name__)
@@ -79,7 +79,9 @@ class ToolExecutionHandler:
         self._choose_artifact_output = choose_artifact_output
         self._confirmation_authority = ConfirmationAuthority(ttl_seconds=60.0)
         self._fallback_owner_id = f"gui:{id(ctx)}"
-        self._structured_observations: list = []
+        self._observations = ToolObservationPublisher(
+            conversation_manager, self._on_system_message, self._on_tool_result
+        )
         self._retry_handler = retry_handler or RetryHandler(llm_client_provider=llm_client_provider)
         self._retry_executor = ToolRetryExecutor(self._retry_handler)
 
@@ -529,49 +531,7 @@ class ToolExecutionHandler:
             skip_react_continue: 为 True 时不触发 ReAct 继续（批量场景由调用方统一触发）。
             mode: "react" 或 "plan"，plan 模式下不触发 ReAct 继续。
         """
-        tool_name = step.get("tool", "?")
-        # Normalize to ToolResult
-        if isinstance(result, ToolResult):
-            tr = result
-        elif isinstance(result, dict):
-            tr = ToolResult(
-                success=result.get("success", True),
-                message=result.get("message", result.get("error", "")),
-                data=result.get("data"),
-            )
-        else:
-            tr = ToolResult(success=False, message=str(result))
-
-        observation = tr.to_structured_observation(tool_name)
-        safe_message = str(observation.result.get("message", ""))
-        self._on_tool_result(
-            step if result_step is None else result_step,
-            replace(tr, message=safe_message),
-        )
-        # UI display (simple status line) uses the same typed business projection.
-        self._on_system_message(
-            f"[{'OK' if tr.success else 'FAIL'}] {tool_name}: {safe_message or ('完成' if tr.success else '失败')}"
-        )
-        # LLM display and authoritative structured result remain separate.
-        self._structured_observations.append(observation)
-        tool_call_id = str(step.get("tool_call_id", ""))
-        add_tool_result = getattr(self._conversation, "add_tool_result", None)
-        if tool_call_id and callable(add_tool_result):
-            add_tool_result(
-                tool_call_id,
-                tool_name,
-                observation.to_dict(),
-                display_summary=observation.display_summary,
-                is_error=not tr.success,
-            )
-        else:
-            self._conversation.add_observation(tool_name, json.dumps(observation.to_dict(), ensure_ascii=False))
-        record_structured = getattr(self._conversation, "add_structured_observation", None)
-        if callable(record_structured):
-            record_structured(tool_name, observation.to_dict())
-
-        if tr.success and tool_name == "get_tool_help":
-            self._load_requested_tool_namespaces(step.get("args", {}))
+        self._observations.publish(step, result, result_step=result_step)
 
         # FR12: plan 模式下不触发 ReAct 继续；通过 on_step_completed 通知 Controller
         if not skip_react_continue and mode != "plan":
@@ -580,22 +540,7 @@ class ToolExecutionHandler:
     def get_structured_observations(self) -> tuple:
         """Return complete business results, independent from LLM display text."""
 
-        return tuple(self._structured_observations)
-
-    def _load_requested_tool_namespaces(self, args: dict) -> None:
-        load_namespaces = getattr(self._conversation, "load_tool_namespaces", None)
-        if not callable(load_namespaces):
-            return
-        requested = {item.strip() for item in str(args.get("namespace", "")).split(",") if item.strip()}
-        tool_name = str(args.get("tool", "")).strip()
-        if tool_name:
-            from .tool_registry import ToolRegistry
-
-            for namespace, specs in ToolRegistry.list_all_namespaces().items():
-                if any(spec.name == tool_name for spec in specs):
-                    requested.add(namespace)
-                    break
-        load_namespaces(requested)
+        return self._observations.get_structured_observations()
 
     # ── 自动模式批量执行 ──────────────────────────────────
     # M62: auto_execute_steps 已迁移至 ChatWidget._auto_execute_steps，

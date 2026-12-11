@@ -294,7 +294,7 @@ def test_open_plugin_skips_blank_originals_and_uses_desktop_dictionary(
     entry = next(item for item in PluginParser().parse_plugin(path) if item.original == "Greeting")
     monkeypatch.setattr("transbridge.translation_memory.library.default_library_dir", lambda: project.root / "terms")
     monkeypatch.setattr(
-        "transbridge.ui.coordinators.parse_coordinator._apply_dictionary_to_collection", apply_open_file_dictionary
+        "transbridge.ui.coordinators.open_file_coordinator.apply_open_file_dictionary", apply_open_file_dictionary
     )
     DictionaryLibrary().save([replace(entry, translation="From dictionary", stage=1)], "Terms")
     start(project, host, [path])

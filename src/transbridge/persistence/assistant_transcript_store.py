@@ -18,7 +18,7 @@ from transbridge.application.assistant_requests.transcript import (
 from .v2.filesystem import OsPersistenceFilesystem, PersistenceFilesystemPort, RepositoryPaths
 from .v2.ids import SessionId
 from .v2.models import AtomicWriteError, BackupVerificationError, PathBoundaryError
-from .v2.repository import _mutation_lock_for
+from .v2.project_write_lock import project_write_lock_for
 from .v2.schema import parse_json_bytes, serialize_document
 from .v2.session_write_lease import session_write_lease
 
@@ -46,7 +46,7 @@ class AssistantTranscriptStore:
     def __init__(self, root: str, filesystem: PersistenceFilesystemPort | None = None) -> None:
         self._filesystem = filesystem or OsPersistenceFilesystem()
         self._paths = RepositoryPaths(root, self._filesystem)
-        self._lock = _mutation_lock_for(root, self._filesystem)
+        self._lock = project_write_lock_for(root, self._filesystem)
 
     def append(
         self,

@@ -53,6 +53,7 @@ def test_configuration_failure_has_recoverable_public_message(monkeypatch):
 
 
 def test_execution_resolves_changed_credentials_with_unchanged_ini_timestamp(monkeypatch):
+    from transbridge.smart_assistant.conversation_client import ConversationClientCache
     from transbridge.smart_assistant.conversation_orchestrator import ConversationOrchestrator
 
     config = LLMConfig(model="example")
@@ -66,11 +67,14 @@ def test_execution_resolves_changed_credentials_with_unchanged_ini_timestamp(mon
         return client
 
     monkeypatch.setattr("transbridge.infra.llm_client.create_llm_client", create)
-    orchestrator = SimpleNamespace(_llm_client=None, _llm_client_config_hash=None, _llm_config_mtime=None)
+    orchestrator = SimpleNamespace(_client_cache=ConversationClientCache(), _llm_config_mtime=None)
     assert ConversationOrchestrator._get_llm_client(orchestrator) is None
     config.api_key = "secret-added-to-credential-store"
     first = ConversationOrchestrator._get_llm_client(orchestrator)
     assert first is not None and len(created) == 1
     assert ConversationOrchestrator._get_llm_client(orchestrator) is first
+    config.llm_max_retries += 1
+    assert ConversationOrchestrator._get_llm_client(orchestrator) is not first
+    assert len(created) == 2
     config.api_key = ""
     assert ConversationOrchestrator._get_llm_client(orchestrator) is None
