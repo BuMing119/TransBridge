@@ -13,13 +13,13 @@ from uuid import uuid4
 from transbridge.application.categorized_upload import UploadSource
 from transbridge.application.categorized_upload.classification import source_directory_names
 from transbridge.application.categorized_upload.diagnostics import timed_phase
-from transbridge.application.sync import ConflictPolicy, SyncAction
 from transbridge.application.sync.batch_download import (
     BatchDownloadSource,
     plan_batch_download,
     snapshots_from_entries,
 )
 from transbridge.application.sync.download_review import DownloadDecision
+from transbridge.application.sync.models import ConflictPolicy, SyncAction
 from transbridge.application.tasks import TaskCancelled
 from transbridge.application.translation.result_merge import (
     ResultConflictPolicy,

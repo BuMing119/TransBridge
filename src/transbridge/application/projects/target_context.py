@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from transbridge.application.projects import ParaTranzTargetResolver, ParaTranzTargetStatus
+from transbridge.application.projects.remote_binding import ParaTranzTargetResolver, ParaTranzTargetStatus
 
 
 def resolved_paratranz_target(context, *, explicit_project_id=None):

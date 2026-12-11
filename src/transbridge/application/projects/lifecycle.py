@@ -30,6 +30,8 @@ from transbridge.persistence.v2.variant import VariantChangeSet, VariantSnapshot
 
 from .active_edit_rules import (
     build_content_candidate,
+    changes_source_inputs,
+    project_update_receipt,
     require_edit_target,
     validate_content_edit,
     validate_project_update,
@@ -76,6 +78,9 @@ from .transition_preparation import (
     active_signature,
     prepare_transition_candidate,
     release_leases,
+    require_owned_transition,
+    resolve_transition_decision,
+    validate_provisioning_candidate,
 )
 
 
@@ -169,69 +174,30 @@ class ProjectLifecycleService:
         expected_active_signature: ActiveSignature | EllipsisType = Ellipsis,
     ) -> OperationResult[dict[str, Any]]:
         with self._lock:
-            if dirty_decision is not None and not isinstance(dirty_decision, DirtyDecision):
-                try:
-                    dirty_decision = DirtyDecision(dirty_decision)
-                except ValueError:
-                    return _failed(
-                        "DIRTY_DECISION_INVALID",
-                        "Dirty decision must be save, discard, or cancel.",
-                        ErrorCategory.INPUT,
-                        context,
-                    )
-            if (
-                context.project_id is not None
-                and target.project_ref is not None
-                and context.project_id != target.project_ref.identity.value
-            ):
-                return _failed(
-                    "PROJECT_CONTEXT_MISMATCH",
-                    "The request context targets a different Project.",
-                    ErrorCategory.PERMISSION,
+            try:
+                decision = resolve_transition_decision(
+                    target,
                     context,
+                    self._active,
+                    dirty_decision=dirty_decision,
+                    expected_active_signature=expected_active_signature,
                 )
-            if (
-                context.variant_id is not None
-                and target.variant_ref is not None
-                and context.variant_id != target.variant_ref.identity.value
-            ):
-                return _failed(
-                    "VARIANT_CONTEXT_MISMATCH",
-                    "The request context targets a different Variant.",
-                    ErrorCategory.PERMISSION,
-                    context,
+            except DomainError as exc:
+                return OperationResult.failed(exc, run_id=context.run_id)
+            if decision is DirtyDecision.CANCEL:
+                return OperationResult.cancelled(
+                    Diagnostic(
+                        "LIFECYCLE_TRANSITION_CANCELLED",
+                        "The lifecycle transition was cancelled before target loading.",
+                        DiagnosticSeverity.INFO,
+                        ErrorCategory.CANCELLED,
+                    ),
+                    run_id=context.run_id,
                 )
-            if expected_active_signature is not Ellipsis and expected_active_signature != active_signature(
-                self._active
-            ):
-                return _failed(
-                    "PREPARED_TRANSITION_STALE",
-                    "The active lifecycle changed while the target Project was being prepared.",
-                    ErrorCategory.CONFLICT,
-                    context,
-                )
-            if self._active is not None and self._active.dirty:
-                if dirty_decision is None:
-                    return _failed(
-                        "DIRTY_DECISION_REQUIRED",
-                        "The active Project or Variant has unpersisted changes and requires an explicit decision.",
-                        ErrorCategory.PREREQUISITE,
-                        context,
-                    )
-                if dirty_decision is DirtyDecision.CANCEL:
-                    return OperationResult.cancelled(
-                        Diagnostic(
-                            "LIFECYCLE_TRANSITION_CANCELLED",
-                            "The lifecycle transition was cancelled before target loading.",
-                            DiagnosticSeverity.INFO,
-                            ErrorCategory.CANCELLED,
-                        ),
-                        run_id=context.run_id,
-                    )
-                if dirty_decision is DirtyDecision.SAVE:
-                    saved = self.save_active(context)
-                    if not saved.is_success and not translations_were_saved(saved):
-                        return cast(OperationResult[dict[str, Any]], saved)
+            if decision is DirtyDecision.SAVE:
+                saved = self.save_active(context)
+                if not saved.is_success and not translations_were_saved(saved):
+                    return cast(OperationResult[dict[str, Any]], saved)
 
             try:
                 prepared = prepare_transition_candidate(
@@ -251,21 +217,10 @@ class ProjectLifecycleService:
 
     def commit_transition(self, token: str, context: RequestContext) -> OperationResult[dict[str, Any]]:
         with self._lock:
-            prepared = self._prepared.get(token)
-            if prepared is None:
-                return _failed(
-                    "PREPARED_TRANSITION_INVALID",
-                    "The prepared transition is unknown, expired, or already consumed.",
-                    ErrorCategory.CONFLICT,
-                    context,
-                )
-            if prepared.public["owner_id"] != context.owner_id:
-                return _failed(
-                    "PREPARED_TRANSITION_OWNER_MISMATCH",
-                    "The prepared transition belongs to another owner.",
-                    ErrorCategory.PERMISSION,
-                    context,
-                )
+            try:
+                prepared = require_owned_transition(self._prepared.get(token), context)
+            except DomainError as exc:
+                return OperationResult.failed(exc, run_id=context.run_id)
             self._prepared.pop(token)
             if prepared.public["expected_generation"] != self._generation or prepared.old_signature != active_signature(
                 self._active
@@ -349,41 +304,17 @@ class ProjectLifecycleService:
         """Publish a new Project while holding the lifecycle generation lock."""
 
         with self._lock:
-            if expected_generation != self._generation or expected_active_signature != active_signature(self._active):
-                return _failed(
-                    "PROJECT_PROVISIONING_STALE",
-                    "The active lifecycle changed after the Project preview was prepared.",
-                    ErrorCategory.CONFLICT,
-                    context,
+            try:
+                validate_provisioning_candidate(
+                    provisioning,
+                    candidate,
+                    self._active,
+                    generation=self._generation,
+                    expected_generation=expected_generation,
+                    expected_active_signature=expected_active_signature,
                 )
-            if self._active is not None and self._active.dirty:
-                return _failed(
-                    "ACTIVE_SAVE_REQUIRED",
-                    "Save or discard the active Project changes before creating another Project.",
-                    ErrorCategory.PREREQUISITE,
-                    context,
-                )
-            if candidate.project_ref != provisioning.project_ref:
-                return _failed(
-                    "PROJECT_PROVISIONING_CANDIDATE_MISMATCH",
-                    "The prepared Project candidate does not match its persistence mutation.",
-                    ErrorCategory.CONFLICT,
-                    context,
-                )
-            if candidate.formal_variant_ref != provisioning.variant_ref or candidate.variant is None:
-                return _failed(
-                    "PROJECT_PROVISIONING_VARIANT_MISMATCH",
-                    "The prepared default Variant does not match its persistence mutation.",
-                    ErrorCategory.CONFLICT,
-                    context,
-                )
-            if candidate.variant.snapshot() != provisioning.variant:
-                return _failed(
-                    "PROJECT_PROVISIONING_SNAPSHOT_MISMATCH",
-                    "The prepared Variant changed before Project publication.",
-                    ErrorCategory.CONFLICT,
-                    context,
-                )
+            except DomainError as exc:
+                return OperationResult.failed(exc, run_id=context.run_id)
 
             old = self._active
             try:
@@ -450,21 +381,10 @@ class ProjectLifecycleService:
 
     def discard_prepared(self, token: str, context: RequestContext) -> OperationResult[None]:
         with self._lock:
-            prepared = self._prepared.get(token)
-            if prepared is None:
-                return _failed(
-                    "PREPARED_TRANSITION_INVALID",
-                    "The prepared transition is unknown, expired, or already consumed.",
-                    ErrorCategory.CONFLICT,
-                    context,
-                )
-            if prepared.public["owner_id"] != context.owner_id:
-                return _failed(
-                    "PREPARED_TRANSITION_OWNER_MISMATCH",
-                    "The prepared transition belongs to another owner.",
-                    ErrorCategory.PERMISSION,
-                    context,
-                )
+            try:
+                prepared = require_owned_transition(self._prepared.get(token), context)
+            except DomainError as exc:
+                return OperationResult.failed(exc, run_id=context.run_id)
             self._prepared.pop(token)
             self._safe_release(prepared.leases)
             return OperationResult.completed(run_id=context.run_id)
@@ -611,10 +531,7 @@ class ProjectLifecycleService:
             except DomainError as exc:
                 return OperationResult.failed(exc, run_id=context.run_id)
 
-            if (
-                project.envelope.revision != active.project.envelope.revision
-                or variant.source_fingerprints != active.variant.snapshot().source_fingerprints
-            ):
+            if changes_source_inputs(active, project, variant):
                 checked = self._check_pending_variant_save(active, context)
                 if checked is not None and not checked.is_success:
                     return checked
@@ -801,15 +718,8 @@ class ProjectLifecycleService:
                     self._event_publisher, event, "The Project update committed, but a projection callback failed."
                 )
             )
-            from .remote_binding import project_paratranz_binding
-
-            binding = project_paratranz_binding(project)
             return OperationResult.completed(
-                {
-                    "project_id": self._active.project_ref.identity.value,
-                    "project_revision": project.envelope.revision,
-                    "paratranz_binding": None if binding is None else binding.to_dict(),
-                },
+                project_update_receipt(self._active, project),
                 diagnostics=tuple(diagnostics),
                 run_id=context.run_id,
             )

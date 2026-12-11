@@ -1,159 +1,15 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Typed task-center actions over immutable history and recovery catalogs."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from enum import StrEnum
-import threading
-from typing import Protocol
-
-from transbridge.application.contracts import JobRef
-
-from .activity import TaskActionAvailability, TaskNavigationIntent, TaskOwnerScope
-from .history import TASKS_MANAGE_PERMISSION, TaskHistoryPort, TaskHistoryRecord
-from .models import OwnerRef
-from .recovery import RecoveryCatalog, TaskRecoveryAvailability
-from .retry import TaskRetryContext, TaskRetryIntentRegistry
-
-
-class TaskCenterAction(StrEnum):
-    RECOVER = "recover"
-    RETRY = "retry"
-    OPEN_RESULT = "open_result"
-    OPEN_LOG = "open_log"
-
-
-class TaskCenterActionError(RuntimeError):
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(message)
-        self.code = code
-
-
-@dataclass(frozen=True, slots=True)
-class TaskCenterItem:
-    """Safe UI projection; the underlying record remains behind the use case."""
-
-    source: str
-    key: str
-    run_id: str | None
-    display_name: str
-    state_label: str
-    revision: int | None
-    available_actions: TaskActionAvailability
-    reason_message: str = ""
-    retry_requires_preparation: bool = False
-
-
-@dataclass(frozen=True, slots=True)
-class TaskCenterActionResult:
-    job_ref: JobRef | None = None
-    navigation: TaskNavigationIntent | None = None
-
-
-class TaskRecoveryIntent(Protocol):
-    def __call__(self, candidate: TaskRecoveryAvailability, actor: OwnerRef) -> JobRef: ...
-
-
-class TaskHistoryNavigator(Protocol):
-    def resolve(
-        self,
-        record: TaskHistoryRecord,
-        actor: OwnerRef,
-        action: TaskCenterAction,
-    ) -> TaskNavigationIntent | None: ...
-
-
-class TaskRecoveryIntentRegistry:
-    """Feature-owned checkpoint recovery handlers keyed by authoritative job type."""
-
-    def __init__(self) -> None:
-        self._handlers: dict[str, TaskRecoveryIntent] = {}
-        self._lock = threading.RLock()
-        self._request_preflight = None
-
-    def set_request_preflight(self, callback) -> None:
-        """Composition-root check before a feature resumes any old checkpoint."""
-        self._request_preflight = callback
-
-    def register(self, job_type: str, handler: TaskRecoveryIntent) -> None:
-        if not job_type.strip():
-            raise ValueError("recovery job_type must not be empty")
-        with self._lock:
-            existing = self._handlers.get(job_type)
-            if existing is not None and existing is not handler:
-                raise ValueError(f"recovery intent for {job_type!r} is already registered")
-            self._handlers[job_type] = handler
-
-    def supports(self, job_type: str) -> bool:
-        with self._lock:
-            return job_type in self._handlers
-
-    def recover(self, candidate: TaskRecoveryAvailability, actor: OwnerRef) -> JobRef:
-        if not candidate.recoverable:
-            raise TaskCenterActionError(
-                candidate.reason_code or "checkpoint_not_recoverable",
-                candidate.reason_message or "此检查点当前不可恢复。",
-            )
-        if candidate.owner is None or (
-            TASKS_MANAGE_PERMISSION not in actor.permissions and candidate.owner != TaskOwnerScope.from_owner(actor)
-        ):
-            raise TaskCenterActionError("owner_mismatch", "当前任务所有者不能访问此检查点。")
-        if self._request_preflight is not None:
-            self._request_preflight(candidate.run_id, candidate.owner, actor)
-        with self._lock:
-            handler = self._handlers.get(candidate.job_type)
-        if handler is None:
-            raise TaskCenterActionError("recovery_intent_unregistered", "此任务没有已注册的恢复处理器。")
-        ref = handler(candidate, actor)
-        if candidate.owner is not None and ref.owner_id != candidate.owner.owner_id:
-            raise TaskCenterActionError("recovery_owner_mismatch", "恢复任务必须留在原任务所有者范围内。")
-        return ref
-
-
-class TaskHistoryNavigationRegistry:
-    """Resolves opaque artifacts to shell intents without interpreting paths."""
-
-    def __init__(self) -> None:
-        self._handlers: dict[str, TaskHistoryNavigator] = {}
-        self._lock = threading.RLock()
-
-    def register(self, job_type: str, navigator: TaskHistoryNavigator) -> None:
-        if not job_type.strip():
-            raise ValueError("navigation job_type must not be empty")
-        with self._lock:
-            existing = self._handlers.get(job_type)
-            if existing is not None and existing is not navigator:
-                raise ValueError(f"task navigator for {job_type!r} is already registered")
-            self._handlers[job_type] = navigator
-
-    def resolve(
-        self,
-        record: TaskHistoryRecord,
-        actor: OwnerRef,
-        action: TaskCenterAction,
-    ) -> TaskNavigationIntent | None:
-        if action not in {TaskCenterAction.OPEN_RESULT, TaskCenterAction.OPEN_LOG}:
-            raise ValueError("navigation registry only accepts open actions")
-        if not record.visible_to(actor):
-            return None
-        with self._lock:
-            navigator = self._handlers.get(record.job_type)
-        return None if navigator is None else navigator.resolve(record, actor, action)
-
-    def prepare_retry(self, record: TaskHistoryRecord, actor: OwnerRef) -> TaskNavigationIntent | None:
-        """Open feature-owned preparation; this never submits or replays a task."""
-        if not record.visible_to(actor):
-            return None
-        with self._lock:
-            navigator = self._handlers.get(record.job_type)
-        prepare = getattr(navigator, "prepare_retry", None)
-        return None if prepare is None else prepare(record, actor)
-
-    def unregister(self, job_type: str, navigator: TaskHistoryNavigator) -> None:
-        with self._lock:
-            if self._handlers.get(job_type) is navigator:
-                self._handlers.pop(job_type)
+from ..activity import TaskActionAvailability, TaskNavigationIntent
+from ..history import TaskHistoryPort, TaskHistoryRecord
+from ..models import OwnerRef
+from ..recovery import RecoveryCatalog, TaskRecoveryAvailability
+from ..retry import TaskRetryContext, TaskRetryIntentRegistry
+from .contracts import TaskCenterAction, TaskCenterActionError, TaskCenterActionResult, TaskCenterItem
+from .navigation import TaskHistoryNavigationRegistry
+from .recovery import TaskRecoveryIntentRegistry
 
 
 class TaskCenterActions:
@@ -317,16 +173,3 @@ class TaskCenterActions:
                     break
                 return candidate
         raise TaskCenterActionError("recovery_stale", "恢复记录已变化，请刷新任务目录后重试。")
-
-
-__all__ = [
-    "TaskCenterAction",
-    "TaskCenterActionError",
-    "TaskCenterActionResult",
-    "TaskCenterActions",
-    "TaskCenterItem",
-    "TaskHistoryNavigationRegistry",
-    "TaskHistoryNavigator",
-    "TaskRecoveryIntent",
-    "TaskRecoveryIntentRegistry",
-]
