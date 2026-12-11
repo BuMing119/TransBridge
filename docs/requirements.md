@@ -2000,9 +2000,9 @@ ChatWidget 保留职责：UI 渲染（bubble/card/thinking indicator/system mess
 
 <a id="fr34-hotspot-modularity-governance"></a>
 
-### FR34：全仓热点模块职责收敛与分级棘轮门禁治理
+### FR34：热点模块职责复审
 
-草稿（2026-12-08），尚未实施：针对全仓扫描识别的 16 项硬门槛超限模块（`>700` 行或 `>40` 方法）、逼近硬门槛临界模块及 `ui/` 既有循环导入与跨组件私有访问债务，在零用户可见行为/视觉变化、零并发与事务退化、零公共接口破坏的前提下，建立全仓两级（硬门槛阻断 + 复审区提示）棘轮门禁、豁免到期契约、四大高敏核心链路（后处理/工作台表格与分页/自动翻译流式批次/工程生命周期）行为保真收敛、术语模型与宽接口渐进演进及失效死代码根因清理要求。详细范围与验收标准统一维护于 [FR34 文档](requirements/hotspot-modularity-governance.md)，配套架构与拆分顺序见 [ADR-056](adr/056-codebase-hotspot-governance-and-modularity-ratchet.md)（提议）与[实施计划](../plans/hotspot-modularity-governance/plan.md)（草稿）。
+原清单已复核（2026-12-10）。以规则归属、状态写入和公开依赖评估维护成本，按真实入口的结构变化与行为回归验收。见 [FR34](requirements/hotspot-modularity-governance.md)、[ADR-056](adr/056-codebase-hotspot-governance-and-modularity-ratchet.md) 与[实施计划](../plans/hotspot-modularity-governance/plan.md)。
 
 ## 6. 需求变更历史
 

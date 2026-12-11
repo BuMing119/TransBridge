@@ -1,5 +1,17 @@
 # 变更日志索引
 
+- 2026-12-11 [S13 仓储、变体与自动翻译业务包](hotspot-modularity-governance/maintainability/2026-12-11-002-feature-packages.md)。
+- 2026-12-11 [全量复查 26 个超过 600 行的文件与类](hotspot-modularity-governance/maintainability/2026-12-11-001-600-line-review.md)。
+- 2026-12-10 [原热点治理清单 S01–S12 复核、实现与验收](hotspot-modularity-governance/maintainability/2026-12-10-002-full-checklist.md)。
+
+- 2026-12-10 [按维护成本复核前三轮热点治理](hotspot-modularity-governance/maintainability/2026-12-10-001-maintenance-boundaries.md)。
+
+- 2026-12-10 [第三轮热点治理：流式恢复、后处理、XML 模板和工程标签](hotspot-modularity-governance/round-03/2026-12-10-001-translation-and-writeback.md)。
+
+- 2026-12-10 [第二轮热点职责复审](hotspot-modularity-governance/round-02/2026-12-10-001-responsibility-review.md)。
+
+- 2026-12-10 [热点治理首轮：分页状态、裁决规则、术语写入与审计](hotspot-modularity-governance/story-01-03-and-07/2026-12-10-001-review-and-refactor.md)。
+
 - 2026-12-08 [修复 Skyrim 插件写回后的世界空间 CELL 索引错位，并加入发布回读校验](maintenance/skyrim-world-offsets/2026-12-08-001-relocate-world-cell-offsets.md)。
 - 2026-12-08 [全仓热点模块职责收敛与分级棘轮门禁治理 — 需求（FR34）、架构（ADR-056）与重排重构规划（S01–S12）](hotspot-modularity-governance/design/2026-12-08-001-热点治理需求架构与重构规划.md)。
 - 2026-12-07 [修复术语提取的停止目标、按钮启用时机和空项目首屏主按钮](terminology-workbench-ux-overhaul/story-01-to-03/2026-12-07-002-build-cancellation-and-empty-state.md)。

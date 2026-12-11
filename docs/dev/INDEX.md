@@ -64,9 +64,9 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 | `PluginWriter` | `src/transbridge/writer/plugin_writer.py` | ESP/ESM写入器，支持inline/localised模式 |
 | `EETWriter` / `EETBuilder` | `src/transbridge/writer/eet_xml_*.py` | ESP-ESM Translator XML更新器/构建器 |
 | `XTWriter` / `XTBuilder` | `src/transbridge/writer/xt_xml_*.py` | xTranslator XML更新器/构建器 |
-| `AutoTranslator` | `src/transbridge/ai_translator/translator.py` | AI翻译控制器，支持暂停/停止/断点续传 |
-| `TranslatorConfig` | `src/transbridge/ai_translator/translator.py` | 翻译配置（llm_config/esp_path/overwrite） |
-| `TranslationResult` | `src/transbridge/ai_translator/translator.py` | 翻译结果（success/failed/skipped/new_terms） |
+| `AutoTranslator` | `src/transbridge/ai_translator/translator/auto_translator.py` | AI翻译控制器，支持暂停/停止/断点续传 |
+| `TranslatorConfig` | `src/transbridge/ai_translator/translator/config.py` | 翻译配置（llm_config/esp_path/overwrite） |
+| `TranslationResult` | `src/transbridge/ai_translator/translator/result.py` | 翻译结果（success/failed/skipped/new_terms） |
 | `FilesystemTranslationCheckpointPort` | `src/transbridge/application/translation/candidate_checkpoint.py` | 当前候选恢复存储，按运行身份隔离 |
 | `TermDatabaseManager` | `src/transbridge/ai_translator/term_database.py` | 四来源术语库管理器，支持向量语义检索 |
 | `DynamicTermDatabase` | `src/transbridge/ai_translator/term_database.py` | 动态术语库（按ESP绑定） |

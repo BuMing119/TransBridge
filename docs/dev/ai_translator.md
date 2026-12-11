@@ -10,8 +10,14 @@ AI 自动翻译功能的核心实现，包括 LLM 调用、术语库管理、批
 
 | 文件 | 职责 |
 |------|------|
-| `translator.py` | 翻译主控器，驱动整个翻译流程，支持暂停/停止/断点续传 |
-| `translation_reuse.py` | 普通批次前接纳已有译文候选，保留原批次恢复身份 |
+| `translator/__init__.py` | 对外导出翻译器、配置、结果及流式解析类型 |
+| `translator/auto_translator.py` | 组织批次规划、翻译与后处理，支持暂停、停止和断点续传 |
+| `translator/config.py`、`translator/result.py` | 翻译输入配置和单次运行结果 |
+| `translator/rounds.py`、`translator/batch_runner.py` | 轮次调度与进度记录、单批候选接纳与重试 |
+| `translator/batch_stream.py` | 单次响应的流式解析与重复检测 |
+| `translator/request.py`、`translator/monitored_request.py` | 准备请求内容，管理在途模型调用的取消和退出 |
+| `translator/run_terms.py` | 准备单次运行的术语并接纳新增术语 |
+| `translator/reuse.py` | 普通批次前接纳已有译文候选，保留原批次恢复身份 |
 | `../application/translation/draft_reuse.py` | 已有名称的受保护草稿提交及接续证据，不依赖 Qt |
 | `../ui/tools/ai_translator/task_name_reuse.py` | 项目名称提前提交编排、未完成结果保留 |
 | `term_database.py` | 术语库管理（四来源：dynamic/paratranz/json/excel）+ 向量语义检索 |
@@ -84,7 +90,7 @@ class TermEntry:
 
 ### AutoTranslator
 
-**路径**: `src/transbridge/ai_translator/translator.py`
+从 `transbridge.ai_translator.translator` 导入公开类型。主流程实现见 [auto_translator.py](../../src/transbridge/ai_translator/translator/auto_translator.py)。
 
 **职责**: 翻译流程主控，协调各组件完成批量翻译。支持多插件批量翻译时的术语共享。
 
@@ -153,7 +159,7 @@ progress_callback(
 2. 已有译法通过非空和保护标记检查后，由 `task_name_reuse.py` 调用 `application/translation/draft_reuse.py`：先保存候选，再经暂停/取消、一致性及修订保护提交到各来源的 `TaskDraft.collection`。此时译文已存在、stage 为 2（有疑问）、修订已增加，尚未发送剩余名称的模型请求。
 3. 保存 `CommittedDraftTranslations`：原始输入、提交后精确快照及 commit ID。界面先显示“写入已有译文”，随后显示实际“已写入草稿”的独立名称数；写入阶段的条数按名称出现位置计数。
 4. 仅为没有已有译法的代表名称调用模型。未知名称仍在隔离集合中翻译、校验；失败传播到对应出现位置，已有草稿结果不回退。名称准备结束、无歧义名称发布完成后，放行各来源后续流程。
-5. `AutoTranslator` 校验提前提交证据、范围和当前草稿。已写入项不再进入候选接纳、翻译批次或第二次提交；其原始输入、成功计数及结果证据仍包含在报告内。其余可直填条目由 `translation_reuse.py` 在普通翻译批次前保存候选，仅剩余条目进入三轮模型调度。
+5. `AutoTranslator` 校验提前提交证据、范围和当前草稿。已写入项跳过候选接纳、翻译批次和第二次提交，其原始输入、成功计数及结果证据仍包含在报告内。其余可直填条目由 `translator/reuse.py` 在普通翻译批次前保存候选，仅剩余条目进入三轮模型调度。
 6. 合并本次提交与提前提交的证据。所有成功项按配置继续后处理/校对及最终共享参考差异评估。检测疑点按词条连同原文、上下文、当前译文和参考词一起交给 AI；不因术语字符串不同而拒收或强制重翻。全量复用时翻译模型调用为零；启用校对、质量检测或补充综合校对时，仍可能有相应模型调用。
 7. 任务结果通过既有 `TaskSession` 应用入口写入项目来源。提前写入任务草稿不等于主窗口来源已变更，也不触发项目自动保存。取消或名称准备异常时保留已写入项的诊断与译文，不把尚未完成检查的项标为可应用成功。
 

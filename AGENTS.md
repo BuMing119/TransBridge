@@ -32,7 +32,13 @@
 
 ## Code size and responsibility
 
-- Keep hand-written production classes and modules focused on one cohesive responsibility.
+- Group code by domain within existing layers. Give each independently maintained behavior class its own descriptively named module by default. Local request and result records, protocols, and exceptions can stay with their owner. Keep related pure functions together.
+- When one feature has several collaborating implementations, group them in a feature package. Keep its public imports in `__init__.py` and import sibling implementations directly inside the package. Preserve existing public paths when converting a module to a package. A single cohesive implementation can remain a module.
+- Keep each business decision in one place. Components that enforce different policies may share a locator or parser without sharing their write or conflict policy. Keep deterministic rules testable independently of storage, model clients, or Qt.
+- Give each mutable state one owner. Change related values (such as entries, indexes, and revisions) through the same command or transaction. Queries must not mutate business state. A command may return its committed revision, diagnostics, or result.
+- Consume public operations across modules. Pass the capabilities or values a consumer needs, avoid passing a whole host to traverse private fields, and keep domain and application modules free of UI imports. A callback can deliver a result without reversing the import direction.
+- Use a class for shared state, invariants, or a resource lifecycle. Use functions for independent computations and one-off assembly; request and result data may be plain records. Keep per-run state local to the operation. Prefer composition; introduce a protocol where consumers need a replaceable boundary.
+- Keep orchestration readable at one level of detail. Extract a named step when changing its internals requires understanding unrelated stages. Use early exits when they clarify cleanup. Prefer keyword-only options for ambiguous arguments and introduce a parameter object only when its fields form a domain concept.
 - A file over 500 physical lines or a primary class over 30 methods requires a responsibility review. Over 700 lines or 40 methods must normally be split before further expansion.
 - Do not add new responsibilities to code already above these thresholds. Small, local bug fixes may remain in place, but new features should be extracted as complete, independently testable slices.
 - Split by responsibility and data flow, with explicit public interfaces between modules. Do not hide size in generic helpers, miscellaneous modules, mixins, deep inheritance, or a replacement god Controller/Manager.

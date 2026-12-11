@@ -2,7 +2,7 @@
 
 ## 新增规划（草稿）
 
-- [hotspot-modularity-governance](hotspot-modularity-governance/plan.md)：全仓热点大文件/大类职责收敛与分级棘轮门禁治理（草稿，2026-12-08）；对应 [FR34](../docs/requirements/hotspot-modularity-governance.md)（草稿）与 [ADR-056](../docs/adr/056-codebase-hotspot-governance-and-modularity-ratchet.md)（提议），共 12 个 Story（0/12 实现，含 S01/S03/S04/S05 四份高风险并发与 UI 生命周期交接指南），覆盖全仓 ERROR/WARNING 分级棘轮门禁、后处理死代码清理、工作台表格与异步分页自底向上反耦合、自动翻译流式批次双锁隔离、工程生命周期单锁纯函数瘦身、术语模型/仓储窄端口演进及 UI 循环导入清零。
+- [热点模块职责复审](hotspot-modularity-governance/plan.md)（2026-12-11）。覆盖 S01–S12、超长文件复查及 S13 仓储、变体与自动翻译业务包迁移。
 
 - [translation-memory（词典 UX 模式重构：S14～S18）](translation-memory/plan.md#词典-ux-模式重构计划s14s18已实现)：对应已确认的[翻译词典 UX 模式重构需求](../docs/requirements/dictionary-ux-overhaul.md)，S14～S18 共 5 个 Story（5/5 已实现），覆盖套用分级阶段（路线 A）、排除有疑问入库与 SQLite Schema v4（废除旧库）、手动弹窗反馈、通用设置「术语库 / 翻译词典」拆分与主库外部导入、统一双视图只读搜索窗口及 FOMOD 对齐 Schema v4 精确匹配，见[交付记录](../docs/changelogs/translation-memory/story-14-to-18/2026-12-07-001-dictionary-ux-overhaul.md)。
 

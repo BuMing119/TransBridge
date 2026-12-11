@@ -18,7 +18,7 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 
 ## 需求文档
 
-- [FR34：全仓热点模块职责收敛与分级棘轮门禁治理](requirements/hotspot-modularity-governance.md)：草稿（2026-12-08）；全仓 ERROR/WARNING 两级静态门禁与棘轮水位、豁免纠偏与到期契约、四大高敏核心链路（后处理、工作台表格与分页、自动翻译流式批次、工程生命周期）行为保真收敛、宽接口兼容演进与零调用死代码根因清理。见 [ADR-056](adr/056-codebase-hotspot-governance-and-modularity-ratchet.md)（提议）与[实施计划](../plans/hotspot-modularity-governance/plan.md)（草稿）。
+- [FR34 热点模块职责复审](requirements/hotspot-modularity-governance.md)（原清单已复核）。以规则归属、写入入口和模块公开操作核对维护成本，同时验收结构与行为。
 
 - [翻译词典用户体验（UX）模式重构需求](requirements/dictionary-ux-overhaul.md)：词典套用分级阶段（路线 A）、排除有疑问入库（SQLite Schema v4，废除旧库）、手动弹窗反馈、通用设置「术语库 / 翻译词典」拆分与主库外部导入、统一双视图搜索窗口及 FOMOD 对齐 Schema v4 精确匹配；S14–S18 已实现（2026-12-07），见[实施计划](../plans/translation-memory/plan.md#词典-ux-模式重构计划s14s18已实现)与[交付记录](changelogs/translation-memory/story-14-to-18/2026-12-07-001-dictionary-ux-overhaul.md)。
 
@@ -35,7 +35,7 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 
 ## 架构决策记录 (ADR)
 
-2026-12-08：[ADR-056：全仓热点模块职责收敛模式、并发边界与分级棘轮门禁](adr/056-codebase-hotspot-governance-and-modularity-ratchet.md)（提议），对应 [FR34](requirements/hotspot-modularity-governance.md) 与 [hotspot-modularity-governance 计划](../plans/hotspot-modularity-governance/plan.md)（草稿）；确立全仓分级棘轮门禁、有状态并发核心“单锁宿主+纯函数守卫+无锁局部容器”切分模式、UI 自底向上单向依赖与长生命周期信号显式解绑、以及核心集合/术语仓储宽接口渐进演进边界。
+2026-12-10：[ADR-056 热点模块的职责边界与复审决策](adr/056-codebase-hotspot-governance-and-modularity-ratchet.md)（已实施）。见[实施计划](../plans/hotspot-modularity-governance/plan.md)。
 
 2026-11-14：[ADR-055：项目语言编码策略与来源读取事实](adr/055-project-text-encoding.md)保持提议；项目意图与历史事实分离、逐字段语言备用、严格全量输出、设置不读源和复用来源更新已实现并验证。对应 [FR33](requirements/project-text-encoding.md)，证据和限制见[本轮记录](changelogs/project-text-encoding/story-07-to-12/2026-11-14-001-language-reading-legacy-compatibility.md)。
 
@@ -49,7 +49,7 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 
 | 编号 | 标题 | 状态 |
 |------|------|------|
-| [ADR-056](adr/056-codebase-hotspot-governance-and-modularity-ratchet.md) | 全仓热点模块职责收敛模式、并发边界与分级棘轮门禁 | 📝 提议（2026-12-08）；对应 FR34 草稿规划，尚未实施 |
+| [ADR-056](adr/056-codebase-hotspot-governance-and-modularity-ratchet.md) | 热点模块的职责边界与复审决策 | 已实施（2026-12-10） |
 | [ADR-054](adr/054-project-storage-and-independent-tasks.md) | 翻译数据项目库与独立任务存储 | 已采用；FR32 本地实现与相关验证完成 |
 | [ADR-053](adr/053-eet-binary-io-integration.md) | 二进制 EET 完整来源身份、缓存同步与原格式发布 | 提议；本地实现与相关验证完成，实验性 |
 | [ADR-052](adr/052-sst-io-integration.md) | 完整 SST 来源、原格式写回与插件新建 SSU9 | 提议；本地集成完成，实验性，80份 New ANK 扩展语料通过 |
