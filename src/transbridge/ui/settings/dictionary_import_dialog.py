@@ -32,7 +32,7 @@ from transbridge.application.projects.dictionary_main_import import (
     MainLibraryImportResult,
     import_main_library_from_file,
 )
-from transbridge.config.text_encoding import TextEncodings
+from transbridge.application.projects.source_encoding import context_text_encodings
 from transbridge.translation_memory.library import DictionaryLibrary
 from transbridge.ui.foundation.accessibility import configure_accessible_widget
 from transbridge.ui.foundation.components import (
@@ -88,10 +88,8 @@ class MainLibraryImportDialog(QDialog):
         self._context = context
         self._mode = mode
         self._target_main = target_main.strip()
-        self._base_dir = base_dir
-        self._target_library = target_library
-        if mode == "append" and self._target_library is None:
-            self._target_library = dictionary_library(context, base_dir)
+        self._encodings = context_text_encodings(context)
+        self._target_library = target_library or dictionary_library(context, base_dir, encodings=self._encodings)
         self._worker: ApiWorker | None = None
         self._cancel = Event()
         self._closed = False
@@ -178,17 +176,8 @@ class MainLibraryImportDialog(QDialog):
         pair_row.addWidget(self.browse_pair_btn)
         pair_form.addRow("译文路径", pair_row)
 
-        defaults_repo = getattr(self._context, "text_encoding_defaults", None)
-        default_lang = "chinese"
-        if defaults_repo is not None:
-            try:
-                loaded_lang = getattr(defaults_repo.load(), "target_language", "") or ""
-                if loaded_lang.strip():
-                    default_lang = loaded_lang.strip()
-            except Exception:  # noqa: BLE001
-                pass
-        self.strings_lang_edit = QLineEdit(default_lang, self)
-        self.strings_lang_edit.setPlaceholderText("例如：chinese")
+        self.strings_lang_edit = QLineEdit(self._encodings.target_language, self)
+        self.strings_lang_edit.setPlaceholderText(f"默认使用 {self._encodings.target_language}")
         ComponentStyle.apply_static(self.strings_lang_edit, ComponentKind.INPUT)
         pair_form.addRow("Strings 语言", self.strings_lang_edit)
         root.addLayout(pair_form)
@@ -246,7 +235,7 @@ class MainLibraryImportDialog(QDialog):
         self.browse_pair_btn.setEnabled(has_pair)
         self.strings_lang_edit.setEnabled(mode == "strings-directory")
         if mode == "strings-directory":
-            self.pair_path_edit.setPlaceholderText("选择包含 *_Chinese.strings 的目录")
+            self.pair_path_edit.setPlaceholderText("选择包含目标语言 Strings 文件的目录")
         elif mode == "file":
             self.pair_path_edit.setPlaceholderText("选择已汉化插件、EET、XML、SST 或 JSON 译文文件")
         else:
@@ -335,9 +324,7 @@ class MainLibraryImportDialog(QDialog):
         if pair_mode == "strings-directory" and (not translation_path or not Path(translation_path).is_dir()):
             raise ValueError("请选择有效的 Strings 目录。")
 
-        lib = self._target_library or dictionary_library(self._context, self._base_dir)
-        defaults_repo = getattr(self._context, "text_encoding_defaults", None)
-        encodings = defaults_repo.load() if defaults_repo is not None else TextEncodings()
+        lib = self._target_library
         return MainLibraryImportRequest(
             source_path=source_path,
             main_name=main_name,
@@ -349,9 +336,9 @@ class MainLibraryImportDialog(QDialog):
             format_hint=self.format_combo.currentData(),
             translation_path=translation_path or None,
             translation_format_hint="strings-directory" if pair_mode == "strings-directory" else None,
-            strings_lang=self.strings_lang_edit.text().strip() or "chinese",
+            strings_lang=self.strings_lang_edit.text().strip() or self._encodings.target_language,
             activate=bool(self.activate_check is not None and self.activate_check.isChecked()),
-            **encodings.read_options(),
+            **self._encodings.read_options(),
         )
 
     def _start_import(self) -> None:

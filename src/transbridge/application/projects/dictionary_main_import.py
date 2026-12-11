@@ -147,6 +147,7 @@ def import_main_library_from_file(
         ),
         context,
         apply_dictionary=None,
+        for_main_library=True,
         cancellation=cancellation,
         input_encoding=request.input_encoding,
         source_language=request.source_language,

@@ -79,6 +79,7 @@ def prepare_open_file(
     context: RequestContext,
     *,
     apply_dictionary=None,
+    for_main_library: bool = False,
     allowed_formats: frozenset[FormatId] = OPEN_FILE_FORMATS,
     cancellation=None,
     input_encoding: str = DEFAULT_TEXT_ENCODING,
@@ -141,6 +142,7 @@ def prepare_open_file(
             strings_lang=options.strings_lang,
             context=context,
             target_snapshot=parsed.source_snapshot,
+            for_main_library=for_main_library,
             cancellation=cancellation,
             **read_options,
         )
