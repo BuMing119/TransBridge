@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 
 from tests.plugin_fixtures import write_plugin
-from transbridge.application.io.identity import EntryKey, SourceNamespace
+from transbridge.application.io.identity import EntryKey, ExternalEntryRef, SourceNamespace
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 from transbridge.parser.plugin_parser import PluginParser
 
@@ -83,8 +83,42 @@ def test_ambiguous_target_ids_reject_before_any_update(tmp_path):
     duplicate = replace(entries[1], entry_key=EntryKey(SourceNamespace("other-source"), entries[1].key))
     collection = TranslationEntryCollection([*entries, duplicate])
     before = [entry.snapshot() for entry in collection]
+    revision = collection.collection_revision
+    version = collection.change_journal.version
 
     with pytest.raises(ValueError, match="多个目标词条"):
         collection.update_from_translated_plugin(translated)
 
     assert [entry.snapshot() for entry in collection] == before
+    assert collection.collection_revision == revision
+    assert collection.change_journal.since(version) == set()
+
+
+def test_plugin_import_publishes_matched_replacements_in_one_batch(tmp_path, monkeypatch):
+    source = write_plugin(tmp_path / "source.esp", [(0x800, "First", "Hello"), (0x801, "Second", "Goodbye")])
+    translated = write_plugin(tmp_path / "translated.esp", [(0x800, "First", "你好"), (0x801, "Second", "再见")])
+    entries = [
+        replace(entry, external_refs=(ExternalEntryRef("test", "plugin", entry.id),)) for entry in _collection(source)
+    ]
+    collection = TranslationEntryCollection(entries)
+    revision = collection.collection_revision
+    version = collection.change_journal.version
+    published = []
+    publish = collection.change_journal.publish
+
+    def observe(projected, keys):
+        published.append(tuple(entry.translation for entry in projected.values()))
+        publish(projected, keys)
+
+    monkeypatch.setattr(collection.change_journal, "publish", observe)
+    assert collection.update_from_translated_plugin(translated) == len(entries)
+    assert published == [("你好", "再见")]
+    assert collection.collection_revision.value == revision.value + len(entries)
+    assert collection.change_journal.since(version) == {entry.identity for entry in entries}
+    for entry in entries:
+        updated = collection.get(entry.identity)
+        assert updated.revision == entry.revision.next()
+        assert collection.get_by_external_ref(entry.external_refs[0]) == (updated,)
+
+    assert collection.update_from_translated_plugin(translated, overwrite=True) == 0
+    assert len(published) == 1

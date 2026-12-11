@@ -26,12 +26,12 @@ from transbridge.application.io.operation_write import (
 )
 from transbridge.application.io.plugin_localized_sources import (
     localized_physical_inputs,
+    snapshot_localized_sources,
     validate_localized_snapshot,
 )
+from transbridge.application.io.plugin_publication_source import parse_plugin_snapshot
 from transbridge.application.io.plugin_write import (
-    _blocking_stage_diagnostics,
-    _parser_from_snapshot,
-    _snapshot_localized_sources,
+    blocking_stage_diagnostics,
 )
 from transbridge.application.io.publish import (
     BackupPolicy,
@@ -88,13 +88,13 @@ def prepare_plugin_source(
         raise RuntimeError(f"FOMOD_PLUGIN_PARSE_FAILED:{codes}")
     snapshot = parsed.source_snapshot
     _validate_localized_source(snapshot)
-    if dict(snapshot.metadata).get("localized_lookup_detected") and not _snapshot_localized_sources(snapshot):
+    if dict(snapshot.metadata).get("localized_lookup_detected") and not snapshot_localized_sources(snapshot):
         raise RuntimeError(
             "FOMOD_PLUGIN_LOCALIZED_SNAPSHOT_UNAVAILABLE:localized Strings cannot be captured for writing"
         )
     # Reconstruct from captured bytes, rather than trusting entries read before
     # companion Strings snapshots were captured by the format adapter.
-    _parser, entries = _parser_from_snapshot(snapshot)
+    _parser, entries = parse_plugin_snapshot(snapshot)
     frozen_namespace = SourceNamespace(dict(snapshot.metadata)["source_namespace"])
 
     def _with_locator_metadata(entry):
@@ -183,7 +183,7 @@ def publish_plugin_collection(
     if not checked.ready:
         codes = ",".join(item.code for item in checked.checks if not item.passed and not item.warning)
         stage_codes = ",".join(
-            item.code for item in _blocking_stage_diagnostics(_translation_entries(entries), DEFAULT_STAGE_POLICY)
+            item.code for item in blocking_stage_diagnostics(_translation_entries(entries), DEFAULT_STAGE_POLICY)
         )
         if stage_codes:
             codes = f"{codes},{stage_codes}"

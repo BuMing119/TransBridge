@@ -1,8 +1,23 @@
-from xml.etree.ElementTree import Element
+from xml.etree.ElementTree import Element, fromstring
 
 import pytest
 
-from transbridge.parser.eet_parser import EET_Entry, EET_XmlParser, _int_or_none, _text_or_empty
+from transbridge.parser.eet_parser import (
+    EET_Entry,
+    EET_XmlParser,
+    _int_or_none,
+    _text_or_empty,
+    eet_entry_local_key,
+    eet_node_local_key,
+)
+
+
+@pytest.mark.parametrize(("index", "expected"), [("", "None"), ("invalid", "None"), (" 0 ", "0")])
+def test_xml_and_parsed_record_share_translation_locator(index, expected):
+    node = fromstring(f"<ESP><GRUP> NPC_ </GRUP><ID> 00AB </ID><CHAMP> FULL </CHAMP><INDEX>{index}</INDEX></ESP>")
+    assert (
+        eet_node_local_key(node) == eet_entry_local_key(EET_Entry.from_xml(node)) == f"None:00AB|{expected}~NPC_:FULL"
+    )
 
 
 class TestHelperFunctions:
@@ -53,10 +68,6 @@ class TestEETEntry:
             <ICON>4</ICON>
         </ESP>
         """
-        elem = Element("ESP")
-        elem.text = ""
-        from xml.etree.ElementTree import fromstring
-
         elem = fromstring(xml_str)
 
         entry = EET_Entry.from_xml(elem)

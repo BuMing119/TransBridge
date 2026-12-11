@@ -14,7 +14,6 @@ from transbridge.application.contracts import (
 )
 
 from .contracts import FormatId, ParseRequest, SourceDescriptor
-from .legacy_adapters import SsePluginAdapter
 from .operation_write import (
     HydratedWriteDraft,
     HydratedWritePreflight,
@@ -23,6 +22,7 @@ from .operation_write import (
     WritePreflightCheck,
     _translation_entries,
 )
+from .plugin_localized_sources import snapshot_localized_sources
 from .plugin_transfer_matching import PluginTransferIssue, PluginTransferReport, match_plugin_translations
 from .plugin_transfer_snapshot import (
     TransferCommitGuard,
@@ -33,8 +33,9 @@ from .plugin_transfer_snapshot import (
     target_entries_from_snapshot,
     verify_leases,
 )
-from .plugin_write import _snapshot_localized_sources, plugin_artifact_paths
+from .plugin_write import plugin_artifact_paths
 from .publish import BackupPolicy
+from .sse_plugin_adapter import SsePluginAdapter
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,7 +115,7 @@ class PluginTransferPreflightService:
                 raise ValueError("目标插件无法完整解析：" + "；".join(item.message for item in parsed.diagnostics))
             if dict(parsed.source_snapshot.metadata).get(
                 "localized_lookup_detected"
-            ) and not _snapshot_localized_sources(parsed.source_snapshot):
+            ) and not snapshot_localized_sources(parsed.source_snapshot):
                 raise ValueError("目标使用本地化字符串，但缺少可写入的独立 Strings 文件。")
             leases = freeze_template(parsed.source_snapshot)
             selected, report = match_plugin_translations(

@@ -20,10 +20,10 @@ from transbridge.application.io.contracts import (
     WriteRequest,
 )
 from transbridge.application.io.identity import EntryKey, SourceNamespace
-from transbridge.application.io.legacy_adapters import SsePluginAdapter
 from transbridge.application.io.plugin_destination import PLUGIN_DESTINATION_MODE
 from transbridge.application.io.ports import FormatAdapter
 from transbridge.application.io.source_preservation import source_entry_texts
+from transbridge.application.io.sse_plugin_adapter import SsePluginAdapter
 from transbridge.application.io.sst_adapter import SstAdapter
 from transbridge.application.io.stage_policy import DEFAULT_STAGE_POLICY, StageOperation
 from transbridge.application.io.strings_adapter import strings_write_plan

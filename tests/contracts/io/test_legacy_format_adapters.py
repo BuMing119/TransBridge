@@ -25,6 +25,7 @@ from transbridge.application.io import (
     WriteRequest,
     XtXmlAdapter,
 )
+from transbridge.application.io.source_preservation import source_entry_texts
 from transbridge.application.tasks.controls import CancellationToken as TaskCancellationToken
 from transbridge.entrypoints.agent import parse_translation_source as agent_parse
 from transbridge.entrypoints.gui import parse_translation_source as gui_parse
@@ -78,7 +79,9 @@ def test_xml_adapter_real_parse_modify_write_reparse_chain(
     changed = replace(parsed.entries[0], translation=translation, stage=1)
     target = tmp_path / f"out-{fixture}"
 
-    written = adapter.write(_write_request(target, format_id, parsed, (changed,)))
+    request = _write_request(target, format_id, parsed, (changed,))
+    assert source_entry_texts(request) == {changed.identity.local_key: ("Hello, traveler.", "")}
+    written = adapter.write(request)
     reparsed = adapter.parse(_request(target, format_id, namespace=changed.identity.namespace))
 
     assert written.outcome is OperationOutcome.COMPLETED

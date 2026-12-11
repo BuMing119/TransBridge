@@ -3,7 +3,7 @@
 
 from pathlib import PurePosixPath, PureWindowsPath
 
-from transbridge.application.io.plugin_localized_sources import _snapshot_localized_sources
+from transbridge.application.io.plugin_localized_sources import snapshot_localized_sources
 
 from .saved_project_sources import validate_saved_source
 from .source_artifact_store import ProjectSourceArtifactStore
@@ -28,7 +28,7 @@ def source_members(prepared, index, location):
     member = f"sources/{index}/{_filename(resource_name)}"
     yield member, snapshot.content
     seen = {member.casefold()}
-    for companion, _entries in _snapshot_localized_sources(snapshot):
+    for companion, _entries in snapshot_localized_sources(snapshot):
         if companion.content is None:
             raise ValueError("来源成果缺少本地化字符串内容")
         name = _filename(companion.source.display_name or companion.source.uri.rsplit("!/", 1)[-1])

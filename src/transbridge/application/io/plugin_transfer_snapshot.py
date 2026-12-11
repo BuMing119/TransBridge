@@ -10,7 +10,8 @@ from transbridge.parser.localized_resources import candidate_input_paths
 from .contracts import SourceSnapshot
 from .identity import EntryKey, SourceNamespace
 from .plugin_localized_sources import localized_physical_inputs, validate_localized_snapshot
-from .plugin_write import _parser_from_snapshot, plugin_artifact_paths
+from .plugin_publication_source import parse_plugin_snapshot
+from .plugin_write import plugin_artifact_paths
 from .publish import ConflictPolicy, FileFingerprint, OsPublishFilesystem
 
 
@@ -60,7 +61,7 @@ def _validate_localized_template(snapshot: SourceSnapshot) -> None:
 
 def target_entries_from_snapshot(snapshot: SourceSnapshot):
     """Discard parser read timing: the matching entries come from the leased bytes."""
-    _parser, entries = _parser_from_snapshot(snapshot)
+    _parser, entries = parse_plugin_snapshot(snapshot)
     namespace = SourceNamespace(dict(snapshot.metadata)["source_namespace"])
     return tuple(replace(entry, entry_key=EntryKey(namespace, entry.key, entry.identity.original)) for entry in entries)
 

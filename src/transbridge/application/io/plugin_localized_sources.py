@@ -20,6 +20,7 @@ from .strings_adapter import LocalizedStringsAdapter
 
 _logger = logging.getLogger(__name__)
 _FORMATS = {".strings": FormatId.STRINGS, ".dlstrings": FormatId.DLSTRINGS, ".ilstrings": FormatId.ILSTRINGS}
+_SUFFIXES = {format_id: suffix for suffix, format_id in _FORMATS.items()}
 LOCALIZED_RESOURCE_FINGERPRINTS = "localized_resource_fingerprints"
 
 
@@ -27,7 +28,7 @@ class LocalizedSnapshotCancelled(ValueError):
     """The parent plugin parse must report cancellation rather than a bad source."""
 
 
-def _localized_source_snapshots(
+def capture_localized_sources(
     plugin_path: Path,
     language: str,
     request: ParseRequest,
@@ -84,7 +85,7 @@ def captured_localized_resource_fingerprints(snapshot: SourceSnapshot) -> tuple[
     """Keep resource identities and checksums without persisting game data or local paths."""
     return tuple(
         (item.format_id.value, dict(item.metadata)["strings.storage"], item.sha256)
-        for item, _entries in _snapshot_localized_sources(snapshot)
+        for item, _entries in snapshot_localized_sources(snapshot)
     )
 
 
@@ -123,7 +124,7 @@ def localized_entry_identity(entry, variants) -> tuple[FormatId, int]:
     return format_id, entry.string_id
 
 
-def _snapshot_localized_sources(
+def snapshot_localized_sources(
     snapshot: SourceSnapshot,
 ) -> tuple[tuple[SourceSnapshot, tuple[TranslationEntry, ...]], ...]:
     value = dict(snapshot.metadata).get("localized_sources", ())
@@ -143,7 +144,7 @@ def _snapshot_localized_sources(
 def localized_physical_inputs(snapshot: SourceSnapshot) -> tuple[tuple[str, SourceSnapshot | None], ...]:
     """Physical leases use archive fingerprints, never a member's virtual URI/hash."""
     inputs = {}
-    for companion, _entries in _snapshot_localized_sources(snapshot):
+    for companion, _entries in snapshot_localized_sources(snapshot):
         metadata = dict(companion.metadata)
         path = str(metadata.get("strings.origin_path", companion.source.uri))
         inputs[path] = None if metadata.get("strings.storage") == "bsa" else companion
@@ -152,7 +153,7 @@ def localized_physical_inputs(snapshot: SourceSnapshot) -> tuple[tuple[str, Sour
 
 def validate_localized_snapshot(snapshot: SourceSnapshot) -> Diagnostic | None:
     """Strict live-source callers verify selection and bytes; hydration uses captured bytes."""
-    sources = _snapshot_localized_sources(snapshot)
+    sources = snapshot_localized_sources(snapshot)
     if not sources:
         return None
     language = str(dict(snapshot.metadata).get("localized_language", "english"))
@@ -196,3 +197,7 @@ def _path(value) -> str:
 
 def _member(value) -> str:
     return str(value or "").replace("\\", "/").casefold()
+
+
+def strings_suffix(format_id: FormatId) -> str:
+    return _SUFFIXES[format_id]

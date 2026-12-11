@@ -66,6 +66,25 @@ class EET_Entry:
         )
 
 
+def _local_key(edid: str, form_id: str, index: int | None, group: str, field: str) -> str:
+    return f"{edid or 'None'}:{form_id}|{index}~{group}:{field}"
+
+
+def eet_entry_local_key(entry: EET_Entry) -> str:
+    return _local_key(entry.edid, entry.id, entry.index, entry.grup, entry.champ)
+
+
+def eet_node_local_key(node: ET.Element) -> str:
+    """Read the translation locator without decoding the entire record."""
+    return _local_key(
+        node.findtext("EDID", "").strip(),
+        node.findtext("ID", "").strip(),
+        _int_or_none(node.findtext("INDEX", "")),
+        node.findtext("GRUP", "").strip(),
+        node.findtext("CHAMP", "").strip(),
+    )
+
+
 class EET_XmlParser:
     """
     解析你这种结构的 XML：

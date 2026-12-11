@@ -11,7 +11,7 @@ from transbridge.application.io.stage_policy import (
 )
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
-from transbridge.parser.eet_parser import EET_XmlParser
+from transbridge.parser.eet_parser import EET_XmlParser, eet_node_local_key
 
 
 class EETWriter:
@@ -52,22 +52,8 @@ class EETWriter:
         nodes = self.root.findall(".//ESP")
         node_counts = Counter(_node_identity(esp) for esp in nodes)
         for esp in nodes:
-            edid = esp.findtext("EDID", "").strip()
-            grup = esp.findtext("GRUP", "").strip()
-            champ = esp.findtext("CHAMP", "").strip()
-            form_id = esp.findtext("ID", "").strip()
-            original = esp.findtext("ORIGINAL", "") or ""
-
-            index_text = esp.findtext("INDEX", "").strip()
-            try:
-                index = int(index_text) if index_text else None
-            except ValueError:
-                index = None
-
-            type_field = f"{grup}:{champ}"
-
             # Phase 1：精确 id 匹配
-            full_id = TranslationEntry._build_eet_id(edid, form_id, index, grup, champ)
+            full_id, original = _node_identity(esp)
             candidates = by_id.get(full_id, ())
             if any(item.requires_original_match for item in candidates):
                 matches = [item for item in candidates if item.original == original]
@@ -81,6 +67,7 @@ class EETWriter:
                 entry = collection.get(full_id)
             if entry is None:
                 # Phase 2：(original, type_field) 回退
+                type_field = f"{esp.findtext('GRUP', '').strip()}:{esp.findtext('CHAMP', '').strip()}"
                 entry = fallback_index.get((original, type_field))
 
             if entry is None:
@@ -126,18 +113,4 @@ class EETWriter:
 
 
 def _node_identity(node: ET.Element) -> tuple[str, str]:
-    index_text = (node.findtext("INDEX", "") or "").strip()
-    try:
-        index = int(index_text) if index_text else None
-    except ValueError:
-        index = None
-    return (
-        TranslationEntry._build_eet_id(
-            (node.findtext("EDID", "") or "").strip(),
-            (node.findtext("ID", "") or "").strip(),
-            index,
-            (node.findtext("GRUP", "") or "").strip(),
-            (node.findtext("CHAMP", "") or "").strip(),
-        ),
-        node.findtext("ORIGINAL", "") or "",
-    )
+    return eet_node_local_key(node), node.findtext("ORIGINAL", "") or ""

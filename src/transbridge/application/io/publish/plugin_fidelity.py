@@ -10,9 +10,12 @@ from pathlib import Path
 
 from transbridge.application.io.contracts import WriteRequest
 from transbridge.application.io.plugin_bsa_output import bsa_output_enabled
-from transbridge.application.io.plugin_localized_sources import localized_entry_identity, localized_id_variants
+from transbridge.application.io.plugin_localized_sources import (
+    localized_entry_identity,
+    localized_id_variants,
+    snapshot_localized_sources,
+)
 from transbridge.application.io.plugin_publication_source import prepared_plugin_source
-from transbridge.application.io.plugin_write import _snapshot_localized_sources
 from transbridge.application.io.stage_policy import DEFAULT_STAGE_POLICY, StageOperation
 from transbridge.config.text_encoding import STRICT_READ_POLICY
 from transbridge.converter.translation_entry import TranslationEntry
@@ -48,7 +51,7 @@ def validate_plugin_fidelity(request: WriteRequest, staging_path: str) -> Valida
             (group.data for group in plugin.groups if group.group_type == 0 and group.label == "WRLD"),
         )
         lookup = None
-        if _snapshot_localized_sources(request.source_snapshot):
+        if snapshot_localized_sources(request.source_snapshot):
             language = str(
                 dict(request.options).get(
                     "language", dict(request.source_snapshot.metadata).get("localized_language", "english")
@@ -102,7 +105,7 @@ def _expected_texts(request: WriteRequest, source: tuple[TranslationEntry, ...])
     for position, entry in enumerate(source):
         by_key[entry.key].append(position)
     expected = [entry.original for entry in source]
-    variants = localized_id_variants(_snapshot_localized_sources(request.source_snapshot))
+    variants = localized_id_variants(snapshot_localized_sources(request.source_snapshot))
     localized: dict[tuple, str] = {}
     used: set[int] = set()
     policy = request.stage_policy or DEFAULT_STAGE_POLICY
