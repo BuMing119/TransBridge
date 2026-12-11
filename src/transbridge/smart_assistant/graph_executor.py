@@ -4,43 +4,29 @@ from __future__ import annotations
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from copy import copy
-from dataclasses import dataclass
 import hashlib
-import json
 import logging
 import threading
 import time
-from typing import Any
-from uuid import uuid4
 
 from transbridge.application.tasks import (
     CheckpointExpectation,
-    CheckpointFrontier,
-    CheckpointRecord,
-    OwnerRef,
 )
 from transbridge.config.paratranz import ParatranzConfig
 
 from .checkpoint_manager import CheckpointManager
 from .condition_evaluator import ConditionEvaluator
+from .graph_checkpoint_identity import checkpoint_expectation, graph_spec_fingerprint
+from .graph_execution_state import GraphExecutionState
 from .graph_tasks import GraphTaskAwaiter
+from .graph_types import StepResult as StepResult
+from .step_plan_compiler import compile_step_plan
 
 logger = logging.getLogger(__name__)
 
 
 class GraphCheckpointFault(RuntimeError):
     """Fault-injection exception that must escape result conversion."""
-
-
-@dataclass
-class StepResult:
-    step_id: int
-    tool: str
-    success: bool
-    message: str
-    data: Any = None
-    duration_ms: int = 0
-    agent_instance_id: str = ""
 
 
 class GraphExecutor:
@@ -93,17 +79,6 @@ class GraphExecutor:
         # Story 01: 组合 ConditionEvaluator 和 CheckpointManager
         self._condition_evaluator = ConditionEvaluator()
         self._checkpoint_manager = checkpoint_manager or CheckpointManager(self._default_checkpoint_dir())
-        self._branch_decisions: dict[str, str] = {}
-        self._loop_counters: dict[str, int] = {}
-        self._hitl_results: dict[str, str] = {}
-        self._active_checkpoint_run_id: str | None = None
-        self._active_checkpoint_identity: tuple[str, OwnerRef, str, str] | None = None
-        self._active_checkpoint_ready: tuple[str, ...] = ()
-        self._active_checkpoint_running: tuple[str, ...] = ()
-        self._active_checkpoint_completed: set[str] | None = None
-        self._active_checkpoint_results: dict[str, StepResult] | None = None
-        self._checkpoint_revision = 0
-        self._checkpoint_write_lock = threading.RLock()
 
     def cancel(self) -> None:
         self._cancelled.set()
@@ -173,34 +148,6 @@ class GraphExecutor:
             while self._paused.is_set() and not self._cancelled.is_set():
                 self._pause_cv.wait(timeout=0.5)
         return not self._cancelled.is_set()
-
-    def _inject_checkpoint_fault(self, stage: str) -> None:
-        if self._active_checkpoint_run_id is not None:
-            if stage in {
-                "node_completed",
-                "branch_decision",
-                "loop_iteration",
-                "loop_iteration_completed",
-                "hitl_result",
-            }:
-                self._persist_active_graph_state()
-            self._checkpoint_manager.inject(stage, self._active_checkpoint_run_id)
-
-    def _persist_active_graph_state(self) -> None:
-        identity = self._active_checkpoint_identity
-        completed = self._active_checkpoint_completed
-        results = self._active_checkpoint_results
-        if identity is None or completed is None or results is None:
-            return
-        with self._checkpoint_write_lock:
-            self._checkpoint_revision = self._save_graph_checkpoint(
-                *identity,
-                self._checkpoint_revision,
-                ready=self._active_checkpoint_ready,
-                running=self._active_checkpoint_running,
-                completed=completed,
-                results=results,
-            )
 
     # ── 确认等待 ──────────────────────────────────────────────
 
@@ -443,7 +390,9 @@ class GraphExecutor:
 
     # ── Graph 编排扩展 (S09/S10) ──────────────────────────────
 
-    def _dispatch_node(self, node, node_map: dict, results: dict, _visited: set | None = None, _depth: int = 0):
+    def _dispatch_node(
+        self, node, node_map: dict, state: GraphExecutionState, _visited: set | None = None, _depth: int = 0
+    ):
         """调度单个图节点：根据节点类型执行相应逻辑。
 
         C9: _visited 防止环路导致的无限递归，_depth 作为硬上限兜底。
@@ -481,49 +430,43 @@ class GraphExecutor:
             }
             return self._run_single(step, node_id=node.node_id)
         elif isinstance(node, ConditionNode):
-            cond_results = {nid: results.get(nid) for nid in results}
-            next_id = self._branch_decisions.get(node.node_id)
+            next_id = state.branch(node.node_id)
             if next_id is None:
-                cond = self._condition_evaluator.eval_condition(node.condition, cond_results)
+                cond = self._condition_evaluator.eval_condition(node.condition, state.results())
                 next_id = node.true_node if cond else node.false_node
-                self._branch_decisions[node.node_id] = next_id
-                self._inject_checkpoint_fault("branch_decision")
+                state.record_branch(node.node_id, next_id)
             if next_id and next_id in node_map:
-                return self._dispatch_node(node_map[next_id], node_map, results, _visited, _depth + 1)
+                return self._dispatch_node(node_map[next_id], node_map, state, _visited, _depth + 1)
             return None
         elif isinstance(node, LoopNode):
-            last_result = None
-            start_iteration = self._loop_counters.get(node.node_id, 0)
+            start_iteration, last_result = state.loop_position(node)
             for i in range(start_iteration, node.max_iterations):
+                if last_result and self._condition_evaluator.eval_condition(
+                    node.exit_condition, {node.node_id: last_result}
+                ):
+                    break
                 if self._cancelled.is_set():
                     break
                 if not self._wait_if_paused():
                     break
-                self._loop_counters[node.node_id] = i
-                self._inject_checkpoint_fault("loop_iteration")
+                state.start_iteration(node.node_id, i)
                 # C9: 每轮迭代使用 _visited 副本，允许跨迭代重入但阻断单次内环路
                 iter_visited = set(_visited)
                 for sub_node in node.sub_nodes:
-                    r = self._dispatch_node(sub_node, node_map, results, iter_visited, _depth + 1)
+                    r = self._dispatch_node(sub_node, node_map, state, iter_visited, _depth + 1)
                     if r is not None:
-                        results[sub_node.node_id] = r
+                        state.record_subnode(sub_node.node_id, r)
                         last_result = r
-                self._loop_counters[node.node_id] = i + 1
-                self._inject_checkpoint_fault("loop_iteration_completed")
-                if last_result and self._condition_evaluator.eval_condition(
-                    node.exit_condition, {nid: results.get(nid) for nid in results}
-                ):
-                    break
+                state.complete_iteration(node.node_id, i + 1, last_result)
             return last_result
         elif isinstance(node, HumanConfirmNode):
-            decision = self._hitl_results.get(node.node_id)
+            decision = state.confirmation(node.node_id)
             if decision is None:
                 self._emit(self._on_step_requires_confirmation, node.node_id, node.prompt, node.choices)
                 decision = self._await_decision(node.node_id, default=node.default_choice)
             if decision is None:
                 return None
-            self._hitl_results[node.node_id] = decision
-            self._inject_checkpoint_fault("hitl_result")
+            state.record_confirmation(node.node_id, decision)
             return StepResult(
                 step_id=self._stable_step_id(node.node_id),
                 tool="human_confirm",
@@ -537,17 +480,9 @@ class GraphExecutor:
     def _stable_step_id(node_id: str) -> int:
         return int.from_bytes(hashlib.sha256(node_id.encode("utf-8")).digest()[:4], "big") % 1_000_000
 
-    @staticmethod
-    def _stable_graph_id(prefix: str, steps: list[dict]) -> str:
-        payload = CheckpointManager._safe_serialize(steps)
-        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        return f"{prefix}_{hashlib.sha256(encoded).hexdigest()[:24]}"
-
     # ── BFS 层级迭代 ──────────────────────────────────────────
 
-    def _bfs_one_level(
-        self, pending: list, node_map: dict, visited: set, graph, results: dict, completed: set, total: int
-    ) -> list:
+    def _bfs_one_level(self, pending: list, node_map: dict, visited: set, graph, state: GraphExecutionState) -> list:
         """执行一层 BFS：并行执行当前层所有节点，返回下一层待处理节点 ID 列表。"""
         from .graph_types import ActionNode
 
@@ -563,6 +498,8 @@ class GraphExecutor:
 
         # 并行执行当前层
         futures = {}
+        results = state.results()
+        total = len(graph.nodes)
         for node in level_nodes:
             failed_dependencies = [
                 edge.from_node
@@ -580,12 +517,11 @@ class GraphExecutor:
                     False,
                     f"依赖步骤失败或取消，未执行: {', '.join(failed_dependencies)}",
                 )
-                results[node.node_id] = result
-                completed.add(node.node_id)
+                count = state.complete_node(node.node_id, result)
                 self._emit(self._on_step_finished, result)
-                self._emit(self._on_progress, len(completed), total)
+                self._emit(self._on_progress, count, total)
                 continue
-            futures[self._executor.submit(self._dispatch_node, node, node_map, results)] = node
+            futures[self._executor.submit(self._dispatch_node, node, node_map, state)] = node
         for future in as_completed(futures):
             node = futures[future]
             try:
@@ -600,13 +536,12 @@ class GraphExecutor:
                     message=f"异常: {exc}",
                 )
             if r is not None:
-                results[node.node_id] = r
-                completed.add(node.node_id)
-                self._inject_checkpoint_fault("node_completed")
+                count = state.complete_node(node.node_id, r)
                 self._emit(self._on_step_finished, r)
-                self._emit(self._on_progress, len(completed), total)
+                self._emit(self._on_progress, count, total)
 
         # 找下一层节点
+        completed = state.completed_nodes()
         next_pending = []
         for edge in graph.edges:
             if edge.from_node in completed and edge.to_node not in visited and edge.edge_type != "loop_back":
@@ -633,219 +568,38 @@ class GraphExecutor:
         # An intentional restart/resume uses a fresh executor and its checkpoint identity.
 
         node_map = {n.node_id: n for n in graph.nodes}
-        run_id, owner, spec_fingerprint, input_fingerprint = self._graph_checkpoint_identity(
-            graph,
-            checkpoint_identity,
-        )
-        expected = CheckpointExpectation(run_id, owner, spec_fingerprint, input_fingerprint)
-        checkpoint = self._checkpoint_manager.load_record(run_id, expected=expected)
-        self._active_checkpoint_run_id = run_id
-        self._active_checkpoint_identity = (run_id, owner, spec_fingerprint, input_fingerprint)
-        if checkpoint is None:
-            results: dict[str, StepResult] = {}
-            completed: set[str] = set()
-            pending = [graph.entry_node] if graph.entry_node else []
-            visited: set[str] = set()
-            revision = 0
-            self._branch_decisions = {}
-            self._loop_counters = {}
-            self._hitl_results = {}
-        else:
-            results = {
-                node_id: self._deserialize_step_result(json.loads(value)) for node_id, value in checkpoint.graph_results
-            }
-            completed = set(checkpoint.frontier.completed)
-            pending = list(dict.fromkeys((*checkpoint.frontier.running, *checkpoint.frontier.ready)))
-            visited = set(completed)
-            if not pending and completed != set(node_map):
-                pending = list(
-                    dict.fromkeys(
-                        edge.to_node
-                        for edge in graph.edges
-                        if edge.from_node in completed and edge.to_node not in completed
-                    )
+        expected = checkpoint_expectation(graph, self._ctx, checkpoint_identity)
+        state = GraphExecutionState(self._checkpoint_manager, expected)
+        completed = state.completed_nodes()
+        visited = set(completed)
+        pending = state.pending()
+        if not pending and completed != set(node_map):
+            pending = list(
+                dict.fromkeys(
+                    edge.to_node
+                    for edge in graph.edges
+                    if edge.from_node in completed and edge.to_node not in completed
                 )
-                if not pending and graph.entry_node not in completed:
-                    pending = [graph.entry_node]
-            revision = checkpoint.revision
-            self._branch_decisions = dict(checkpoint.branch_decisions)
-            self._loop_counters = dict(checkpoint.loop_counters)
-            self._hitl_results = dict(checkpoint.hitl_results)
-        total = len(graph.nodes)
-        self._checkpoint_revision = revision
-        self._active_checkpoint_completed = completed
-        self._active_checkpoint_results = results
+            )
+            if not pending and graph.entry_node and graph.entry_node not in completed:
+                pending = [graph.entry_node]
 
         while pending:
             if not self._wait_if_paused():
                 break
+            state.set_frontier(running=[node_id for node_id in pending if node_id not in visited])
+            pending = self._bfs_one_level(pending, node_map, visited, graph, state)
+            state.set_frontier(ready=pending)
 
-            running = tuple(node_id for node_id in dict.fromkeys(pending) if node_id not in visited)
-            self._active_checkpoint_ready = ()
-            self._active_checkpoint_running = running
-            with self._checkpoint_write_lock:
-                revision = self._save_graph_checkpoint(
-                    run_id,
-                    owner,
-                    spec_fingerprint,
-                    input_fingerprint,
-                    max(revision, self._checkpoint_revision),
-                    ready=(),
-                    running=running,
-                    completed=completed,
-                    results=results,
-                )
-                self._checkpoint_revision = revision
-
-            pending = self._bfs_one_level(pending, node_map, visited, graph, results, completed, total)
-
-            self._active_checkpoint_ready = tuple(dict.fromkeys(pending))
-            self._active_checkpoint_running = ()
-            with self._checkpoint_write_lock:
-                revision = self._save_graph_checkpoint(
-                    run_id,
-                    owner,
-                    spec_fingerprint,
-                    input_fingerprint,
-                    max(revision, self._checkpoint_revision),
-                    ready=self._active_checkpoint_ready,
-                    running=(),
-                    completed=completed,
-                    results=results,
-                )
-                self._checkpoint_revision = revision
-
+        results = state.results()
         final = [results.get(n.node_id) for n in graph.nodes if n.node_id in results]
         self._emit(self._on_all_finished, final)
         return [r for r in final if r is not None]
 
-    def _graph_checkpoint_identity(
-        self,
-        graph,
-        explicit: CheckpointExpectation | None,
-    ) -> tuple[str, OwnerRef, str, str]:
-        spec_fingerprint = self.graph_spec_fingerprint(graph)
-
-        if explicit is not None:
-            if explicit.spec_fingerprint != spec_fingerprint:
-                from transbridge.application.tasks import CheckpointMismatchError
-
-                raise CheckpointMismatchError(
-                    "checkpoint_graph_spec_mismatch",
-                    "explicit checkpoint identity does not match graph definition",
-                )
-            return explicit.run_id, explicit.owner, spec_fingerprint, explicit.input_fingerprint
-
-        run_id = self._non_empty_context_value("run_id")
-        owner_id = self._non_empty_context_value("owner_id")
-        entrypoint = self._non_empty_context_value("entrypoint")
-        input_fingerprint = self._non_empty_context_value("input_fingerprint")
-        if all((run_id, owner_id, entrypoint, input_fingerprint)):
-            owner = OwnerRef(
-                owner_id=owner_id,
-                entrypoint=entrypoint,
-                project_id=self._optional_context_value("project_id"),
-                variant_id=self._optional_context_value("variant_id"),
-                session_id=self._optional_context_value("session_id"),
-            )
-            return run_id, owner, spec_fingerprint, input_fingerprint
-
-        # Legacy callers have no authority to resume another execution. Give each
-        # invocation an isolated identity instead of keying durable state by graph_id.
-        isolated = uuid4().hex
-        owner = OwnerRef(f"legacy-graph-{isolated}", "graph")
-        return f"legacy-graph-run-{isolated}", owner, spec_fingerprint, spec_fingerprint
-
-    @staticmethod
-    def graph_spec_fingerprint(graph) -> str:
-        payload = {
-            "graph_id": graph.graph_id,
-            "entry_node": graph.entry_node,
-            "nodes": [CheckpointManager._safe_serialize(vars(node)) for node in graph.nodes],
-            "edges": [CheckpointManager._safe_serialize(vars(edge)) for edge in graph.edges],
-        }
-        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
-        return f"sha256:{hashlib.sha256(encoded).hexdigest()}"
-
-    def _non_empty_context_value(self, name: str) -> str | None:
-        value = getattr(self._ctx, name, None)
-        if not isinstance(value, str) or not value.strip():
-            return None
-        return value
-
-    def _optional_context_value(self, name: str) -> str | None:
-        value = getattr(self._ctx, name, None)
-        if value is None:
-            return None
-        if not isinstance(value, str) or not value.strip():
-            return None
-        return value
-
-    def _save_graph_checkpoint(
-        self,
-        run_id: str,
-        owner: OwnerRef,
-        spec_fingerprint: str,
-        input_fingerprint: str,
-        revision: int,
-        *,
-        ready: tuple[str, ...],
-        running: tuple[str, ...],
-        completed: set[str],
-        results: dict[str, StepResult],
-    ) -> int:
-        next_revision = revision + 1
-        completed_ids = set(completed)
-        normalized_ready = tuple(node_id for node_id in dict.fromkeys(ready) if node_id not in completed_ids)
-        ready_ids = set(normalized_ready)
-        normalized_running = tuple(
-            node_id for node_id in dict.fromkeys(running) if node_id not in completed_ids and node_id not in ready_ids
-        )
-        record = CheckpointRecord(
-            run_id=run_id,
-            owner=owner,
-            spec_fingerprint=spec_fingerprint,
-            input_fingerprint=input_fingerprint,
-            revision=next_revision,
-            frontier=CheckpointFrontier(
-                ready=normalized_ready,
-                running=normalized_running,
-                completed=tuple(sorted(completed)),
-            ),
-            completed_commit_ids=frozenset(completed),
-            branch_decisions=tuple(sorted(self._branch_decisions.items())),
-            loop_counters=tuple(sorted(self._loop_counters.items())),
-            hitl_results=tuple(sorted(self._hitl_results.items())),
-            graph_results=tuple(
-                sorted(
-                    (node_id, CheckpointManager.serialize_step_result(result)) for node_id, result in results.items()
-                )
-            ),
-        )
-        self._checkpoint_manager.save_record(record)
-        return next_revision
-
-    @staticmethod
-    def _deserialize_step_result(value: dict) -> StepResult:
-        return StepResult(
-            step_id=int(value["step_id"]),
-            tool=str(value["tool"]),
-            success=bool(value["success"]),
-            message=str(value["message"]),
-            data=value.get("data"),
-            duration_ms=int(value.get("duration_ms", 0)),
-            agent_instance_id=str(value.get("agent_instance_id", "")),
-        )
+    graph_spec_fingerprint = staticmethod(graph_spec_fingerprint)
 
     def execute(self, steps: list[dict]) -> list[StepResult]:
-        """执行步骤列表：基于 depends_on 的 DAG 拓扑并行 + 线性兜底。
-
-        C8 FIX: 不再忽略 step["depends_on"]。当任意步骤声明了 depends_on 时，
-        通过 Kahn 拓扑排序构建层级 DAG，同级步骤并行执行（BFS）。
-        无 depends_on 时回退到原有线性行为，保持向后兼容。
-        """
-        from .graph_types import ActionNode, EdgeSpec, GraphSpec
-
+        """Check tool availability before scheduling a compiled saved plan."""
         if not steps:
             return []
 
@@ -858,112 +612,11 @@ class GraphExecutor:
                 self._emit(self._on_all_finished, [failure])
                 return [failure]
 
-        # 检查是否有任何步骤声明了 depends_on
-        has_deps = any(s.get("depends_on") for s in steps)
-
-        # ── 线性兜底：无依赖声明时保持原有行为 ──
-        if not has_deps:
-            nodes = []
-            edges = []
-            for i, s in enumerate(steps):
-                nid = f"step_{s['id']}"
-                nodes.append(
-                    ActionNode(
-                        node_id=nid,
-                        node_type="action",
-                        tool=s.get("tool", "?"),
-                        args=s.get("args", {}),
-                        agent=s.get("agent"),
-                        retry=s.get("retry", True),
-                    )
-                )
-                if i > 0:
-                    edges.append(EdgeSpec(from_node=f"step_{steps[i - 1]['id']}", to_node=nid))
-            graph = GraphSpec(
-                graph_id=self._stable_graph_id("linear", steps),
-                nodes=nodes,
-                edges=edges,
-                entry_node=nodes[0].node_id if nodes else "",
-            )
-            return self.execute_graph(graph)
-
-        # ── DAG 拓扑模式：基于 depends_on 构建并行执行图 ──
-
-        # 1. 构建节点 (step id → node_id: f"step_{id}")
-        node_ids: set[str] = set()
-        nodes = []
-        for s in steps:
-            nid = f"step_{s['id']}"
-            node_ids.add(nid)
-            nodes.append(
-                ActionNode(
-                    node_id=nid,
-                    node_type="action",
-                    tool=s.get("tool", "?"),
-                    args=s.get("args", {}),
-                    agent=s.get("agent"),
-                    retry=s.get("retry", True),
-                )
-            )
-
-        # 2. 解析 depends_on 并构建边 + 入度表
-        adjacency: dict[str, list[str]] = {nid: [] for nid in node_ids}
-        in_degree: dict[str, int] = {nid: 0 for nid in node_ids}
-        edges = []
-        for s in steps:
-            nid = f"step_{s['id']}"
-            deps = s.get("depends_on", [])
-            if not isinstance(deps, list):
-                deps = []
-            for dep_id in deps:
-                dep_nid = f"step_{dep_id}"
-                if dep_nid not in node_ids:
-                    logger.warning("步骤 %s 依赖未知步骤 %s，忽略该依赖", s["id"], dep_id)
-                    continue
-                edges.append(EdgeSpec(from_node=dep_nid, to_node=nid))
-                adjacency.setdefault(dep_nid, []).append(nid)
-                in_degree[nid] += 1
-
-        # 3. Kahn 拓扑排序 + 环路检测
-        temp_deg = dict(in_degree)
-        queue = [nid for nid, deg in temp_deg.items() if deg == 0]
-        sorted_nodes: list[str] = []
-        while queue:
-            current = queue.pop(0)
-            sorted_nodes.append(current)
-            for neighbor in adjacency.get(current, []):
-                temp_deg[neighbor] -= 1
-                if temp_deg[neighbor] == 0:
-                    queue.append(neighbor)
-
-        if len(sorted_nodes) != len(nodes):
-            remaining = [nid for nid, deg in temp_deg.items() if deg > 0]
-            raise ValueError(f"检测到步骤间循环依赖，涉及节点: {remaining}")
-
-        # 4. level-0 节点（无入边，可并行执行）
-        level_0 = [nid for nid, deg in in_degree.items() if deg == 0]
-
-        # 5. 虚拟 __start__ 节点统一入口，使 BFS 能同时发现所有 level-0 节点
-        start_nid = "__start__"
-        start_node = ActionNode(
-            node_id=start_nid,
-            node_type="action",
-            tool="__builtin__noop",
-            args={},
-        )
-        nodes.insert(0, start_node)
-        for nid in level_0:
-            edges.append(EdgeSpec(from_node=start_nid, to_node=nid))
-
-        graph = GraphSpec(
-            graph_id=self._stable_graph_id("dag", steps),
-            nodes=nodes,
-            edges=edges,
-            entry_node=start_nid,
-        )
-        raw_results = self.execute_graph(graph)
-        # 过滤掉虚拟起始节点的结果
-        return [r for r in raw_results if r.tool != "__builtin__noop"]
+        graph = compile_step_plan(steps)
+        results = self.execute_graph(graph)
+        if graph.entry_node == "__start__":
+            return [result for result in results if result.tool != "__builtin__noop"]
+        return results
 
     def pause(self) -> None:
         self._paused.set()

@@ -20,7 +20,7 @@ from transbridge.application.io.native_write import (
 )
 from transbridge.application.io.operation_write import HydratedWritePreflightService
 from transbridge.application.io.operation_write_batch import WriteBatchFailure
-from transbridge.application.io.plugin_localized_sources import _snapshot_localized_sources
+from transbridge.application.io.plugin_localized_sources import snapshot_localized_sources
 from transbridge.application.io.write_formats import SST_FORMATS, source_output_compatible, write_artifact_paths
 from transbridge.application.projects.write_inputs import (
     ProjectPluginReferences,
@@ -203,7 +203,7 @@ def prepare_write_back(args: dict, ctx) -> PreparedWriteBack:
             write_artifact_paths(draft.source_snapshot, draft.target_path, draft.options, format_id=draft.format_id),
         )
     if packed and not any(
-        item.format_id is FormatId.PLUGIN_SSE and _snapshot_localized_sources(item.source_snapshot) for item in drafts
+        item.format_id is FormatId.PLUGIN_SSE and snapshot_localized_sources(item.source_snapshot) for item in drafts
     ):
         raise RequestError("WRITE_BSA_UNSUPPORTED", "所选来源没有可打包的本地化 STRINGS。")
     factory = getattr(ctx, "terminology_profile_service_factory", None)

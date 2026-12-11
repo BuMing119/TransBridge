@@ -7,6 +7,17 @@ from typing import Any
 
 
 @dataclass
+class StepResult:
+    step_id: int
+    tool: str
+    success: bool
+    message: str
+    data: Any = None
+    duration_ms: int = 0
+    agent_instance_id: str = ""
+
+
+@dataclass
 class NodeSpec:
     node_id: str
     node_type: str  # "action" | "condition" | "loop" | "human_confirm"

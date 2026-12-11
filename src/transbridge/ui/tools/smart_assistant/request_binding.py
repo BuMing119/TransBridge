@@ -42,10 +42,11 @@ logger = logging.getLogger(__name__)
 class RequestBinding(QObject):
     delivered = pyqtSignal(object)
 
-    def __init__(self, facade, service):
+    def __init__(self, facade, service, *, model_budget=None):
         super().__init__(facade)
         self.facade = facade
         self.service = service
+        self._model_budget = model_budget if model_budget is not None else facade._orchestrator.model_budget
         self.answers = RequestAnswerBinding(self)
         self.confirmations = RequestConfirmationBinding(self)
         self.context_preparation = RequestContextPreparation(self)
@@ -80,6 +81,10 @@ class RequestBinding(QObject):
         self.view.retry_input.connect(self.management.retry_inputs)
         self.view.timeline.connect(self.management.show_timeline)
         self.view.hide()
+
+    @property
+    def is_processing(self) -> bool:
+        return self._accepting > 0 or self.admission is not None
 
     @property
     def stage(self):
@@ -183,7 +188,6 @@ class RequestBinding(QObject):
         defer_assembly=False,
         workspace_snapshot=None,
     ):
-        from transbridge.smart_assistant.context_budget import budget_for_config
         from transbridge.smart_assistant.request_model_input import RequestModelInput
         from transbridge.smart_assistant.request_router import routing_messages
 
@@ -233,9 +237,7 @@ class RequestBinding(QObject):
             self._persist_selection(selected)
             self._set_gate()
         self._prepared_turn = self.admission.turn_id
-        budget = budget_for_config(
-            self.facade._orchestrator._cached_llm_config, max_tokens, context_window=context_window
-        )
+        budget = self._model_budget(max_tokens, context_window=context_window)
         if self.stage == "routing":
             messages = routing_messages(self.batch, self.service.requests(state), history=history)
             prepared = RequestModelInput(tuple(messages), tools, budget)

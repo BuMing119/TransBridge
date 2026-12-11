@@ -7,7 +7,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 import logging
-import math
 import secrets
 import threading
 from typing import Protocol
@@ -36,25 +35,11 @@ from .models import (
     OwnerRef,
     TaskAccessError,
     TransitionError,
+    validate_progress,
 )
 from .shutdown import TaskDrain, TaskShutdown
 
 logger = logging.getLogger(__name__)
-
-
-def _validate_progress(progress: dict[str, object]) -> dict[str, object]:
-    if not isinstance(progress, dict):
-        raise TypeError("progress must be a flat dictionary")
-    normalized: dict[str, object] = {}
-    for key, value in progress.items():
-        if not isinstance(key, str) or not key.strip():
-            raise ValueError("progress keys must be non-empty strings")
-        if not isinstance(value, (str, int, float, bool, type(None))):
-            raise TypeError("progress values must be JSON-safe scalars")
-        if isinstance(value, float) and not math.isfinite(value):
-            raise ValueError("progress numbers must be finite")
-        normalized[key] = value
-    return normalized
 
 
 class _Clock(Protocol):
@@ -164,7 +149,7 @@ class TaskRuntime:
         progress: dict[str, object],
     ) -> JobSnapshot:
         """Merge a JSON-safe flat progress update into the authoritative snapshot."""
-        normalized = _validate_progress(progress)
+        normalized = validate_progress(progress)
         with self._lock:
             record = self._resolve(ref)
             self._authorize(record, actor)

@@ -11,8 +11,8 @@ from .base import ToolResult, require_runtime_context
 class ProofreaderController:
     def get_quality_report(self, args: dict, ctx) -> ToolResult:
         from transbridge.application.tasks.history_service import load_candidate_report
+        from transbridge.application.translation.report_overview import report_overview
         from transbridge.application.translation.task_history import restore_report_snapshot
-        from transbridge.ui.tools.ai_translator.reporting import report_overview
 
         from .translation_task_results import _caller, _recovery_view, _result_location
 

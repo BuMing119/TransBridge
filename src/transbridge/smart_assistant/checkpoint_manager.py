@@ -110,13 +110,13 @@ class CheckpointManager:
             "tool": str(result.tool),
             "success": bool(result.success),
             "message": str(result.message),
-            "data": cls._safe_serialize(result.data),
+            "data": cls.serialize_value(result.data),
             "duration_ms": int(result.duration_ms),
             "agent_instance_id": str(getattr(result, "agent_instance_id", "")),
         }
 
     @staticmethod
-    def _safe_serialize(value, *, _depth: int = 0):
+    def serialize_value(value, *, _depth: int = 0):
         if _depth > 20:
             return None
         if value is None or isinstance(value, str | int | bool):
@@ -124,7 +124,7 @@ class CheckpointManager:
         if isinstance(value, float):
             return value if value == value and value not in {float("inf"), float("-inf")} else None
         if isinstance(value, list | tuple):
-            return [CheckpointManager._safe_serialize(item, _depth=_depth + 1) for item in value]
+            return [CheckpointManager.serialize_value(item, _depth=_depth + 1) for item in value]
         if isinstance(value, dict):
-            return {str(key): CheckpointManager._safe_serialize(item, _depth=_depth + 1) for key, item in value.items()}
+            return {str(key): CheckpointManager.serialize_value(item, _depth=_depth + 1) for key, item in value.items()}
         return str(value)[: CheckpointManager._SAFE_SERIALIZE_MAX_CHARS]

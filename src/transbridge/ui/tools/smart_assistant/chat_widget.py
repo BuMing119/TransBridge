@@ -183,6 +183,7 @@ class ChatWidget(QWidget):
             assert self._input_view is not None
             self._input_view.build_editor(self._main_layout, self)
             self._input = self._input_view.input
+            self.setFocusProxy(self._input)
             self._send_btn = self._input_view.send_button
             self._auto_cb = self._input_view.auto_checkbox
             from .conversation_presentation import ConversationPresentation
@@ -291,6 +292,9 @@ class ChatWidget(QWidget):
         )
         controller = self._controller.to_recovery_snapshot()
         return backend, controller
+
+    def task_scope(self) -> dict:
+        return self._session_runtime.scope()
 
     def lifecycle_jobs(self):
         return self._session_runtime.jobs()

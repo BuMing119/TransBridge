@@ -39,9 +39,36 @@ def task_progress_text(tasks):
     return "；".join(lines)
 
 
-def task_summary(request, tasks=()):
-    from .request_progress_view import request_status
+def request_status(request):
+    label = {
+        "open": "待完成",
+        "stopping": "正在停止",
+        "completed": "已完成",
+        "failed": "部分失败 / 失败",
+        "cancelled": "已取消",
+        "superseded": "已替换",
+    }[request.status]
+    waiting = {
+        reason
+        for item in request.items
+        if item.status in {"pending", "waiting", "running"}
+        for reason in item.waiting_reasons
+    }
+    if request.status == "open":
+        if request.pause_reasons:
+            label = "已暂停"
+        elif waiting & {"approval", "approval_revalidation"}:
+            label = "等待确认"
+        elif waiting:
+            label = "等待处理"
+        elif any(item.status == "running" for item in request.items):
+            label = "正在执行"
+    if any(effect.status == "outcome_unknown" for effect in (*request.effects, *request.dispatches)):
+        label = "执行结果待核对"
+    return label
 
+
+def task_summary(request, tasks=()):
     done = sum(item.status == "satisfied" for item in request.items)
     failed = sum(item.status == "failed" for item in request.items)
     detail = f"{request_status(request)} · 已完成 {done}/{len(request.items)} 项"

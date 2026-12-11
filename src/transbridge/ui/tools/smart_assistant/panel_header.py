@@ -74,6 +74,10 @@ class _HeaderSummary(QFrame):
         self._apply_dot_state()
         self.updateGeometry()
 
+    def set_status_tooltips(self, summary: str, value: str) -> None:
+        self.setToolTip(summary)
+        self._value.setToolTip(value)
+
     def set_clickable(self, clickable: bool) -> None:
         self._clickable = clickable
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus if clickable else Qt.FocusPolicy.NoFocus)
@@ -170,8 +174,7 @@ class AssistantPanelHeader(QFrame):
         hint = "点击打开 AI 服务设置" if self._settings_clickable else ""
         detail = "\n".join(filter(None, (status.message, hint)))
         value_tip = "\n".join(filter(None, (name, status.message, hint)))
-        self._model.setToolTip(detail)
-        self._model._value.setToolTip(value_tip)
+        self._model.set_status_tooltips(detail, value_tip)
 
     def set_model_name(self, model_name: str) -> None:
         """Change the identifier only; a name alone cannot prove service readiness."""

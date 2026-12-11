@@ -286,6 +286,9 @@ class SessionListWidget(QWidget):
     def _apply_filter(self) -> None:
         self._rebuild_rows(self._filtered_sessions())
 
+    def is_idle_search_focus(self, focus: QWidget) -> bool:
+        return focus is self._search_btn and self._search_input.isHidden()
+
     def _toggle_search(self) -> None:
         visible = self._search_input.isHidden()
         self._search_input.setVisible(visible)

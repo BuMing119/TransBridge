@@ -16,52 +16,12 @@ from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
 from transbridge.infra.llm_request_config import (
     ASSISTANT_OUTPUT_TOKENS,
-    resolve_anthropic_endpoint,
     resolve_output_tokens,
 )
+from transbridge.smart_assistant.context_budget import budget_for_config
+from transbridge.smart_assistant.conversation_client import ConversationClientCache
 
 logger = logging.getLogger(__name__)
-
-
-def _create_llm_client(config, _cache: dict | None = None):
-    """Create or reuse an LLM client based on configuration.
-
-    Extracted from ConversationOrchestrator._get_llm_client() for reuse and
-    testability. Computes a cache key from config attributes, checks the mutable
-    _cache dict for a matching client, and only creates a new client when the
-    configuration has changed.
-
-    Args:
-        config: LLMConfig object with api_key, provider, base_url, model.
-        _cache: Optional mutable dict for client caching. Keys:
-            "client" — cached LLMClient instance (or None).
-            "config_hash" — hash of current (api_key, provider, base_url, model).
-
-    Returns:
-        An LLMClient instance, or None if the local service configuration is incomplete.
-    """
-    from transbridge.infra.llm_client import create_llm_client
-    from transbridge.smart_assistant.service_readiness import service_availability
-
-    if not service_availability(config).ready:
-        return None
-
-    base_url = resolve_anthropic_endpoint(config.base_url) if config.provider == "anthropic" else config.base_url
-    current_hash = hash((config.api_key, config.provider, base_url, config.model))
-
-    if _cache is not None:
-        cached = _cache.get("client")
-        cached_hash = _cache.get("config_hash")
-        if cached is not None and cached_hash == current_hash:
-            return cached
-
-    client = create_llm_client(config)
-
-    if _cache is not None:
-        _cache["client"] = client
-        _cache["config_hash"] = current_hash
-
-    return client
 
 
 def _smart_assistant_max_tokens(config) -> int:
@@ -126,8 +86,7 @@ class ConversationOrchestrator(QObject):
 
         # LLM client cache
         self._prompt_builder = None
-        self._llm_client = None
-        self._llm_client_config_hash = None
+        self._client_cache = ConversationClientCache()
         self._llm_config_mtime = None
         self._cached_llm_config = None
 
@@ -201,19 +160,12 @@ class ConversationOrchestrator(QObject):
             current_mtime = 0
 
         # A credential-store/environment update need not touch the INI timestamp.
-        # Resolve once per requested round; reuse the client by the complete config hash.
+        # Resolve once per requested round; reuse the client only while its connection settings match.
         cfg = LLMConfig.load_from_file()
         self._llm_config_mtime = current_mtime
         self._cached_llm_config = cfg
 
-        cache = {
-            "client": self._llm_client,
-            "config_hash": self._llm_client_config_hash,
-        }
-        client = _create_llm_client(cfg, cache)
-        self._llm_client = cache["client"]
-        self._llm_client_config_hash = cache["config_hash"]
-        return client
+        return self._client_cache.for_config(cfg)
 
     def get_llm_client(self):
         """Return the current cached Provider-neutral client through a public port."""
@@ -226,6 +178,9 @@ class ConversationOrchestrator(QObject):
         return self._worker
 
     # ── LLM 轮次 ───────────────────────────────────────────
+
+    def model_budget(self, max_tokens, *, context_window=None):
+        return budget_for_config(self._cached_llm_config, max_tokens, context_window=context_window)
 
     def start_round(self) -> None:
         """Stage A: 准备上下文，构建系统提示词。"""
@@ -316,8 +271,6 @@ class ConversationOrchestrator(QObject):
 
             self._round_messages = legacy_workspace_messages(self._round_messages, workspace_snapshot)
         try:
-            from transbridge.smart_assistant.context_budget import budget_for_config
-
             budget_for_config(cfg, self._round_max_tokens).require(self._round_messages, self._round_tools)
         except ValueError as exc:
             self._on_system_message(str(exc))

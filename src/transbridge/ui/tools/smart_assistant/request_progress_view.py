@@ -5,37 +5,8 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QProgressBar, QPushButton, QVBoxLayout, QWidget
 
 from .submission_scope import SubmissionScopeView
-from .task_presentation import related_tasks, task_progress_text, task_summary
+from .task_presentation import related_tasks, request_status, task_progress_text, task_summary
 from .theme_support import BUTTON_STRUCTURE_STYLE, PROGRESS_STRUCTURE_STYLE, QUIET_BUTTON_STYLE, SmartAssistantTheme
-
-
-def request_status(request):
-    label = {
-        "open": "待完成",
-        "stopping": "正在停止",
-        "completed": "已完成",
-        "failed": "部分失败 / 失败",
-        "cancelled": "已取消",
-        "superseded": "已替换",
-    }[request.status]
-    waiting = {
-        reason
-        for item in request.items
-        if item.status in {"pending", "waiting", "running"}
-        for reason in item.waiting_reasons
-    }
-    if request.status == "open":
-        if request.pause_reasons:
-            label = "已暂停"
-        elif waiting & {"approval", "approval_revalidation"}:
-            label = "等待确认"
-        elif waiting:
-            label = "等待处理"
-        elif any(item.status == "running" for item in request.items):
-            label = "正在执行"
-    if any(effect.status == "outcome_unknown" for effect in (*request.effects, *request.dispatches)):
-        label = "执行结果待核对"
-    return label
 
 
 class RequestProgressCard(QFrame):

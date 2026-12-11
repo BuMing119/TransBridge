@@ -268,7 +268,7 @@ class SmartAssistantPanel(QDockWidget):
             and not self._workspace.ensure("继续任务", lambda: self._on_task_action(task_id, action))
         ):
             return
-        apply_monitor_action(TaskManager(), self._task_monitor, self._chat._session_runtime.scope(), task_id, action)
+        apply_monitor_action(TaskManager(), self._task_monitor, self._chat.task_scope(), task_id, action)
         # 操作后立即刷新
         self._chat.refresh_task_monitor()
 
@@ -277,11 +277,11 @@ class SmartAssistantPanel(QDockWidget):
     def _apply_initial_focus(self) -> None:
         if self._disposed or self._initial_focus_applied or not self.isVisible():
             return
-        editor = getattr(self._chat, "_input", None)
+        editor = self._chat.focusProxy()
         if editor is None:
             return
         focus = QApplication.focusWidget()
-        if focus is None or (focus is self._session_list._search_btn and self._session_list._search_input.isHidden()):
+        if focus is None or self._session_list.is_idle_search_focus(focus):
             editor.setFocus(Qt.FocusReason.OtherFocusReason)
         self._initial_focus_applied = True
 
