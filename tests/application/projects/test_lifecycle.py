@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import pytest
 
@@ -450,6 +450,30 @@ def test_edit_after_prepare_invalidates_transition_before_pointer_commit() -> No
     assert harness.leases.released == [("lease-1",)]
 
 
+def test_formatting_transition_receipt_does_not_change_activation_or_event() -> None:
+    old_project, old_variant = _refs("old", "old-main")
+    new_project, new_variant = _refs("new", "new-main")
+    active = _active(old_project, old_variant)
+    events = []
+    harness = _harness(active, {"new": _active(new_project, new_variant)}, event=events.append)
+    target = TransitionTarget(new_project, new_variant)
+    receipt = harness.service.prepare_transition(target, _context()).value
+    token = receipt["token"]
+    receipt["old"].clear()
+    receipt["candidate"].clear()
+    receipt["target"].clear()
+    receipt["leases"].clear()
+    receipt.clear()
+
+    committed = harness.service.commit_transition(token, _context())
+
+    assert committed.is_success
+    assert committed.value["project_id"] == "new"
+    assert events[0].old["project_id"] == "old"
+    assert events[0].current == committed.value
+    assert harness.service.active.leases == (LifecycleLease("lease-1", "owner"),)
+
+
 def test_projection_event_failure_does_not_revert_committed_domain_state() -> None:
     project, variant = _refs("project", "variant")
 
@@ -538,6 +562,32 @@ def test_export_revision_lease_fails_closed_after_variant_revision_changes() -> 
     assert replay.diagnostics[0].code == "EXPORT_REVISION_LEASE_INVALID"
 
 
+def test_export_receipt_is_independent_of_the_registered_revision() -> None:
+    project, variant = _refs("project", "variant")
+    harness = _harness(_active(project, variant), {})
+    receipt = harness.service.acquire_export_lease(_context()).value
+    expected = receipt.copy()
+    receipt.clear()
+
+    validated = harness.service.validate_export_lease(expected["token"], _context())
+
+    assert validated.is_success
+    assert validated.value == expected
+
+
+def test_export_lease_rejects_another_owner_without_consuming_the_receipt() -> None:
+    project, variant = _refs("project", "variant")
+    service = _harness(_active(project, variant), {}).service
+    receipt = service.acquire_export_lease(_context()).value
+    assert receipt is not None
+    token = receipt["token"]
+
+    rejected = service.validate_export_lease(token, _context(owner="other"))
+    assert rejected.diagnostics[0].code == "EXPORT_REVISION_LEASE_OWNER_MISMATCH"
+    assert service.validate_export_lease(token, _context()).value == receipt
+    assert service.validate_export_lease(token, _context()).diagnostics[0].code == "EXPORT_REVISION_LEASE_INVALID"
+
+
 def test_active_variant_command_is_revision_checked_and_publishes_after_commit() -> None:
     project, variant = _refs("project", "variant")
     active = _active(project, variant, revision=2, persisted_revision=2)
@@ -569,6 +619,49 @@ def test_active_variant_command_is_revision_checked_and_publishes_after_commit()
     assert [event.name for event in events] == ["active-variant-updated"]
     assert stale.diagnostics[0].code == "ACTIVE_VARIANT_REVISION_CHANGED"
     assert harness.service.active.variant.revision == 3
+
+
+@pytest.mark.parametrize("operation", ["variant", "content", "unchanged"])
+@pytest.mark.parametrize("allow", [True, False])
+def test_guarded_commands_only_publish_once_during_the_guard(operation: str, allow: bool) -> None:
+    project, variant = _refs("project", "variant")
+    active = _active(project, variant)
+    events = []
+    harness = _harness(active, {}, event=events.append)
+    retained = []
+
+    def guard(publish):
+        retained.append(publish)
+        if allow:
+            publish()
+            publish()
+
+    if operation == "variant":
+        result = harness.service.commit_active_variant(
+            VariantChangeSet(variant, 0, (), (), (), "run"),
+            _context(),
+            expected_project_revision=0,
+            commit_mutation=guard,
+        )
+    else:
+        candidate = replace(active.variant.snapshot(), revision=int(operation == "content"))
+        result = harness.service.commit_active_content(
+            active.project,
+            candidate,
+            _context(),
+            expected_project_revision=0,
+            expected_variant_revision=0,
+            commit_mutation=guard,
+        )
+
+    assert result.is_success == allow
+    if not allow:
+        assert result.diagnostics[0].code == "ACTIVE_CONTENT_NOT_AUTHORIZED"
+    retained[0]()
+    expected_revision = int(allow and operation != "unchanged")
+    assert harness.service.generation == expected_revision
+    assert harness.service.active.variant.revision == expected_revision
+    assert len(events) == expected_revision
 
 
 def test_save_uses_immutable_revision_capture_and_keeps_later_mutation_dirty() -> None:

@@ -42,6 +42,25 @@ ROOT = os.path.abspath(os.path.join(os.sep, "transbridge-v2-repository"))
 FIXTURES = Path(__file__).with_name("fixtures")
 
 
+def test_repository_exports_preserve_constructor_and_conflict_identity() -> None:
+    from transbridge.persistence.v2 import repository
+    from transbridge.persistence.v2.repository import (
+        exceptions,
+        json_repository,
+        project_repository,
+        session_repository,
+        variant_repository,
+    )
+
+    assert repository.JsonRepository is json_repository.JsonRepository
+    assert ProjectRepository is repository.ProjectRepository is project_repository.ProjectRepository
+    assert SessionRepository is repository.SessionRepository is session_repository.SessionRepository
+    assert VariantRepository is repository.VariantRepository is variant_repository.VariantRepository
+    assert repository.ProjectRevisionConflict is exceptions.ProjectRevisionConflict
+    assert repository.RecordContentConflict is exceptions.RecordContentConflict
+    assert VariantRevisionConflict is exceptions.VariantRevisionConflict
+
+
 def _fixture(name: str) -> bytes:
     return (FIXTURES / name).read_bytes()
 

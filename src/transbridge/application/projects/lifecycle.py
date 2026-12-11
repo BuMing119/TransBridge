@@ -8,6 +8,7 @@ and export revision leases are one-shot and owner-bound.
 from __future__ import annotations
 
 from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import replace
 import logging
 import secrets
@@ -23,15 +24,22 @@ from transbridge.application.contracts import (
     OperationResult,
     RequestContext,
 )
-from transbridge.persistence.v2.deferred_variant_rows import DeferredVariantRows
 from transbridge.persistence.v2.ids import VariantRef
 from transbridge.persistence.v2.translation_epochs import changed_translation_keys, publish_alignment_epochs
 from transbridge.persistence.v2.variant import VariantChangeSet, VariantSnapshot
 
+from .active_edit_rules import (
+    build_content_candidate,
+    require_edit_target,
+    validate_content_edit,
+    validate_project_update,
+    validate_variant_edit,
+)
+from .export_leases import ExportLeaseRegistry
+from .lifecycle_commit import commit_lifecycle_change, notify_committed_projection, publish_guarded
 from .models import (
     ActiveProject,
     DirtyDecision,
-    ExportRevisionLease,
     LifecycleActivation,
     LifecycleEvent,
     LifecycleLease,
@@ -47,7 +55,13 @@ from .ports import (
     NullLifecycleLeasePort,
 )
 from .provisioning import ProjectProvisioningCommit
-from .save_changes import acknowledge_saved_changes, project_needs_encoding_defaults, rebase_committed_variant_save
+from .save_changes import (
+    acknowledge_saved_changes,
+    project_needs_encoding_defaults,
+    rebase_committed_variant_save,
+    reconciled_translation_keys,
+    validate_save_target,
+)
 from .save_result import active_save_result, translations_were_saved
 from .source_inputs import MissingProjectSourceInput
 from .source_references import (
@@ -84,7 +98,7 @@ class ProjectLifecycleService:
         self._event_publisher = event_publisher
         self._generation = 0
         self._prepared: dict[str, PreparedState] = {}
-        self._exports: dict[str, ExportRevisionLease] = {}
+        self._exports = ExportLeaseRegistry()
         self._issued_tokens: set[str] = set()
         self._lock = RLock()
         self._save_in_flight = False
@@ -227,11 +241,11 @@ class ProjectLifecycleService:
                     leases=self._leases,
                     active=self._active,
                     generation=self._generation,
-                    create_token=lambda: self._new_token(self._prepared),
+                    create_token=self._new_token,
                     prepare_candidate=prepare_candidate,
                 )
                 self._prepared[prepared.public["token"]] = prepared
-                return OperationResult.completed(prepared.public, run_id=context.run_id)
+                return OperationResult.completed(deepcopy(prepared.public), run_id=context.run_id)
             except Exception as exc:  # noqa: BLE001 - map adapter failures without leaking details
                 return _from_exception(exc, "LIFECYCLE_PREPARE_FAILED", context)
 
@@ -266,13 +280,13 @@ class ProjectLifecycleService:
 
             old = self._active
             activation = prepared.activation or LifecycleActivation.capture(old, prepared.candidate)
-            uow = None
             try:
-                uow = self._unit_of_work.begin()
-                uow.stage_activate(activation)
-                diagnostics = list(uow.commit() or ())
+                diagnostics = list(
+                    commit_lifecycle_change(
+                        self._unit_of_work, lambda transaction: transaction.stage_activate(activation)
+                    )
+                )
             except Exception as exc:  # noqa: BLE001 - rollback is part of the application contract
-                _rollback(uow)
                 self._safe_release(prepared.leases)
                 return _from_exception(exc, "LIFECYCLE_COMMIT_FAILED", context)
 
@@ -293,54 +307,14 @@ class ProjectLifecycleService:
                     activated,
                     persisted_project_revision=activation.candidate_project.envelope.revision,
                 )
-            self._active = activated
-            self._generation += 1
-            release_error = self._safe_release(() if old is None else old.leases)
-            if release_error:
-                diagnostics.append(
-                    Diagnostic(
-                        "OLD_LIFECYCLE_LEASE_RELEASE_FAILED",
-                        "The new lifecycle is active, but an old lease could not be released.",
-                        DiagnosticSeverity.WARNING,
-                    )
-                )
-            if self._active is None and self._safe_release(prepared.leases):
-                diagnostics.append(
-                    Diagnostic(
-                        "CLOSE_LIFECYCLE_LEASE_RELEASE_FAILED",
-                        "The lifecycle closed, but its preparation lease could not be released.",
-                        DiagnosticSeverity.WARNING,
-                    )
-                )
-            event = LifecycleEvent(
-                "active-project-changed",
-                self._generation,
-                None if old is None else old.summary(),
-                None if self._active is None else self._active.summary(),
-            )
-            if self._event_publisher is not None:
-                try:
-                    self._event_publisher(event)
-                except Exception:  # noqa: BLE001 - projection callbacks cannot roll back domain state
-                    diagnostics.append(
-                        Diagnostic(
-                            "PROJECTION_EVENT_FAILED",
-                            "The lifecycle committed, but a projection callback failed.",
-                            DiagnosticSeverity.WARNING,
-                        )
-                    )
-            return OperationResult.completed(
-                None if self._active is None else self._active.summary(),
-                diagnostics=tuple(diagnostics),
-                run_id=context.run_id,
-            )
+            return self._publish_activation(old, activated, diagnostics, context, preparation_leases=prepared.leases)
 
     def commit_catalog_change(self, prepare, context: RequestContext) -> OperationResult[dict[str, Any]]:
         """Prepare a detached catalog candidate and reuse the activation boundary."""
         with self._lock:
             try:
                 candidate, activation = prepare(self._active)
-                token = self._new_token(self._prepared)
+                token = self._new_token()
                 self._prepared[token] = PreparedState(
                     {
                         "token": token,
@@ -412,51 +386,67 @@ class ProjectLifecycleService:
                 )
 
             old = self._active
-            uow = None
             try:
-                uow = self._unit_of_work.begin()
-                uow.stage_provisioning(provisioning)
-                diagnostics = list(uow.commit() or ())
+                diagnostics = list(
+                    commit_lifecycle_change(
+                        self._unit_of_work, lambda transaction: transaction.stage_provisioning(provisioning)
+                    )
+                )
             except Exception as exc:  # noqa: BLE001 - rollback is part of the application contract
-                _rollback(uow)
                 return _from_exception(exc, "PROJECT_PROVISIONING_COMMIT_FAILED", context)
 
-            self._active = replace(
+            activated = replace(
                 candidate,
                 persisted_project_revision=provisioning.project.envelope.revision,
                 persisted_variant_revision=provisioning.variant.revision,
             )
-            self._generation += 1
-            if old is not None and self._safe_release(old.leases):
-                diagnostics.append(
-                    Diagnostic(
-                        "OLD_LIFECYCLE_LEASE_RELEASE_FAILED",
-                        "The new lifecycle is active, but an old lease could not be released.",
-                        DiagnosticSeverity.WARNING,
-                    )
+            return self._publish_activation(old, activated, diagnostics, context)
+
+    def _publish_activation(
+        self,
+        old: ActiveProject | None,
+        activated: ActiveProject | None,
+        diagnostics: list[Diagnostic],
+        context: RequestContext,
+        *,
+        preparation_leases: tuple[LifecycleLease, ...] = (),
+    ) -> OperationResult[dict[str, Any]]:
+        """Publish the committed activation under the lifecycle lock, then notify projections."""
+        self._active = activated
+        self._generation += 1
+        release_error = self._safe_release(() if old is None else old.leases)
+        if release_error:
+            diagnostics.append(
+                Diagnostic(
+                    "OLD_LIFECYCLE_LEASE_RELEASE_FAILED",
+                    "The new lifecycle is active, but an old lease could not be released.",
+                    DiagnosticSeverity.WARNING,
                 )
-            event = LifecycleEvent(
-                "active-project-changed",
-                self._generation,
-                None if old is None else old.summary(),
-                self._active.summary(),
             )
-            if self._event_publisher is not None:
-                try:
-                    self._event_publisher(event)
-                except Exception:  # noqa: BLE001 - committed data remains authoritative
-                    diagnostics.append(
-                        Diagnostic(
-                            "PROJECTION_EVENT_FAILED",
-                            "The lifecycle committed, but a projection callback failed.",
-                            DiagnosticSeverity.WARNING,
-                        )
-                    )
-            return OperationResult.completed(
-                self._active.summary(),
-                diagnostics=tuple(diagnostics),
-                run_id=context.run_id,
+        if self._active is None and self._safe_release(preparation_leases):
+            diagnostics.append(
+                Diagnostic(
+                    "CLOSE_LIFECYCLE_LEASE_RELEASE_FAILED",
+                    "The lifecycle closed, but its preparation lease could not be released.",
+                    DiagnosticSeverity.WARNING,
+                )
             )
+        event = LifecycleEvent(
+            "active-project-changed",
+            self._generation,
+            None if old is None else old.summary(),
+            None if self._active is None else self._active.summary(),
+        )
+        diagnostics.extend(
+            notify_committed_projection(
+                self._event_publisher, event, "The lifecycle committed, but a projection callback failed."
+            )
+        )
+        return OperationResult.completed(
+            None if self._active is None else self._active.summary(),
+            diagnostics=tuple(diagnostics),
+            run_id=context.run_id,
+        )
 
     def discard_prepared(self, token: str, context: RequestContext) -> OperationResult[None]:
         with self._lock:
@@ -489,28 +479,10 @@ class ProjectLifecycleService:
     ) -> OperationResult[dict[str, Any] | None]:
         with self._lock:
             active = self._active
-            identity = (
-                None
-                if active is None
-                else (
-                    active.project_ref.identity.value,
-                    None if active.formal_variant_ref is None else active.formal_variant_ref.identity.value,
-                )
-            )
-            if expected_active_identity is not ... and identity != expected_active_identity:
-                return _failed(
-                    "ACTIVE_SAVE_TARGET_CHANGED",
-                    "The task's Project or Variant is no longer active; its results remain available.",
-                    ErrorCategory.CONFLICT,
-                    context,
-                )
-            if expected_active_signature is not ... and active_signature(active) != expected_active_signature:
-                return _failed(
-                    "ACTIVE_SAVE_TARGET_CHANGED",
-                    "The active Project or Variant changed before saving; retry is required.",
-                    ErrorCategory.CONFLICT,
-                    context,
-                )
+            try:
+                validate_save_target(active, expected_active_identity, expected_active_signature)
+            except DomainError as exc:
+                return OperationResult.failed(exc, run_id=context.run_id)
             if active is not None:
                 checked = self._check_pending_variant_save(active, context)
                 if checked is not None and not checked.is_success:
@@ -524,13 +496,9 @@ class ProjectLifecycleService:
                 )
             save = LifecycleSave.capture(active)
             self._save_in_flight = True
-        uow = None
         try:
-            uow = self._unit_of_work.begin()
-            uow.stage_save(save)
-            uow.commit()
+            commit_lifecycle_change(self._unit_of_work, lambda transaction: transaction.stage_save(save))
         except Exception as exc:  # noqa: BLE001
-            _rollback(uow)
             with self._lock:
                 self._save_in_flight = False
             return _from_exception(exc, "ACTIVE_SAVE_FAILED", context)
@@ -568,48 +536,13 @@ class ProjectLifecycleService:
 
         with self._lock:
             active = self._active
-            if active is None or active.variant is None or active.formal_variant_ref is None:
-                return _failed(
-                    "ACTIVE_VARIANT_REQUIRED",
-                    "A V2 Variant must be active before applying a project command.",
-                    ErrorCategory.PREREQUISITE,
-                    context,
+            try:
+                active = require_edit_target(
+                    active, context, "A V2 Variant must be active before applying a project command."
                 )
-            if context.project_id is not None and context.project_id != active.project_ref.identity.value:
-                return _failed(
-                    "PROJECT_CONTEXT_MISMATCH",
-                    "The request context targets a different Project.",
-                    ErrorCategory.PERMISSION,
-                    context,
-                )
-            if context.variant_id is not None and context.variant_id != active.formal_variant_ref.identity.value:
-                return _failed(
-                    "VARIANT_CONTEXT_MISMATCH",
-                    "The request context targets a different Variant.",
-                    ErrorCategory.PERMISSION,
-                    context,
-                )
-            if change_set.ref != active.formal_variant_ref:
-                return _failed(
-                    "ACTIVE_VARIANT_IDENTITY_CHANGED",
-                    "The active Variant changed before the command could commit.",
-                    ErrorCategory.CONFLICT,
-                    context,
-                )
-            if expected_project_revision != active.project.envelope.revision:
-                return _failed(
-                    "ACTIVE_PROJECT_REVISION_CHANGED",
-                    "The active Project changed before the Variant command could commit.",
-                    ErrorCategory.CONFLICT,
-                    context,
-                )
-            if change_set.expected_revision != active.variant.revision:
-                return _failed(
-                    "ACTIVE_VARIANT_REVISION_CHANGED",
-                    "The active Variant changed before the command could commit.",
-                    ErrorCategory.CONFLICT,
-                    context,
-                )
+                validate_variant_edit(active, change_set, expected_project_revision)
+            except DomainError as exc:
+                return OperationResult.failed(exc, run_id=context.run_id)
 
             old_summary = active.summary()
             revision = active.variant.revision
@@ -620,7 +553,7 @@ class ProjectLifecycleService:
                 self._generation += 1
 
             try:
-                publish() if commit_mutation is None else commit_mutation(publish)
+                publish_guarded(publish, commit_mutation)
             except Exception as exc:  # noqa: BLE001 - preserve the domain cause in OperationResult
                 return _from_exception(exc, "ACTIVE_VARIANT_CHANGE_FAILED", context)
 
@@ -631,17 +564,11 @@ class ProjectLifecycleService:
                 old_summary,
                 active.summary(),
             )
-            if self._event_publisher is not None:
-                try:
-                    self._event_publisher(event)
-                except Exception:  # noqa: BLE001 - committed aggregate remains authoritative
-                    diagnostics.append(
-                        Diagnostic(
-                            "PROJECTION_EVENT_FAILED",
-                            "The Variant command committed, but a projection callback failed.",
-                            DiagnosticSeverity.WARNING,
-                        )
-                    )
+            diagnostics.extend(
+                notify_committed_projection(
+                    self._event_publisher, event, "The Variant command committed, but a projection callback failed."
+                )
+            )
             return OperationResult.completed(
                 {
                     "project_id": active.project_ref.identity.value,
@@ -670,77 +597,20 @@ class ProjectLifecycleService:
     ) -> OperationResult[dict[str, Any]]:
         """Atomically replace active Project and Variant working-copy snapshots."""
 
-        from transbridge.persistence.v2.variant import VariantAggregate
-
         with self._lock:
             if expected_generation is not None and expected_generation != self._generation:
                 return _failed(
                     "SOURCE_UPDATE_STALE", "预览后工程状态已变化，请重新预览。", ErrorCategory.CONFLICT, context
                 )
             active = self._active
-            if active is None or active.variant is None or active.formal_variant_ref is None:
-                return _failed(
-                    "ACTIVE_VARIANT_REQUIRED",
-                    "A V2 Variant must be active before changing Project content.",
-                    ErrorCategory.PREREQUISITE,
-                    context,
+            try:
+                active = require_edit_target(
+                    active, context, "A V2 Variant must be active before changing Project content."
                 )
-            if context.project_id is not None and context.project_id != active.project_ref.identity.value:
-                return _failed(
-                    "PROJECT_CONTEXT_MISMATCH",
-                    "The request context targets a different Project.",
-                    ErrorCategory.PERMISSION,
-                    context,
-                )
-            if context.variant_id is not None and context.variant_id != active.formal_variant_ref.identity.value:
-                return _failed(
-                    "VARIANT_CONTEXT_MISMATCH",
-                    "The request context targets a different Variant.",
-                    ErrorCategory.PERMISSION,
-                    context,
-                )
-            if active.project.envelope.revision != expected_project_revision:
-                return _failed(
-                    "ACTIVE_PROJECT_REVISION_CHANGED",
-                    "The active Project changed before the content command could commit.",
-                    ErrorCategory.CONFLICT,
-                    context,
-                )
-            if active.variant.revision != expected_variant_revision:
-                return _failed(
-                    "ACTIVE_VARIANT_REVISION_CHANGED",
-                    "The active Variant changed before the content command could commit.",
-                    ErrorCategory.CONFLICT,
-                    context,
-                )
-            if project.envelope.identity != active.project.envelope.identity:
-                return _failed(
-                    "ACTIVE_PROJECT_IDENTITY_CHANGED",
-                    "The candidate Project does not match the active Project.",
-                    ErrorCategory.CONFLICT,
-                    context,
-                )
-            if project.envelope.revision not in {expected_project_revision, expected_project_revision + 1}:
-                return _failed(
-                    "ACTIVE_PROJECT_REVISION_INVALID",
-                    "The candidate Project revision must stay unchanged or advance once.",
-                    ErrorCategory.CONFLICT,
-                    context,
-                )
-            if variant.ref != active.formal_variant_ref:
-                return _failed(
-                    "ACTIVE_VARIANT_IDENTITY_CHANGED",
-                    "The candidate Variant does not match the active Variant.",
-                    ErrorCategory.CONFLICT,
-                    context,
-                )
-            if variant.revision not in {expected_variant_revision, expected_variant_revision + 1}:
-                return _failed(
-                    "ACTIVE_VARIANT_REVISION_INVALID",
-                    "The candidate Variant revision must stay unchanged or advance once.",
-                    ErrorCategory.CONFLICT,
-                    context,
-                )
+                validate_content_edit(active, project, variant, expected_project_revision, expected_variant_revision)
+            except DomainError as exc:
+                return OperationResult.failed(exc, run_id=context.run_id)
+
             if (
                 project.envelope.revision != active.project.envelope.revision
                 or variant.source_fingerprints != active.variant.snapshot().source_fingerprints
@@ -762,40 +632,21 @@ class ProjectLifecycleService:
                 and before_publish is None
                 and (missing_inputs is None or missing_inputs == active.missing_inputs)
             ):
-                if commit_mutation is not None:
-                    executed = False
-
-                    def accept_noop():
-                        nonlocal executed
-                        executed = True
-
-                    try:
-                        commit_mutation(accept_noop)
-                    except Exception as exc:
-                        return _from_exception(exc, "ACTIVE_CONTENT_CHANGE_FAILED", context)
-                    if not executed:
-                        return _failed(
-                            "ACTIVE_CONTENT_NOT_AUTHORIZED",
-                            "本次合入未获执行，成果已保留。",
-                            ErrorCategory.PERMISSION,
-                            context,
-                        )
+                try:
+                    publish_guarded(lambda: None, commit_mutation)
+                except Exception as exc:
+                    return _from_exception(exc, "ACTIVE_CONTENT_CHANGE_FAILED", context)
                 return OperationResult.completed(active.summary(), run_id=context.run_id)
 
             old = active
             try:
-                candidate = replace(
+                candidate = build_content_candidate(
                     active,
-                    project=project,
-                    variant=VariantAggregate(
-                        variant, applications=() if persisted else active.variant.pending_applications()
-                    ),
-                    persisted_project_revision=project.envelope.revision
-                    if persisted
-                    else active.persisted_project_revision,
-                    persisted_variant_revision=variant.revision if persisted else active.persisted_variant_revision,
-                    missing_inputs=active.missing_inputs if missing_inputs is None else tuple(missing_inputs),
-                    source_additions=() if persisted else (*active.source_additions, *source_additions),
+                    project,
+                    variant,
+                    persisted=persisted,
+                    missing_inputs=missing_inputs,
+                    source_additions=source_additions,
                 )
             except Exception as exc:  # noqa: BLE001
                 return _from_exception(exc, "ACTIVE_CONTENT_CHANGE_FAILED", context)
@@ -809,7 +660,7 @@ class ProjectLifecycleService:
                 self._generation += 1
 
             try:
-                publish() if commit_mutation is None else commit_mutation(publish)
+                publish_guarded(publish, commit_mutation)
             except Exception as exc:  # noqa: BLE001
                 return _from_exception(exc, "ACTIVE_CONTENT_CHANGE_FAILED", context)
 
@@ -821,17 +672,11 @@ class ProjectLifecycleService:
         event = LifecycleEvent(
             "active-project-content-updated", self._generation, old.summary(), self._active.summary()
         )
-        if self._event_publisher is not None:
-            try:
-                self._event_publisher(event)
-            except Exception:  # noqa: BLE001 - committed working copy remains authoritative
-                diagnostics.append(
-                    Diagnostic(
-                        "PROJECTION_EVENT_FAILED",
-                        "The Project content command committed, but a projection callback failed.",
-                        DiagnosticSeverity.WARNING,
-                    )
-                )
+        diagnostics.extend(
+            notify_committed_projection(
+                self._event_publisher, event, "The Project content command committed, but a projection callback failed."
+            )
+        )
         return OperationResult.completed(self._active.summary(), diagnostics=tuple(diagnostics), run_id=context.run_id)
 
     def commit_detached_content(self, project_ref, expected_generation: int, publish: Callable[[], None]) -> None:
@@ -886,31 +731,17 @@ class ProjectLifecycleService:
             def publish() -> None:
                 verify()
                 candidate = rebase_committed_variant_save(active, save, observed_revision, observed_entries)
-                previous = active.variant.snapshot().entries
-                current = candidate.variant.snapshot().entries
-                if isinstance(previous, DeferredVariantRows):
-                    # The old database revision is already gone. The saved input and
-                    # current working edits provide the before-image of affected rows.
-                    previous = tuple(previous.overlay(row) for row in observed_entries)
-                    keys = {row.entry_key for row in previous}
-                    current = (
-                        current.get_many(keys)
-                        if isinstance(current, DeferredVariantRows)
-                        else tuple(row for row in current if row.entry_key in keys)
-                    )
-                changes = changed_translation_keys(previous, current)
+                changes = reconciled_translation_keys(
+                    active.variant.snapshot().entries, candidate.variant.snapshot().entries, observed_entries
+                )
                 publish_alignment_epochs(active.variant, candidate.variant, changes=changes)
                 self._active = candidate
                 self._generation += 1
 
             try:
-                publish() if commit_mutation is None else commit_mutation(publish)
+                publish_guarded(publish, commit_mutation, denied_message="本次保存确认未获执行。")
             except Exception as exc:  # noqa: BLE001 - map verification and commit guard failures
                 return _from_exception(exc, "ACTIVE_CONTENT_CHANGE_FAILED", context)
-            if self._active is active:
-                return _failed(
-                    "ACTIVE_CONTENT_NOT_AUTHORIZED", "本次保存确认未获执行。", ErrorCategory.PERMISSION, context
-                )
             return self._content_updated(active, context)
 
     def commit_project_update(
@@ -934,52 +765,19 @@ class ProjectLifecycleService:
                     "PROJECT_UPDATE_STALE", "预览后工程状态已变化，请重新预览。", ErrorCategory.CONFLICT, context
                 )
             active = self._active
-            if active is None:
-                return _failed(
-                    "ACTIVE_PROJECT_REQUIRED",
-                    "An active Project is required.",
-                    ErrorCategory.PREREQUISITE,
-                    context,
+            try:
+                validate_project_update(
+                    active, project, context, expected_project_revision, require_clean=require_clean
                 )
-            if require_clean and active.dirty:
-                return _failed("PROJECT_UPDATE_STALE", "请先保存当前工程的修改。", ErrorCategory.CONFLICT, context)
-            if context.project_id is not None and context.project_id != active.project_ref.identity.value:
-                return _failed(
-                    "PROJECT_CONTEXT_MISMATCH",
-                    "The request context targets a different Project.",
-                    ErrorCategory.PERMISSION,
-                    context,
-                )
-            if expected_project_revision != active.project.envelope.revision:
-                return _failed(
-                    "PROJECT_UPDATE_STALE",
-                    "The active Project changed before the update was committed.",
-                    ErrorCategory.CONFLICT,
-                    context,
-                )
-            if project.envelope.identity != active.project.envelope.identity:
-                return _failed(
-                    "PROJECT_UPDATE_IDENTITY_MISMATCH",
-                    "The updated Project does not match the active Project.",
-                    ErrorCategory.CONFLICT,
-                    context,
-                )
-            if project.envelope.revision != expected_project_revision + 1:
-                return _failed(
-                    "PROJECT_UPDATE_REVISION_INVALID",
-                    "The updated Project must advance its revision exactly once.",
-                    ErrorCategory.CONFLICT,
-                    context,
-                )
+            except DomainError as exc:
+                return OperationResult.failed(exc, run_id=context.run_id)
 
             update = LifecycleProjectUpdate(project, active.persisted_project_revision)
-            uow = None
             try:
-                uow = self._unit_of_work.begin()
-                uow.stage_project_update(update)
-                uow.commit()
+                commit_lifecycle_change(
+                    self._unit_of_work, lambda transaction: transaction.stage_project_update(update)
+                )
             except Exception as exc:  # noqa: BLE001 - rollback is part of the application contract
-                _rollback(uow)
                 return _from_exception(exc, "PROJECT_UPDATE_COMMIT_FAILED", context)
 
             old = active
@@ -998,17 +796,11 @@ class ProjectLifecycleService:
                 old.summary(),
                 self._active.summary(),
             )
-            if self._event_publisher is not None:
-                try:
-                    self._event_publisher(event)
-                except Exception:  # noqa: BLE001 - committed data remains authoritative
-                    diagnostics.append(
-                        Diagnostic(
-                            "PROJECTION_EVENT_FAILED",
-                            "The Project update committed, but a projection callback failed.",
-                            DiagnosticSeverity.WARNING,
-                        )
-                    )
+            diagnostics.extend(
+                notify_committed_projection(
+                    self._event_publisher, event, "The Project update committed, but a projection callback failed."
+                )
+            )
             from .remote_binding import project_paratranz_binding
 
             binding = project_paratranz_binding(project)
@@ -1061,17 +853,11 @@ class ProjectLifecycleService:
                 old.summary(),
                 None,
             )
-            if self._event_publisher is not None:
-                try:
-                    self._event_publisher(event)
-                except Exception:  # noqa: BLE001 - persistence deletion is already committed
-                    diagnostics.append(
-                        Diagnostic(
-                            "PROJECTION_EVENT_FAILED",
-                            "The Project was deleted, but a projection callback failed.",
-                            DiagnosticSeverity.WARNING,
-                        )
-                    )
+            diagnostics.extend(
+                notify_committed_projection(
+                    self._event_publisher, event, "The Project was deleted, but a projection callback failed."
+                )
+            )
             return OperationResult.completed(
                 {"project_id": project_ref.identity.value, "active_removed": True},
                 diagnostics=tuple(diagnostics),
@@ -1080,46 +866,15 @@ class ProjectLifecycleService:
 
     def save_snapshot(self, name: str, context: RequestContext) -> OperationResult[dict[str, Any]]:
         with self._lock:
-            if not name or not name.strip():
-                return _failed(
-                    "SNAPSHOT_NAME_REQUIRED",
-                    "Snapshot display name must not be empty.",
-                    ErrorCategory.INPUT,
-                    context,
-                )
             active = self._active
-            if active is None or active.variant is None or active.formal_variant_ref is None:
-                return _failed(
-                    "ACTIVE_VARIANT_REQUIRED",
-                    "A snapshot requires an active formal Variant.",
-                    ErrorCategory.PREREQUISITE,
-                    context,
-                )
-            for requested, actual, code in (
-                (context.project_id, active.project_ref.identity.value, "PROJECT_CONTEXT_MISMATCH"),
-                (context.variant_id, active.formal_variant_ref.identity.value, "VARIANT_CONTEXT_MISMATCH"),
-            ):
-                if requested is not None and requested != actual:
-                    return _failed(
-                        code,
-                        "The snapshot context no longer matches the active Variant.",
-                        ErrorCategory.PERMISSION,
-                        context,
-                    )
-            capture = LifecycleSnapshot(
-                active.project_ref,
-                active.formal_variant_ref,
-                active.variant.snapshot(),
-                name.strip(),
-            )
-            generation = self._generation
-            uow = None
             try:
-                uow = self._unit_of_work.begin()
-                uow.stage_snapshot(capture)
-                uow.commit()
+                capture = LifecycleSnapshot.capture(name, active, context)
+            except DomainError as exc:
+                return OperationResult.failed(exc, run_id=context.run_id)
+            generation = self._generation
+            try:
+                commit_lifecycle_change(self._unit_of_work, lambda transaction: transaction.stage_snapshot(capture))
             except Exception as exc:  # noqa: BLE001
-                _rollback(uow)
                 return _from_exception(exc, "SNAPSHOT_SAVE_FAILED", context)
             if self._generation != generation or self._active is not active:
                 return _failed(
@@ -1128,84 +883,19 @@ class ProjectLifecycleService:
                     ErrorCategory.CONFLICT,
                     context,
                 )
-            return OperationResult.completed(
-                {
-                    "name": capture.name,
-                    "project_id": capture.project_ref.identity.value,
-                    "variant_id": capture.formal_variant_ref.identity.value,
-                    "variant_revision": capture.variant.revision,
-                    "current_pointer_changed": False,
-                },
-                run_id=context.run_id,
-            )
+            return OperationResult.completed(capture.receipt(), run_id=context.run_id)
 
     def acquire_export_lease(self, context: RequestContext) -> OperationResult[dict[str, Any]]:
         with self._lock:
-            active = self._active
-            if active is None or active.variant is None or active.formal_variant_ref is None:
-                return _failed(
-                    "ACTIVE_VARIANT_REQUIRED",
-                    "Export requires an active Variant.",
-                    ErrorCategory.PREREQUISITE,
-                    context,
-                )
-            token = self._new_token(self._exports)
-            lease: ExportRevisionLease = {
-                "token": token,
-                "owner_id": context.owner_id,
-                "generation": self._generation,
-                "project_id": active.project_ref.identity.value,
-                "variant_id": active.formal_variant_ref.identity.value,
-                "variant_revision": active.variant.revision,
-            }
-            self._exports[token] = lease
-            return OperationResult.completed(lease, run_id=context.run_id)
+            return self._exports.acquire(self._active, self._generation, self._new_token, context)
 
     def validate_export_lease(self, token: str, context: RequestContext) -> OperationResult[dict[str, Any]]:
         with self._lock:
-            lease = self._exports.get(token)
-            if lease is None:
-                return _failed(
-                    "EXPORT_REVISION_LEASE_INVALID",
-                    "The export revision lease is unknown or already consumed.",
-                    ErrorCategory.CONFLICT,
-                    context,
-                )
-            if lease["owner_id"] != context.owner_id:
-                return _failed(
-                    "EXPORT_REVISION_LEASE_OWNER_MISMATCH",
-                    "The export revision lease belongs to another owner.",
-                    ErrorCategory.PERMISSION,
-                    context,
-                )
-            self._exports.pop(token)
-            active = self._active
-            current = None
-            if active is not None and active.variant is not None and active.formal_variant_ref is not None:
-                current = (
-                    self._generation,
-                    active.project_ref.identity.value,
-                    active.formal_variant_ref.identity.value,
-                    active.variant.revision,
-                )
-            expected = (
-                lease["generation"],
-                lease["project_id"],
-                lease["variant_id"],
-                lease["variant_revision"],
-            )
-            if current != expected:
-                return _failed(
-                    "EXPORT_VARIANT_REVISION_CHANGED",
-                    "The active Variant changed during export; publication must fail or retry.",
-                    ErrorCategory.CONFLICT,
-                    context,
-                )
-            return OperationResult.completed(lease, run_id=context.run_id)
+            return self._exports.consume(token, self._active, self._generation, context)
 
-    def _new_token(self, existing: dict[str, Any]) -> str:
+    def _new_token(self) -> str:
         token = self._token_factory()
-        if not token or token in existing or token in self._issued_tokens:
+        if not token or token in self._issued_tokens:
             raise RuntimeError("token factory returned an empty or duplicate token")
         self._issued_tokens.add(token)
         return token
@@ -1237,17 +927,6 @@ def _from_exception[T](exc: Exception, fallback_code: str, context: RequestConte
             cause=exc,
         )
     return OperationResult.failed(error, run_id=context.run_id)
-
-
-def _rollback(unit_of_work: Any | None) -> None:
-    if unit_of_work is None:
-        return
-    try:
-        unit_of_work.rollback()
-    except Exception:
-        # The active state has not been exchanged; adapter cleanup failure must
-        # not replace the original lifecycle diagnostic.
-        return
 
 
 __all__ = ["ProjectLifecycleService"]

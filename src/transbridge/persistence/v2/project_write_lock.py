@@ -1,10 +1,14 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Shared reentrant Project publication boundary, fenced across OS processes."""
 
+from __future__ import annotations
+
 from contextlib import contextmanager
+import os
 from threading import RLock, local
 from weakref import WeakMethod
 
+from .filesystem import OsPersistenceFilesystem, PersistenceFilesystemPort
 from .session_write_lease import persistence_write_lease
 
 
@@ -90,3 +94,22 @@ class ProjectWriteLock:
                 self._local.lease = None
         finally:
             self._lock.release()
+
+
+_MUTATION_LOCKS_GUARD = RLock()
+_MUTATION_LOCKS: dict[tuple[type[object] | int, str], ProjectWriteLock] = {}
+
+
+def project_write_lock_for(root: str, filesystem: PersistenceFilesystemPort):
+    """Return the process-wide mutation lock shared by one persistence root.
+
+    Project and Variant repositories are constructed independently by the
+    composition root.  Keying the lock by filesystem adapter family and
+    canonical root lets their conditional saves participate in one transaction
+    boundary, including when equivalent OS adapters are constructed separately.
+    """
+
+    family = OsPersistenceFilesystem if isinstance(filesystem, OsPersistenceFilesystem) else id(filesystem)
+    key = (family, os.path.normcase(filesystem.canonicalize(root)))
+    with _MUTATION_LOCKS_GUARD:
+        return _MUTATION_LOCKS.setdefault(key, ProjectWriteLock(root, filesystem))

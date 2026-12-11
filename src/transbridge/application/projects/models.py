@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, TypedDict
 
+from transbridge.application.contracts import DomainError, ErrorCategory, RequestContext
 from transbridge.application.terminology_profiles.models import TerminologyProfileSelection
 from transbridge.persistence.v2.ids import ProjectId, ProjectRef, VariantRef
 from transbridge.persistence.v2.models import ProjectDto, SchemaEnvelope
@@ -124,6 +125,33 @@ class LifecycleSnapshot:
     formal_variant_ref: VariantRef
     variant: VariantSnapshot
     name: str
+
+    @classmethod
+    def capture(cls, name: str, active: ActiveProject | None, context: RequestContext) -> LifecycleSnapshot:
+        if not name or not name.strip():
+            raise DomainError(ErrorCategory.INPUT, "SNAPSHOT_NAME_REQUIRED", "Snapshot display name must not be empty.")
+        if active is None or active.variant is None or active.formal_variant_ref is None:
+            raise DomainError(
+                ErrorCategory.PREREQUISITE, "ACTIVE_VARIANT_REQUIRED", "A snapshot requires an active formal Variant."
+            )
+        for requested, actual, code in (
+            (context.project_id, active.project_ref.identity.value, "PROJECT_CONTEXT_MISMATCH"),
+            (context.variant_id, active.formal_variant_ref.identity.value, "VARIANT_CONTEXT_MISMATCH"),
+        ):
+            if requested is not None and requested != actual:
+                raise DomainError(
+                    ErrorCategory.PERMISSION, code, "The snapshot context no longer matches the active Variant."
+                )
+        return cls(active.project_ref, active.formal_variant_ref, active.variant.snapshot(), name.strip())
+
+    def receipt(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "project_id": self.project_ref.identity.value,
+            "variant_id": self.formal_variant_ref.identity.value,
+            "variant_revision": self.variant.revision,
+            "current_pointer_changed": False,
+        }
 
 
 @dataclass(frozen=True, slots=True)

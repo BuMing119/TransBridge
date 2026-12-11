@@ -21,6 +21,37 @@ from transbridge.persistence.v2 import variant
 from transbridge.persistence.v2.ids import ProjectId, VariantId, VariantRef
 
 
+def _baseline_module(revision: str, path: str, name: str) -> ModuleType:
+    source = subprocess.check_output(["git", "show", f"{revision}:src/transbridge/persistence/v2/{path}"])
+    module = ModuleType(name)
+    module.__package__ = name.rpartition(".")[0]
+    sys.modules[name] = module
+    exec(compile(source, f"git:{revision}:{path}", "exec"), module.__dict__)
+    return module
+
+
+def load_baseline(revision: str) -> ModuleType:
+    name = "transbridge.persistence.v2._snapshot_benchmark_baseline"
+    legacy = subprocess.check_output([
+        "git",
+        "ls-tree",
+        "--full-tree",
+        "--name-only",
+        revision,
+        "--",
+        "src/transbridge/persistence/v2/variant.py",
+    ])
+    if legacy:
+        return _baseline_module(revision, "variant.py", name)
+
+    # Keep both the aggregate and its snapshot classes pinned to the same Git revision.
+    package = ModuleType(name)
+    package.__path__ = []
+    sys.modules[name] = package
+    _baseline_module(revision, "variant/snapshot.py", f"{name}.snapshot")
+    return _baseline_module(revision, "variant/aggregate.py", f"{name}.aggregate")
+
+
 def measure(module, entries: int, reads: int, repetitions: int):
     namespace = SourceNamespace("source:benchmark")
     fingerprint = module.SourceFingerprint(namespace, "a" * 64)
@@ -61,16 +92,7 @@ def main():
     if min(args.entries, args.reads, args.repetitions) < 1:
         parser.error("sample sizes must be positive")
     baseline_revision = subprocess.check_output(["git", "rev-parse", "--verify", args.baseline], text=True).strip()
-    source = subprocess.check_output([
-        "git",
-        "show",
-        f"{baseline_revision}:src/transbridge/persistence/v2/variant.py",
-    ]).decode("utf-8")
-    name = "transbridge.persistence.v2._snapshot_benchmark_baseline"
-    baseline = ModuleType(name)
-    baseline.__package__ = "transbridge.persistence.v2"
-    sys.modules[name] = baseline
-    exec(compile(source, f"git:{baseline_revision}:variant.py", "exec"), baseline.__dict__)
+    baseline = load_baseline(baseline_revision)
     print(
         json.dumps(
             {

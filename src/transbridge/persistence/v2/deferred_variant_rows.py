@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING
 from transbridge.application.io.identity import EntryKey
 
 if TYPE_CHECKING:
-    from .variant import VariantEntryState
+    from .variant.snapshot import VariantEntryState
 
 
 class DeferredVariantRows:

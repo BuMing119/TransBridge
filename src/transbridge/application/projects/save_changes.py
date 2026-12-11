@@ -5,11 +5,16 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import replace
+from types import EllipsisType
 
+from transbridge.application.contracts import DomainError, ErrorCategory
 from transbridge.config.text_encoding import TextEncodings
+from transbridge.persistence.v2.deferred_variant_rows import DeferredVariantRows
 from transbridge.persistence.v2.models import ProjectDto
+from transbridge.persistence.v2.translation_epochs import changed_translation_keys
 
 from .models import ActiveProject, LifecycleSave
+from .transition_preparation import ActiveSignature, active_signature
 
 
 def project_needs_encoding_defaults(project: ProjectDto) -> bool:
@@ -70,3 +75,46 @@ def rebase_committed_variant_save(
             source for source in current.source_additions if (source.namespace, source.fingerprint) not in additions
         ),
     )
+
+
+def reconciled_translation_keys(previous, current, observed_entries):
+    """Read only observed rows from a superseded deferred source revision."""
+    if isinstance(previous, DeferredVariantRows):
+        # The old database revision is already gone. The saved input and
+        # current working edits provide the before-image of affected rows.
+        previous = tuple(previous.overlay(row) for row in observed_entries)
+        keys = {row.entry_key for row in previous}
+        current = (
+            current.get_many(keys)
+            if isinstance(current, DeferredVariantRows)
+            else tuple(row for row in current if row.entry_key in keys)
+        )
+    return changed_translation_keys(previous, current)
+
+
+def validate_save_target(
+    active: ActiveProject | None,
+    expected_identity: tuple[str, str | None] | EllipsisType,
+    expected_signature: ActiveSignature | EllipsisType,
+) -> None:
+    if expected_identity is not ...:
+        identity = (
+            None
+            if active is None
+            else (
+                active.project_ref.identity.value,
+                None if active.formal_variant_ref is None else active.formal_variant_ref.identity.value,
+            )
+        )
+        if identity != expected_identity:
+            raise DomainError(
+                ErrorCategory.CONFLICT,
+                "ACTIVE_SAVE_TARGET_CHANGED",
+                "The task's Project or Variant is no longer active; its results remain available.",
+            )
+    if expected_signature is not ... and active_signature(active) != expected_signature:
+        raise DomainError(
+            ErrorCategory.CONFLICT,
+            "ACTIVE_SAVE_TARGET_CHANGED",
+            "The active Project or Variant changed before saving; retry is required.",
+        )
