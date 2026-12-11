@@ -24,7 +24,7 @@ def test_page_details_and_counts_do_not_decode_complete_snapshots(tmp_path, monk
         repository.create_draft(_draft())
         monkeypatch.setattr(repository, "latest_build", lambda *_: pytest.fail("full build read for task reference"))
         assert ProductionTerminologyCommands._latest_build_ref(repository, "project-1", "variant-1") == build.ref
-        decode = repository._decode
+        decode = repository.session.decode
         decoded_evidence = []
 
         def bounded_decode(payload, kind):
@@ -34,7 +34,7 @@ def test_page_details_and_counts_do_not_decode_complete_snapshots(tmp_path, monk
                 decoded_evidence.append(value.evidence_id)
             return value
 
-        monkeypatch.setattr(repository, "_decode", bounded_decode)
+        monkeypatch.setattr(repository.session, "decode", bounded_decode)
         assert repository.latest_build_ref("project-1", "variant-1") == build.ref
         assert repository.list_review_conflicts(build.ref).total == 4
         group = build.conflicts[0]

@@ -182,7 +182,7 @@ class ConflictsView(QWidget):
         self.reset_button.setEnabled(anchored or bool(self.search.text()) or self.risk.currentData() != "all")
 
     def _has_queue_anchor(self):
-        query = self.model._query
+        query = self.model.current_query
         return query is not None and bool(query.snapshot_ref.filters.start_at)
 
     def showEvent(self, event):  # noqa: N802
@@ -203,17 +203,30 @@ class ConflictsView(QWidget):
             self._selected_id = item.conflict_group_id
             self.review_requested.emit(item)
 
+    def restore_selection(self, conflict):
+        """Keep the unsaved review selected without requesting a second review."""
+        if conflict is None:
+            return
+        row = self._row_for(conflict.conflict_group_id)
+        if row is not None:
+            with QSignalBlocker(self.table.selectionModel()):
+                self.table.selectRow(row)
+                self._selected_id = conflict.conflict_group_id
+
+    def resume_at(self, anchor):
+        self._selected_id = anchor
+        self.pane.set_loading()
+        self.status.setText("已保存，继续当前位置。")
+
+    def _row_for(self, group_id):
+        for row in range(self.model.rowCount()):
+            if self.model.index(row, 0).data(Qt.ItemDataRole.UserRole).conflict_group_id == group_id:
+                return row
+        return None
+
     def _loaded(self, *_args):
         if self.model.rowCount():
-            row = next(
-                (
-                    row
-                    for row in range(self.model.rowCount())
-                    if self.model.index(row, 0).data(Qt.ItemDataRole.UserRole).conflict_group_id == self._selected_id
-                ),
-                0,
-            )
-            self.table.selectRow(row)
+            self.table.selectRow(self._row_for(self._selected_id) or 0)
             self.status.setText("从上次位置继续" if self._has_queue_anchor() else "")
         else:
             self.status.setText("当前筛选下没有术语。")

@@ -1,9 +1,6 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Scoped asynchronous review, save-and-next, and guarded one-step undo."""
 
-from dataclasses import replace
-
-from PyQt6.QtCore import QSignalBlocker, Qt
 from PyQt6.QtWidgets import QMessageBox
 
 from transbridge.application.terminology.conflicts import ConflictResolutionOperation
@@ -12,7 +9,9 @@ from .async_actions import AsyncActionRunner
 
 
 class ConflictReviewController:
-    def __init__(self, window):
+    def __init__(self, window, *, submit, set_anchor):
+        self._submit = submit
+        self._set_anchor = set_anchor
         self.window = window
         self.view = window.conflicts_view
         self.pane = self.view.pane
@@ -50,14 +49,7 @@ class ConflictReviewController:
         if not self.window.context_is_current:
             return
         if not self.allow_leave():
-            selection = self.view.table.selectionModel()
-            with QSignalBlocker(selection):
-                for row in range(self.view.model.rowCount()):
-                    item = self.view.model.index(row, 0).data(Qt.ItemDataRole.UserRole)
-                    if self._selected and item.conflict_group_id == self._selected.conflict_group_id:
-                        self.view.table.selectRow(row)
-                        self.view._selected_id = item.conflict_group_id
-                        break
+            self.view.restore_selection(self._selected)
             return
         self._selected = conflict
         self.pane.set_loading()
@@ -99,7 +91,7 @@ class ConflictReviewController:
             self._set_busy(False)
             self._resume(anchor)
 
-        self.window._run_draft_command(
+        self._submit(
             lambda: self.window.presenter.resolve_review(
                 details, choice.operation, translation=choice.translation, plugin_id=choice.plugin_id
             ),
@@ -110,11 +102,8 @@ class ConflictReviewController:
     def _resume(self, anchor):
         # A new draft revision invalidates cursors. Resume by stable ID, not by
         # replaying pages or accepting a cursor from a different snapshot.
-        self.window._conflict_filter = replace(self.window._conflict_filter, start_at=anchor)
-        self.view._selected_id = anchor
-        self.pane.set_loading()
-        self.view.status.setText("已保存，继续当前位置。")
-        query = self.view.model._query
+        self._set_anchor(anchor)
+        query = self.view.model.current_query
         if query is not None:
             self.window.bind_page("conflicts", query.snapshot_ref.build_ref)
 
@@ -135,7 +124,7 @@ class ConflictReviewController:
             )
             self._resume(details.conflict.conflict_group_id)
 
-        self.window._run_draft_command(
+        self._submit(
             lambda: self.window.presenter.undo_review(details, expected), on_saved=saved, on_error=self._failed
         )
 
@@ -148,9 +137,9 @@ class ConflictReviewController:
         if self._saved_ref is not None and ref == self._saved_ref:
             self._saved_ref = None
             return
-        query = self.view.model._query
+        query = self.view.model.current_query
         if query is not None and query.snapshot_ref.build_ref != assets.build_ref:
-            self.window._conflict_filter = replace(self.window._conflict_filter, start_at=None)
+            self._set_anchor(None)
             self._undo = None
             self.view.undo_button.setEnabled(False)
         self.window.bind_page("conflicts", assets.build_ref)

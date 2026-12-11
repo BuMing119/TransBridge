@@ -38,7 +38,7 @@ class SqlitePublishRepository:
 
     def __init__(self, repository: SqliteTerminologyRepository) -> None:
         self._repository = repository
-        self._store = AtomicPublishStore(repository._connection, repository.project_id)
+        self._store = AtomicPublishStore(repository.session.connection, repository.project_id)
 
     def get_build(self, ref: BuildResultRef) -> BuildResult:
         return self._repository.get_build(ref)
@@ -59,12 +59,12 @@ class SqlitePublishRepository:
         business_guard: Callable[[], bool],
         fault_injector: Callable[[str], None] | None = None,
     ) -> TerminologyVersionRef:
-        with self._repository._lock, self._repository.transaction():
+        with self._repository.session.write():
             self._store.publish(bundle, business_guard=business_guard, fault_injector=fault_injector)
         return bundle.version.ref
 
     def get_artifact(self, artifact_id: str) -> ArtifactLedgerEntry | None:
-        with self._repository._lock:
+        with self._repository.session.read():
             return self._repository.artifacts.get(artifact_id)
 
     def update_artifact(
@@ -74,7 +74,7 @@ class SqlitePublishRepository:
         expected_status: ArtifactStatus,
         expected_revision: int,
     ) -> ArtifactLedgerEntry:
-        with self._repository._lock, self._repository.transaction():
+        with self._repository.session.write():
             return self._repository.artifacts.update(
                 entry,
                 expected_status=expected_status,

@@ -1,39 +1,22 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Production terminology commands and TaskRuntime workload handlers."""
 
 from __future__ import annotations
 
 from transbridge.application.contracts import JobRef, RequestContext
-from transbridge.application.terminology.build_drafts import decisions_from_build
 from transbridge.application.terminology.identity import build_key, canonical_digest
 from transbridge.application.terminology.input_capture import BuildInputSnapshot
-from transbridge.application.terminology.models import (
-    BuildResultRef,
-    TerminologyVersionRef,
-)
-from transbridge.application.terminology.renderers import ArtifactPublishPolicy
-from transbridge.application.terminology.renderers.changelog_excel import ChangeLogExcelRenderer
-from transbridge.application.terminology.renderers.changelog_markdown import ChangeLogMarkdownRenderer
-from transbridge.application.terminology.renderers.quality_excel import QualityExcelRenderer
-from transbridge.application.terminology.report_queries import TerminologyReportQueryService
-from transbridge.application.terminology.reports import NoDraftIdentity, TerminologyReportSnapshotFactory
-from transbridge.application.terminology.runtime import TerminologyExecutionContext, TerminologyWorkloadExecution
+from transbridge.application.terminology.models import BuildResultRef, TerminologyVersionRef
 from transbridge.application.terminology.workloads import (
     BuildWorkloadRequest,
     ChangelogRenderWorkloadRequest,
     HistoryCompareWorkloadRequest,
     ReportRenderWorkloadRequest,
-    TerminologyPhase,
-    TerminologyProgress,
-    TerminologyWorkloadResult,
-    TerminologyWorkloadType,
 )
 
-from .terminology_build import BuildRunner
-from .terminology_context import require_line as _line, task_owner as _owner
-from .terminology_publication import PublishRunner, TerminologyPublicationCommands
-from .terminology_review import TerminologyReviewCommands
-from .terminology_storage import empty_digest, expected_state
+from ..terminology_context import require_line as _line, task_owner as _owner
+from ..terminology_publication import TerminologyPublicationCommands
+from ..terminology_review import TerminologyReviewCommands
+from ..terminology_storage import expected_state
 
 
 class ProductionTerminologyCommands:
@@ -257,118 +240,3 @@ class ProductionTerminologyCommands:
         if ref is None:
             raise RuntimeError("当前翻译版本还没有术语构建结果")
         return ref
-
-
-class ReportRunner:
-    def __init__(self, repositories, state) -> None:
-        self._repositories = repositories
-        self._state = state
-
-    def __call__(self, request, runtime: TerminologyExecutionContext) -> TerminologyWorkloadExecution:
-        if not isinstance(request, ReportRenderWorkloadRequest):
-            raise TypeError("report runner received another workload")
-        payload = self._state.get(self._state.report_payloads, request.report_snapshot_digest)
-        repository = self._repositories.for_project(request.project_id)
-        build = repository.get_build(payload["build_ref"])
-        draft = repository.active_draft(request.project_id, request.variant_id)
-        effective = repository.effective_version(request.project_id, request.variant_id)
-        factory = TerminologyReportSnapshotFactory(repository)
-        if draft is None:
-            report = factory.freeze(
-                build.ref,
-                no_draft=NoDraftIdentity(
-                    request.project_id,
-                    request.variant_id,
-                    None if effective is None else effective.ref.version_id,
-                    empty_digest() if effective is None else effective.ref.content_digest,
-                ),
-                terms=decisions_from_build(build),
-            )
-        else:
-            report = factory.freeze(build.ref, draft=draft)
-        runtime.progress.update(TerminologyProgress(TerminologyPhase.RENDER, 1, 2))
-
-        def mutation() -> None:
-            ref = repository.put_report_snapshot(report)
-            QualityExcelRenderer(TerminologyReportQueryService(repository)).render(ref, payload["target"])
-            self._state.put(self._state.latest_reports, (request.project_id, request.variant_id), ref)
-
-        return TerminologyWorkloadExecution(
-            TerminologyWorkloadResult(TerminologyWorkloadType.REPORT_RENDER, output_ref=str(payload["target"])),
-            mutation,
-        )
-
-
-class ChangelogRunner:
-    def __init__(self, repositories, state) -> None:
-        self._repositories = repositories
-        self._state = state
-
-    def __call__(self, request, runtime: TerminologyExecutionContext) -> TerminologyWorkloadExecution:
-        if not isinstance(request, ChangelogRenderWorkloadRequest):
-            raise TypeError("changelog runner received another workload")
-        payload = self._state.get(self._state.changelog_payloads, request.changelog_document_digest)
-        repository = self._repositories.for_project(request.project_id)
-        policy = ArtifactPublishPolicy.OVERWRITE if payload["overwrite"] else ArtifactPublishPolicy.FAIL_IF_EXISTS
-        runtime.progress.update(TerminologyProgress(TerminologyPhase.RENDER, 1, 2))
-
-        def mutation() -> None:
-            ChangeLogMarkdownRenderer(repository.changelogs).render(payload["ref"], payload["markdown"], policy=policy)
-            ChangeLogExcelRenderer(repository.changelogs).render(payload["ref"], payload["excel"], policy=policy)
-
-        return TerminologyWorkloadExecution(
-            TerminologyWorkloadResult(TerminologyWorkloadType.CHANGELOG_RENDER, output_ref=str(payload["markdown"])),
-            mutation,
-        )
-
-
-class HistoryCompareRunner:
-    def __init__(self, repositories, state) -> None:
-        self._repositories = repositories
-        self._state = state
-
-    def __call__(self, request, runtime: TerminologyExecutionContext) -> TerminologyWorkloadExecution:
-        if not isinstance(request, HistoryCompareWorkloadRequest):
-            raise TypeError("history compare runner received another workload")
-        from transbridge.application.terminology.diff import CanonicalDiffEngine
-
-        payload = self._state.get(self._state.compare_payloads, request.compare_digest)
-        repository = self._repositories.for_project(request.project_id)
-        historical_ref = payload["historical"]
-        current_ref = payload["current"]
-        runtime.progress.update(TerminologyProgress(TerminologyPhase.VALIDATE, 1, 2))
-        comparison = repository.direct_canonical_diff(historical_ref, current_ref)
-        if comparison is None:
-            historical = repository.get_version(historical_ref)
-            current = repository.get_version(current_ref)
-            comparison = CanonicalDiffEngine().compare(
-                historical,
-                target_version_id=current.ref.version_id,
-                decisions=current.decisions,
-                conflicts=current.conflicts,
-                manual_actions=current.manual_actions,
-            )
-        runtime.checkpoint()
-
-        def mutation() -> None:
-            self._state.put(
-                self._state.latest_comparisons,
-                (request.project_id, request.variant_id),
-                comparison,
-            )
-
-        runtime.progress.update(TerminologyProgress(TerminologyPhase.FINALIZE, 2, 2))
-        return TerminologyWorkloadExecution(
-            TerminologyWorkloadResult(TerminologyWorkloadType.HISTORY_COMPARE, output_ref=comparison.content_digest),
-            mutation,
-        )
-
-
-__all__ = [
-    "BuildRunner",
-    "ChangelogRunner",
-    "HistoryCompareRunner",
-    "ProductionTerminologyCommands",
-    "PublishRunner",
-    "ReportRunner",
-]

@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
 import sqlite3
 from typing import TYPE_CHECKING, Protocol
 
@@ -20,10 +22,26 @@ from transbridge.application.terminology.errors import (
     RepositoryConflictError,
     RevisionConflictError,
 )
-from transbridge.application.terminology.models import BuildResult, DraftRef, TerminologyDraft
+from transbridge.application.terminology.models import (
+    BuildResult,
+    BuildResultRef,
+    DraftRef,
+    TerminologyDraft,
+    TerminologyVersionRef,
+)
 
 if TYPE_CHECKING:
+    from .drafts import DraftStore
     from .repository import SqliteTerminologyRepository
+
+
+@dataclass(frozen=True, slots=True)
+class DraftAccess:
+    """Operations used under the repository's existing draft transaction."""
+
+    drafts: DraftStore
+    put_build: Callable[[BuildResult], BuildResultRef]
+    effective_ref: Callable[[str, str], TerminologyVersionRef | None]
 
 
 class DraftLineStateReader(Protocol):
@@ -47,13 +65,14 @@ class SqliteDraftTransactionAdapter:
         *,
         build: BuildResult | None = None,
     ) -> None:
-        self._repository = repository
+        self._session = repository.session
+        self._access = repository.draft_access
         self._line_reader = line_reader
         self._build = build
 
     def active_draft(self, project_id: str, variant_id: str) -> TerminologyDraft | None:
-        with self._repository._lock:
-            return self._repository._drafts.active(project_id, variant_id)
+        with self._session.read():
+            return self._access.drafts.active(project_id, variant_id)
 
     def create_draft(
         self,
@@ -63,7 +82,7 @@ class SqliteDraftTransactionAdapter:
         historical_base: bool,
     ) -> DraftRef:
         self._require_same_line(draft.ref, expected_line)
-        with self._repository._lock, self._repository.transaction():
+        with self._session.write():
             self._require_line(expected_line)
             self._put_build(expected_line)
             if not historical_base and (
@@ -71,7 +90,7 @@ class SqliteDraftTransactionAdapter:
                 or draft.ref.base_content_digest != expected_line.effective_content_digest
             ):
                 raise RepositoryConflictError("ordinary draft base does not match the expected effective version")
-            return self._repository._drafts.create(draft, historical_base=historical_base)
+            return self._access.drafts.create(draft, historical_base=historical_base)
 
     def save_draft(
         self,
@@ -79,11 +98,11 @@ class SqliteDraftTransactionAdapter:
         *,
         expectation: DraftWriteExpectation,
     ) -> DraftRef:
-        with self._repository._lock, self._repository.transaction():
+        with self._session.write():
             current = self._require_expectation(expectation)
             self._require_same_identity_and_base(current, draft)
             self._put_build(expectation.line)
-            return self._repository._drafts.update_current(current, draft)
+            return self._access.drafts.update_current(current, draft)
 
     def replace_draft(
         self,
@@ -92,7 +111,7 @@ class SqliteDraftTransactionAdapter:
         *,
         expectation: DraftWriteExpectation,
     ) -> DraftRef:
-        with self._repository._lock, self._repository.transaction():
+        with self._session.write():
             current = self._require_expectation(expectation)
             if current.ref != previous:
                 raise DraftWriteConflict(expectation, current.ref, "replacement source changed")
@@ -102,14 +121,14 @@ class SqliteDraftTransactionAdapter:
                 or replacement.ref.base_content_digest != expectation.line.effective_content_digest
             ):
                 raise RepositoryConflictError("replacement base does not match the current effective version")
-            return self._repository._drafts.replace(previous, replacement)
+            return self._access.drafts.replace(previous, replacement)
 
     def abandon_draft(self, ref: DraftRef, *, expectation: DraftWriteExpectation) -> None:
-        with self._repository._lock, self._repository.transaction():
+        with self._session.write():
             current = self._require_expectation(expectation)
             if current.ref != ref:
                 raise DraftWriteConflict(expectation, current.ref, "abandon target changed")
-            self._repository._drafts.discard(
+            self._access.drafts.discard(
                 ref.project_id,
                 ref.variant_id,
                 expected_revision=expectation.draft_revision,
@@ -122,16 +141,16 @@ class SqliteDraftTransactionAdapter:
         reconciliation: tuple[DecisionEvidenceReconciliation, ...],
         expectation: DraftWriteExpectation,
     ) -> None:
-        with self._repository._lock, self._repository.transaction():
+        with self._session.write():
             current = self._require_expectation(expectation)
             self._require_same_identity_and_base(current, draft)
             if draft.actions != current.actions:
                 raise RepositoryConflictError("automatic evidence reconciliation cannot append ManualAction rows")
             _validate_reconciliation(draft, reconciliation)
-            self._repository._drafts.update_current(current, draft)
+            self._access.drafts.update_current(current, draft)
 
     def _require_expectation(self, expectation: DraftWriteExpectation) -> TerminologyDraft:
-        current = self._repository._drafts.active(expectation.line.project_id, expectation.line.variant_id)
+        current = self._access.drafts.active(expectation.line.project_id, expectation.line.variant_id)
         self._require_line(expectation.line, expectation=expectation, current=None if current is None else current.ref)
         if current is None:
             raise DraftWriteConflict(expectation, None, "active draft no longer exists")
@@ -147,7 +166,7 @@ class SqliteDraftTransactionAdapter:
         if self._build is not None:
             if (self._build.project_id, self._build.variant_id) != (line.project_id, line.variant_id):
                 raise RepositoryConflictError("build belongs to another draft line")
-            self._repository._builds.put(self._build)
+            self._access.put_build(self._build)
 
     def _require_line(
         self,
@@ -157,11 +176,11 @@ class SqliteDraftTransactionAdapter:
         current: DraftRef | None = None,
     ) -> None:
         actual = self._line_reader.read_line(
-            self._repository._connection,
+            self._session.connection,
             expected.project_id,
             expected.variant_id,
         )
-        effective = self._repository.effective_ref(expected.project_id, expected.variant_id)
+        effective = self._access.effective_ref(expected.project_id, expected.variant_id)
         effective_identity = None if effective is None else effective.version_id
         effective_digest_matches = effective is None or effective.content_digest == expected.effective_content_digest
         if actual != expected or effective_identity != expected.effective_version_id or not effective_digest_matches:

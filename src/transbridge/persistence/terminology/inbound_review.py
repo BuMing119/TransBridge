@@ -25,28 +25,31 @@ from transbridge.application.terminology_sync.plan_models import TerminologyCont
 
 if TYPE_CHECKING:
     from .repository import SqliteTerminologyRepository
+    from .transaction import SqliteTerminologyTransaction
 
 
 class SqliteInboundReviewStore:
     """Persist one immutable fact set and CAS-versioned review snapshots."""
 
     def __init__(self, repository: SqliteTerminologyRepository) -> None:
-        self._repository = repository
-        self._connection = repository._connection
+        self._session = repository.session
+        self._connection = self._session.connection
 
     def save_change_set(self, change_set: InboundTerminologyChangeSet) -> InboundTerminologyChangeSet:
-        self._repository._require_project(change_set.project_id)
-        self._repository._ensure_writable()
-        with self._repository._lock, self._repository.transaction():
-            return self._save_change_set_unlocked(change_set)
+        self._session.require_project(change_set.project_id)
+        self._session.ensure_writable()
+        with self._session.write() as tx:
+            return self.save_in_transaction(tx, change_set)
 
-    def _save_change_set_unlocked(
+    def save_in_transaction(
         self,
+        tx: SqliteTerminologyTransaction,
         change_set: InboundTerminologyChangeSet,
     ) -> InboundTerminologyChangeSet:
         """Write immutable facts inside the caller's repository transaction."""
 
-        self._repository._require_project(change_set.project_id)
+        tx.require_active(self._connection)
+        self._session.require_project(change_set.project_id)
         line = self._connection.execute(
             "SELECT project_id, variant_id, target_id, remote_project_id FROM terminology_sync_lines WHERE line_id = ?",
             (change_set.line_id,),
@@ -113,7 +116,7 @@ class SqliteInboundReviewStore:
         return change_set
 
     def get_change_set(self, change_set_id: str) -> InboundTerminologyChangeSet:
-        with self._repository._lock:
+        with self._session.read():
             row = self._connection.execute(
                 "SELECT payload_json FROM terminology_sync_inbound_sets "
                 "WHERE change_set_id = ? ORDER BY revision LIMIT 1",
@@ -122,14 +125,14 @@ class SqliteInboundReviewStore:
             if row is None:
                 raise TerminologyNotFoundError("inbound change set was not found")
             change_set = self._decode_change_set(str(row["payload_json"]))
-            self._repository._require_project(change_set.project_id)
+            self._session.require_project(change_set.project_id)
             return change_set
 
     def list_change_sets(self, project_id: str, variant_id: str) -> tuple[InboundTerminologyChangeSet, ...]:
-        self._repository._require_project(project_id)
+        self._session.require_project(project_id)
         if not variant_id.strip():
             raise ValueError("inbound Variant ID must not be empty")
-        with self._repository._lock:
+        with self._session.read():
             rows = self._connection.execute(
                 "SELECT s.payload_json FROM terminology_sync_inbound_sets s "
                 "JOIN terminology_sync_lines l ON l.line_id = s.line_id "
@@ -140,7 +143,7 @@ class SqliteInboundReviewStore:
             return tuple(self._decode_change_set(str(row["payload_json"])) for row in rows)
 
     def get_review_state(self, change_set_id: str) -> InboundReviewState:
-        with self._repository._lock:
+        with self._session.read():
             self.get_change_set(change_set_id)
             return self._latest_review(change_set_id)
 
@@ -162,8 +165,8 @@ class SqliteInboundReviewStore:
         if any(item.proposal_digest != applied_proposal.proposal_digest for item in dispositions):
             raise ValueError("review dispositions must belong to the applied proposal")
 
-        self._repository._ensure_writable()
-        with self._repository._lock, self._repository.transaction():
+        self._session.ensure_writable()
+        with self._session.write():
             change_set = self.get_change_set(change_set_id)
             current = self._latest_review(change_set_id)
             replay = next(
@@ -216,13 +219,13 @@ class SqliteInboundReviewStore:
         try:
             return _review_from_payload(_loads(str(row["payload_json"])))
         except (KeyError, TypeError, ValueError) as exc:
-            self._repository._mark_corrupt("invalid inbound review payload", cause=exc)
+            self._session.mark_corrupt("invalid inbound review payload", cause=exc)
 
     def _decode_change_set(self, payload: str) -> InboundTerminologyChangeSet:
         try:
             return _change_set_from_payload(_loads(payload))
         except (KeyError, TypeError, ValueError) as exc:
-            self._repository._mark_corrupt("invalid inbound change-set payload", cause=exc)
+            self._session.mark_corrupt("invalid inbound change-set payload", cause=exc)
 
     def _insert_review(self, change_set_revision: int, review: InboundReviewState) -> None:
         self._connection.execute(

@@ -57,7 +57,7 @@ def test_summary_matches_full_snapshots_without_domain_decoding(tmp_path, monkey
         def forbidden(*_args, **_kwargs):
             raise AssertionError("status must not decode a complete snapshot")
 
-        monkeypatch.setattr(repository, "_decode", forbidden)
+        monkeypatch.setattr(repository.session, "decode", forbidden)
         status = read_workbench_status(repository._connection, "project-1", "variant-1")
         assert status.build.ref == build.ref
         assert status.build.direct_count == status.build.extracted_count == 1

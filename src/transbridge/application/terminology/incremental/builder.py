@@ -1,34 +1,17 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Content-keyed incremental terminology builds with full-result equivalence."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
-from enum import StrEnum
-import hashlib
+from dataclasses import dataclass
 from typing import Protocol
 
 from transbridge.application.contracts import RequestContext
-from transbridge.application.io.identity import SourceNamespace
 
-from .build import (
-    FullBuildError,
-    SourceBuildRecord,
-    SourceBuildStatus,
-    TerminologyFullBuilder,
-)
-from .corpus import SourceCorpusFragment
-from .extraction import CancellationPort
-from .identity import (
-    NORMALIZATION_SCHEMA,
-    RelationComponentDigest,
-    build_key,
-    canonical_digest,
-)
-from .incremental_cache_codec import (
-    BUILD_CACHE_SCHEMA,
-    EXTRACTION_CACHE_SCHEMA as EXTRACTION_CACHE_SCHEMA,
-    PARSE_CACHE_SCHEMA as PARSE_CACHE_SCHEMA,
+from ..build import FullBuildError, SourceBuildRecord, SourceBuildStatus, TerminologyFullBuilder
+from ..corpus import SourceCorpusFragment
+from ..extraction import CancellationPort
+from ..identity import RelationComponentDigest, build_key
+from ..incremental_cache_codec import (
     decode_component_cache,
     decode_parse_cache,
     encode_build_ref,
@@ -36,18 +19,12 @@ from .incremental_cache_codec import (
     encode_parse_cache,
     read_cached_build_ref,
 )
-from .input_capture import BuildInputSnapshot, CapturedSource
-from .models import (
-    BuildResult,
-    TermDecision,
-)
-from .ports import BuildResultReader
-from .reducer import LogicalTerminologyFragment
-
-PARSE_KEY_SCHEMA = "terminology.parse-key.v1"
-EXTRACTION_KEY_SCHEMA = "terminology.extraction-key.v1"
-RELATION_COMPONENT_SCHEMA = "terminology.relation-component.v1"
-COMPONENT_VARIANT_SCHEMA = "terminology.component-variant.v1"
+from ..input_capture import BuildInputSnapshot
+from ..models import BuildResult, TermDecision
+from ..ports import BuildResultReader
+from ..reducer import LogicalTerminologyFragment
+from .keys import parse_content_key, snapshot_with_llm_mode
+from .planner import BuildReuseDecision, IncrementalBuildPlanner, RecomputePlan
 
 
 class CacheEntryPort(Protocol):
@@ -60,132 +37,11 @@ class IncrementalCachePort(Protocol):
     def put(self, kind: str, key: str, payload: bytes) -> CacheEntryPort: ...
 
 
-class BuildReuseDecision(StrEnum):
-    EXACT = "exact"
-    INCREMENTAL = "incremental"
-    FULL = "full"
-    FULL_FALLBACK = "full_fallback"
-
-
-@dataclass(frozen=True, slots=True)
-class RecomputePlan:
-    build_key: str
-    decision: BuildReuseDecision
-    components: tuple[RelationComponentDigest, ...]
-    reused_component_ids: tuple[str, ...] = ()
-    recomputed_component_ids: tuple[str, ...] = ()
-    reused_source_ids: tuple[str, ...] = ()
-    reparsed_source_ids: tuple[str, ...] = ()
-    reassembled_component_ids: tuple[str, ...] = ()
-    reextracted_component_ids: tuple[str, ...] = ()
-    diagnostics: tuple[str, ...] = ()
-
-    @property
-    def reused_component_count(self) -> int:
-        return len(self.reused_component_ids)
-
-    @property
-    def recomputed_component_count(self) -> int:
-        return len(self.recomputed_component_ids)
-
-    @property
-    def reparsed_source_count(self) -> int:
-        return len(self.reparsed_source_ids)
-
-
 @dataclass(frozen=True, slots=True)
 class IncrementalBuildOutcome:
     result: BuildResult
     plan: RecomputePlan
     source_records: tuple[SourceBuildRecord, ...]
-
-
-class IncrementalBuildPlanner:
-    def components(
-        self,
-        snapshot: BuildInputSnapshot,
-        *,
-        llm_enabled: bool = False,
-    ) -> tuple[RelationComponentDigest, ...]:
-        sources = {item.registration.source_id: item for item in snapshot.sources}
-        graph = {source_id: set() for source_id in sources}
-        for relation in snapshot.relations:
-            if relation.from_source_id in graph and relation.to_source_id in graph:
-                graph[relation.from_source_id].add(relation.to_source_id)
-                graph[relation.to_source_id].add(relation.from_source_id)
-        pending = set(graph)
-        result: list[RelationComponentDigest] = []
-        while pending:
-            root = min(pending)
-            stack = [root]
-            members: set[str] = set()
-            while stack:
-                current = stack.pop()
-                if current in members:
-                    continue
-                members.add(current)
-                stack.extend(sorted(graph[current].difference(members), reverse=True))
-            pending.difference_update(members)
-            source_ids = tuple(sorted(members))
-            relations = tuple(
-                sorted(
-                    (
-                        relation
-                        for relation in snapshot.relations
-                        if relation.from_source_id in members and relation.to_source_id in members
-                    ),
-                    key=lambda item: item.relation_id,
-                )
-            )
-            component_id = canonical_digest(source_ids, namespace=RELATION_COMPONENT_SCHEMA)
-            digest = canonical_digest(
-                {
-                    "schema": EXTRACTION_KEY_SCHEMA,
-                    "component_id": component_id,
-                    "project_id": snapshot.project_id,
-                    "variant_id": snapshot.variant_id,
-                    "parse_keys": [parse_content_key(sources[source_id]) for source_id in source_ids],
-                    "relations": [item.to_dict() for item in relations],
-                    "component_variant_digest": _component_variant_digest(snapshot, source_ids),
-                    "config_digest": snapshot.config_digest,
-                    "llm_enabled": llm_enabled,
-                    "normalization_schema": NORMALIZATION_SCHEMA,
-                    "eligibility_schema": "terminology.eligibility.v1",
-                    "deterministic_extractor": "terminology.deterministic-name.v1",
-                    "llm_extractor": "terminology.llm-text.v1",
-                },
-                namespace=EXTRACTION_KEY_SCHEMA,
-            )
-            result.append(
-                RelationComponentDigest(
-                    component_id,
-                    source_ids,
-                    tuple(item.relation_id for item in relations),
-                    digest,
-                )
-            )
-        return tuple(sorted(result, key=lambda item: item.component_id))
-
-    def plan(
-        self,
-        snapshot: BuildInputSnapshot,
-        *,
-        reusable_component_digests: frozenset[str] = frozenset(),
-        llm_enabled: bool = False,
-    ) -> RecomputePlan:
-        components = self.components(snapshot, llm_enabled=llm_enabled)
-        reused = tuple(item.component_id for item in components if item.digest in reusable_component_digests)
-        recomputed = tuple(item.component_id for item in components if item.digest not in reusable_component_digests)
-        decision = BuildReuseDecision.INCREMENTAL if reused else BuildReuseDecision.FULL
-        return RecomputePlan(
-            _exact_build_key(snapshot, llm_enabled=llm_enabled),
-            decision,
-            components,
-            reused_component_ids=reused,
-            recomputed_component_ids=recomputed,
-            reassembled_component_ids=recomputed,
-            reextracted_component_ids=recomputed,
-        )
 
 
 class IncrementalTerminologyBuilder:
@@ -211,7 +67,7 @@ class IncrementalTerminologyBuilder:
         llm_enabled: bool = False,
         cancellation: CancellationPort | None = None,
     ) -> IncrementalBuildOutcome:
-        result_snapshot = _snapshot_with_llm_mode(snapshot, llm_enabled=llm_enabled)
+        result_snapshot = snapshot_with_llm_mode(snapshot, llm_enabled=llm_enabled)
         current_build_key = build_key(result_snapshot)
         components = self._planner.components(snapshot, llm_enabled=llm_enabled)
         try:
@@ -393,7 +249,7 @@ class IncrementalTerminologyBuilder:
         llm_enabled: bool,
         cancellation: CancellationPort | None,
     ) -> IncrementalBuildOutcome:
-        result_snapshot = _snapshot_with_llm_mode(snapshot, llm_enabled=llm_enabled)
+        result_snapshot = snapshot_with_llm_mode(snapshot, llm_enabled=llm_enabled)
         outcome = self._full_builder.build(
             result_snapshot,
             context,
@@ -417,59 +273,3 @@ class IncrementalTerminologyBuilder:
             diagnostics=tuple(sorted(cache_diagnostics)),
         )
         return IncrementalBuildOutcome(outcome.result, plan, outcome.source_records)
-
-
-def _exact_build_key(snapshot: BuildInputSnapshot, *, llm_enabled: bool) -> str:
-    return build_key(_snapshot_with_llm_mode(snapshot, llm_enabled=llm_enabled))
-
-
-def _snapshot_with_llm_mode(snapshot: BuildInputSnapshot, *, llm_enabled: bool) -> BuildInputSnapshot:
-    if not llm_enabled:
-        return snapshot
-    mode_payload = f"{snapshot.config_digest}\0llm_enabled={int(llm_enabled)}".encode()
-    return replace(snapshot, config_digest=hashlib.sha256(mode_payload).hexdigest())
-
-
-def _component_variant_digest(snapshot: BuildInputSnapshot, source_ids: tuple[str, ...]) -> str:
-    namespaces = {SourceNamespace(f"project-source:{source_id}") for source_id in source_ids}
-    return canonical_digest(
-        {
-            "source_fingerprints": [
-                item.to_dict() for item in snapshot.variant_snapshot.source_fingerprints if item.namespace in namespaces
-            ],
-            "entries": [
-                item.to_dict() for item in snapshot.variant_snapshot.entries if item.entry_key.namespace in namespaces
-            ],
-        },
-        namespace=COMPONENT_VARIANT_SCHEMA,
-    )
-
-
-def parse_content_key(source: CapturedSource) -> str:
-    return canonical_digest(
-        {
-            "schema": PARSE_KEY_SCHEMA,
-            "source_id": source.registration.source_id,
-            "fingerprint": source.lease.actual_fingerprint,
-            "format_id": source.registration.format_id.value,
-            "adapter_id": source.adapter_id,
-            "adapter_version": source.adapter_version,
-            "parse_options": dict(source.parse_options),
-        },
-        namespace=PARSE_KEY_SCHEMA,
-    )
-
-
-__all__ = [
-    "BUILD_CACHE_SCHEMA",
-    "BuildReuseDecision",
-    "EXTRACTION_KEY_SCHEMA",
-    "IncrementalBuildOutcome",
-    "IncrementalBuildPlanner",
-    "IncrementalCachePort",
-    "IncrementalTerminologyBuilder",
-    "PARSE_KEY_SCHEMA",
-    "RecomputePlan",
-    "RelationComponentDigest",
-    "parse_content_key",
-]
