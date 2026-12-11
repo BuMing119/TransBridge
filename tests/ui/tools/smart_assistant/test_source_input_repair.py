@@ -12,8 +12,7 @@ saved_context = saved_context_fixture
 
 def test_template_list_choice_reproposes_only_confirmed_ready_sources(saved_context, monkeypatch):
     facade = QWidget()
-    facade._ctx = saved_context
-    facade._request_binding = None
+    facade.context = saved_context
     saved_context.slots["source-ready"] = SimpleNamespace(
         collection=saved_context.collection, source_snapshot=object(), label="Ready.esp"
     )
@@ -27,7 +26,8 @@ def test_template_list_choice_reproposes_only_confirmed_ready_sources(saved_cont
     monkeypatch.setattr(
         "transbridge.ui.tools.smart_assistant.source_input_binding.ensure_execution", lambda *_args: True
     )
-    action = AssistantSourceInputBinding(facade)
+    facade.request_activity = None
+    action = AssistantSourceInputBinding(facade, chat=SimpleNamespace(), add_widget=lambda card: None)
     monkeypatch.setattr(action, "_repropose", lambda intent, step, *_args: proposals.append((intent, step)))
     intent = {
         "requirement": "template",
@@ -57,12 +57,12 @@ def test_template_list_choice_reproposes_only_confirmed_ready_sources(saved_cont
 
 def test_busy_repair_keeps_the_action_available_for_retry(saved_context):
     facade = QWidget()
-    facade._ctx = saved_context
-    facade._request_binding = None
+    facade.context = saved_context
     source = SourceInputCoordinator(SimpleNamespace(context=saved_context))
     source._busy = True
     saved_context.source_input_coordinator = source
-    action = AssistantSourceInputBinding(facade)
+    facade.request_activity = None
+    action = AssistantSourceInputBinding(facade, chat=SimpleNamespace(), add_widget=lambda card: None)
     label, button = QLabel(facade), QPushButton(facade)
     button.setEnabled(False)
     entry = saved_context.collection.get("unknown")
@@ -85,14 +85,15 @@ def test_busy_repair_keeps_the_action_available_for_retry(saved_context):
 
 def test_known_selected_targets_do_not_repair_an_unselected_unknown_sibling(saved_context, monkeypatch):
     facade = QWidget()
-    facade._ctx = saved_context
+    facade.context = saved_context
     known = next(iter(saved_context.collection))
     saved_context.source_input_coordinator = SimpleNamespace(
         resolved_entry_keys=lambda keys: keys,
         entry_mappings=dict,
         ensure=lambda *_args, **_kwargs: pytest.fail("Unselected unknown original must not expand repair scope"),
     )
-    action = AssistantSourceInputBinding(facade)
+    facade.request_activity = None
+    action = AssistantSourceInputBinding(facade, chat=SimpleNamespace(), add_widget=lambda card: None)
     prepared = []
     monkeypatch.setattr(action, "_repropose", lambda _intent, step, *_args: prepared.append(step))
     action._ensure(

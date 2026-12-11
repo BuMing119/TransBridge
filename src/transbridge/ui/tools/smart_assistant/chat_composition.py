@@ -16,6 +16,7 @@ from .confirmation_view import ConfirmationActions, ConfirmationView, PlanExecut
 from .message_bubble import MessageBubble
 from .message_list_view import MessageListView
 from .react_execution_binding import ReactExecutionBinding
+from .request_chat import RequestChat
 from .session_binding import ConversationBinding, SessionBinding
 from .source_input_binding import AssistantSourceInputBinding
 from .streaming_presenter import StreamingPresenter
@@ -198,7 +199,22 @@ def initialize_message_area(facade) -> None:
         theme=facade._theme,
         preview_context=facade._tool_handler.build_execution_context,
     )
-    facade._source_input_binding = AssistantSourceInputBinding(facade)
+
+    def abort_execution():
+        facade._react_execution.abort()
+        facade._plan_execution.interrupt_round()
+
+    request_chat = RequestChat(
+        conversation=facade._conversation,
+        controller=facade._controller,
+        invalidate_pending=facade._confirmation_view.invalidate_pending,
+        abort_execution=abort_execution,
+    )
+    facade._source_input_binding = AssistantSourceInputBinding(
+        facade,
+        chat=request_chat,
+        add_widget=facade._message_list.add_widget,
+    )
 
     def abort_session_activity() -> None:
         facade._submission.invalidate()
@@ -261,7 +277,12 @@ def initialize_message_area(facade) -> None:
         from .request_binding import RequestBinding
 
         facade._request_binding = RequestBinding(
-            facade, facade._assistant_request_service, model_budget=facade._orchestrator.model_budget
+            facade,
+            facade._assistant_request_service,
+            model_budget=facade._orchestrator.model_budget,
+            chat=request_chat,
+            set_scopes=facade._message_list.set_scopes,
+            theme=facade._theme,
         )
         from .result_review import RequestResultReviewBinding
 

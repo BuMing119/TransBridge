@@ -285,7 +285,7 @@ class RequestConfirmationBinding:
             cause=EventCause("confirmation.expired", "user", {"request_ids": [request.request_id]}),
         )
         self.binding.facade.add_system_message("旧确认的归属或执行权限已失效；将重新检查并提出待确认操作。")
-        self.binding._priority = (request.request_id,)
+        self.binding.priority.replace((request.request_id,))
         self.binding.wake()
 
     def _finish_ignored(self, admission):

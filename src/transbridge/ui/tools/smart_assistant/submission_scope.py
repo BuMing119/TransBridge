@@ -1,6 +1,7 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Read-only presentation of the selection captured when an input was accepted."""
 
+from copy import deepcopy
 from dataclasses import dataclass
 import json
 from pathlib import Path
@@ -8,10 +9,36 @@ from pathlib import Path
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QDialog, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget
 
+from transbridge.application.translation.entry_alias import ai_entry_key
+from transbridge.smart_assistant.tools.workbench_rows import workbench_source_identity
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 from transbridge.ui.foundation.components.review import style_readonly_field
 
 from .theme_support import BUTTON_STRUCTURE_STYLE, QUIET_BUTTON_STYLE
+
+
+def capture_selection(ctx, *, warn) -> dict | None:
+    rows = getattr(ctx, "workbench_row_selection", None)
+    if rows is not None and not rows.is_complete():
+        warn("工作台仍在载入选中的行，请在完整选区就绪后重试。")
+        return None
+    selected = getattr(ctx, "selected_entries", None)
+    if selected is None:
+        selected = getattr(ctx, "selected_ids", ())
+    selected = selected or ()
+    return {
+        "display_context": capture_display_context(ctx),
+        "workbench_source_identity": workbench_source_identity(ctx),
+        "workbench_source_key": str(ctx.active_key) if getattr(ctx, "active_key", None) is not None else None,
+        "project_revision": getattr(ctx, "project_revision", None),
+        "variant_revision": getattr(ctx, "variant_revision", None),
+        "active_version_identity": (
+            list(ctx.active_version_identity) if getattr(ctx, "active_version_identity", None) is not None else None
+        ),
+        "selected_entry_ids": [ai_entry_key(entry) if hasattr(entry, "key") else str(entry) for entry in selected],
+        "filter_state": deepcopy(getattr(ctx, "filter_state", {}) or {}),
+        "translation_scope": deepcopy(getattr(ctx, "translation_scope", {}) or {}),
+    }
 
 
 def capture_display_context(context) -> dict:

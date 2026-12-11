@@ -54,6 +54,9 @@ class _Chat(QWidget):
         self.values = dict(values)
         self.loads.append(dict(values))
 
+    def composer_draft(self):
+        return self._input.toPlainText()
+
     def set_input(self, text):
         self._input.setPlainText(text)
 

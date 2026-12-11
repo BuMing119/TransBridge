@@ -69,11 +69,8 @@ class SmartAssistantPanel(QDockWidget):
         self.setMinimumWidth(self.MINIMUM_DOCK_WIDTH)
         self.setMinimumHeight(self.MINIMUM_DOCK_HEIGHT)
 
-        self._active_session_id: str | None = None
-        self._saving_session_id: str | None = None
         self._session_commands = session_commands
         self._session_projection = session_projection
-        self._runtime_context = runtime_context
         self._navigation = dict(navigation or {})
         self._session_subscription = None
         self._theme_view = theme_view
@@ -93,8 +90,23 @@ class SmartAssistantPanel(QDockWidget):
         )
         self._init_skills()
         self._init_session_manager()
-        self._sessions = PanelSessions(self)
-        self._workspace = SessionWorkspace(self, ctx)
+        self._sessions = PanelSessions(
+            self,
+            commands=session_commands,
+            manager=self._session_mgr,
+            runtime_context=runtime_context,
+            navigation=self._navigation,
+            project_name=self._get_project_name,
+            show_result=self._show_session_result,
+        )
+        self._workspace = SessionWorkspace(
+            self,
+            ctx,
+            sessions=self._sessions,
+            navigation=self._navigation,
+            theme=self._theme,
+            request_activity=lambda: getattr(self._chat, "request_activity", None),
+        )
         self._init_ui(ctx)
         self.visibility_changed.connect(self._workspace.set_panel_visible)
         if self._theme_view is not None:
@@ -164,6 +176,12 @@ class SmartAssistantPanel(QDockWidget):
                 "refresh_service_availability": self._window_presentation.refresh,
                 "on_composer_ready": self._apply_initial_focus,
             },
+        )
+        self._sessions.bind_views(
+            workspace=self._workspace,
+            chat=self._chat,
+            session_list=self._session_list,
+            show_name=self._header.set_session_name,
         )
         self._chat.configure_session_port(
             active_session_id=self._current_session_id,
@@ -303,9 +321,9 @@ class SmartAssistantPanel(QDockWidget):
         """The window close button hides this reusable panel."""
         if self._session_commands is not None:
             self._persist_authoritative_chat()
-        elif self._active_session_id:
+        elif getattr(self, "_sessions", None) is not None and self._sessions.active_id:
             try:
-                self._chat.save_current_session(self._active_session_id)
+                self._chat.save_current_session(self._sessions.active_id)
             except Exception:
                 logger.debug("关闭时保存会话失败", exc_info=True)
         super().closeEvent(event)
@@ -318,6 +336,9 @@ class SmartAssistantPanel(QDockWidget):
         if self._disposed:
             return
         self._disposed = True
+        workspace = getattr(self, "_workspace", None)
+        if workspace is not None:
+            workspace.close()
         sessions = getattr(self, "_sessions", None)
         if sessions is not None:
             sessions.close()
@@ -352,7 +373,7 @@ class SmartAssistantPanel(QDockWidget):
         self._task_monitor.apply_theme(self._theme)
 
     def _current_session_id(self) -> str | None:
-        return self._active_session_id
+        return self._sessions.active_id
 
     def _create_authoritative_session(self, name: str) -> None:
         return self._sessions.create(name)

@@ -19,6 +19,8 @@ from transbridge.smart_assistant.step_execution import execute_retrying_step, re
 from transbridge.smart_assistant.tool_observation_publisher import ToolObservationPublisher
 from transbridge.smart_assistant.tools.base import ToolResult
 
+from .tool_confirmation import confirmation_rejection
+
 logger = logging.getLogger(__name__)
 
 DETACHED_WRITE_TOOLS = frozenset({"upload_entries", "manage_entry_labels", "export_artifact"})
@@ -237,28 +239,17 @@ class ToolExecutionHandler:
         )
         elapsed = time.monotonic() - started
         request_context = self._current_request_context()
-        from .tools.terminology_approval import REVIEW_ACTIONS
-
-        if tool_name in REVIEW_ACTIONS and exec_ctx.request_context != request_context:
-            result = reject_step(
-                step,
-                exec_ctx,
-                ToolResult.fail(
-                    "确认期间会话或术语作用域已变化",
-                    error_category="permission",
-                    error_code="CONFIRMATION_SCOPE_CHANGED",
-                ),
-            )
-            self._handle_result(step, result, skip_react_continue=skip_react_continue, mode=mode)
-            return False, middlewares
-        if not confirmed or elapsed > self._confirmation_authority.ttl_seconds:
-            code = "CONFIRMATION_EXPIRED" if confirmed else "CONFIRMATION_DENIED"
-            result = ToolResult.fail(
-                f"用户拒绝或确认超时，未执行{perm_label}操作: {tool_name}",
-                error_category="permission",
-                error_code=code,
-            )
-            result = reject_step(step, exec_ctx, result)
+        rejection = confirmation_rejection(
+            tool_name,
+            perm_label,
+            initial_context=exec_ctx.request_context,
+            current_context=request_context,
+            confirmed=confirmed,
+            elapsed=elapsed,
+            ttl=self._confirmation_authority.ttl_seconds,
+        )
+        if rejection is not None:
+            result = reject_step(step, exec_ctx, rejection)
             self._handle_result(step, result, skip_react_continue=skip_react_continue, mode=mode)
             return False, middlewares
 

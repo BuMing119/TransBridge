@@ -11,6 +11,7 @@ from test_request_repository import _proposal
 from tests.routing_fixtures import apply_routing_fixture
 from transbridge.application.assistant_requests.models import AssistantExecutionRef, EffectIntent
 from transbridge.ui.tools.smart_assistant.request_management_binding import RequestManagementBinding
+from transbridge.ui.tools.smart_assistant.request_priority import RequestPriority
 
 composed = repository_tests.composed
 
@@ -27,6 +28,7 @@ def _case(composed):
         _closed=False,
         _user_stopped=True,
         facade=None,
+        priority=RequestPriority(),
         _selection=lambda: {"selected_entry_keys": ["now-different"]},
         background=SimpleNamespace(submit=lambda work, received=None, **kw: jobs.append((work, received, kw))),
         refresh=lambda: messages.append("refresh"),
@@ -88,6 +90,7 @@ def test_restart_explains_full_redo_preserves_selection_and_is_idempotent(compos
     assert len(state["requests"]) == 2
     successor = case.service.requests(state)[-1]
     assert successor.related_to == cancelled.request_id
+    assert case.binding.priority.snapshot.request_ids == (successor.request_id,)
     assert state["ingress"][-1]["selection"] == {"selected_entry_keys": ["original"]}
     assert successor.status == "open" and not successor.effects
     case.management.restart(cancelled)

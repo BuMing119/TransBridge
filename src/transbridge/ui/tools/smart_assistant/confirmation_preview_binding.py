@@ -24,7 +24,7 @@ class ConfirmationPreviewBinding:
     def load(self, card, steps):
         if self.context_provider is None:
             return
-        generation, weak_card = self.view._generation, ref(card)
+        generation, weak_card = self.view.preview_generation, ref(card)
         needs_review = any(step.get("tool") in EDIT_TOOLS for step in steps)
         if needs_review:
             self._edit_reviews[card] = None
@@ -42,8 +42,7 @@ class ConfirmationPreviewBinding:
         def received():
             current = weak_card()
             if (
-                self.view._closed
-                or self.view._generation != generation
+                not self.view.accepts_preview(generation)
                 or current is None
                 or sip.isdeleted(current)
                 or not current._pending
@@ -71,11 +70,12 @@ class ConfirmationPreviewBinding:
     def review_for(self, step, *, required):
         if step.get("tool") not in EDIT_TOOLS or self.context_provider is None:
             return None
-        for card in self.view._active_cards:
+        active = self.view.active_cards()
+        for card in active:
             for original, review in self._edit_reviews.get(card) or ():
                 if original is step:
                     return review
-        if required or any(card in self._edit_reviews for card in self.view._active_cards):
+        if required or any(card in self._edit_reviews for card in active):
             raise ValueError("未找到本步骤已确认的词条修改，请重新查看确认卡。")
         return None
 

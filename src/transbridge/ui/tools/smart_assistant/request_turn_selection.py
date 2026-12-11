@@ -17,7 +17,7 @@ def select_next(binding):
     tools = build_native_tool_definitions(
         binding.facade._conversation.get_loaded_tool_namespaces(), request_stage="execution"
     )
-    priority = binding._priority
+    priority = binding.priority.snapshot
 
     def current_scope():
         return (
@@ -45,7 +45,7 @@ def select_next(binding):
             context.session_id,
             binding.view_id,
             requests,
-            priority_request_ids=priority,
+            priority_request_ids=priority.request_ids,
             allowed_tools=tuple(tool.name for tool in tools),
         )
         if selection is not None:
@@ -66,7 +66,7 @@ def select_next(binding):
             return
         binding.batch, binding.admission = batch, admission
         if batch is None:
-            binding._priority = ()
+            binding.priority.consume(priority)
             binding._set_gate()
         binding.facade._controller.handle_round_interrupted()
         binding.facade._controller.handle_user_message("")

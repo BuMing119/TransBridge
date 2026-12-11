@@ -13,33 +13,42 @@ logger = logging.getLogger(__name__)
 
 
 class SessionWorkspace(QObject):
-    def __init__(self, panel, context):
+    def __init__(self, panel, context, *, sessions, navigation, theme, request_activity):
         super().__init__(panel)
         self.panel = panel
+        self.sessions = sessions
+        self._navigation = navigation
+        self._request_activity = request_activity
         self.context = context
         self.switching = False
         self.suspended = False
         self._resume_session_id = None
-        self.banner = SessionScopeNotice(theme=getattr(panel, "_theme", None))
+        self._subscriptions = []
+        self.banner = SessionScopeNotice(theme=theme)
         for name in ("project_installed", "project_changed", "variant_changed", "project_editability_changed"):
             signal = getattr(context, name, None)
             if signal is not None:
-                signal.connect(self.changed)
+                self._subscriptions.append(signal.connect(self.changed))
+
+    def close(self):
+        for subscription in self._subscriptions:
+            QObject.disconnect(subscription)
+        self._subscriptions.clear()
 
     def identity(self):
         identity = getattr(self.context, "active_version_identity", None)
         return (None, None) if identity is None else tuple(identity)
 
     def current_context(self):
-        context = self.panel._runtime_context
+        context = self.sessions.runtime_context
         if context is None:
             return None
         project_id, variant_id = self.identity()
         return replace(context, project_id=project_id, variant_id=variant_id, session_id=None)
 
     def bound_context(self, values=None):
-        values = self.panel._sessions.values if values is None else values
-        context = self.panel._runtime_context
+        values = self.sessions.values if values is None else values
+        context = self.sessions.runtime_context
         if context is None:
             return None
         return replace(
@@ -53,7 +62,7 @@ class SessionWorkspace(QObject):
         return not self.workbench_issue() and self._same_scope(values)
 
     def _same_scope(self, values=None):
-        values = self.panel._sessions.values if values is None else values
+        values = self.sessions.values if values is None else values
         return (values.get("project_id"), values.get("variant_id")) == self.identity()
 
     def workbench_issue(self):
@@ -65,9 +74,9 @@ class SessionWorkspace(QObject):
         return ""
 
     def ready(self):
-        sessions = self.panel._sessions
+        sessions = self.sessions
         return (
-            not self.panel._disposed
+            not self.sessions.closed
             and not self.switching
             and not sessions.loading
             and not sessions.preview
@@ -76,10 +85,10 @@ class SessionWorkspace(QObject):
         )
 
     def labels(self, values):
-        directory_labels = getattr(self.panel._sessions, "directory_labels", None)
+        directory_labels = getattr(self.sessions, "directory_labels", None)
         if directory_labels is not None:
             return directory_labels(values)
-        lookup = self.panel._navigation.get("session_project_labels")
+        lookup = self._navigation.get("session_project_labels")
         if lookup is not None:
             return lookup(values.get("project_id"), values.get("variant_id"))
         return {
@@ -89,8 +98,8 @@ class SessionWorkspace(QObject):
         }
 
     def ensure(self, action, resume):
-        panel, sessions = self.panel, self.panel._sessions
-        if panel._disposed or self.switching or sessions.loading:
+        panel, sessions = self.panel, self.sessions
+        if sessions.closed or self.switching or sessions.loading:
             return False
         if self.ready():
             self.resume_execution()
@@ -117,14 +126,14 @@ class SessionWorkspace(QObject):
                 labels.get("reason") or "此对话没有完整的工程与版本绑定。请在目标工程中新建对话。",
             )
             return False
-        switch = panel._navigation.get("switch_project")
+        switch = self._navigation.get("switch_project")
         if switch is None:
             QMessageBox.warning(panel, "无法切换工程", "当前窗口没有工程切换服务，请打开对应工程与版本后重试。")
             return False
         generation = sessions.generation
         if not self.confirm_switch(action, labels):
             return False
-        if generation != sessions.generation or panel._disposed:
+        if generation != sessions.generation or sessions.closed:
             return False
         self.switching = True
         self.refresh_banner()
@@ -136,7 +145,7 @@ class SessionWorkspace(QObject):
                 return
             completed = True
             self.switching = False
-            if panel._disposed:
+            if sessions.closed:
                 return
             self.refresh_banner()
             if generation != sessions.generation or target != self.bound_context():
@@ -149,13 +158,13 @@ class SessionWorkspace(QObject):
         except Exception:
             logger.exception("Could not switch to the conversation's workspace")
             finished(False)
-            if not panel._disposed:
+            if not sessions.closed:
                 QMessageBox.warning(panel, "切换工程失败", "切换服务发生错误，内容尚未发送。请检查工程状态后重试。")
         return False
 
     def confirm_switch(self, action, labels):
         dialog = QMessageBox(self.panel)
-        same_project = self.panel._sessions.values.get("project_id") == self.identity()[0]
+        same_project = self.sessions.values.get("project_id") == self.identity()[0]
         target = "版本" if same_project else "工程与版本"
         dialog.setWindowTitle(f"切换到对话所属{target}")
         dialog.setText(
@@ -169,18 +178,18 @@ class SessionWorkspace(QObject):
         return dialog.clickedButton() is accept
 
     def changed(self, *_):
-        if self.panel._disposed:
+        if self.sessions.closed:
             return
-        self.panel._refresh_session_list()
-        binding = getattr(self.panel._chat, "_request_binding", None)
-        if binding is None or binding._closed:
+        self.sessions.refresh()
+        binding = self._request_activity()
+        if binding is None or binding.closed:
             return
         same_scope = self._same_scope()
-        session_id = self.panel._sessions.values.get("session_id")
+        session_id = self.sessions.values.get("session_id")
         if not same_scope:
             self._resume_session_id = None
         if not same_scope or self.workbench_issue():
-            if binding._active:
+            if binding.active:
                 self.suspended = True
                 self._resume_session_id = session_id if same_scope else None
                 binding.set_active(False)
@@ -188,15 +197,15 @@ class SessionWorkspace(QObject):
             self.resume_execution()
 
     def set_panel_visible(self, visible):
-        binding = getattr(self.panel._chat, "_request_binding", None)
-        if self.panel._disposed or binding is None or binding._closed:
+        binding = self._request_activity()
+        if self.sessions.closed or binding is None or binding.closed:
             return
-        self.suspended = visible and self.panel._session_commands is not None and not self.ready()
+        self.suspended = visible and self.sessions.commands is not None and not self.ready()
         self._resume_session_id = (
-            self.panel._sessions.values.get("session_id") if self.suspended and self._same_scope() else None
+            self.sessions.values.get("session_id") if self.suspended and self._same_scope() else None
         )
         active = visible and not self.suspended
-        if active != binding._active:
+        if active != binding.active:
             binding.set_active(active)
 
     def resume_execution(self):
@@ -204,12 +213,12 @@ class SessionWorkspace(QObject):
             return
         self.suspended = False
         self._resume_session_id = None
-        binding = getattr(self.panel._chat, "_request_binding", None)
-        if binding is not None and not binding._closed:
+        binding = self._request_activity()
+        if binding is not None and not binding.closed:
             binding.set_active(True)
 
     def refresh_banner(self):
-        sessions = self.panel._sessions
+        sessions = self.sessions
         if self.switching:
             self.banner.show_notice(
                 "正在切换", "工程与版本加载完成后，将继续本次操作。", icon="clock-hour-3", kind="switching"

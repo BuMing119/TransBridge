@@ -186,7 +186,7 @@ def test_restore_failure_never_creates_a_replacement_conversation(workspace, mon
     case = workspace
     panel = case.panel
     _until(lambda: not panel._sessions.directory.pending)
-    panel._active_session_id = None
+    panel._sessions.active_id = None
     panel._sessions.values = {}
     creations = []
     monkeypatch.setattr(panel._sessions, "create", creations.append)
@@ -205,7 +205,7 @@ def test_unavailable_record_does_not_prevent_starting_a_new_conversation(workspa
     case = workspace
     panel = case.panel
     _until(lambda: not panel._sessions.directory.pending)
-    panel._active_session_id = None
+    panel._sessions.active_id = None
     panel._sessions.values = {}
     creations = []
     monkeypatch.setattr(panel._sessions, "create", creations.append)
@@ -288,7 +288,7 @@ def test_restoration_waits_until_workbench_installation_then_matches_new_scope(w
     case = workspace
     panel = case.panel
     _until(lambda: not panel._sessions.directory.pending)
-    panel._active_session_id = None
+    panel._sessions.active_id = None
     panel._sessions.values = {}
     case.context.project_opening = True
     panel._sessions.restore()
@@ -306,7 +306,7 @@ def test_directory_delivery_cannot_replace_explicitly_created_session(workspace,
     case = workspace
     panel = case.panel
     _until(lambda: not panel._sessions.directory.pending)
-    panel._active_session_id = None
+    panel._sessions.active_id = None
     panel._sessions.values = {}
     entered, release = Event(), Event()
     original = case.commands.list_sessions

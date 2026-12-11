@@ -197,7 +197,7 @@ class RequestManagementBinding:
             )
 
         def restarted(fresh):
-            binding._priority = (fresh.request_id,)
+            binding.priority.replace((fresh.request_id,))
             self.sync_inputs()
 
         binding.background.submit(work, restarted, context=context, settled=lambda: self._operations.discard(key))

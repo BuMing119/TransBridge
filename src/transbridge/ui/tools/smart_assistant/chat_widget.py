@@ -245,6 +245,17 @@ class ChatWidget(QWidget):
             wait_for_worker=wait_for_worker,
         )
 
+    @property
+    def request_activity(self):
+        return self._request_binding
+
+    @property
+    def history_navigation(self):
+        return getattr(self._message_list, "navigation", None)
+
+    def composer_draft(self) -> str | None:
+        return None if self._input is None else self._input.toPlainText()
+
     def set_input(self, text: str) -> None:
         if self._input_view is not None:
             self._input_view.set_text(text)

@@ -31,33 +31,48 @@ class _Context(QObject):
 def scope():
     app = QApplication.instance() or QApplication([])
     panel = QWidget()
-    panel._disposed = False
-    panel._runtime_context = RequestContext("owner")
     panel._theme = SmartAssistantTheme(_snapshot(ThemeScheme.LIGHT, 1))
-    panel._sessions = SimpleNamespace(
+    sessions = SimpleNamespace(
+        closed=False,
+        commands=None,
+        runtime_context=RequestContext("owner"),
         values={"session_id": "session-a", "project_id": "project-a", "variant_id": "variant-a"},
         preview=True,
         loading=False,
     )
-    panel._navigation = {}
-    panel._chat = SimpleNamespace()
     context = _Context()
-    workspace = SessionWorkspace(panel, context)
-    panel._refresh_session_list = workspace.refresh_banner
+    workspace = SessionWorkspace(
+        panel,
+        context,
+        sessions=sessions,
+        navigation={},
+        theme=panel._theme,
+        request_activity=lambda: getattr(sessions, "activity", None),
+    )
+    sessions.refresh = workspace.refresh_banner
     yield workspace
+    workspace.close()
     workspace.banner.close()
     workspace.banner.deleteLater()
     panel.deleteLater()
     app.processEvents()
 
 
+def test_close_detaches_workbench_changes_even_before_widget_destruction(scope):
+    scope.close()
+    scope.close()
+    scope.context.project_opening = True
+    scope.context.project_changed.emit()
+    assert scope.banner.isHidden()
+
+
 @pytest.mark.parametrize("preview", [True, False])
 def test_matching_conversation_has_no_switch_notice_and_keeps_activation_state(scope, preview):
-    scope.panel._sessions.preview = preview
+    scope.sessions.preview = preview
     scope.refresh_banner()
     assert scope.banner.isHidden()
     assert scope.banner.text() == ""
-    assert scope.panel._sessions.preview is preview
+    assert scope.sessions.preview is preview
     assert scope.ready() is not preview
 
 
@@ -69,7 +84,7 @@ def test_matching_conversation_has_no_switch_notice_and_keeps_activation_state(s
     ],
 )
 def test_project_and_variant_previews_have_distinct_scope_notices(scope, project, variant, kind, label, switch):
-    scope.panel._sessions.values.update(project_id=project, variant_id=variant)
+    scope.sessions.values.update(project_id=project, variant_id=variant)
     scope.refresh_banner()
     assert not scope.banner.isHidden()
     assert scope.banner.property("scopeState") == kind
@@ -80,33 +95,33 @@ def test_project_and_variant_previews_have_distinct_scope_notices(scope, project
 
 
 def test_returning_workbench_to_preview_scope_removes_switch_notice_without_resuming(scope):
-    scope.panel._sessions.values.update(project_id="project-b", variant_id="variant-b")
+    scope.sessions.values.update(project_id="project-b", variant_id="variant-b")
     scope.refresh_banner()
     assert not scope.banner.isHidden()
     scope.context.active_version_identity = ("project-b", "variant-b")
     scope.context.project_installed.emit()
     assert scope.banner.isHidden()
-    assert scope.panel._sessions.preview
+    assert scope.sessions.preview
     assert not scope.ready()
 
 
 @pytest.fixture
 def binding(scope):
     class Binding:
-        _active = True
-        _closed = False
+        active = True
+        closed = False
 
         def __init__(self):
             self.transitions = []
 
         def set_active(self, active):
-            self._active = active
+            self.active = active
             self.transitions.append(active)
 
     binding = Binding()
-    scope.panel._chat._request_binding = binding
-    scope.panel._session_commands = object()
-    scope.panel._sessions.preview = False
+    scope.sessions.activity = binding
+    scope.sessions.commands = object()
+    scope.sessions.preview = False
     scope.panel.show()
     return binding
 
@@ -139,14 +154,14 @@ def test_workbench_completion_preserves_other_reasons_for_inactivity(scope, bind
     elif state == "variant":
         scope.context.active_version_identity = ("project-a", "other")
     elif state == "preview":
-        scope.panel._sessions.preview = True
+        scope.sessions.preview = True
     elif state == "hidden":
         scope.panel.hide()
         scope.set_panel_visible(False)
     elif state == "closed":
-        binding._closed = True
+        binding.closed = True
     elif state == "disposed":
-        scope.panel._disposed = True
+        scope.sessions.closed = True
     scope.context.project_opening = False
     scope.context.project_editability_changed.emit()
     assert binding.transitions == [False]
@@ -193,7 +208,7 @@ def test_incomplete_workbench_never_claims_same_project_is_a_foreign_preview(sco
 
 
 def test_unbound_history_explains_read_only_state_without_promising_a_switch(scope):
-    scope.panel._sessions.values.update(project_id=None, variant_id=None)
+    scope.sessions.values.update(project_id=None, variant_id=None)
     scope.refresh_banner()
     assert scope.banner.property("scopeState") == "unavailable"
     assert "仅供浏览" in scope.banner.text()
@@ -202,8 +217,8 @@ def test_unbound_history_explains_read_only_state_without_promising_a_switch(sco
 
 
 def test_loading_and_switching_take_precedence_over_scope_mismatch(scope):
-    scope.panel._sessions.values.update(project_id="project-b", variant_id="variant-b")
-    scope.panel._sessions.loading = True
+    scope.sessions.values.update(project_id="project-b", variant_id="variant-b")
+    scope.sessions.loading = True
     scope.refresh_banner()
     assert scope.banner.property("scopeState") == "loading"
     scope.switching = True
@@ -212,14 +227,14 @@ def test_loading_and_switching_take_precedence_over_scope_mismatch(scope):
 
 
 def test_notice_refreshes_theme_without_changing_scope_or_visibility(scope):
-    scope.panel._sessions.values.update(project_id="project-b", variant_id="variant-b")
+    scope.sessions.values.update(project_id="project-b", variant_id="variant-b")
     scope.refresh_banner()
     previous = scope.banner.text()
     snapshot = _snapshot(ThemeScheme.DARK, 2)
     scope.apply_theme(SmartAssistantTheme(snapshot))
     assert scope.banner.text() == previous
     assert not scope.banner.isHidden()
-    assert scope.panel._sessions.preview
+    assert scope.sessions.preview
     assert scope.banner._surface.palette().color(QPalette.ColorRole.Base) == qcolor(
         snapshot.tokens.semantic.surface_alt
     )
@@ -229,7 +244,7 @@ def test_notice_refreshes_theme_without_changing_scope_or_visibility(scope):
 
 @pytest.mark.parametrize("scheme", [ThemeScheme.LIGHT, ThemeScheme.DARK])
 def test_notice_renders_a_distinct_surface_after_show_and_resize(scope, scheme):
-    scope.panel._sessions.values.update(project_id="project-b", variant_id="variant-b")
+    scope.sessions.values.update(project_id="project-b", variant_id="variant-b")
     snapshot = _snapshot(scheme, 2)
     scope.apply_theme(SmartAssistantTheme(snapshot))
     scope.refresh_banner()

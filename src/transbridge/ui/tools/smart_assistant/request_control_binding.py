@@ -89,7 +89,7 @@ class RequestControlBinding:
             if parsed["control"] in {"report_answer_coverage", ROUTING_TOOL}:
                 if parsed["control"] == ROUTING_TOOL:
                     batch = json.loads(receipt["content"])
-                    binding._priority = tuple(
+                    binding.priority.replace(
                         result["request_id"] for result in batch.get("receipts", ()) if result["status"] == "applied"
                     )
                 binding.release()

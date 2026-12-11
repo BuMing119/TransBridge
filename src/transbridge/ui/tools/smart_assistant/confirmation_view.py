@@ -65,6 +65,16 @@ class ConfirmationView:
         self._pending_lock = threading.Lock()
         self._preview_loader = ConfirmationPreviewBinding(self, preview_context)
 
+    @property
+    def preview_generation(self):
+        return self._generation
+
+    def accepts_preview(self, generation):
+        return not self._closed and self._generation == generation
+
+    def active_cards(self):
+        return tuple(self._active_cards)
+
     def add_tool_card(self, step: dict) -> ToolCard | None:
         if self._closed:
             return None
