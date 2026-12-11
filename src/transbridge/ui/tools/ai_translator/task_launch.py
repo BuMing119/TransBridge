@@ -77,8 +77,9 @@ class TaskLaunch(QObject):
     def __init__(self, window):
         super().__init__()
         self.window = window
+        self._theme_view = window.theme_view
         self._recovery_registry = getattr(window, "_task_recovery_registry", None)
-        self.controller = window._run_controller
+        self.controller = window.run_controller
         self.worker = TaskResultPreparation(self)
         self.capture = self.session = self.request = self.activity = self.client = self.progress = None
         self.cancelled = self.finished = False
@@ -326,7 +327,7 @@ class TaskLaunch(QObject):
                 self.activity,
                 client=self.client,
                 project_id=self.remote["id"] if self.remote else None,
-                theme_view=self.window._theme_view,
+                theme_view=self._theme_view,
                 consistency=consistency,
             )
             self.window.progress_window_created.emit(self.progress)
@@ -363,11 +364,11 @@ class TaskLaunch(QObject):
                 self.client.close()
         if self.request is not None:
             self.controller.finish(self.request.run_id)
-        if not isinstance(self.window, QObject) or not sip.isdeleted(self.window):
-            self.window._task_launch = None
-            refresh = getattr(self.window, "request_task_refresh", None)
-            if not published and isinstance(self.window, QWidget) and self.window.isVisible() and refresh is not None:
-                refresh()
+        if self.controller.release_launch(self) and not published and isinstance(self.window, QWidget):
+            if not sip.isdeleted(self.window) and self.window.isVisible():
+                refresh = getattr(self.window, "request_task_refresh", None)
+                if refresh is not None:
+                    refresh()
         if not sip.isdeleted(self.dialog):
             self.dialog.hide()
             self.dialog.deleteLater()

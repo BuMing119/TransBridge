@@ -251,7 +251,7 @@ def test_launch_transfers_recovery_identity_and_directory(launch, tmp_path, monk
     launch.window._task_project_directory_provider = lambda: tmp_path
     monkeypatch.setattr(task_recovery_binding, "recovery_sources", lambda window, _: window._task_sources())
     task_runtime.start_task(launch.window)
-    launch.wait(lambda: launch.window._task_launch is None)
+    launch.wait(lambda: launch.window.run_controller.pending_launch is None)
     request = launch.progress[0].request
     assert request.recovery_directory == tmp_path
     assert request.recovery_record is selected

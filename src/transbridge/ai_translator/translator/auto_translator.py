@@ -20,56 +20,25 @@ import time
 from typing import TYPE_CHECKING
 
 from transbridge.application.io.identity import EntryKey
-from transbridge.application.io.stage_policy import DEFAULT_STAGE_POLICY
 from transbridge.application.translation.entry_alias import ai_entry_key
-from transbridge.application.translation.workload_models import TranslationInput
 from transbridge.infra.llm_request_config import resolve_output_tokens
 
 from ..generated_term_writer import GeneratedTerms, GeneratedTermWriter, TerminologyAccess
 from ..translation_entry_outcomes import (
     build_translation_entry_outcomes,
-    committed_entry_keys,
 )
 from .batch_runner import TranslationBatchRunner
 from .config import TranslatorConfig
 from .result import TranslationResult
+from .run_inputs import committed_review_entries, select_stage_candidates, translation_input
 from .run_terms import TranslationRunTerms
-
-
-def _select_stage_candidates(candidates: list, *, overwrite: bool) -> list:
-    """Apply workflow targeting first, then the shared discrete Stage policy."""
-    selected = candidates
-    if not overwrite:
-        selected = [entry for entry in selected if not entry.translation or entry.stage == 0]
-    return [
-        entry
-        for entry in selected
-        if entry.original.strip()
-        and DEFAULT_STAGE_POLICY.allows_ai(entry.stage, entry.translation, original=entry.original)
-    ]
-
-
-def _select_post_process_candidates(entries: list, target_entry_ids: list[str] | None) -> list:
-    """Keep post-processing inside the same automatic-edit policy as translation."""
-    target_set = None if target_entry_ids is None else set(target_entry_ids)
-    return [
-        entry
-        for entry in entries
-        if entry.original.strip()
-        and entry.translation
-        and (target_set is None or ai_entry_key(entry) in target_set)
-        and DEFAULT_STAGE_POLICY.allows_ai(entry.stage, entry.translation, original=entry.original)
-    ]
-
 
 if TYPE_CHECKING:
     from transbridge.ai_translator.prepared_names import PreparedName
     from transbridge.ai_translator.project_terminology_adapter import ProjectTerminologyAdapter
-    from transbridge.ai_translator.term_database import TermDatabaseManager
     from transbridge.application.terminology.effective import TerminologyLookupContext
     from transbridge.application.translation.ai_request_budget import AiRequestBudget
     from transbridge.application.translation.draft_reuse import CommittedDraftTranslations
-    from transbridge.converter.translation_entry import TranslationEntry
     from transbridge.converter.translation_entry_collection import TranslationEntryCollection
     from transbridge.infra.llm_client import LLMClient
 
@@ -229,39 +198,7 @@ class AutoTranslator:
         result = TranslationResult()
         t_total_start = time.perf_counter()
 
-        # One run owns one request budget.  Logging wrappers sit outside the
-        # limiter so queued calls still receive stable call identities while
-        # only admitted calls reach the provider.
-        from transbridge.ai_translator.noun_extractor import NounExtractor
-        from transbridge.infra.limited_llm_client import LimitedLLMClient
-
-        def _limited(client: LLMClient, stage: str) -> LLMClient:
-            if isinstance(client, LimitedLLMClient):
-                if client.budget is not self._request_budget:
-                    raise ValueError("pre-limited LLM client belongs to a different AI request budget")
-                return client
-            return LimitedLLMClient(
-                client,
-                self._request_budget,
-                cancel_event=stop_event,
-                pause_event=pause_event,
-                lane_key=(self._request_lane or self._cfg.esp_path, stage),
-            )
-
-        translation_client = _limited(self._raw_llm, "translation")
-        if self._llm_client_wrapper is not None:
-            translation_client = self._llm_client_wrapper(translation_client)
-        if self._raw_term_llm is self._raw_llm and self._term_llm_client_wrapper is None:
-            term_client = translation_client
-        else:
-            term_client = _limited(self._raw_term_llm, "terms")
-            if self._term_llm_client_wrapper is not None:
-                term_client = self._term_llm_client_wrapper(term_client)
-        extractor = NounExtractor(
-            term_client,
-            self._builder,
-            max_output_tokens=self._max_output_tokens,
-        )
+        translation_client, extractor = self._prepare_clients(stop_event, pause_event)
 
         # 筛选待翻译词条
         all_entries = list(collection)
@@ -273,7 +210,7 @@ class AutoTranslator:
 
         reused_keys = self._committed_draft.keys
         self._committed_draft.require_current(collection, {entry.identity for entry in candidates})
-        candidates = _select_stage_candidates(
+        candidates = select_stage_candidates(
             [entry for entry in candidates if entry.identity not in reused_keys], overwrite=self._cfg.overwrite
         )
 
@@ -339,7 +276,7 @@ class AutoTranslator:
         if seed.conflict_records or term_repair_requirements:
             _log("术语差异将在后处理/综合校对中评估，不执行译前强制重翻")
         translation_inputs = self._committed_draft.inputs + tuple(
-            _translation_input(entry, self._term_mgr) for entry in candidates
+            translation_input(entry, self._term_mgr) for entry in candidates
         )
 
         from ..prepared_names import prepared_names_spec
@@ -431,15 +368,7 @@ class AutoTranslator:
             if stage_progress_callback is not None:
                 stage_progress_callback("commit_translation", 1, 1, "翻译结果已整理")
 
-        report_scope_ids = {
-            entry.entry_key.serialize() if entry.entry_key.original is not None else entry.entry_key.local_key
-            for entry in translation_inputs
-        }
-        for completed_batch in rounds.completed:
-            report_scope_ids.update(completed_batch)
-        report_entries = _select_post_process_candidates(list(collection), sorted(report_scope_ids))
-        committed_keys = committed_entry_keys(commit)
-        report_entries = [entry for entry in report_entries if entry.identity in committed_keys]
+        report_entries = committed_review_entries(collection, translation_inputs, rounds.completed, commit)
 
         # ── 后处理：质量检查 ─────────────────────────────────────────────────────
         if (
@@ -448,51 +377,17 @@ class AutoTranslator:
             and getattr(self._cfg.llm_config, "enable_post_process", True)
         ):
             _log("\n── 开始质量检查 ──")
-            from transbridge.application.contracts import OperationOutcome
-            from transbridge.application.translation.postprocess_progress import PostProcessProgress
-
-            from ..post_processor.translation_review import execute_translation_review, translation_review_stages
-
             if report_entries:
-                stages = tuple(
-                    translation_review_stages(
-                        self._cfg.llm_config,
-                        client=translation_client,
-                        term_manager=self._term_mgr,
-                        max_output_tokens=self._max_output_tokens,
-                        progress=PostProcessProgress(stage_progress_callback, _log),
-                        proofread_checkpoint=self._postprocess_proofread_checkpoint,
-                    )
-                )
-                required_phases = tuple(name for name, _ in stages)
-                execution = execute_translation_review(
-                    stages,
-                    inputs=tuple(_translation_input(entry, self._term_mgr) for entry in report_entries),
-                    collection=collection,
+                required_phases, post_process_commit = self._review_committed(
+                    collection,
+                    report_entries,
+                    result,
                     run_id=run_id,
-                    model=self._cfg.llm_config.model,
-                    checkpoint_root=self._postprocess_root,
-                    identity=self._postprocess_identity,
-                    settings=self._postprocess_settings,
-                    is_cancelled=stop_event.is_set,
+                    client=translation_client,
+                    stop_event=stop_event,
+                    stage_progress_callback=stage_progress_callback,
+                    log=_log,
                 )
-                pp_result = execution.report_result.value
-                post_process_commit = execution.commit_result
-                result.post_process_result = execution.report_snapshot
-                if pp_result is None:
-                    codes = ", ".join(item.code for item in execution.report_result.diagnostics)
-                    result.failed_entries.append(f"后处理失败: {codes or 'POSTPROCESS_FAILED'}")
-                else:
-                    _log(f"质量检查完成：检查 {pp_result.input_count} 条")
-                    _log(f"  发现问题：{pp_result.issue_count} 个")
-                    if execution.commit_result is not None and execution.commit_result.outcome not in {
-                        OperationOutcome.COMPLETED,
-                        OperationOutcome.PARTIAL,
-                    }:
-                        result.failed_entries.extend(
-                            f"{diagnostic.code}: {diagnostic.message}"
-                            for diagnostic in execution.commit_result.diagnostics
-                        )
             else:
                 _log("无可检查的条目")
 
@@ -532,31 +427,91 @@ class AutoTranslator:
         _log(f"\n总耗时: {time.perf_counter() - t_total_start:.2f}s")
         return result
 
+    def _prepare_clients(self, stop_event, pause_event):
+        # One run owns one request budget.  Logging wrappers sit outside the
+        # limiter so queued calls still receive stable call identities while
+        # only admitted calls reach the provider.
+        from transbridge.ai_translator.noun_extractor import NounExtractor
+        from transbridge.infra.limited_llm_client import LimitedLLMClient
+
+        def _limited(client: LLMClient, stage: str) -> LLMClient:
+            if isinstance(client, LimitedLLMClient):
+                if client.budget is not self._request_budget:
+                    raise ValueError("pre-limited LLM client belongs to a different AI request budget")
+                return client
+            return LimitedLLMClient(
+                client,
+                self._request_budget,
+                cancel_event=stop_event,
+                pause_event=pause_event,
+                lane_key=(self._request_lane or self._cfg.esp_path, stage),
+            )
+
+        translation_client = _limited(self._raw_llm, "translation")
+        if self._llm_client_wrapper is not None:
+            translation_client = self._llm_client_wrapper(translation_client)
+        if self._raw_term_llm is self._raw_llm and self._term_llm_client_wrapper is None:
+            term_client = translation_client
+        else:
+            term_client = _limited(self._raw_term_llm, "terms")
+            if self._term_llm_client_wrapper is not None:
+                term_client = self._term_llm_client_wrapper(term_client)
+        extractor = NounExtractor(
+            term_client,
+            self._builder,
+            max_output_tokens=self._max_output_tokens,
+        )
+
+        return translation_client, extractor
+
+    def _review_committed(
+        self, collection, report_entries, result, *, run_id, client, stop_event, stage_progress_callback, log
+    ):
+        """Hand the committed snapshot to the configured stages and collect diagnostics."""
+        from transbridge.application.contracts import OperationOutcome
+        from transbridge.application.translation.postprocess_progress import PostProcessProgress
+
+        from ..post_processor.translation_review import execute_translation_review, translation_review_stages
+
+        stages = tuple(
+            translation_review_stages(
+                self._cfg.llm_config,
+                client=client,
+                term_manager=self._term_mgr,
+                max_output_tokens=self._max_output_tokens,
+                progress=PostProcessProgress(stage_progress_callback, log),
+                proofread_checkpoint=self._postprocess_proofread_checkpoint,
+            )
+        )
+        required_phases = tuple(name for name, _ in stages)
+        execution = execute_translation_review(
+            stages,
+            inputs=tuple(translation_input(entry, self._term_mgr) for entry in report_entries),
+            collection=collection,
+            run_id=run_id,
+            model=self._cfg.llm_config.model,
+            checkpoint_root=self._postprocess_root,
+            identity=self._postprocess_identity,
+            settings=self._postprocess_settings,
+            is_cancelled=stop_event.is_set,
+        )
+        pp_result = execution.report_result.value
+        post_process_commit = execution.commit_result
+        result.post_process_result = execution.report_snapshot
+        if pp_result is None:
+            codes = ", ".join(item.code for item in execution.report_result.diagnostics)
+            result.failed_entries.append(f"后处理失败: {codes or 'POSTPROCESS_FAILED'}")
+        else:
+            log(f"质量检查完成：检查 {pp_result.input_count} 条")
+            log(f"  发现问题：{pp_result.issue_count} 个")
+            if execution.commit_result is not None and execution.commit_result.outcome not in {
+                OperationOutcome.COMPLETED,
+                OperationOutcome.PARTIAL,
+            }:
+                result.failed_entries.extend(
+                    f"{diagnostic.code}: {diagnostic.message}" for diagnostic in execution.commit_result.diagnostics
+                )
+        return required_phases, post_process_commit
+
     def _save_generated_terms(self, terms: GeneratedTerms) -> int:
         return self._term_writer.save(terms, observer=self._term_update_observer)
-
-
-def _translation_input(entry: TranslationEntry, term_manager: TermDatabaseManager | None) -> TranslationInput:
-    return TranslationInput(
-        entry.identity,
-        entry.revision,
-        entry.original,
-        entry.translation,
-        entry.stage,
-        entry.context or "",
-        _terminology_plugin_id(term_manager, entry),
-    )
-
-
-def _terminology_plugin_id(term_manager: object | None, entry: object) -> str | None:
-    if term_manager is None:
-        return None
-    uses_project_context = getattr(term_manager, "uses_project_context", None)
-    if callable(uses_project_context) and not uses_project_context():
-        return None
-    lookup = getattr(term_manager, "lookup_context_for_entry", None)
-    if not callable(lookup):
-        return None
-    context = lookup(entry)
-    plugin_id = None if context is None else getattr(context, "plugin_id", None)
-    return plugin_id if isinstance(plugin_id, str) and plugin_id.strip() else None

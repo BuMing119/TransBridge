@@ -6,7 +6,6 @@ LLM裁决者。
 """
 
 from typing import TYPE_CHECKING
-import warnings
 
 from transbridge.ai_translator.prompt_resources import load_review_prompts
 from transbridge.application.security.diagnostic_logging import client_diagnostic_redactor, diagnostic_exception_text
@@ -16,10 +15,9 @@ from .arbitration_response import parse_arbitration_response, parse_batch_arbitr
 from .arbitration_rules import failed_arbitration, quick_decision
 from .base import output_token_limit, validate_max_output_tokens
 from .prompt_contract import (
-    PromptTemplateContractError,
     build_postprocess_messages,
     render_prompt_template,
-    validate_prompt_template,
+    resolve_review_prompts,
 )
 from .review_decision import ArbiterDecision, ArbitrationContext
 from .review_evidence import capture_arbitration, format_review_evidence
@@ -115,8 +113,6 @@ exactly. Confidence above 0.9 means high certainty; below 0.7 suggests pending."
 
 
 # System 只允许稳定变量：game_name / source_lang / target_lang
-_SYSTEM_ALLOWED = frozenset({"game_name", "source_lang", "target_lang"})
-_SYSTEM_REQUIRED = frozenset({"game_name", "source_lang", "target_lang"})
 # 单条 User 模板的 required 动态变量（含 Python 已传入的润色字段）
 _ARB_USER_REQUIRED = frozenset({
     "original",
@@ -131,46 +127,6 @@ _ARB_USER_REQUIRED = frozenset({
     "polisher_confidence",
     "quality_gate_verdict",
 })
-
-
-def _resolve_system_template(name: str, template: str, fallback: str, ctx: dict) -> str:
-    """校验 System 模板；违规记录 warning 并回退到内置默认模板。"""
-    try:
-        validate_prompt_template(
-            name=name,
-            template=template,
-            allowed_variables=_SYSTEM_ALLOWED,
-            required_variables=_SYSTEM_REQUIRED,
-        )
-        return template
-    except PromptTemplateContractError as e:
-        warnings.warn(f"{name}: {e}；使用内置默认模板")
-        return fallback
-
-
-def _render_system(name: str, template: str, ctx: dict) -> str:
-    """严格渲染 System；失败抛 PromptTemplateContractError（进入 LLM 降级路径）。"""
-    return render_prompt_template(name=name, template=template, values=ctx)
-
-
-def _resolve_user_template(name: str, template: str, fallback: str, required: frozenset) -> str:
-    """校验 User 模板；违规记录 warning 并回退到内置默认模板。"""
-    try:
-        validate_prompt_template(
-            name=name,
-            template=template,
-            allowed_variables=frozenset({
-                "game_name",
-                "source_lang",
-                "target_lang",
-                *required,
-            }),
-            required_variables=required,
-        )
-        return template
-    except PromptTemplateContractError as e:
-        warnings.warn(f"{name}: {e}；使用内置默认模板")
-        return fallback
 
 
 class LLMArbiter:
@@ -217,34 +173,15 @@ class LLMArbiter:
 
         arb_cfg = arb_data.get("arbitration", {})
 
-        # System 只允许稳定变量（game_name / source_lang / target_lang）。
-        system_tpl = _resolve_system_template(
-            "arbitration.system",
-            arb_cfg.get("system", _DEFAULT_SYSTEM),
-            _DEFAULT_SYSTEM,
+        return resolve_review_prompts(
+            "arbitration",
+            arb_cfg,
             ctx,
+            system=_DEFAULT_SYSTEM,
+            batch_system=_DEFAULT_BATCH_SYSTEM,
+            user=_DEFAULT_USER,
+            required=_ARB_USER_REQUIRED,
         )
-        batch_system_tpl = _resolve_system_template(
-            "arbitration.batch_system",
-            arb_cfg.get("batch_system", _DEFAULT_BATCH_SYSTEM),
-            _DEFAULT_BATCH_SYSTEM,
-            ctx,
-        )
-        user_tpl = _resolve_user_template(
-            "arbitration.user",
-            arb_cfg.get("user", _DEFAULT_USER),
-            _DEFAULT_USER,
-            _ARB_USER_REQUIRED,
-        )
-
-        return {
-            "ctx": ctx,
-            "system": system_tpl,
-            "system_rendered": _render_system("arbitration.system", system_tpl, ctx),
-            "batch_system": batch_system_tpl,
-            "batch_system_rendered": _render_system("arbitration.batch_system", batch_system_tpl, ctx),
-            "user": user_tpl,
-        }
 
     def _render_user(self, **extra) -> str:
         """严格渲染单条 User 模板；失败抛 PromptTemplateContractError。"""

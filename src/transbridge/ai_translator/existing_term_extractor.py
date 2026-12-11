@@ -10,19 +10,24 @@ import threading
 import time
 from typing import TYPE_CHECKING
 
+from transbridge.ai_translator.existing_term_inputs import (
+    EXISTING_NAME_SOURCE,
+    ExistingTextPair,
+    direct_terms_from_names,
+    eligible_existing_entry,
+    existing_text_pairs,
+    should_seed_existing_terms,
+)
 from transbridge.ai_translator.existing_term_selection import TermCandidate, TermConflictEvidence, select_existing_terms
 from transbridge.ai_translator.generated_term_writer import GeneratedTerms
 from transbridge.ai_translator.term_database import shared_term_pool_for
 from transbridge.ai_translator.term_formats import TermEntry
 from transbridge.ai_translator.term_validation import contains_term, valid_term_pair
-from transbridge.application.io.identity import EntryKey, SourceNamespace
 from transbridge.application.translation.token_batching import (
     ContentBatch,
     ContentTokenCounter,
     StableContentBatcher,
 )
-from transbridge.converter.context_categories import AUTO_TERM_CONTEXTS
-from transbridge.converter.translation_entry import STAGE_HIDDEN, STAGE_QUESTIONABLE
 from transbridge.infra.token_counting import TiktokenContentTokenCounter
 
 if TYPE_CHECKING:
@@ -31,7 +36,6 @@ if TYPE_CHECKING:
     from transbridge.converter.translation_entry import TranslationEntry
 
 
-EXISTING_NAME_SOURCE = "existing_name"
 EXISTING_TEXT_SOURCE = "existing_text"
 
 _DEFAULT_STALL_TIMEOUT_SECONDS = 90.0
@@ -56,27 +60,6 @@ class ExistingTermSeedResult:
     @property
     def added_count(self) -> int:
         return self.direct_added + self.text_added
-
-
-@dataclass(frozen=True, slots=True)
-class _ExistingTextPair:
-    entry_key: EntryKey
-    original: str
-    translation: str
-
-    def as_payload(self) -> dict[str, str]:
-        return {"original": self.original, "translation": self.translation}
-
-
-def should_seed_existing_terms(
-    entries: list[TranslationEntry],
-    candidates: list[TranslationEntry],
-) -> bool:
-    """Return whether the current run is translating the unfinished part of an existing corpus."""
-
-    has_existing_translation = any(_is_eligible_existing_entry(entry) for entry in entries)
-    has_untranslated_candidate = any(not entry.translation.strip() for entry in candidates)
-    return has_existing_translation and has_untranslated_candidate
 
 
 class ExistingTermSeeder:
@@ -125,20 +108,20 @@ class ExistingTermSeeder:
         stop_event: threading.Event | None = None,
         pause_event: threading.Event | None = None,
     ) -> ExistingTermSeedResult:
-        eligible = [entry for entry in entries if _is_eligible_existing_entry(entry)]
+        eligible = [entry for entry in entries if eligible_existing_entry(entry)]
         if not eligible:
             _notify(progress_callback, 1, 1, "没有可用于术语初始化的已有译文")
             return ExistingTermSeedResult()
 
         dynamic_db = self._term_manager.get_dynamic_db()
-        direct_terms = self._extract_direct_terms(eligible)
+        direct_terms = direct_terms_from_names(eligible)
 
         shared_pool = shared_term_pool_for(self._term_manager)
         text_extraction_attempted = shared_pool is not None or not any(
             entry.source == EXISTING_TEXT_SOURCE for entry in dynamic_db.as_list()
         )
         if text_extraction_attempted:
-            text_pairs = self._text_pairs(eligible)
+            text_pairs = existing_text_pairs(eligible)
             text_plan = self._batcher.plan(
                 text_pairs,
                 key=lambda pair: pair.entry_key,
@@ -237,42 +220,9 @@ class ExistingTermSeeder:
             conflict_records=selection.conflict_records,
         )
 
-    @staticmethod
-    def _extract_direct_terms(entries: list[TranslationEntry]) -> list[TermCandidate]:
-        terms: list[TermCandidate] = []
-        for entry in entries:
-            context = entry.context or ""
-            context_base = context.split("|", 1)[0]
-            if context_base not in AUTO_TERM_CONTEXTS or not valid_term_pair(entry.original, entry.translation):
-                continue
-            terms.append(
-                TermCandidate(
-                    entry=TermEntry(
-                        term=entry.original.strip(),
-                        translation=entry.translation.strip(),
-                        source=EXISTING_NAME_SOURCE,
-                        context=context,
-                    ),
-                    entry_keys=(_entry_identity(entry),),
-                )
-            )
-        return terms
-
-    @staticmethod
-    def _text_pairs(entries: list[TranslationEntry]) -> list[_ExistingTextPair]:
-        return [
-            _ExistingTextPair(
-                entry_key=_entry_identity(entry),
-                original=entry.original,
-                translation=entry.translation,
-            )
-            for entry in entries
-            if (entry.context or "").split("|", 1)[0] not in AUTO_TERM_CONTEXTS
-        ]
-
     def _extract_text_terms(
         self,
-        batches: list[ContentBatch[_ExistingTextPair]],
+        batches: list[ContentBatch[ExistingTextPair]],
         *,
         progress_callback: Callable[[int, int, str], None] | None,
         log_callback: Callable[[str], None] | None,
@@ -286,13 +236,13 @@ class ExistingTermSeeder:
         completed = 0
         results: dict[int, list[TermCandidate]] = {}
         next_batch = 0
-        futures: dict[Future[list[TermCandidate]], ContentBatch[_ExistingTextPair]] = {}
+        futures: dict[Future[list[TermCandidate]], ContentBatch[ExistingTextPair]] = {}
         submitted_at: dict[Future[list[TermCandidate]], float] = {}
         cancelled = False
         extraction_error: Exception | None = None
         abort_event = threading.Event()
 
-        def submit(executor: ThreadPoolExecutor, batch: ContentBatch[_ExistingTextPair]) -> None:
+        def submit(executor: ThreadPoolExecutor, batch: ContentBatch[ExistingTextPair]) -> None:
             _notify(
                 progress_callback,
                 completed,
@@ -423,7 +373,7 @@ class ExistingTermSeeder:
 
     def _extract_one_batch(
         self,
-        batch: ContentBatch[_ExistingTextPair],
+        batch: ContentBatch[ExistingTextPair],
         *,
         stop_event: threading.Event | None,
         pause_event: threading.Event | None,
@@ -471,13 +421,6 @@ class _BatchExtractionError(Exception):
         self.__cause__ = cause
 
 
-def _entry_identity(entry: TranslationEntry) -> EntryKey:
-    identity = getattr(entry, "identity", None)
-    if isinstance(identity, EntryKey):
-        return identity
-    return EntryKey(SourceNamespace.legacy(), str(entry.key))
-
-
 def _stop_requested(stop_event: threading.Event | None) -> bool:
     return stop_event is not None and stop_event.is_set()
 
@@ -505,12 +448,6 @@ def _notify(
 ) -> None:
     if callback is not None:
         callback(current, total, message)
-
-
-def _is_eligible_existing_entry(entry: TranslationEntry) -> bool:
-    return bool(
-        entry.original.strip() and entry.translation.strip() and entry.stage not in {STAGE_HIDDEN, STAGE_QUESTIONABLE}
-    )
 
 
 __all__ = [

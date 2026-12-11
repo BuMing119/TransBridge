@@ -93,7 +93,7 @@ def test_theme_revision_preserves_run_scope_inputs_report_and_subscription_lifec
     report.table.selectRow(0)
     window._view.controls.model_edit.setText("unsaved-model-draft")
     scope_before = window._scope_presenter.state
-    request = window._run_controller.begin(
+    request = window.run_controller.begin(
         "translate",
         config,
         [SimpleNamespace(id="entry-1", key="key-1")],
@@ -110,7 +110,7 @@ def test_theme_revision_preserves_run_scope_inputs_report_and_subscription_lifec
     assert report._theme.revision == changed.snapshot.revision
     assert window._view.controls.model_edit.text() == "unsaved-model-draft"
     assert window._scope_presenter.state == scope_before
-    assert window._run_controller.active_request is request
+    assert window.run_controller.active_request is request
     assert request.run_id == run_spec.run_id
     assert request.spec is run_spec
     assert report.record is record

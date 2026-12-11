@@ -9,7 +9,6 @@ from dataclasses import dataclass, field
 import json
 import re
 from typing import TYPE_CHECKING, Any
-import warnings
 
 from transbridge.ai_translator.prompt_resources import load_review_prompts
 from transbridge.application.security.diagnostic_logging import client_diagnostic_redactor, diagnostic_exception_text
@@ -17,10 +16,9 @@ from transbridge.application.translation.entry_alias import ai_entry_id, ai_entr
 
 from .base import output_token_limit, validate_max_output_tokens
 from .prompt_contract import (
-    PromptTemplateContractError,
     build_postprocess_messages,
     render_prompt_template,
-    validate_prompt_template,
+    resolve_review_prompts,
 )
 
 if TYPE_CHECKING:
@@ -137,50 +135,8 @@ If the existing translation is already strong, changes may be empty."""
 
 
 # System 只允许稳定变量：game_name / source_lang / target_lang
-_SYSTEM_ALLOWED = frozenset({"game_name", "source_lang", "target_lang"})
-_SYSTEM_REQUIRED = frozenset({"game_name", "source_lang", "target_lang"})
 # 单条 User 模板的 required 动态变量
 _POLISH_USER_REQUIRED = frozenset({"original", "current_translation", "context", "terms", "polish_level"})
-
-
-def _resolve_system_template(name: str, template: str, fallback: str, ctx: dict) -> str:
-    """校验 System 模板；违规记录 warning 并回退到内置默认模板。"""
-    try:
-        validate_prompt_template(
-            name=name,
-            template=template,
-            allowed_variables=_SYSTEM_ALLOWED,
-            required_variables=_SYSTEM_REQUIRED,
-        )
-        return template
-    except PromptTemplateContractError as e:
-        warnings.warn(f"{name}: {e}；使用内置默认模板")
-        return fallback
-
-
-def _render_system(name: str, template: str, ctx: dict) -> str:
-    """严格渲染 System；失败抛 PromptTemplateContractError（进入 LLM 降级路径）。"""
-    return render_prompt_template(name=name, template=template, values=ctx)
-
-
-def _resolve_user_template(name: str, template: str, fallback: str, required: frozenset) -> str:
-    """校验 User 模板；违规记录 warning 并回退到内置默认模板。"""
-    try:
-        validate_prompt_template(
-            name=name,
-            template=template,
-            allowed_variables=frozenset({
-                "game_name",
-                "source_lang",
-                "target_lang",
-                *required,
-            }),
-            required_variables=required,
-        )
-        return template
-    except PromptTemplateContractError as e:
-        warnings.warn(f"{name}: {e}；使用内置默认模板")
-        return fallback
 
 
 class LLMPolisher:
@@ -222,35 +178,15 @@ class LLMPolisher:
 
         polish_cfg = polish_data.get("polish", {})
 
-        # System 只允许稳定变量；三种润色级别定义稳定在 System。
-        system_tpl = _resolve_system_template(
-            "polish.system",
-            polish_cfg.get("system", _DEFAULT_SYSTEM),
-            _DEFAULT_SYSTEM,
+        return resolve_review_prompts(
+            "polish",
+            polish_cfg,
             ctx,
+            system=_DEFAULT_SYSTEM,
+            batch_system=_DEFAULT_BATCH_SYSTEM,
+            user=_DEFAULT_USER,
+            required=_POLISH_USER_REQUIRED,
         )
-        batch_system_tpl = _resolve_system_template(
-            "polish.batch_system",
-            polish_cfg.get("batch_system", _DEFAULT_BATCH_SYSTEM),
-            _DEFAULT_BATCH_SYSTEM,
-            ctx,
-        )
-        # 单条 User 模板需包含全部动态字段。
-        user_tpl = _resolve_user_template(
-            "polish.user",
-            polish_cfg.get("user", _DEFAULT_USER),
-            _DEFAULT_USER,
-            _POLISH_USER_REQUIRED,
-        )
-
-        return {
-            "ctx": ctx,
-            "system": system_tpl,
-            "system_rendered": _render_system("polish.system", system_tpl, ctx),
-            "batch_system": batch_system_tpl,
-            "batch_system_rendered": _render_system("polish.batch_system", batch_system_tpl, ctx),
-            "user": user_tpl,
-        }
 
     def _render_user(self, **extra) -> str:
         """严格渲染单条 User 模板；失败抛 PromptTemplateContractError。"""

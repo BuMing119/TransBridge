@@ -4,14 +4,20 @@
 from PyQt6.QtWidgets import QMessageBox
 
 
-def start_task(window) -> None:
+def register_launch(window):
+    """The owner that installs the launch also releases that exact attempt."""
     from .task_launch import TaskLaunch
 
-    if getattr(window, "_task_launch", None) is not None or window._run_controller.is_running:
+    launch = TaskLaunch(window)
+    window.run_controller.register_launch(launch)
+    return launch
+
+
+def start_task(window) -> None:
+    if window.run_controller.pending_launch is not None or window.run_controller.is_running:
         QMessageBox.warning(window, "AI 翻译", "已有任务正在启动。")
         return
-    launch = TaskLaunch(window)
-    window._task_launch = launch
+    launch = register_launch(window)
     timer = getattr(window, "_task_refresh_timer", None)
     if timer is not None:
         timer.stop()

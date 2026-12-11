@@ -35,8 +35,26 @@ class RunController:
         self._owner_id = owner_id or uuid4().hex
         self._task_runtime = task_runtime
         self._ids = count(1)
+        self._pending_launch = None
         self._active: _ActiveRun | None = None
         self._closed = False
+
+    @property
+    def pending_launch(self):
+        return self._pending_launch
+
+    def register_launch(self, launch) -> None:
+        if self._closed:
+            raise RuntimeError("AI translator run owner is closed")
+        if self._pending_launch is not None or self.is_running:
+            raise RunAlreadyActiveError("AI translator already has a pending launch or active run")
+        self._pending_launch = launch
+
+    def release_launch(self, launch) -> bool:
+        if self._pending_launch is not launch:
+            return False
+        self._pending_launch = None
+        return True
 
     @property
     def owner_id(self) -> str:

@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from transbridge.ai_translator.translator.auto_translator import (
-    _select_post_process_candidates,
-    _select_stage_candidates,
+from transbridge.ai_translator.translator.run_inputs import (
+    select_post_process_candidates,
+    select_stage_candidates,
 )
 from transbridge.application.io import (
     DEFAULT_STAGE_POLICY,
@@ -119,8 +119,8 @@ def test_ai_overwrite_targeting_cannot_reintroduce_hidden_or_locked_entries() ->
         _entry("locked-text", 9, "locked"),
     ]
 
-    default_targets = _select_stage_candidates(entries, overwrite=False)
-    overwrite_targets = _select_stage_candidates(entries, overwrite=True)
+    default_targets = select_stage_candidates(entries, overwrite=False)
+    overwrite_targets = select_stage_candidates(entries, overwrite=True)
 
     assert [entry.key for entry in default_targets] == ["untranslated"]
     assert [entry.key for entry in overwrite_targets] == ["untranslated", "translated"]
@@ -134,9 +134,9 @@ def test_post_process_cannot_reintroduce_hidden_or_locked_entries() -> None:
         _entry("locked", 9, "locked"),
     ]
 
-    assert [entry.key for entry in _select_post_process_candidates(entries, None)] == ["translated", "questionable"]
-    assert _select_post_process_candidates(entries, []) == []
-    assert [entry.key for entry in _select_post_process_candidates(entries, ["questionable", "hidden", "locked"])] == [
+    assert [entry.key for entry in select_post_process_candidates(entries, None)] == ["translated", "questionable"]
+    assert select_post_process_candidates(entries, []) == []
+    assert [entry.key for entry in select_post_process_candidates(entries, ["questionable", "hidden", "locked"])] == [
         "questionable"
     ]
 

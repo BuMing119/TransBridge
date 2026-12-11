@@ -13,7 +13,7 @@ from transbridge.ui.tools.ai_translator.ai_translator_window import AITranslator
 def test_launch_notifications_never_rescan_sources_or_preflight(action):
     controls = SimpleNamespace(start_btn=Mock(), preflight_label=Mock())
     window = SimpleNamespace(
-        _task_launch=object(),
+        run_controller=SimpleNamespace(pending_launch=object()),
         _task_refresh_timer=Mock(),
         _view=SimpleNamespace(controls=controls),
         _custom_profiles=Mock(),

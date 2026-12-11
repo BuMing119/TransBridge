@@ -1,27 +1,13 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Atomic, versioned checkpoints for the post-process candidate chain.
-
-A checkpoint records the run identity, the stable EntryKey scope, the last
-completed stage phase and the per-entry candidate hash.  The candidate text is
-stored as well so a resume can continue from the exact value a stage produced
-without replaying non-deterministic LLM calls; the hash guards integrity.
-"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-import hashlib
-import json
-import os
-from pathlib import Path
-import tempfile
-import threading
 from typing import Any, Protocol
 
-from transbridge.application.io import EntryKey, EntryRevision
-from transbridge.filesystem_paths import native_path
+from transbridge.application.io import EntryKey
 
-from .workload_models import canonical_hash
+from ..workload_models import canonical_hash
 
 
 @dataclass(frozen=True, slots=True)
@@ -207,89 +193,6 @@ class PostProcessCheckpointPort(Protocol):
     def save(self, checkpoint: PostProcessCheckpoint) -> None: ...
 
 
-class InMemoryPostProcessCheckpointPort:
-    def __init__(self) -> None:
-        self._records: dict[str, PostProcessCheckpoint] = {}
-        self._lock = threading.Lock()
-
-    def load(self, run_id: str) -> PostProcessCheckpoint | None:
-        with self._lock:
-            return self._records.get(run_id)
-
-    def save(self, checkpoint: PostProcessCheckpoint) -> None:
-        with self._lock:
-            current = self._records.get(checkpoint.run_id)
-            if current is not None and checkpoint.revision <= current.revision:
-                raise ValueError("post-process checkpoint revision did not advance")
-            self._records[checkpoint.run_id] = checkpoint
-
-
-class FilesystemPostProcessCheckpointPort:
-    """Atomic same-directory checkpoint storage; legacy unversioned files rejected."""
-
-    def __init__(self, root: str | Path) -> None:
-        self._root = native_path(root)
-        self._lock = threading.Lock()
-
-    def load(self, run_id: str) -> PostProcessCheckpoint | None:
-        target = self._path(run_id)
-        if not target.exists():
-            return None
-        try:
-            value = json.loads(target.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ValueError("post-process checkpoint is corrupt") from exc
-        checkpoint = PostProcessCheckpoint.from_dict(value)
-        if checkpoint.run_id != run_id:
-            raise ValueError("post-process checkpoint run_id mismatch")
-        return checkpoint
-
-    def save(self, checkpoint: PostProcessCheckpoint) -> None:
-        with self._lock:
-            self._root.mkdir(parents=True, exist_ok=True)
-            current = self.load(checkpoint.run_id)
-            if current is not None and checkpoint.revision <= current.revision:
-                raise ValueError("post-process checkpoint revision did not advance")
-            target = self._path(checkpoint.run_id)
-            payload = json.dumps(
-                checkpoint.to_dict(),
-                ensure_ascii=False,
-                sort_keys=True,
-                separators=(",", ":"),
-                allow_nan=False,
-            ).encode("utf-8")
-            # Do not extend the durable filename beyond Windows' legacy path limit.
-            descriptor, name = tempfile.mkstemp(prefix=".post-", suffix=".tmp", dir=target.parent)
-            temporary = Path(name)
-            try:
-                with os.fdopen(descriptor, "wb", closefd=True) as stream:
-                    descriptor = -1
-                    stream.write(payload)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                PostProcessCheckpoint.from_dict(json.loads(temporary.read_text(encoding="utf-8")))
-                os.replace(temporary, target)
-                _fsync_directory(self._root)
-            finally:
-                if descriptor >= 0:
-                    os.close(descriptor)
-                temporary.unlink(missing_ok=True)
-
-    def _path(self, run_id: str) -> Path:
-        digest = hashlib.sha256(run_id.encode("utf-8")).hexdigest()
-        return native_path(self._root / f"postprocess-{digest}.json")
-
-
-def _fsync_directory(path: Path) -> None:
-    if os.name == "nt":
-        return
-    descriptor = os.open(path, os.O_RDONLY)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
-
-
 def _string(value: Any, name: str, *, allow_empty: bool = False) -> str:
     if not isinstance(value, str) or (not value.strip() and not allow_empty):
         raise ValueError(f"post-process checkpoint {name} must be a non-empty string")
@@ -324,61 +227,3 @@ def _int(value: Any, name: str) -> int:
 
 def _is_sha256(value: str) -> bool:
     return len(value) == 64 and all(character in "0123456789abcdef" for character in value)
-
-
-def checkpoint_entry_from_candidate(candidate: Any, *, phase: str, accepted: bool) -> PostProcessCheckpointEntry:
-    """Build a checkpoint entry from a PostProcessCandidate value object."""
-    text = candidate.text
-    entry_key = candidate.entry_key.to_dict()
-    return PostProcessCheckpointEntry(
-        entry_key=entry_key,
-        stage=candidate.stage,
-        phase=phase,
-        text=text,
-        candidate_sha256=canonical_hash({
-            "entry_key": entry_key,
-            "phase": phase,
-            "text": text,
-            **(
-                {"terminology_plugin_id": candidate.terminology_plugin_id}
-                if candidate.terminology_plugin_id is not None
-                else {}
-            ),
-            **({"report_details": dict(candidate.report_details)} if candidate.report_details else {}),
-        }),
-        accepted=accepted,
-        original=candidate.original,
-        before_text=candidate.before_text,
-        before_revision=candidate.before_revision.value,
-        phases=tuple(candidate.phases),
-        context=candidate.context,
-        terminology_plugin_id=candidate.terminology_plugin_id,
-        report_details=candidate.report_details,
-    )
-
-
-def restore_candidates_from_checkpoint(checkpoint: PostProcessCheckpoint) -> tuple[Any, ...]:
-    """Rebuild candidate values from a checkpoint without replaying LLM calls."""
-    from .postprocess_snapshot import PostProcessCandidate
-
-    restored = []
-    for entry in checkpoint.entries:
-        if entry.candidate_hash() != entry.candidate_sha256:
-            raise ValueError("post-process checkpoint candidate integrity check failed")
-        restored.append(
-            PostProcessCandidate(
-                run_id=checkpoint.run_id,
-                entry_key=EntryKey.from_dict(entry.entry_key),
-                before_revision=EntryRevision(entry.before_revision),
-                original=entry.original,
-                before_text=entry.before_text,
-                text=entry.text,
-                stage=entry.stage,
-                phases=entry.phases,
-                accepted=entry.accepted,
-                context=entry.context,
-                terminology_plugin_id=entry.terminology_plugin_id,
-                report_details=entry.report_details,
-            )
-        )
-    return tuple(restored)

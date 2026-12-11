@@ -72,7 +72,7 @@ def real_task(project, qapp, monkeypatch, request):
         for key, slot in app_context.slots.items()
     )
     from tests.ui.tools.ai_runtime_support import ai_task_runtime
-    from transbridge.ui.tools.ai_translator import task_launch
+    from transbridge.ui.tools.ai_translator import task_launch, task_runtime
     from transbridge.ui.tools.ai_translator.run_controller import RunController
     from transbridge.ui.tools.ai_translator.run_spec import AiPreflightResult
 
@@ -88,15 +88,14 @@ def real_task(project, qapp, monkeypatch, request):
             build=lambda: LLMConfig(model="test", polish_preview_enabled=mode == "polish")
         ),
         _view_port=SimpleNamespace(mode=mode, overwrite=False),
-        _theme_view=None,
+        theme_view=None,
         _task_sources=lambda **_options: tasks,
         _task_project_directory_provider=lambda: directory,
-        _run_controller=RunController(task_runtime=ai_task_runtime()),
+        run_controller=RunController(task_runtime=ai_task_runtime()),
         progress_window_created=SimpleNamespace(emit=progress.append),
         close=lambda: None,
     )
-    launch = task_launch.TaskLaunch(owner)
-    owner._task_launch = launch
+    launch = task_runtime.register_launch(owner)
     launch.start()
     support._wait(qapp, lambda: bool(progress) or bool(errors))
     assert not errors, errors

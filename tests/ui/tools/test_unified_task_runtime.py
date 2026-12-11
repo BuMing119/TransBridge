@@ -69,15 +69,15 @@ def launch(monkeypatch, qapp):
         _ctx=context,
         _config_presenter=SimpleNamespace(build=lambda: config),
         _view_port=SimpleNamespace(mode="translate", overwrite=False),
-        _theme_view=None,
-        _run_controller=controller,
+        theme_view=None,
+        run_controller=controller,
         _task_sources=lambda **_: (_task("first"),),
         progress_window_created=SimpleNamespace(emit=lambda progress: events.append(("created", progress))),
     )
 
     def close():
         events.append(("window-close", None))
-        active = getattr(window, "_task_launch", None)
+        active = window.run_controller.pending_launch
         if active is not None:
             active.cancel()
         controller.close()
@@ -179,7 +179,7 @@ def launch(monkeypatch, qapp):
 
     def start():
         task_runtime.start_task(window)
-        wait_until(qapp, lambda: getattr(window, "_task_launch", None) is None)
+        wait_until(qapp, lambda: window.run_controller.pending_launch is None)
 
     yield SimpleNamespace(
         window=window,

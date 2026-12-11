@@ -75,7 +75,7 @@ def open_settings_from_window(window: object) -> None:
 
 
 def update_window_quick_run(window: object, *, config=None, tasks=None, missing_originals=None) -> None:
-    if getattr(window, "_task_launch", None) is not None:
+    if window.run_controller.pending_launch is not None:
         window._view.controls.start_btn.setEnabled(False)
         window._view.controls.preflight_label.set_full_text("正在准备 AI 任务…")
         return
@@ -115,7 +115,7 @@ def update_window_quick_run(window: object, *, config=None, tasks=None, missing_
     reason = next((check.blocking_reason for check in checks if check.blocking_issues), None)
     if not entry_count:
         reason = "所选来源没有符合范围的可处理词条"
-    if window._run_controller.is_running:
+    if window.run_controller.is_running:
         reason = "已有 AI 任务正在启动"
     controls = window._view.controls
     selection = getattr(window, "_recovery_selection", None)

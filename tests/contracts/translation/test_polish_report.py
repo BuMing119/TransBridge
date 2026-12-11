@@ -13,9 +13,9 @@ from transbridge.application.contracts import OperationOutcome
 from transbridge.application.io import EntryKey, EntryRevision, SourceNamespace
 from transbridge.application.translation import (
     build_polish_report_snapshot,
-    postprocess_report as report_module,
     render_report_bundle,
 )
+from transbridge.application.translation.postprocess_report import render as report_module
 
 
 @dataclass(frozen=True)
@@ -138,7 +138,12 @@ def test_polish_bundle_keeps_details_in_all_three_formats(tmp_path) -> None:
     assert result.outcome is OperationOutcome.COMPLETED
     assert result.value is not None
     assert {artifact.renderer for artifact in result.value.artifacts} == {"json", "csv", "excel"}
-    assert all(artifact.artifact_path for artifact in result.value.artifacts)
+    for artifact in result.value.artifacts:
+        extension = "xlsx" if artifact.renderer == "excel" else artifact.renderer
+        path = tmp_path / f"polish-report-{artifact.fingerprint[:16]}.{extension}"
+        assert artifact.artifact_path == str(path)
+        assert path.read_bytes() == artifact.content
+        assert artifact.size == len(artifact.content)
 
     artifacts = {artifact.renderer: artifact for artifact in result.value.artifacts}
     payload = json.loads(artifacts["json"].content)

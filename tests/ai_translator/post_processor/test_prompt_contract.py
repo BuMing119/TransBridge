@@ -5,9 +5,10 @@ import pytest
 from transbridge.ai_translator.post_processor.prompt_contract import (
     PromptTemplateContractError,
     render_prompt_template,
+    resolve_review_prompts,
+    resolve_template,
     validate_prompt_template,
 )
-from transbridge.ai_translator.post_processor.quality_gate import _resolve_template
 
 
 def test_invalid_template_syntax_is_rejected_during_validation():
@@ -47,7 +48,7 @@ def test_dynamic_text_is_not_reinterpreted_as_template_syntax(text):
 
 def test_invalid_quality_gate_variant_falls_back_to_default():
     with pytest.warns(UserWarning, match="回退到内置默认模板"):
-        resolved = _resolve_template(
+        resolved = resolve_template(
             name="quality_gate.single.system",
             template="$",
             default="valid default",
@@ -56,3 +57,23 @@ def test_invalid_quality_gate_variant_falls_back_to_default():
         )
 
     assert resolved == "valid default"
+
+
+@pytest.mark.parametrize("stage", ["arbitration", "polish"])
+def test_review_fallback_preserves_valid_sibling_and_defers_user_rendering(stage):
+    ctx = {"game_name": "Game", "source_lang": "en", "target_lang": "zh"}
+    base = "$game_name $source_lang $target_lang"
+    with pytest.warns(UserWarning, match=rf"{stage}\.system") as seen:
+        resolved = resolve_review_prompts(
+            stage,
+            {"system": "", "batch_system": "batch " + base, "user": "$original $game_name"},
+            ctx,
+            system=base,
+            batch_system=base,
+            user="$original",
+            required=frozenset({"original"}),
+        )
+    assert len(seen) == 1
+    assert resolved["system_rendered"] == "Game en zh"
+    assert resolved["batch_system_rendered"] == "batch Game en zh"
+    assert resolved["user"] == "$original $game_name"
