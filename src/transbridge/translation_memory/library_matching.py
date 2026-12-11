@@ -183,7 +183,8 @@ class _ExactIndex:
 class LibraryMatcher:
     """Keep the first candidate in each tier of a fixed library snapshot."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, index_text: bool = True) -> None:
+        self._index_text = index_text
         self._exact = _ExactIndex()
         self._raw = _ExactIndex()
         self._text: dict[tuple[str, ...], str] = {}
@@ -192,33 +193,44 @@ class LibraryMatcher:
     def add(self, record: LibraryRecord, *, main: bool = False) -> None:
         candidate = _Candidate(record.translation, _plugin_name(record.source_mod), main, self._order)
         self._add_exact(record.locator, record.original, candidate, qualified=bool(record.qualifier))
-        if not record.qualifier:
+        if self._index_text and not record.qualifier:
             self._add_text(_normalize_text(record.original), record.record_type, record.field, record.translation)
         self._order += 1
 
     def lookup(self, entry: TranslationEntry, mod_id: str) -> tuple[str, str]:
         location = locate_entry(entry, mod_id)
-        source, owner = _plugin_name(mod_id), _plugin_name(location.owner)
-        raw = self._raw.candidates(location.locator, entry.original, source, owner)
-        if entry.requires_original_match:
-            return self._best_exact(source, owner, *raw)
-
         original = _normalize_text(entry.original)
-        if not original:
+        winner = self._match_exact(entry, mod_id, location, original)
+        if winner:
+            return winner.translation, "key"
+        if entry.requires_original_match or not original:
             return "", ""
-        exact = self._exact.candidates(location.locator, original, source, owner)
-        local = (
-            self._exact.candidates(_local_locator(mod_id, entry.key), original, source, owner) if location.owner else ()
-        )
-        matched = self._best_exact(source, owner, *raw, *exact, *local)
-        if matched[0]:
-            return matched
         translation = (
             self._text.get((original, location.record_type, location.field))
             or self._text.get((original, location.record_type))
             or self._text.get((original,))
         )
         return (translation, "text") if translation else ("", "")
+
+    def lookup_exact(self, entry: TranslationEntry, mod_id: str) -> _Candidate | None:
+        """Return the record match and its library origin without text-only fallback."""
+        return self._match_exact(entry, mod_id, locate_entry(entry, mod_id), _normalize_text(entry.original))
+
+    def _match_exact(
+        self, entry: TranslationEntry, mod_id: str, location: EntryLocation, original: str
+    ) -> _Candidate | None:
+        source, owner = _plugin_name(mod_id), _plugin_name(location.owner)
+        raw = self._raw.candidates(location.locator, entry.original, source, owner)
+        if entry.requires_original_match:
+            return self._best_exact(source, owner, *raw)
+
+        if not original:
+            return None
+        exact = self._exact.candidates(location.locator, original, source, owner)
+        local = (
+            self._exact.candidates(_local_locator(mod_id, entry.key), original, source, owner) if location.owner else ()
+        )
+        return self._best_exact(source, owner, *raw, *exact, *local)
 
     def _add_exact(self, locator: str, original: str, candidate: _Candidate, *, qualified: bool) -> None:
         self._raw.add(locator, original, candidate)
@@ -235,10 +247,9 @@ class LibraryMatcher:
                 self._text.setdefault((original, record_type, field), translation)
 
     @staticmethod
-    def _best_exact(source: str, owner: str, *candidates: _Candidate | None) -> tuple[str, str]:
-        winner = min(
+    def _best_exact(source: str, owner: str, *candidates: _Candidate | None) -> _Candidate | None:
+        return min(
             (item for item in candidates if item is not None),
             key=lambda item: (item.main, item.source != source, item.source != owner, item.order),
             default=None,
         )
-        return (winner.translation, "key") if winner else ("", "")
