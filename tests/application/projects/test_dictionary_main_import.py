@@ -13,6 +13,7 @@ from transbridge.application.projects.dictionary_main_import import (
     MainLibraryImportRequest,
     import_main_library_from_file,
 )
+from transbridge.parser.plugin_parser import PluginParser
 from transbridge.translation_memory.library import DictionaryLibrary, MainLibrarySummary
 
 
@@ -92,6 +93,68 @@ def test_import_paired_plugin_and_translated_plugin_populates_exact_records(tmp_
     lib = DictionaryLibrary(db_dir)
     entries = list(lib.library_entries(library_name="QuestLib"))
     assert entries == [("Iron Sword", "铁剑", "QuestLib", "Quest")]
+
+
+def test_paired_json_only_writes_matching_originals_and_eligible_source_stages(tmp_path, caplog):
+    stages = (1, 0, 2, 1, 3, 5)
+    plugin = write_plugin(tmp_path / "Quest.esp", [(0x800 + i, f"Key{i}", f"Text{i}") for i in range(len(stages))])
+    entries = PluginParser().parse_plugin(plugin)
+    records = [
+        {"key": entry.key, "original": entry.original, "translation": f"译文{i}", "stage": stage}
+        for i, (entry, stage) in enumerate(zip(entries, stages, strict=True))
+    ]
+    records[0]["original"] = "Outdated"
+    pair = tmp_path / "pair.json"
+    pair.write_text(json.dumps(records), encoding="utf-8")
+    request = MainLibraryImportRequest(
+        source_path=str(plugin),
+        translation_path=str(pair),
+        main_name="Quest",
+        create_new=True,
+        base_dir=tmp_path,
+        activate=True,
+    )
+    result = import_main_library_from_file(request, RequestContext("test"))
+    assert result.imported_count == result.eligible_entries == 3
+    assert not result.note
+    assert "SOURCE_ORIGINAL_MATCH_REQUIRED" not in caplog.text
+    saved = DictionaryLibrary(tmp_path).active_records()[1]
+    assert {(row.original, row.translation, row.entry_stage) for row in saved} == {
+        ("Text3", "译文3", 1),
+        ("Text4", "译文4", 3),
+        ("Text5", "译文5", 5),
+    }
+
+
+@pytest.mark.parametrize(("original", "stage"), [("Old", 1), ("Hello", 0)])
+def test_rejected_pair_does_not_create_empty_main(tmp_path, original, stage):
+    plugin = write_plugin(tmp_path / "Hello.esp", [(0x800, "Greeting", "Hello")])
+    entry = PluginParser().parse_plugin(plugin)[0]
+    pair = tmp_path / "pair.json"
+    pair.write_text(json.dumps([{"key": entry.key, "original": original, "translation": "你好", "stage": stage}]))
+    request = MainLibraryImportRequest(
+        source_path=str(plugin), translation_path=str(pair), main_name="Empty", create_new=True, base_dir=tmp_path
+    )
+    with pytest.raises(ValueError, match="不包含可入库"):
+        import_main_library_from_file(request, RequestContext("test"))
+    assert DictionaryLibrary(tmp_path).list_mains() == []
+
+
+def test_paired_dsd_checks_original_only_when_provided(tmp_path):
+    plugin = write_plugin(tmp_path / "Test.esp", [(0x800, "First", "Hello"), (0x801, "Second", "World")])
+    pair = tmp_path / "pair.json"
+    pair.write_text(
+        json.dumps([
+            {"form_id": "800|Test.esp", "type": "NPC_ FULL", "string": "你好"},
+            {"form_id": "801|Test.esp", "type": "NPC_ FULL", "string": "过期译文", "original": "Old"},
+        ])
+    )
+    request = MainLibraryImportRequest(
+        source_path=str(plugin), translation_path=str(pair), main_name="Test", create_new=True, base_dir=tmp_path
+    )
+    result = import_main_library_from_file(request, RequestContext("test"))
+    assert result.imported_count == 1
+    assert list(DictionaryLibrary(tmp_path).library_entries(library_name="Test")) == [("Hello", "你好", "Test", "Test")]
 
 
 def test_import_rejects_zero_eligible_entries_without_creating_main(tmp_path):

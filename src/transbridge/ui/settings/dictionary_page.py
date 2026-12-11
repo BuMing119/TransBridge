@@ -426,7 +426,11 @@ class DictionarySettingsPage(SettingsPage):
         return self._loaded_library
 
     def _import_new_main(self) -> None:
-        dialog = MainLibraryImportDialog(self._context, mode="create", base_dir=self._base_dir, parent=self)
+        try:
+            dialog = MainLibraryImportDialog(self._context, mode="create", base_dir=self._base_dir, parent=self)
+        except (OSError, RuntimeError, ValueError) as exc:
+            self._set_main_status(f"无法读取词典导入设置：{exc}", error=True)
+            return
         if dialog.exec() == dialog.DialogCode.Accepted and dialog.result_data is not None:
             res = dialog.result_data
             self._set_main_status(f"已创建主库“{res.main_name}”，共导入 {res.imported_count} 条译文。")
@@ -438,9 +442,13 @@ class DictionarySettingsPage(SettingsPage):
         summary = self._selected_summary()
         if lib is None or summary is None:
             return
-        dialog = MainLibraryImportDialog(
-            self._context, mode="append", target_main=summary.name, target_library=lib, parent=self
-        )
+        try:
+            dialog = MainLibraryImportDialog(
+                self._context, mode="append", target_main=summary.name, target_library=lib, parent=self
+            )
+        except (OSError, RuntimeError, ValueError) as exc:
+            self._set_main_status(f"无法读取词典导入设置：{exc}", error=True)
+            return
         if dialog.exec() == dialog.DialogCode.Accepted and dialog.result_data is not None:
             res = dialog.result_data
             self._set_main_status(f"已向主库“{res.main_name}”追加 {res.imported_count} 条译文。")

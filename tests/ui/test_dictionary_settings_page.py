@@ -10,6 +10,7 @@ import pytest
 from tests.contracts.io.test_translation_import_policy import target_and_source
 from tests.plugin_fixtures import write_plugin
 from tests.ui.test_project_creation_reuse import _until
+from transbridge.application.contracts import RequestContext
 from transbridge.config.dictionary_preferences import DictionaryPreferences
 from transbridge.config.repository import ConfigRepository
 from transbridge.config.text_encoding import TextEncodings
@@ -119,6 +120,47 @@ def test_dictionary_settings_page_manages_main_libraries_async(qapp, tmp_path: P
     finally:
         page.dispose()
         page.close()
+
+
+@pytest.mark.parametrize("mode", ["create", "append"])
+def test_main_import_binds_project_encoding_and_strings_language(qapp, tmp_path, mode):
+    ctx = _app_context(tmp_path)
+    ctx.runtime_context = RequestContext("test", project_id="project", variant_id="variant")
+    project = TextEncodings(source_language="japanese", target_language="french", input_encoding="cp932")
+    ctx.project_text_encodings = SimpleNamespace(active_encodings=lambda request: project)
+    plugin = write_plugin(tmp_path / "Sample.esp", [(0x800, "Greeting", "Hello")])
+    dialog = MainLibraryImportDialog(ctx, mode=mode, target_main="Demo")
+    try:
+        dialog.source_edit.setText(str(plugin))
+        dialog.pair_mode_combo.setCurrentIndex(dialog.pair_mode_combo.findData("strings-directory"))
+        dialog.pair_path_edit.setText(str(tmp_path))
+        assert dialog.strings_lang_edit.text() == "french"
+        ctx.project_text_encodings.active_encodings = lambda request: TextEncodings()
+        request = dialog._build_request()
+        assert (request.source_locale, request.target_locale) == ("ja", "fr")
+        assert (request.source_language, request.input_encoding) == ("japanese", project.input_encoding)
+        dialog.strings_lang_edit.setText("german")
+        assert dialog._build_request().strings_lang == "german"
+        dialog.strings_lang_edit.clear()
+        assert dialog._build_request().strings_lang == "french"
+    finally:
+        dialog.close()
+
+
+def test_main_import_without_project_uses_global_read_settings(qapp, tmp_path):
+    ctx = _app_context(tmp_path)
+    defaults = TextEncodings(source_language="japanese", target_language="german", input_encoding="cp932")
+    ctx.text_encoding_defaults.load = lambda: defaults
+    _, xml_path = target_and_source(tmp_path, "xml.eet")
+    dialog = MainLibraryImportDialog(ctx, mode="create", target_main="Demo")
+    try:
+        dialog.source_edit.setText(str(xml_path))
+        request = dialog._build_request()
+        assert (request.source_locale, request.target_locale) == ("ja", "de")
+        assert request.input_encoding == defaults.input_encoding
+        assert request.strings_lang == "german"
+    finally:
+        dialog.close()
 
 
 def test_main_library_import_dialog_requires_pair_for_plugin_and_imports_bilingual(qapp, tmp_path: Path):

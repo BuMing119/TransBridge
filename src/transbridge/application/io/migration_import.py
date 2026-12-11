@@ -21,6 +21,7 @@ from .contracts import FormatId, ParseRequest, ProbeRequest, ProbeStatus, Source
 from .identity import EntryKey
 from .migration_entry import DsdKey, ImportedEntry, MigrationImportError, check_import_cancelled, dsd_record_key
 from .migration_json import parse_migration_json
+from .stage_policy import DEFAULT_STAGE_POLICY
 
 _JSON_FORMATS = frozenset({
     FormatId.JSON_PARATRANZ,
@@ -51,6 +52,7 @@ def prepare_migration_import(
     format_hint: FormatId | str | None = None,
     context: RequestContext | None = None,
     require_original_match: bool = False,
+    for_main_library: bool = False,
     input_encoding: str = DEFAULT_TEXT_ENCODING,
     source_language: str | None = None,
     text_read_policy: str = DEFAULT_READ_POLICY,
@@ -113,8 +115,16 @@ def prepare_migration_import(
             return MigrationImportDraft(str(path), format_id, (), skipped_conflicts=skipped_conflicts)
         raise MigrationImportError("MIGRATION_SOURCE_EMPTY", "迁移源中没有可导入的条目。")
 
-    translated = tuple(item for item in imported if item.translation)
+    # Migration can promote stage 0 to translated. Check the original status before mapping.
+    translated = tuple(
+        item
+        for item in imported
+        if item.translation
+        and (not for_main_library or DEFAULT_STAGE_POLICY.allows_tm_write(item.stage, item.translation))
+    )
     if not translated:
+        if for_main_library:
+            return MigrationImportDraft(str(path), format_id, (), skipped_conflicts=skipped_conflicts)
         code = "MIGRATION_SST_NO_TRANSLATIONS" if format_id in _SST_FORMATS else "MIGRATION_SOURCE_NO_TRANSLATIONS"
         raise MigrationImportError(code, "迁移源中没有非空译文，未修改当前版本。")
 
@@ -127,6 +137,7 @@ def prepare_migration_import(
         translated,
         target,
         require_original_match=require_original_match and format_id is not FormatId.PLUGIN_SSE,
+        match_supplied_originals=for_main_library and format_id is not FormatId.PLUGIN_SSE,
         cancellation=cancellation,
     )
     skipped_conflicts += unproved
@@ -264,6 +275,7 @@ def _map_to_target(
     target: TranslationEntryCollection,
     *,
     require_original_match: bool = False,
+    match_supplied_originals: bool = False,
     cancellation: object | None = None,
 ) -> tuple[dict[EntryKey, tuple[str, int]], int, int]:
     check_import_cancelled(cancellation)
@@ -320,11 +332,13 @@ def _map_to_target(
                 if not known_editor_id(by_key[key]) or known_editor_id(by_key[key]) == source.editor_id.casefold()
             }
 
-        original_required = require_original_match or (
-            source.original is not None
-            if proven_dsd_index
-            else source.requires_original_match or any(by_key[key].requires_original_match for key in candidates)
-        )
+        original_required = require_original_match or (match_supplied_originals and source.original is not None)
+        if not original_required:
+            original_required = (
+                source.original is not None
+                if proven_dsd_index
+                else source.requires_original_match or any(by_key[key].requires_original_match for key in candidates)
+            )
         if original_required:
             candidates = {key for key in candidates if by_key[key].original == source.original}
             if len(candidates) > 1 and dsd_key is not None and dsd_key.field == "QUST CNAM" and dsd_key.index is None:
@@ -355,7 +369,7 @@ def _map_to_target(
                 f"多个来源记录为同一 EntryKey 提供了不同译文：{target_key.local_key}",
             )
         proposals[target_key] = state
-    if unproved:
+    if unproved and not match_supplied_originals:
         logger.warning("SOURCE_ORIGINAL_MATCH_REQUIRED: %d 条冲突词条无法通过 key 和原文唯一匹配，已跳过。", unproved)
     if unproved_locator:
         logger.warning("SOURCE_LOCATOR_CONFLICT: 跳过 %d 条无法唯一匹配定位和条件的 DSD 词条。", unproved_locator)
