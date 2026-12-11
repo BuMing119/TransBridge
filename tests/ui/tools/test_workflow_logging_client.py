@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -8,6 +10,7 @@ import pytest
 from transbridge.application.translation.ai_request_budget import AiRequestBudget
 from transbridge.infra.limited_llm_client import LimitedLLMClient
 from transbridge.infra.llm_client import AnthropicClient
+from transbridge.infra.llm_request_config import TRANSLATION_OUTPUT_TOKENS
 from transbridge.infra.llm_structured_outputs import (
     LlmOutputSchema,
     LlmStructuredOutputInvalidResponseError,
@@ -342,22 +345,31 @@ def test_validation_diagnostics_retain_business_values(tmp_path):
     assert '"token": "questreward"' in content
 
 
-def test_anthropic_missing_output_limit_is_captured_in_the_existing_call_log(tmp_path: Path) -> None:
-    delegate = AnthropicClient.__new__(AnthropicClient)
-    delegate._client = MagicMock()
-    store = WorkflowLogStore("plugin.esp", workflow="mixed", log_base=tmp_path)
-    client = WorkflowLoggingLLMClient(delegate, store)
-
-    with pytest.raises(ValueError, match="Anthropic API requires a positive max_tokens"):
-        client.chat([{"role": "user", "content": "prompt"}], 0)
+@pytest.mark.parametrize("max_tokens", [0, -1])
+def test_anthropic_output_limit_is_captured_in_the_call_log(tmp_path: Path, monkeypatch, max_tokens):
+    sdk = MagicMock()
+    sdk.messages.create.return_value = SimpleNamespace(content=[SimpleNamespace(type="text", text="translated")])
+    monkeypatch.setattr(AnthropicClient, "_make_client", lambda _self: sdk)
+    with closing(AnthropicClient("test", "test-model")) as delegate:
+        store = WorkflowLogStore("plugin.esp", workflow="mixed", log_base=tmp_path)
+        client = WorkflowLoggingLLMClient(delegate, store)
+        messages = [{"role": "user", "content": "prompt"}]
+        if max_tokens == 0:
+            assert client.chat(messages, max_tokens) == "translated"
+            assert sdk.messages.create.call_args.kwargs["max_tokens"] == TRANSLATION_OUTPUT_TOKENS
+        else:
+            with pytest.raises(ValueError, match="max_tokens"):
+                client.chat(messages, max_tokens)
+            sdk.messages.create.assert_not_called()
 
     content = _content(store)
     assert "[REQUEST TO LLM]" in content
-    assert '"exception_type": "ValueError"' in content
-    assert "输出 Token" in content
-    assert "greater than 0" in content
     assert content.count("[END CALL]") == 1
-    delegate._client.messages.create.assert_not_called()
+    if max_tokens < 0:
+        assert '"exception_type": "ValueError"' in content
+        assert "max_tokens" in content
+    else:
+        assert "translated" in content
 
 
 @pytest.mark.parametrize("response", ["", "   "])
