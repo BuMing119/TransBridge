@@ -13,7 +13,9 @@ def _source(relative: str) -> str:
 _MUTATION_FILES = (
     "smart_assistant/tools/_dictionary_application.py",
     "smart_assistant/tools/tool_editor.py",
-    "smart_assistant/tools/types.py",
+    "smart_assistant/tools/types/execution_context.py",
+    "smart_assistant/tools/types/hitl.py",
+    "smart_assistant/tools/types/tool_result.py",
     "application/sync/download_merge.py",
     "ui/tools/ai_translator/task_session.py",
     "ui/tools/dictionary_lookup.py",

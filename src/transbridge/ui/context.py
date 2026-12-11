@@ -22,6 +22,7 @@ from transbridge.ui.project_labels import entry_label_key, exact_label_key, prep
 from transbridge.ui.project_rows import ProjectRowsCollection
 from transbridge.ui.project_view_binding import ProjectViewBinding
 from transbridge.ui.projection_types import CollectionSlot, projected_variant_name
+from transbridge.ui.source_import_views import opened_source
 from transbridge.ui.translation_task_execution import execute_translation_sources
 
 __all__ = ["AppContext", "CollectionSlot"]
@@ -111,6 +112,7 @@ class AppContext(QObject):
         self.terminology_sync_service_factory = terminology_sync_service_factory
         self.task_result_preferences_provider = task_result_preferences_provider
         self.translation_task_executor = execute_translation_sources
+        self.prepare_opened_source_view = opened_source
         self.project_catalog = project_catalog
         self.task_store = task_store
         self.__init_safe_mutate()

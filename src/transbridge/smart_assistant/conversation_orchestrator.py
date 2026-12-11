@@ -238,11 +238,7 @@ class ConversationOrchestrator(QObject):
                 def preparation_failed(exc):
                     if self._is_current(generation):
                         self._on_thinking_indicator_hide()
-                        from transbridge.ui.tools.smart_assistant.request_context_status import (
-                            preparation_failed as show,
-                        )
-
-                        show(binding, exc)
+                        binding.preparation_failed(exc)
 
                 self._on_thinking_indicator_show("准备上下文…")
                 preparation.prepare(

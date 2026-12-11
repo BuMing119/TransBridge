@@ -34,7 +34,10 @@ class TranslationSettings:
 
     def _get_term_db_info(self, ctx) -> dict:
         """Read the terminology database associated with the current source."""
-        from transbridge.ui.dynamic_terminology_source import dynamic_terminology_source, load_source_term_database
+        from transbridge.application.translation.dynamic_terminology_source import (
+            dynamic_terminology_source,
+            load_source_term_database,
+        )
 
         app = getattr(ctx, "app_context", None) or ctx
         check_workbench_source(ctx, app)

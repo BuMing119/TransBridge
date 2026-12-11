@@ -110,7 +110,9 @@ def test_captured_selection_roundtrip_keeps_only_selected_original():
     first, second = _entries()
     collection = TranslationEntryCollection((first, second))
     app = SimpleNamespace(selected_entries=(first,), filter_state={}, translation_scope={})
-    selection = RequestBinding._selection(SimpleNamespace(facade=SimpleNamespace(_ctx=app)))
+    selection = RequestBinding._selection(
+        SimpleNamespace(facade=SimpleNamespace(context=app, add_system_message=pytest.fail))
+    )
     assert selection["selected_entry_ids"] == [first.identity.serialize()]
     context = SimpleNamespace(_target_collection=collection)
     request = SimpleNamespace(source_message_ids=("message",), execution_version_json="")

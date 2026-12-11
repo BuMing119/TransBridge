@@ -7,6 +7,7 @@ from pathlib import Path
 
 from transbridge.application.io import FormatId
 from transbridge.application.io.migration_snapshot import detached_entries
+from transbridge.application.io.migration_target import MigrationTarget
 from transbridge.application.io.open_file_options import OpenFileOptions
 from transbridge.application.io.open_translation_file import (
     apply_open_file_dictionary,
@@ -15,9 +16,9 @@ from transbridge.application.io.open_translation_file import (
 )
 from transbridge.application.io.translation_import import changed_translation_states, prepare_translation_import
 from transbridge.application.projects.dictionary_apply import automatic_dictionary_library
+from transbridge.application.projects.source_encoding import context_text_encodings
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 from transbridge.persistence.v2.ids import ProjectId, VariantId, VariantRef
-from transbridge.ui.text_encoding import context_text_encodings
 
 from ._project_tool_mutations import ProjectToolTarget
 from .diagnostics import technical_error
@@ -101,8 +102,6 @@ def run_file_operation(file_type, path, args, ctx):
     missing = source_input_failure(ctx, target.collection)
     if missing is not None:
         return missing
-    from transbridge.ui.coordinators.migration_coordinator import MigrationTarget
-
     migration_target = MigrationTarget.capture(slot)
     entries = (
         migration_target.read_entries()
@@ -159,9 +158,6 @@ def run_file_operation(file_type, path, args, ctx):
 
 
 def _register(target, opened, request, authority, check_current):
-    from transbridge.ui.coordinators.open_file_coordinator import OpenedSourceView
-    from transbridge.ui.source_hydration import source_slot_key
-
     app = target.app
     identity = target.identity
     label = Path(opened.source.hydration.location).stem
@@ -199,9 +195,7 @@ def _register(target, opened, request, authority, check_current):
     def prepare_and_install(token):
         nonlocal view
         if view is None:
-            view = OpenedSourceView(
-                source_slot_key(hydration), hydration, opened.strings_lookup, "chinese", opened.note
-            )
+            view = app.prepare_opened_source_view(hydration, strings_lookup=opened.strings_lookup, note=opened.note)
         addition = view.prepare_slot()
         ui(lambda: install(addition, token))
 

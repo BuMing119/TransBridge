@@ -144,7 +144,7 @@ def _tool_execute(args: dict, ctx) -> ToolResult:
 
 
 def _tool_status(args: dict, ctx) -> ToolResult:
-    from transbridge.ui.tools.terminology.sync_projection import outcome_rows
+    from transbridge.application.terminology_sync.result_rows import outcome_rows
 
     try:
         context = _context(ctx)
@@ -221,7 +221,7 @@ def _tool_get_inbound(args: dict, ctx) -> ToolResult:
 
 
 def _tool_preview_inbound(args: dict, ctx) -> ToolResult:
-    from transbridge.ui.tools.terminology.sync_projection import proposal_rows
+    from transbridge.application.terminology_sync.result_rows import proposal_rows
 
     try:
         if set(args) != {"change_set_id", "choices"}:

@@ -27,8 +27,8 @@ class RequestSessionLoading:
         binding.inputs.invalidate()
         binding.view.display(())
         binding.interrupt()
-        if binding.context is not None:
-            old_context = binding.context
+        old_context = binding.context
+        if old_context is not None:
             binding.background.submit(
                 lambda: binding.service.scheduler.deactivate(old_context.session_id, binding.view_id)
             )
@@ -39,6 +39,8 @@ class RequestSessionLoading:
             project_id=values.get("project_id", current.project_id),
             variant_id=values.get("variant_id", current.variant_id),
         )
+        if binding.priority.snapshot.request_ids and (old_context != binding.context or preview):
+            binding.priority.replace(())
         if not binding.context.session_id:
             return
         if preview:

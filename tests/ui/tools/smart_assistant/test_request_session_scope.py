@@ -12,6 +12,7 @@ from transbridge.application.contracts import RequestContext
 from transbridge.ui.tools.smart_assistant import request_binding, request_turn_selection
 from transbridge.ui.tools.smart_assistant.request_binding import RequestBinding
 from transbridge.ui.tools.smart_assistant.request_context_preparation import RequestContextPreparation
+from transbridge.ui.tools.smart_assistant.request_priority import RequestPriority
 from transbridge.ui.tools.smart_assistant.request_session_loading import RequestSessionLoading
 
 
@@ -57,7 +58,7 @@ def _binding(*, ready=True):
         _accepting=0,
         _user_stopped=False,
         _turn_generation=0,
-        _priority=(),
+        priority=RequestPriority(),
         admission=None,
         batch=None,
         _set_gate=Mock(),

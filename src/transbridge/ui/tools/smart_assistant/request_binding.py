@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-from copy import deepcopy
 import logging
 from uuid import uuid4
 
@@ -12,7 +11,6 @@ from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
 from transbridge.application.assistant_requests.models import RequestError
 from transbridge.application.assistant_requests.turns import accept_turn, record_turn_failure
-from transbridge.application.translation.entry_alias import ai_entry_key
 from transbridge.smart_assistant.native_tools import build_native_tool_definitions
 from transbridge.smart_assistant.request_protocol import (
     COVERAGE_TOOL,
@@ -21,7 +19,6 @@ from transbridge.smart_assistant.request_protocol import (
     ROUTING_TOOL,
     STATE_RETRIEVAL_TOOL,
 )
-from transbridge.smart_assistant.tools.workbench_rows import workbench_source_identity
 
 from .request_answer_binding import RequestAnswerBinding
 from .request_background import RequestBackground
@@ -31,10 +28,11 @@ from .request_control_binding import RequestControlBinding
 from .request_input_binding import RequestInputBinding
 from .request_list_view import RequestListView
 from .request_management_binding import RequestManagementBinding
+from .request_priority import RequestPriority
 from .request_session_loading import RequestSessionLoading
 from .request_undo_binding import RequestUndoBinding
 from .session_execution_access import ensure_execution, execution_allowed
-from .submission_scope import capture_display_context
+from .submission_scope import capture_selection
 
 logger = logging.getLogger(__name__)
 
@@ -42,11 +40,12 @@ logger = logging.getLogger(__name__)
 class RequestBinding(QObject):
     delivered = pyqtSignal(object)
 
-    def __init__(self, facade, service, *, model_budget=None):
+    def __init__(self, facade, service, *, model_budget, chat, set_scopes, theme):
         super().__init__(facade)
         self.facade = facade
         self.service = service
-        self._model_budget = model_budget if model_budget is not None else facade._orchestrator.model_budget
+        self._model_budget = model_budget
+        self.chat = chat
         self.answers = RequestAnswerBinding(self)
         self.confirmations = RequestConfirmationBinding(self)
         self.context_preparation = RequestContextPreparation(self)
@@ -63,7 +62,7 @@ class RequestBinding(QObject):
         self._prepared_turn = None
         self._active = True
         self._user_stopped = False
-        self._priority = ()
+        self.priority = RequestPriority()
         self._turn_generation = 0
         self._queue = ThreadPoolExecutor(max_workers=1, thread_name_prefix="assistant-input")
         self.inputs = RequestInputBinding(self)
@@ -71,8 +70,8 @@ class RequestBinding(QObject):
         self.control_results = RequestControlBinding(self)
         self.delivered.connect(lambda callback: callback())
         self._unsubscribe = service.subscribe(lambda sid: self.delivered.emit(lambda: self._changed(sid)))
-        self.view = RequestListView(facade, theme=getattr(facade, "_theme", None))
-        self.view.message_scopes_changed.connect(facade._message_list.set_scopes)
+        self.view = RequestListView(facade, theme=theme)
+        self.view.message_scopes_changed.connect(set_scopes)
         self.undo = RequestUndoBinding(self)
         self.view.undo_round.connect(self.undo.request)
         self.view.control.connect(self.control)
@@ -81,6 +80,14 @@ class RequestBinding(QObject):
         self.view.retry_input.connect(self.management.retry_inputs)
         self.view.timeline.connect(self.management.show_timeline)
         self.view.hide()
+
+    @property
+    def closed(self):
+        return self._closed
+
+    @property
+    def active(self):
+        return self._active
 
     @property
     def is_processing(self) -> bool:
@@ -105,28 +112,7 @@ class RequestBinding(QObject):
         return self.inputs.submit(text, attachments=attachments, skill_context=skill_context)
 
     def _selection(self):
-        ctx = self.facade._ctx
-        rows = getattr(ctx, "workbench_row_selection", None)
-        if rows is not None and not rows.is_complete():
-            self.facade.add_system_message("工作台仍在载入选中的行，请在完整选区就绪后重试。")
-            return None
-        selected = getattr(ctx, "selected_entries", None)
-        if selected is None:
-            selected = getattr(ctx, "selected_ids", ())
-        selected = selected or ()
-        return {
-            "display_context": capture_display_context(ctx),
-            "workbench_source_identity": workbench_source_identity(ctx),
-            "workbench_source_key": str(ctx.active_key) if getattr(ctx, "active_key", None) is not None else None,
-            "project_revision": getattr(ctx, "project_revision", None),
-            "variant_revision": getattr(ctx, "variant_revision", None),
-            "active_version_identity": (
-                list(ctx.active_version_identity) if getattr(ctx, "active_version_identity", None) is not None else None
-            ),
-            "selected_entry_ids": [ai_entry_key(entry) if hasattr(entry, "key") else str(entry) for entry in selected],
-            "filter_state": deepcopy(getattr(ctx, "filter_state", {}) or {}),
-            "translation_scope": deepcopy(getattr(ctx, "translation_scope", {}) or {}),
-        }
+        return capture_selection(self.facade.context, warn=self.facade.add_system_message)
 
     def refresh(self):
         if self.context is not None and self.context.session_id and not self._closed:
@@ -170,6 +156,14 @@ class RequestBinding(QObject):
 
         select_next(self)
 
+    def accept_execution(self, admission):
+        self.admission = admission
+        self._set_gate()
+
+    def discard_execution(self, admission):
+        if self.admission == admission:
+            self.admission = self.gate = None
+
     def _set_gate(self):
         from transbridge.smart_assistant.request_execution import RequestExecutionGate
 
@@ -177,6 +171,11 @@ class RequestBinding(QObject):
 
     def _persist_selection(self, selection):
         accept_turn(self.service, self.context, selection)
+
+    def preparation_failed(self, error):
+        from .request_context_status import preparation_failed
+
+        return preparation_failed(self, error)
 
     def prepare_model_input(
         self,
@@ -218,7 +217,7 @@ class RequestBinding(QObject):
                 self.wake()
                 return [], ()
         tools = build_native_tool_definitions(
-            self.facade._conversation.get_loaded_tool_namespaces(), request_stage=self.stage
+            self.chat.conversation.get_loaded_tool_namespaces(), request_stage=self.stage
         )
         tools = self.answers.tools(tools)
         if self.stage == "execution" and self._prepared_turn == self.admission.turn_id:
@@ -264,7 +263,7 @@ class RequestBinding(QObject):
         """Return true for independently handled control; business response uses controller."""
         try:
             control = parsed.get("control")
-            conversation = self.facade._conversation
+            conversation = self.chat.conversation
             if control == ROUTING_TOOL:
                 self.control_results.start(parsed)
                 return True
@@ -294,7 +293,7 @@ class RequestBinding(QObject):
                 self.gate.prepare_steps(parsed["steps"])
             return False
         except Exception as exc:
-            self.facade._conversation.close_pending_tool_calls(f"请求控制未接纳：{exc}")
+            self.chat.conversation.close_pending_tool_calls(f"请求控制未接纳：{exc}")
             self.fail(str(exc))
             return True
 
@@ -390,7 +389,7 @@ class RequestBinding(QObject):
                     return
                 # Release succeeded even if step receipts could not be saved. Drop
                 # queued confirmation authority without dispatching its UI waiters.
-                self.facade._confirmation_view.invalidate_pending()
+                self.chat.invalidate_pending()
                 self.fail(str(error))
 
             def released(_result):
@@ -408,7 +407,7 @@ class RequestBinding(QObject):
             )
         self.admission = self.batch = self.gate = None
         if interrupt:
-            self.facade._controller.handle_round_interrupted()
+            self.chat.controller.handle_round_interrupted()
         self.refresh()
 
     def interrupt(self):
@@ -417,15 +416,14 @@ class RequestBinding(QObject):
             review.invalidate()
         self.context_preparation.cancel()
         self.release()
-        self.facade._confirmation_view.invalidate_pending()
-        self.facade._react_execution.abort()
-        self.facade._plan_execution.interrupt_round()
+        self.chat.invalidate_pending()
+        self.chat.abort_execution()
 
     def fail(self, message):
         logger.warning("Assistant request stopped: %s", message)
         self.management.capture_failed_turn()
         context, admission, batch = self.context, self.admission, self.batch
-        history = self.facade._conversation.get_transcript()
+        history = self.chat.conversation.get_transcript()
         self._user_stopped = True
         self.release()
         if admission is not None:

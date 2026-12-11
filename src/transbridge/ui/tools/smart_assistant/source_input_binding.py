@@ -20,7 +20,9 @@ logger = logging.getLogger(__name__)
 
 
 class AssistantSourceInputBinding:
-    def __init__(self, facade):
+    def __init__(self, facade, *, chat, add_widget):
+        self.chat = chat
+        self._add_widget = add_widget
         self.facade = facade
         self._closed = False
         self._seen = set()
@@ -38,11 +40,11 @@ class AssistantSourceInputBinding:
             return
         self._seen.add(identity)
         intent, step = deepcopy(intent), deepcopy(step)
-        binding = getattr(self.facade, "_request_binding", None)
+        binding = self.facade.request_activity
         context = None if binding is None else binding.context
         card = QFrame(self.facade)
         layout = QVBoxLayout(card)
-        slots = self.facade._ctx.slots
+        slots = self.facade.context.slots
         names = [slots[key].label for key in intent.get("missing_source_keys", ()) if key in slots]
         missing_label = "、".join(names) if names else "对应来源输入"
         label = QLabel(f"本次操作需要补充：{missing_label}。查看清单后可批量补充，再确认执行范围。", card)
@@ -52,18 +54,16 @@ class AssistantSourceInputBinding:
         button.setAccessibleName("补充此助手操作需要的来源输入")
         layout.addWidget(button)
         button.clicked.connect(lambda: self._start(intent, step, context, label, button))
-        self.facade._message_list.add_widget(card)
+        self._add_widget(card)
 
     def _current(self, intent, context, *, active=True):
-        binding = getattr(self.facade, "_request_binding", None)
+        binding = self.facade.request_activity
         identity = (intent.get("project_id"), intent.get("variant_id"))
-        if self._closed or getattr(self.facade, "_shutdown_complete", False):
+        if self._closed:
             return False
-        if self.facade._ctx.active_version_identity != identity:
+        if self.facade.context.active_version_identity != identity:
             return False
-        return binding is None or (
-            not binding._closed and binding.context == context and (binding._active or not active)
-        )
+        return binding is None or (not binding.closed and binding.context == context and (binding.active or not active))
 
     def _start(self, intent, step, context, label, button):
         if not ensure_execution(self.facade, "补充操作输入", lambda: self._start(intent, step, context, label, button)):
@@ -71,14 +71,14 @@ class AssistantSourceInputBinding:
         if not self._current(intent, context):
             label.setText("原操作的会话或工程版本已变化。请回到原会话后再补充。")
             return
-        binding = getattr(self.facade, "_request_binding", None)
+        binding = self.facade.request_activity
         if binding is not None and binding.admission is not None:
             if binding.admission.request_id != intent.get("request_id"):
                 label.setText("正在处理另一项请求。该请求结束后可在这里补充输入。")
                 return
             binding.release()
         button.setEnabled(False)
-        self.facade._controller.handle_round_interrupted()
+        self.chat.controller.handle_round_interrupted()
 
         def failed(exc):
             logger.warning("Assistant source input could not be resumed", exc_info=exc)
@@ -124,14 +124,14 @@ class AssistantSourceInputBinding:
         return request
 
     def _ensure(self, intent, step, context, label, button, failed):
-        coordinator = self.facade._ctx.source_input_coordinator
+        coordinator = self.facade.context.source_input_coordinator
         originals = tuple(EntryKey.from_dict(key) for key in intent["entry_keys"])
         mapped = coordinator.resolved_entry_keys(originals)
         # A second attempt can supply rows that the previous preview left unmapped.
         targets = set(mapped or originals)
         keys = tuple(
             key
-            for key, slot in self.facade._ctx.slots.items()
+            for key, slot in self.facade.context.slots.items()
             if any(entry.identity in targets for entry in slot.collection)
         )
         if intent["requirement"] == "template":
@@ -152,13 +152,13 @@ class AssistantSourceInputBinding:
                 key,
                 all(
                     original_known(entry)
-                    for entry in self.facade._ctx.slots[key].collection
+                    for entry in self.facade.context.slots[key].collection
                     if entry.identity in targets
                 ),
-                self.facade._ctx.slots[key].source_snapshot is not None,
+                self.facade.context.slots[key].source_snapshot is not None,
             )
             for key in keys
-            if key in self.facade._ctx.slots
+            if key in self.facade.context.slots
         )
         if missing_source_keys(facts, intent["requirement"]):
 
@@ -203,7 +203,7 @@ class AssistantSourceInputBinding:
         self._repropose(intent, renewed, context, coordinator.entry_mappings(), label, button, failed)
 
     def _repropose(self, intent, step, context, mappings, label, button, failed):
-        binding = getattr(self.facade, "_request_binding", None)
+        binding = self.facade.request_activity
         parsed = {"mode": "react", "steps": [step]}
         ownership = {"selection": None, "transferred": False}
 
@@ -212,12 +212,11 @@ class AssistantSourceInputBinding:
                 return
             try:
                 if selected is not None:
-                    binding.admission = selected.admission
-                    binding._set_gate()
-                self.facade._confirmation_view.invalidate_pending()
-                self.facade._controller.handle_round_interrupted()
-                proposal = renew_confirmation(parsed, self.facade._conversation)
-                self.facade._controller.restore_confirmation(proposal)
+                    binding.accept_execution(selected.admission)
+                self.chat.invalidate_pending()
+                self.chat.controller.handle_round_interrupted()
+                proposal = renew_confirmation(parsed, self.chat.conversation)
+                self.chat.controller.restore_confirmation(proposal)
                 if selected is not None:
                     existing = binding.service.state(context).get("confirmations", {}).get(intent["request_id"])
                     if existing is not None and existing.get("lease_epoch") == selected.admission.request_lease_epoch:
@@ -235,17 +234,17 @@ class AssistantSourceInputBinding:
                 )
                 button.setEnabled(False)
             except Exception as exc:
-                self.facade._confirmation_view.invalidate_pending()
-                self.facade._controller.handle_round_interrupted()
-                if selected is not None and binding.admission == selected.admission:
-                    binding.admission = binding.gate = None
+                self.chat.invalidate_pending()
+                self.chat.controller.handle_round_interrupted()
+                if selected is not None:
+                    binding.discard_execution(selected.admission)
                 failed(exc)
 
         if binding is None or not intent.get("request_id"):
             display()
             return
         tools = build_native_tool_definitions(
-            self.facade._conversation.get_loaded_tool_namespaces(), request_stage="execution"
+            self.chat.conversation.get_loaded_tool_namespaces(), request_stage="execution"
         )
 
         def prepare():
