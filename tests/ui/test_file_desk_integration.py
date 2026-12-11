@@ -18,7 +18,8 @@ from transbridge.persistence import WorkspaceState
 from transbridge.persistence.project_store.format import ProjectStorageConflict
 from transbridge.ui.app import create_workbench_context
 from transbridge.ui.main_window import MainWindow
-from transbridge.ui.shell import file_desk_controller, start_center_directory
+from transbridge.ui.shell import start_center_directory
+from transbridge.ui.shell.file_desk_controller import snapshot_loader
 from transbridge.ui.shell.file_desk_view import FileDeskView
 from transbridge.ui.shell.start_center_directory import StartCenterDirectorySnapshot
 from transbridge.ui.tools.fomod import FomodPanel
@@ -359,7 +360,7 @@ def test_simple_mode_progress_failure_waits_for_retry_or_revision(desk_window, t
     gui_thread = current_thread()
     attempts = []
     conflicts = []
-    read_directory = file_desk_controller.read_start_center_directory
+    read_directory = snapshot_loader.read_start_center_directory
     summary_type = start_center_directory.StatisticsSummary
     read_statistics = summary_type.from_entries
 
@@ -381,7 +382,7 @@ def test_simple_mode_progress_failure_waits_for_retry_or_revision(desk_window, t
                     raise RuntimeError("统计读取失败")
         return read_directory(use_cases, context, collection)
 
-    monkeypatch.setattr(file_desk_controller, "read_start_center_directory", read)
+    monkeypatch.setattr(snapshot_loader, "read_start_center_directory", read)
     monkeypatch.setattr(summary_type, "from_entries", classmethod(statistics))
     _open_plugin(window, tmp_path, monkeypatch)
     retry = _button(window, "retry_progress")
@@ -426,7 +427,7 @@ def test_simple_mode_discards_stale_progress_failure(desk_window, tmp_path, monk
     attempts = []
     first_release = Event()
     second_release = Event()
-    read_directory = file_desk_controller.read_start_center_directory
+    read_directory = snapshot_loader.read_start_center_directory
 
     def read(use_cases, context, collection):
         if collection is not None:
@@ -438,7 +439,7 @@ def test_simple_mode_discards_stale_progress_failure(desk_window, tmp_path, monk
                 assert second_release.wait(10)
         return read_directory(use_cases, context, collection)
 
-    monkeypatch.setattr(file_desk_controller, "read_start_center_directory", read)
+    monkeypatch.setattr(snapshot_loader, "read_start_center_directory", read)
     try:
         _open_plugin(window, tmp_path, monkeypatch)
         _until(lambda: len(attempts) == 1)

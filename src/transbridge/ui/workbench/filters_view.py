@@ -177,6 +177,27 @@ class FiltersView(QWidget):
         layout.addWidget(field)
         return field
 
+    def reset_source_tags(self, *, clear_focus: bool = False) -> None:
+        """Discard the previous source's tags while retaining the current search text."""
+        self.category_filters.clear()
+        self.stage_filters.clear()
+        self.label_filters.clear()
+        if clear_focus:
+            self.focus_labeled = False
+            self.sync_focus_style()
+            self.focus_button.setEnabled(False)
+
+    def build_tags(self, entries, statistics, *, label_library, entry_labels) -> int:
+        """Apply one statistics snapshot to all three groups of filter controls."""
+        self.build_categories(entries, counts=statistics.categories)
+        self.build_stages(entries, counts=statistics.stages)
+        return self.build_labels(
+            entries, label_library, entry_labels, counts=statistics.labels, labeled_count=statistics.labeled
+        )
+
+    def stage_membership_changed(self, previous: int, current: int) -> bool:
+        return (previous in self.stage_filters) != (current in self.stage_filters)
+
     def set_content_visible(self, visible: bool) -> None:
         self._content_visible = visible
         self.search_widget.setVisible(visible)

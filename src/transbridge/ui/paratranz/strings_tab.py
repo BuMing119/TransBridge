@@ -47,6 +47,7 @@ from ._ui_primitives import (
 )
 from .string_detail_dialog import StringDetailDialog
 from .string_dialogs import _CreateStringDialog
+from .string_file_filter import file_filter_options, read_files_for_filter
 from .string_page_query import read_strings_page
 from .string_query_feedback import StringQueryFeedback
 from .string_stage_actions import StringStageActions
@@ -218,9 +219,8 @@ class StringsTab(QWidget):
         gen = self._files_gen
 
         def _fetch():
-            with closing(ParatranzFilesAPI(token=config.token, config=config, cooldown=cooldown)) as api:
-                data = api.list_files(pid, cancellation=CancellationToken(cancel))
-            return data if isinstance(data, list) else []
+            api = ParatranzFilesAPI(token=config.token, config=config, cooldown=cooldown)
+            return read_files_for_filter(api, pid, cancel)
 
         def _on_done(files):
             if sip.isdeleted(self) or self._files_gen != gen or not scope.matches(self._ctx.config):
@@ -230,11 +230,10 @@ class StringsTab(QWidget):
             self._files = files
             with QSignalBlocker(self._file_combo):
                 self._file_combo.clear()
-                self._file_combo.addItem("全部文件", None)
-                for f in files:
-                    self._file_combo.addItem(f.get("name", str(f.get("id"))), f.get("id"))
+                for name, file_id in file_filter_options(files, selected_id, selected_name):
+                    self._file_combo.addItem(name, file_id)
                 if selected_id is not None:
-                    self._select_file(selected_id, selected_name)
+                    self._file_combo.setCurrentIndex(self._file_combo.findData(selected_id))
 
         def _on_error(error):
             if sip.isdeleted(self) or self._files_gen != gen or not scope.matches(self._ctx.config):

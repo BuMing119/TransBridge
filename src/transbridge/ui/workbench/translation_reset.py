@@ -26,8 +26,8 @@ class TranslationResetAction:
         selected_ids: Iterable[str | EntryKey],
         parent: QWidget,
     ) -> None:
-        scope = resolve_entry_action_scope(clicked_entry, entries, selected_ids)
-        self._entries = tuple(entry for entry in scope if entry.translation or entry.stage != STAGE_UNTRANSLATED)
+        self._scope = resolve_entry_action_scope(clicked_entry, entries, selected_ids)
+        self._entries = tuple(entry for entry in self._scope if entry.translation or entry.stage != STAGE_UNTRANSLATED)
         self._context = context
         self._parent = parent
         self._version_identity = context.active_version_identity
@@ -36,6 +36,11 @@ class TranslationResetAction:
         self._project_revision = context.project_revision
         self._variant_revision = context.variant_revision
         self._before_states = tuple((entry.translation, entry.stage) for entry in self._entries)
+
+    @property
+    def scope(self) -> tuple[TranslationEntry, ...]:
+        """Full captured selection, including entries that need no reset."""
+        return self._scope
 
     @property
     def enabled(self) -> bool:

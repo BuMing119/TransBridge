@@ -144,8 +144,8 @@ def test_dictionary_long_results_fit_the_lookup_window(layout_app, tmp_path):
     view.show()
     try:
         wait_for_dictionary(view)
-        table = view._table
-        assert view._search.property("tbComponentKind") == "input"
+        table = view.view.results_table
+        assert view.view.search_input.property("tbComponentKind") == "input"
         assert table.property("tbComponentKind") == "table" and table.parentWidget().objectName() == "tbTableSurface"
         assert table.verticalHeader().isHidden() and not table.showGrid() and not table.alternatingRowColors()
         model = table.model()

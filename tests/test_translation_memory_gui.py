@@ -33,7 +33,7 @@ def context(qapp, monkeypatch):
 
 
 def visible_rows(panel):
-    model = panel._table.model()
+    model = panel.view.results_table.model()
     return [tuple(model.index(i, col).data() for col in range(4)) for i in range(model.rowCount())]
 
 
@@ -49,11 +49,11 @@ def test_dictionary_tool_opens_one_modeless_lookup_without_an_active_source(cont
         wait_for_dictionary(panel)
         assert panel.isVisible() and not panel.isModal()
         assert panel.parent() is None
-        assert panel.focusWidget() is panel._search
-        assert panel.findChildren(QComboBox) == [panel._library_combo]
-        assert panel.findChildren(QPushButton) == [panel._copy_btn]
+        assert panel.focusWidget() is panel.view.search_input
+        assert panel.findChildren(QComboBox) == [panel.view.library_combo]
+        assert panel.findChildren(QPushButton) == [panel.view.copy_button]
         assert list(tmp_path.iterdir()) == []
-        assert panel._count.text() == "0 条结果"
+        assert panel.view.result_count.text() == "0 条结果"
         assert panel.view._content_stack.currentIndex() == 1
         assert panel.view._empty_title.text() == "当前范围尚未存入词典词条"
         tools.open_dictionary()
@@ -79,21 +79,21 @@ def test_lookup_matches_either_text_across_libraries_and_preserves_sources(conte
             ("Light", "照明", "个人库", "Torches"),
         }
         for query, expected in (("型", ["轻型"]), ("armorpatch", []), ("[", ["火把"]), ("", ["火把", "轻型", "照明"])):
-            panel._search.setText(query)
+            panel.view.search_input.setText(query)
             wait_for_dictionary(panel)
             assert sorted(row[1] for row in visible_rows(panel)) == sorted(expected)
-            assert panel._count.text() == f"{len(expected)} 条结果"
+            assert panel.view.result_count.text() == f"{len(expected)} 条结果"
 
         # Library filter narrows to personal or named main library, and copy button copies selected translation.
-        panel._library_combo.setCurrentIndex(panel._library_combo.findData(""))
+        panel.view.library_combo.setCurrentIndex(panel.view.library_combo.findData(""))
         wait_for_dictionary(panel)
         assert sorted(row[1] for row in visible_rows(panel)) == ["火把", "照明"]
-        panel._library_combo.setCurrentIndex(panel._library_combo.findData("未选用"))
+        panel.view.library_combo.setCurrentIndex(panel.view.library_combo.findData("未选用"))
         wait_for_dictionary(panel)
         assert visible_rows(panel) == [("Light", "轻型", "主库：未选用", "ArmorPatch")]
-        panel._table.selectRow(0)
-        assert panel._copy_btn.isEnabled()
-        panel._copy_btn.click()
+        panel.view.results_table.selectRow(0)
+        assert panel.view.copy_button.isEnabled()
+        panel.view.copy_button.click()
         assert QApplication.clipboard().text() == "轻型"
         assert lib.active_main() == ""
     finally:
@@ -167,7 +167,7 @@ def test_lookup_warns_and_shows_bottom_notice_on_unsupported_legacy_library(cont
         assert warnings == [("不支持的词典文件", "检测到不支持的词典文件，无法读取。")]
         assert "检测到不支持的词典文件" in panel.view._status.text()
         assert "Schema" not in panel.view._status.text()
-        assert panel._count.text() == ""
+        assert panel.view.result_count.text() == ""
 
         panel.refresh_scope()
         wait_for_dictionary(panel)
@@ -177,7 +177,7 @@ def test_lookup_warns_and_shows_bottom_notice_on_unsupported_legacy_library(cont
         context.text_encodings_changed.emit()
         wait_for_dictionary(panel)
         assert panel.view._status.text() == ""
-        assert panel._count.text() == "0 条结果"
+        assert panel.view.result_count.text() == "0 条结果"
         assert len(warnings) == 1
 
         use_valid = False

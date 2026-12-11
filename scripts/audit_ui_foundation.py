@@ -124,7 +124,7 @@ FINAL_EXEMPTIONS = (
     ),
     AuditExemption(
         rule="qsettings",
-        path="src/transbridge/ui/shell/window_lifecycle.py",
+        path="src/transbridge/ui/shell/window_lifecycle/lifecycle.py",
         symbol="*",
         owner="MainWindow geometry lifecycle",
         reason="QSettings stores window geometry only and does not own theme or locale preferences",

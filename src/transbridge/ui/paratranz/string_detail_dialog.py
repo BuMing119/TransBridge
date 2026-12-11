@@ -21,12 +21,14 @@ from transbridge.ui.foundation.components.review import literal_tooltip
 from transbridge.ui.foundation.theme_service import ThemeSnapshot
 
 from ..workers import ApiWorker
-from ._strings_common import _KEY_ROLE, _STAGE_LABELS, STAGE_ROLE, _extract_list
+from ._strings_common import _KEY_ROLE, _STAGE_LABELS, STAGE_ROLE
 from .string_detail_panels import apply_detail_stage_badge, build_edit_panel, build_nav_panel
 from .string_dialog_lifecycle import StringDialogLifecycle
 from .string_dialogs import _SyncTranslationDialog
 from .string_edit_session import StringEditSession
 from .string_navigation import filtered_indices, sync_candidates
+from .string_page_query import detail_filter_stage, page_parameters, read_detail_page
+from .string_update import StringUpdate
 
 
 class StringDetailDialog(QDialog):
@@ -115,12 +117,7 @@ class StringDetailDialog(QDialog):
             self._restore_filters()
             return
         selected = {v for v, cb in self._stage_checks.items() if cb.isChecked()}
-        if len(selected) == 1:
-            self._current_api_stage = next(iter(selected))  # 单选 → 服务端过滤
-        elif len(selected) == 0:
-            self._current_api_stage = self._stage  # 无选 → 恢复主列表原始过滤
-        else:
-            self._current_api_stage = None  # 多选 → 加载全部，前端再筛
+        self._current_api_stage = detail_filter_stage(selected, self._stage)
         self._load_page(1)
 
     def _clear_filter(self):
@@ -281,7 +278,10 @@ class StringDetailDialog(QDialog):
         if self._busy or not self._editor.confirm_discard():
             return
         config = self._ctx.config
-        stage = self._current_api_stage
+        project_id = self._pid
+        parameters = page_parameters(
+            file_id=self._file_id, stage=self._current_api_stage, page=page, page_size=self._page_size
+        )
         self._nav_gen += 1
         gen = self._nav_gen
 
@@ -291,15 +291,7 @@ class StringDetailDialog(QDialog):
 
         def _fetch():
             api = ParatranzStringsAPI(token=config.token, config=config)
-            return _extract_list(
-                api.list_strings(
-                    self._pid,
-                    page=page,
-                    page_size=self._page_size,
-                    file=self._file_id,
-                    stage=stage,
-                )
-            )
+            return read_detail_page(api, project_id, parameters)
 
         def _on_done(strings):
             if self._nav_gen != gen:
@@ -343,8 +335,8 @@ class StringDetailDialog(QDialog):
         if self._busy or self._current_idx not in self._filtered_indices:
             return
         s = self._strings[self._current_idx]
-        new_translation = self._trans_edit.toPlainText()
-        new_stage = self._stage_edit.currentData()
+        project_id, string_id = self._pid, s.get("id")
+        update = StringUpdate(self._trans_edit.toPlainText(), self._stage_edit.currentData())
         config = self._ctx.config
 
         self._busy = True
@@ -353,20 +345,15 @@ class StringDetailDialog(QDialog):
 
         def _do():
             api = ParatranzStringsAPI(token=config.token, config=config)
-            return api.update_string(
-                self._pid,
-                s.get("id"),
-                {"translation": new_translation, "stage": new_stage},
-            )
+            return update.send(api, project_id, string_id)
 
         def _on_done(_):
-            s["translation"] = new_translation
-            s["stage"] = new_stage
+            s.update(update.payload())
             self._modified = True
             self._busy = False
             self._apply_nav_filter()
-            if new_stage > 0:
-                self._find_sync_candidates(s, new_translation, new_stage)
+            if update.stage > 0:
+                self._find_sync_candidates(s, update)
             else:
                 self._update_controls()
                 self._save_btn.setText("保存")
@@ -385,10 +372,10 @@ class StringDetailDialog(QDialog):
         w.start()
         self._workers.append(w)
 
-    def _find_sync_candidates(self, saved_string: dict, new_translation: str, new_stage: int):
+    def _find_sync_candidates(self, saved_string: dict, update: StringUpdate):
         """保存成功后，在本地已加载词条中搜索相同原文的低状态条目，有匹配则提示同步。"""
         current_original = saved_string.get("original", "")
-        matches = sync_candidates(self._strings, saved_string, new_stage)
+        matches = sync_candidates(self._strings, saved_string, update.stage)
 
         self._update_controls()
         self._save_btn.setText("保存")
@@ -398,11 +385,11 @@ class StringDetailDialog(QDialog):
             QMessageBox.information(self, "成功", "保存成功")
             return
 
-        dlg = _SyncTranslationDialog(matches, current_original, new_translation, new_stage, self)
+        dlg = _SyncTranslationDialog(matches, current_original, update.translation, update.stage, self)
         if dlg.exec():
             selected_ids = dlg.get_selected_ids()
             if selected_ids:
-                self._do_batch_sync(selected_ids, new_translation, new_stage)
+                self._do_batch_sync(selected_ids, update)
             else:
                 self.strings_updated.emit()
                 QMessageBox.information(self, "成功", "保存成功")
@@ -410,7 +397,7 @@ class StringDetailDialog(QDialog):
             self.strings_updated.emit()
             QMessageBox.information(self, "成功", "保存成功")
 
-    def _do_batch_sync(self, ids: list, translation: str, stage: int):
+    def _do_batch_sync(self, ids: list, update: StringUpdate):
         config = self._ctx.config
         pid = self._pid
 
@@ -421,15 +408,14 @@ class StringDetailDialog(QDialog):
         def _sync():
             api = ParatranzStringsAPI(token=config.token, config=config)
             for string_id in ids:
-                api.update_string(pid, string_id, {"translation": translation, "stage": stage})
+                update.send(api, pid, string_id)
             return len(ids)
 
         def _on_done(_):
             id_set = set(ids)
             for item in self._strings:
                 if item.get("id") in id_set:
-                    item["translation"] = translation
-                    item["stage"] = stage
+                    item.update(update.payload())
             self._modified = True
             self._busy = False
             self._apply_nav_filter()

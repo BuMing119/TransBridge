@@ -1,10 +1,8 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Compose the file-first GUI over the same active file and commands as the workbench."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-import logging
 from pathlib import Path, PureWindowsPath
 from weakref import WeakKeyDictionary
 
@@ -19,12 +17,11 @@ from transbridge.ui.foundation.model import ThemeScheme
 from transbridge.ui.foundation.theme_service import ThemeApplyStatus, ThemePreference
 from transbridge.ui.projection_types import active_source_name
 from transbridge.ui.workbench.file_source_formats import FILE_SOURCE_FORMATS
-from transbridge.ui.workers import ApiWorker
 
-from .start_center_directory import StartCenterDirectorySnapshot, progress_error_message, read_start_center_directory
-from .workspace_mode_switch import WorkspaceModeSwitch
+from ..start_center_directory import StartCenterDirectorySnapshot
+from ..workspace_mode_switch import WorkspaceModeSwitch
+from .snapshot_loader import FileDeskSnapshotLoader
 
-logger = logging.getLogger(__name__)
 _FORMAT_NAMES = {format_id: label for label, format_id in FILE_SOURCE_FORMATS if format_id}
 
 
@@ -33,15 +30,6 @@ class _FileDeskProgress:
     revision: EntryRevision | None
     summary: StatisticsSummary | None
     error: str = ""
-
-
-def _read_ai_model_name() -> str:
-    try:
-        from transbridge.config.llm import LLMConfig
-
-        return str(LLMConfig.load_from_file().model or "").strip()
-    except Exception:
-        return ""
 
 
 def _slot_display_name(ctx, key: str, slot) -> str:
@@ -61,70 +49,6 @@ def _find_slot_key(ctx, source_key: str) -> str | None:
     return None
 
 
-def _read_file_desk_snapshot(use_cases, context, collection) -> tuple[StartCenterDirectorySnapshot, str]:
-    snapshot = read_start_center_directory(use_cases, context, collection)
-    return snapshot, _read_ai_model_name()
-
-
-class _FileDeskSnapshotLoader:
-    """Coalesce background progress, catalog, and AI-model lookups for the file desk."""
-
-    def __init__(self, on_snapshot, *, is_closing) -> None:
-        self._on_snapshot = on_snapshot
-        self._is_closing = is_closing
-        self._worker: ApiWorker | None = None
-        self._pending = None
-        self._closed = False
-
-    def request(self, revision: int, use_cases, context, collection, source_revision: EntryRevision | None) -> None:
-        if self._closed or self._is_closing():
-            return
-        self._pending = revision, use_cases, context, collection, source_revision
-        self._start_pending()
-
-    def invalidate(self) -> None:
-        self._pending = None
-
-    def close(self, timeout_ms: int = 5000) -> None:
-        self._closed = True
-        self._pending = None
-        worker = self._worker
-        if worker is not None and worker.isRunning():
-            worker.wait(timeout_ms)
-        self._worker = None
-
-    def _start_pending(self) -> None:
-        if self._closed or self._worker is not None or self._pending is None or self._is_closing():
-            return
-        revision, use_cases, context, collection, source_revision = self._pending
-        self._pending = None
-        try:
-            worker = ApiWorker(_read_file_desk_snapshot, use_cases, context, collection, route_http_errors=False)
-            self._worker = worker
-            worker.result.connect(lambda value: self._deliver(revision, value, collection, source_revision))
-            worker.exception.connect(lambda error: self._failed(revision, collection, source_revision, error))
-            worker.finished.connect(self._finished)
-            worker.start()
-        except Exception as error:
-            self._worker = None
-            logger.exception("Failed to start the file-desk snapshot loader")
-            self._failed(revision, collection, source_revision, error)
-
-    def _deliver(self, revision: int, value, collection=None, source_revision=None) -> None:
-        if not self._closed and not self._is_closing():
-            snapshot, ai_model = value
-            self._on_snapshot(revision, snapshot, ai_model, collection, source_revision)
-
-    def _failed(self, revision: int, collection, source_revision: EntryRevision | None, error: Exception) -> None:
-        if not self._closed and not self._is_closing():
-            self._on_snapshot(revision, None, "", collection, source_revision, progress_error_message(error))
-
-    def _finished(self) -> None:
-        self._worker = None
-        if not self._closed and not self._is_closing():
-            self._start_pending()
-
-
 class FileDeskController:
     def __init__(self, host) -> None:
         self._host = host
@@ -137,7 +61,7 @@ class FileDeskController:
         self._progress_cache: WeakKeyDictionary[object, _FileDeskProgress] = WeakKeyDictionary()
         self._requested_progress: tuple[object, EntryRevision | None] | None = None
         self._directory_refresh_pending = False
-        self._snapshot_loader = _FileDeskSnapshotLoader(
+        self._snapshot_loader = FileDeskSnapshotLoader(
             self._apply_snapshot, is_closing=lambda: getattr(host, "close_pending", False)
         )
         menu = host.menuBar()
@@ -166,9 +90,9 @@ class FileDeskController:
 
     def open(self) -> None:
         if self.view is None:
-            from .file_desk_actions import FileDeskActions
-            from .file_desk_source import FileDeskSource
-            from .file_desk_view import FileDeskView
+            from ..file_desk_actions import FileDeskActions
+            from ..file_desk_source import FileDeskSource
+            from ..file_desk_view import FileDeskView
 
             self.view = FileDeskView(self._host)
             self._source = FileDeskSource(self._host)
@@ -316,7 +240,7 @@ class FileDeskController:
     def _render_state(self, *, force_snapshot: bool) -> None:
         if not self.active:
             return
-        from .file_desk_view import FileDeskSourceChoice, FileDeskState
+        from ..file_desk_view import FileDeskSourceChoice, FileDeskState
 
         ctx = self._host.context
         slot = ctx.active_slot

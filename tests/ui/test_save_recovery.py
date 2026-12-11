@@ -18,9 +18,9 @@ from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 from transbridge.ui.main_window import MainWindow
 from transbridge.ui.projection_types import CollectionSlot
-from transbridge.ui.shell import save_recovery, window_lifecycle
+from transbridge.ui.shell import save_recovery
 from transbridge.ui.shell.save_recovery import SaveRecovery, write_recovery_bundle
-from transbridge.ui.shell.window_lifecycle import AutoSaveManager
+from transbridge.ui.shell.window_lifecycle import AutoSaveManager, lifecycle as window_lifecycle
 from transbridge.ui.worker_registry import get_api_worker_registry
 from transbridge.ui.workers import ApiWorker
 

@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from enum import StrEnum
 from pathlib import Path
 
@@ -21,7 +21,6 @@ from transbridge.config.ui_preferences import DEFAULT_THEME_ID, ThemeMode
 
 from .foundation.accessibility import update_accessible_state
 from .foundation.components import ComponentStyle, SemanticState, configure_dialog
-from .foundation.model import ThemeDefinition
 from .foundation.preview import ThemePreviewWidget
 from .foundation.registry import ThemeRegistry
 from .foundation.theme_service import (
@@ -34,31 +33,12 @@ from .foundation.theme_service import (
 from .settings.center_layout import build_settings_center
 from .settings.draft import SettingsConfigDraft
 from .settings.sections import SettingsSection
+from .settings.theme_draft import ThemeOption, UiSettingsDraft, theme_options
 
 
 class PersistFailureChoice(StrEnum):
     KEEP_SESSION = "keep_session"
     RESTORE_PERSISTED = "restore_persisted"
-
-
-@dataclass(frozen=True, slots=True)
-class ThemeOption:
-    theme_id: str
-    provider_id: str
-    display_name: str
-    version: str
-
-
-@dataclass(frozen=True, slots=True)
-class UiSettingsDraft:
-    persisted_preference: ThemePreference
-    active_preference: ThemePreference
-    draft_preference: ThemePreference
-    preview_snapshot: ThemeSnapshot | None = None
-
-    @property
-    def dirty(self) -> bool:
-        return self.draft_preference != self.persisted_preference
 
 
 PersistFailureResolver = Callable[[ThemeApplyResult], PersistFailureChoice]
@@ -92,7 +72,6 @@ class SettingsDialog(QDialog):
         configure_dialog(self)
         self._theme_service = theme_service
         self._preferences = preferences
-        self._registry = registry
         candidate = getattr(locale_service, "gettext", None)
         self._gettext: Callable[[str], str] = candidate if callable(candidate) else lambda value: value
         self._persist_failure_resolver = persist_failure_resolver or self._ask_persist_failure
@@ -111,7 +90,7 @@ class SettingsDialog(QDialog):
         )
         self._disposed = False
         self._last_notice = ""
-        self._theme_options = self._collect_theme_options()
+        self._theme_options = theme_options(() if registry is None else registry.themes, self._theme_service.snapshot)
         self._state = self._initial_state()
         self.setWindowTitle(self._tr("通用设置"))
         self.setMinimumSize(720, 480)
@@ -152,9 +131,7 @@ class SettingsDialog(QDialog):
                 return
 
     def set_draft(self, preference: ThemePreference) -> None:
-        if not isinstance(preference, ThemePreference):
-            raise TypeError("preference must be a ThemePreference")
-        self._state = replace(self._state, draft_preference=preference)
+        self._state = self._state.select(preference)
         self._sync_controls()
         self._refresh_preview()
 
@@ -171,7 +148,7 @@ class SettingsDialog(QDialog):
             return True
         preference = self._state.draft_preference
         candidate = self._preview_candidate(preference)
-        if candidate is None or candidate.theme_id != preference.theme_id:
+        if not self._state.matches_preview(candidate):
             self._show_notice(self._tr("所选主题当前不可用，请选择其他主题。"), error=True)
             return False
 
@@ -278,10 +255,10 @@ class SettingsDialog(QDialog):
             persisted = ThemePreference(snapshot.theme_mode, snapshot.theme_id)
         except Exception:
             self._last_notice = self._tr("无法读取已保存设置；当前会话主题仍可正常使用。")
-        draft = active if not self._theme_available(persisted.theme_id) else persisted
-        if draft != persisted and not self._last_notice:
+        draft = UiSettingsDraft.initial(persisted, active, self._theme_options)
+        if draft.dirty and not self._last_notice:
             self._last_notice = self._tr("已保存的主题当前不可用，正在使用安全回退主题。")
-        return UiSettingsDraft(persisted, active, draft)
+        return draft
 
     def _build_ui(self) -> None:
         build_settings_center(self, self._initial_section)
@@ -298,8 +275,7 @@ class SettingsDialog(QDialog):
         update_accessible_state(self._provider_metadata, provider_text)
         dictionary_page = self._settings_pages.get(SettingsSection.DICTIONARY)
         self._apply_button.setEnabled(
-            self._state.dirty
-            or preference != self._state.active_preference
+            self._state.needs_apply
             or self._config_draft.has_llm
             or self._config_draft.has_paratranz
             or self._task_result_preferences is not None
@@ -331,20 +307,14 @@ class SettingsDialog(QDialog):
     def _on_mode_changed(self, _index: int) -> None:
         mode = self._mode_combo.currentData()
         if isinstance(mode, ThemeMode):
-            self._state = replace(
-                self._state,
-                draft_preference=ThemePreference(mode, self._state.draft_preference.theme_id),
-            )
+            self._state = self._state.select(ThemePreference(mode, self._state.draft_preference.theme_id))
             self._refresh_preview()
             self._sync_controls()
 
     def _on_theme_changed(self, _index: int) -> None:
         theme_id = self._theme_combo.currentData()
         if isinstance(theme_id, str) and theme_id:
-            self._state = replace(
-                self._state,
-                draft_preference=ThemePreference(self._state.draft_preference.mode, theme_id),
-            )
+            self._state = self._state.select(ThemePreference(self._state.draft_preference.mode, theme_id))
             self._refresh_preview()
             self._sync_controls()
 
@@ -355,30 +325,6 @@ class SettingsDialog(QDialog):
         if self._state.draft_preference.mode is ThemeMode.SYSTEM:
             self._refresh_preview()
         self._sync_controls()
-
-    def _collect_theme_options(self) -> tuple[ThemeOption, ...]:
-        definitions: tuple[ThemeDefinition, ...] = () if self._registry is None else self._registry.themes
-        unique: dict[str, ThemeOption] = {}
-        for definition in definitions:
-            manifest = definition.manifest
-            if manifest.compatibility.fallback_only:
-                continue
-            unique.setdefault(
-                manifest.theme_id,
-                ThemeOption(manifest.theme_id, manifest.provider_id, manifest.display_name, manifest.version),
-            )
-        if not unique:
-            snapshot = self._theme_service.snapshot()
-            unique[snapshot.theme_id] = ThemeOption(
-                snapshot.theme_id,
-                snapshot.provider_id,
-                snapshot.theme_id,
-                "unknown",
-            )
-        return tuple(unique[key] for key in sorted(unique))
-
-    def _theme_available(self, theme_id: str) -> bool:
-        return any(option.theme_id == theme_id for option in self._theme_options)
 
     def _active_preference(self) -> ThemePreference:
         snapshot = self._theme_service.snapshot()

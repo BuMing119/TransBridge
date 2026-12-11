@@ -329,7 +329,9 @@ def test_assistant_edits_the_workbench_selection_across_pages_and_rejects_a_stal
             result = job.result()
         assert result.success and result.data["selected_ids"] == [ai_entry_key(first), ai_entry_key(distant)]
         assert preview.selected_row_entry_ids() == tuple(map(entry_label_key, (first, distant)))
-        ingress = RequestBinding._selection(SimpleNamespace(facade=SimpleNamespace(_ctx=host.context)))
+        ingress = RequestBinding._selection(
+            SimpleNamespace(facade=SimpleNamespace(context=host.context, add_system_message=pytest.fail))
+        )
         assert ingress["selected_entry_ids"] == result.data["selected_ids"]
         assert ingress["workbench_source_key"] == host.context.active_key
         request = SimpleNamespace(source_message_ids=("input",), execution_version_json="")
@@ -361,7 +363,9 @@ def test_assistant_edits_the_workbench_selection_across_pages_and_rejects_a_stal
         # Replace the slot without changing its public key. Stale callers must
         # not select, query or refilter the newly installed source.
         same_key = ExecutionContext(app_context=host.context)
-        earlier = RequestBinding._selection(SimpleNamespace(facade=SimpleNamespace(_ctx=host.context)))
+        earlier = RequestBinding._selection(
+            SimpleNamespace(facade=SimpleNamespace(context=host.context, add_system_message=pytest.fail))
+        )
         host.context.add_slot(other, host.context.slots[ingress["workbench_source_key"]])
         _wait_until(qapp, lambda: preview._paging.query_ready)
         table.selectRow(3)
@@ -894,7 +898,9 @@ def test_workbench_preload_ignores_stale_rows(tmp_path, monkeypatch, qapp, durin
                 from transbridge.ui.tools.smart_assistant.request_binding import RequestBinding
 
                 messages = []
-                binding = SimpleNamespace(facade=SimpleNamespace(_ctx=host.context, add_system_message=messages.append))
+                binding = SimpleNamespace(
+                    facade=SimpleNamespace(context=host.context, add_system_message=messages.append)
+                )
                 table.selectAll()
                 assert RequestBinding._selection(binding) is None
                 assert messages and "完整选区" in messages[0]

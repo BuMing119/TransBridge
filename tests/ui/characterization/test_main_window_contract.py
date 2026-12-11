@@ -9,13 +9,15 @@ from PyQt6.QtWidgets import QApplication
 
 from transbridge.ui.main_window import MainWindow
 from transbridge.ui.shell.window_lifecycle import AutoSaveManager
+from transbridge.ui.shell.window_lifecycle.auto_save import AutoSaveManager as AutoSaveImplementation
 
 _APP = QApplication.instance() or QApplication([])
 
 
 def test_public_main_window_imports_remain_stable() -> None:
     assert MainWindow.__module__ == "transbridge.ui.main_window"
-    assert AutoSaveManager.__module__ == "transbridge.ui.shell.window_lifecycle"
+    assert AutoSaveManager is AutoSaveImplementation
+    assert AutoSaveManager.__module__ == "transbridge.ui.shell.window_lifecycle.auto_save"
 
 
 def test_autosave_stop_is_idempotent() -> None:
