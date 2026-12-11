@@ -12,7 +12,7 @@ from sse_plugin_interface.datatypes import RawString
 from sse_plugin_interface.group import Group
 from sse_plugin_interface.plugin import SSEPlugin
 from sse_plugin_interface.record import Record
-from sse_plugin_interface.subrecord import TRDT, StringSubrecord
+from sse_plugin_interface.subrecord import StringSubrecord
 
 from transbridge.parser.strings_file import PluginStringsLookup
 from transbridge.parser.utils.fromid_trans import formid_bytes_to_complete, formid_bytes_to_hex
@@ -22,10 +22,9 @@ from .dsd_subrecords import iter_dsd_subrecords
 from .item import (
     BaseContext,
     DialContext,
-    InfoContext,
-    NPCContext,
 )
 from .plugin_string_with_context import PluginStringWithContext
+from .record_context import EMOTION_MAP, extract_dial_context, extract_info_context, extract_npc_context
 
 
 class UnresolvedLocalizedStringsError(ValueError):
@@ -91,180 +90,10 @@ class SSEPluginWithContext(PluginBinaryIO):
         """Returns the list of master plugins."""
         return self._SSEPlugin__masters
 
-    # Helper methods
+    EMOTION_MAP = EMOTION_MAP
 
-    EMOTION_MAP = {
-        0: "Neutral",
-        1: "Anger",
-        2: "Disgust",
-        3: "Fear",
-        4: "Sad",
-        5: "Happy",
-        6: "Surprise",
-        7: "Puzzled",
-    }
-
-    @staticmethod
-    def _emotion_int_to_str(emotion_type: int | None) -> str | None:
-        """Convert emotion type integer to readable string."""
-        if emotion_type is None:
-            return None
-        return SSEPluginWithContext.EMOTION_MAP.get(emotion_type, f"Unknown({emotion_type})")
-
-    # NPC Context extraction methods
-
-    def _extract_npc_context(
-        self,
-        record: Record,
-    ) -> NPCContext:
-        """
-        Extracts NPC context (sex, race, class) from an NPC_ record.
-
-        Args:
-            record (Record): The NPC_ record to extract context from.
-
-        Returns:
-            NPCContext: The extracted NPC context with complete FormIDs.
-        """
-        npc_sex: str | None = None
-        npc_race: str | None = None
-        npc_class: str | None = None
-
-        for subrecord in record.subrecords:
-            # ACBS - Actor Base Configuration, contains sex in flags
-            if subrecord.type == "ACBS" and len(subrecord.data) >= 4:
-                # Flags are in the first 4 bytes (uint32)
-                flags = int.from_bytes(subrecord.data[:4], byteorder="little")
-                # Bit 0 = Female flag
-                npc_sex = "Female" if (flags & 0x01) else "Male"
-
-            # RNAM - Race reference (FormID)
-            elif subrecord.type == "RNAM" and len(subrecord.data) >= 4:
-                npc_race = formid_bytes_to_complete(
-                    subrecord.data,
-                    [str(m) for m in self._SSEPlugin__masters],
-                    self._SSEPlugin__plugin_name,
-                )
-
-            # CNAM - Class reference (FormID)
-            elif subrecord.type == "CNAM" and len(subrecord.data) >= 4:
-                npc_class = formid_bytes_to_complete(
-                    subrecord.data,
-                    [str(m) for m in self._SSEPlugin__masters],
-                    self._SSEPlugin__plugin_name,
-                )
-
-        return NPCContext(npc_sex=npc_sex, npc_race=npc_race, npc_class=npc_class)
-
-    def _extract_info_context(
-        self,
-        record: Record,
-        dial_context: DialContext | None = None,
-        parent_dial_id: str | None = None,
-    ) -> InfoContext:
-        """
-        Extracts INFO dialogue context.
-
-        Args:
-            record (Record): The INFO record to extract context from.
-            dial_context (DialContext, optional): Parent DIAL context.
-            parent_dial_id (str, optional): Parent DIAL FormID (hex only, not complete).
-
-        Returns:
-            InfoContext: The extracted INFO context with complete FormIDs.
-        """
-        speaker_formid: str | None = None
-        emotion_type: int | None = None
-        response_note: str | None = None
-
-        # Function indices for speaker detection
-        # GetIsID = 72, GetInFaction = 71, GetIsRace = 68
-        GETISID_FUNCTION = 72
-
-        for subrecord in record.subrecords:
-            # ANAM - Direct Speaker NPC FormID (fallback, not always present)
-            if subrecord.type == "ANAM" and len(subrecord.data) >= 4:
-                speaker_formid = formid_bytes_to_complete(
-                    subrecord.data,
-                    [str(m) for m in self._SSEPlugin__masters],
-                    self._SSEPlugin__plugin_name,
-                )
-
-            # CTDA - Condition data, may contain GetIsID with speaker NPC
-            elif subrecord.type == "CTDA" and len(subrecord.data) >= 20:
-                # CTDA structure (32 bytes):
-                # [0-3]: Flags/Type
-                # [4-7]: Comparison value (float or int)
-                # [8-9]: Function index (UInt16)
-                # [10-11]: Padding
-                # [12-15]: Param1 (FormID for GetIsID)
-                # [16-19]: Param2
-                # [20-23]: Run On type
-                # [24-27]: Reference (if Run On = Target)
-                # [28-31]: Unknown
-
-                function_index = int.from_bytes(subrecord.data[8:10], byteorder="little")
-
-                # GetIsID function - param1 is NPC FormID
-                if function_index == GETISID_FUNCTION and speaker_formid is None:
-                    param1_int = int.from_bytes(subrecord.data[12:16], byteorder="little")
-                    if param1_int != 0:
-                        speaker_formid = formid_bytes_to_complete(
-                            subrecord.data[12:16],
-                            [str(m) for m in self._SSEPlugin__masters],
-                            self._SSEPlugin__plugin_name,
-                        )
-
-            # TRDT - Response data containing emotion type
-            elif isinstance(subrecord, TRDT):
-                emotion_type = subrecord.emotion_type
-
-            # NAM2 - Response note (if it's a StringSubrecord)
-            elif subrecord.type == "NAM2" and isinstance(subrecord, StringSubrecord):
-                if isinstance(subrecord.string, RawString):
-                    response_note = str(subrecord.string)
-
-        return InfoContext(
-            quest=dial_context.quest if dial_context else None,
-            dialogue_topic=parent_dial_id,
-            speaker=speaker_formid,
-            emotion=SSEPluginWithContext._emotion_int_to_str(emotion_type),
-            response_note=response_note,
-        )
-
-    def _extract_dial_context(self, record: Record, dlbr_map: dict[str, tuple[str, str]] | None = None) -> DialContext:
-        """
-        Extracts DIAL dialogue topic context.
-
-        Args:
-            record (Record): The DIAL record to extract context from.
-            dlbr_map (dict, optional): Map of DIAL hex ID -> (Quest complete FormID, DLBR complete FormID).
-
-        Returns:
-            DialContext: The extracted DIAL context with complete FormIDs.
-        """
-
-        quest_formid: str | None = None
-
-        # Check DLBR map for Quest ID first (most reliable for DIAL)
-        if dlbr_map and record.formid in dlbr_map:
-            quest_formid, dialogue_branch = dlbr_map[record.formid]
-        else:
-            dialogue_branch = None
-
-        for subrecord in record.subrecords:
-            # QNAM - Quest FormID reference (fallback if present)
-            if subrecord.type == "QNAM" and len(subrecord.data) >= 4 and quest_formid is None:
-                quest_formid = formid_bytes_to_complete(
-                    subrecord.data,
-                    [str(m) for m in self._SSEPlugin__masters],
-                    self._SSEPlugin__plugin_name,
-                )
-
-        return DialContext(
-            quest=quest_formid,
-            dialogue_branch=dialogue_branch,
-        )
+    def _resolve_form_id(self, data: bytes) -> str:
+        return formid_bytes_to_complete(data, [str(master) for master in self.masters], self.plugin_name)
 
     def _build_dlbr_map(self) -> dict[str, tuple[str, str]]:
         """
@@ -361,7 +190,7 @@ class SSEPluginWithContext(PluginBinaryIO):
             for child in group.children:
                 if isinstance(child, Record) and child.type == "DIAL":
                     # Build context for this DIAL record
-                    context = self._extract_dial_context(child, dlbr_map)
+                    context = extract_dial_context(child, self._resolve_form_id, dlbr_map)
                     # Key is the FormID (matches TopicChildren group label)
                     dial_context_map[child.formid] = context
 
@@ -429,11 +258,11 @@ class SSEPluginWithContext(PluginBinaryIO):
             context_data: BaseContext | None = None
 
             if record.type == "NPC_":
-                context_data = self._extract_npc_context(record)
+                context_data = extract_npc_context(record, self._resolve_form_id)
             elif record.type == "INFO":
-                context_data = self._extract_info_context(record, dial_context, dial_formid_for_info)
+                context_data = extract_info_context(record, self._resolve_form_id, dial_context, dial_formid_for_info)
             elif record.type == "DIAL":
-                context_data = self._extract_dial_context(record, dlbr_map)
+                context_data = extract_dial_context(record, self._resolve_form_id, dlbr_map)
 
             for subrecord, dsd_index in iter_dsd_subrecords(record):
                 if isinstance(subrecord, StringSubrecord):

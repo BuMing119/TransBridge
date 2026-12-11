@@ -9,8 +9,8 @@ import json
 from pathlib import Path
 
 from transbridge.application.contracts import Diagnostic, OperationOutcome, RequestContext
-from transbridge.application.io import FormatId, ParseRequest, SourceDescriptor, SourceSnapshot
 from transbridge.application.io.catalog import json_format_evidence
+from transbridge.application.io.contracts import FormatId, ParseRequest, SourceDescriptor, SourceSnapshot
 from transbridge.application.io.identity import SourceNamespace
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 

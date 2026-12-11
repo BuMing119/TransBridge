@@ -20,7 +20,7 @@ from transbridge.converter.dsd_metadata import DSD_NATIVE_FIELDS, dsd_has_replac
 
 from .contracts import FormatId, SourceDescriptor, WriteRequest
 from .dsd_projection import restore_json_dsd_locators, restore_plugin_dsd_locators
-from .operation_write import HydratedWriteDraft, WritePreflightCheck, _operation_result, _translation_entries
+from .operation_write import HydratedWriteDraft, WritePreflightCheck, operation_result, translation_entries
 from .paratranz import ParatranzJsonAdapter
 from .publish import ConflictPolicy, FileFingerprint, OsPublishFilesystem, PublishCoordinator, PublishTarget
 from .publish.models import ValidationReport
@@ -88,7 +88,7 @@ def preflight_json_export(draft: JsonExportDraft, projection_service) -> JsonExp
                 "输出目录不可写或不支持原子替换。",
             )
         )
-        entries = _translation_entries(source.entries)
+        entries = translation_entries(source.entries)
         if projection is not None:
             entries, diagnostics = projection.project_entries(entries)
             checks.extend(WritePreflightCheck(item.code, False, item.message, warning=True) for item in diagnostics)
@@ -206,7 +206,7 @@ class JsonExportWorkload:
                 validator=dsd if request.format_id is FormatId.JSON_DSD else FormatRoundTripValidator(adapter, fs),
                 commit_guard=run_context.publish_commit_guard(),
             )
-            converted = _operation_result(result, run_context.ref.run_id)
+            converted = operation_result(result, run_context.ref.run_id)
             if not self.checked.draft.is_batch:
                 return converted
             artifacts.extend(converted.artifact_refs)

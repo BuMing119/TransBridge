@@ -19,12 +19,12 @@ import os
 from pathlib import Path
 import secrets
 import shutil
-from typing import Any
 
 from transbridge.application.contracts import Diagnostic, DiagnosticSeverity, OperationOutcome
 from transbridge.fileops.archive import inspect_archive, pack
 from transbridge.fileops.archive_policy import ArchivePolicy, ArchivePolicyError
 
+from .manifest import FomodManifest
 from .models import FomodRunSpec
 
 
@@ -42,83 +42,6 @@ class StagedPack:
     target: str
     initial_target_sha256: str | None = None
     run_id: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class FomodManifest:
-    """Corresponds the published archive to its exact input, policies and run."""
-
-    schema_version: int = 1
-    run_id: str = ""
-    target_locale: str = ""
-    config_hash: str = ""
-    output_archive: str = ""
-    output_format: str = ""
-    new_archive_hash: str = ""
-    old_archive_hash: str | None = None
-    policy_ids: tuple[str, ...] = ()
-    build_fingerprint: str = ""
-    artifact_sha256: str = ""
-    artifact_size: int = 0
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "schema_version": self.schema_version,
-            "run_id": self.run_id,
-            "target_locale": self.target_locale,
-            "config_hash": self.config_hash,
-            "output_archive": self.output_archive,
-            "output_format": self.output_format,
-            "new_archive_hash": self.new_archive_hash,
-            "old_archive_hash": self.old_archive_hash,
-            "policy_ids": list(self.policy_ids),
-            "build_fingerprint": self.build_fingerprint,
-            "artifact_sha256": self.artifact_sha256,
-            "artifact_size": self.artifact_size,
-        }
-
-    @classmethod
-    def from_dict(cls, value: Any) -> FomodManifest:
-        if not isinstance(value, dict):
-            raise ValueError("FOMOD manifest root must be an object")
-        if value.get("schema_version") != 1:
-            raise ValueError("unsupported FOMOD manifest schema version")
-        return cls(
-            run_id=str(value["run_id"]),
-            target_locale=str(value["target_locale"]),
-            config_hash=str(value["config_hash"]),
-            output_archive=str(value["output_archive"]),
-            output_format=str(value["output_format"]),
-            new_archive_hash=str(value["new_archive_hash"]),
-            old_archive_hash=value.get("old_archive_hash"),
-            policy_ids=tuple(value.get("policy_ids", ())),
-            build_fingerprint=str(value["build_fingerprint"]),
-            artifact_sha256=str(value["artifact_sha256"]),
-            artifact_size=int(value["artifact_size"]),
-        )
-
-    @classmethod
-    def from_spec(
-        cls,
-        spec: FomodRunSpec,
-        *,
-        build_fingerprint: str,
-        artifact_sha256: str,
-        artifact_size: int,
-    ) -> FomodManifest:
-        return cls(
-            run_id=spec.run_id,
-            target_locale=spec.target_locale,
-            config_hash=spec.config_hash,
-            output_archive=spec.output_archive,
-            output_format=spec.output_format,
-            new_archive_hash=spec.new_archive_hash,
-            old_archive_hash=spec.old_archive_hash,
-            policy_ids=spec.policies.as_tuple(),
-            build_fingerprint=build_fingerprint,
-            artifact_sha256=artifact_sha256,
-            artifact_size=artifact_size,
-        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +65,20 @@ class StagingPublishResult:
 
 class TargetFingerprintConflict(Exception):
     pass
+
+
+def validate_publish_target(
+    current: str | None,
+    *,
+    expected: str | None,
+    require_missing: bool,
+    staged: StagedPack | None = None,
+) -> None:
+    """Detect changes since staging, including creation or deletion of the target."""
+    if staged is not None and current != staged.initial_target_sha256:
+        raise TargetFingerprintConflict("publish target changed while the staged archive was being built")
+    if current is not None and (require_missing or (expected is not None and expected != current)):
+        raise TargetFingerprintConflict("publish target changed after staging was prepared")
 
 
 class StagingPackPublisher:
@@ -183,19 +120,17 @@ class StagingPackPublisher:
                 str(target),
             )
 
-        staged = None
         try:
             staged = self._prepare_staging(spec, target, expected_target_sha256)
-        except TargetFingerprintConflict:
+        except TargetFingerprintConflict as exc:
             return _result(
                 OperationOutcome.FAILED,
                 "TARGET_FINGERPRINT_CONFLICT",
-                "publish target changed after staging was prepared",
+                str(exc),
                 str(target),
             )
         except OSError as exc:
             return _result(OperationOutcome.FAILED, "STAGING_PREPARE_FAILED", str(exc), str(target))
-        assert staged is not None
 
         try:
             if _cancelled(cancellation):
@@ -285,21 +220,18 @@ class StagingPackPublisher:
                 )
 
             current = _sha256_or_none(target)
-            if current != staged.initial_target_sha256:
-                return self._finish(
-                    OperationOutcome.FAILED,
-                    "TARGET_FINGERPRINT_CONFLICT",
-                    "publish target changed while the staged archive was being built",
-                    spec,
-                    staged,
-                    None,
-                    cleanup_policy,
+            try:
+                validate_publish_target(
+                    current,
+                    expected=expected_target_sha256,
+                    require_missing=spec.expected_output_missing,
+                    staged=staged,
                 )
-            if expected_target_sha256 is not None and current is not None and current != expected_target_sha256:
+            except TargetFingerprintConflict as exc:
                 return self._finish(
                     OperationOutcome.FAILED,
                     "TARGET_FINGERPRINT_CONFLICT",
-                    "publish target changed after staging was prepared",
+                    str(exc),
                     spec,
                     staged,
                     None,
@@ -379,10 +311,7 @@ class StagingPackPublisher:
         if not parent.exists() or not parent.is_dir():
             raise OSError("publish target parent must exist and be a directory")
         initial = _sha256_or_none(target)
-        if spec.expected_output_missing and initial is not None:
-            raise TargetFingerprintConflict()
-        if expected_target_sha256 is not None and initial is not None and initial != expected_target_sha256:
-            raise TargetFingerprintConflict()
+        validate_publish_target(initial, expected=expected_target_sha256, require_missing=spec.expected_output_missing)
         # The staged artifact keeps the target's format extension so the archive
         # inspector can dispatch on its suffix; ".stage" marks it as non-official.
         suffix = target.suffix if target.suffix else ("." + spec.output_format)

@@ -5,25 +5,22 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
-import json
 import logging
 from pathlib import Path
-import re
-from typing import NamedTuple
 
 from transbridge.application.contracts import OperationOutcome, RequestContext
 from transbridge.config.text_encoding import DEFAULT_READ_POLICY, DEFAULT_SOURCE_LANGUAGE, DEFAULT_TEXT_ENCODING
-from transbridge.converter.dsd_metadata import dsd_conditions, dsd_native_fields, dsd_quest_index, dsd_region_index
+from transbridge.converter.dsd_metadata import dsd_native_fields, dsd_quest_index
 from transbridge.converter.eet_matching import known_editor_id
 from transbridge.converter.sst_matching import target_locator
-from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 from transbridge.parser.xt.sst_parser import SST_Parser
 
 from .catalog import FormatCatalog
 from .contracts import FormatId, ParseRequest, ProbeRequest, ProbeStatus, SourceDescriptor
-from .identity import EntryKey, ExternalEntryRef
-from .paratranz import ParatranzJsonAdapter
+from .identity import EntryKey
+from .migration_entry import DsdKey, ImportedEntry, MigrationImportError, check_import_cancelled, dsd_record_key
+from .migration_json import parse_migration_json
 
 _JSON_FORMATS = frozenset({
     FormatId.JSON_PARATRANZ,
@@ -33,15 +30,6 @@ _JSON_FORMATS = frozenset({
 _SST_FORMATS = frozenset({FormatId.SST_SSU8, FormatId.SST_SSU9})
 _DSD_EXPLICIT_INDEX_FIELDS = frozenset({"QUST CNAM", "REGN RDMP"})
 logger = logging.getLogger(__name__)
-
-
-class MigrationImportError(ValueError):
-    """Stable application diagnostic for a rejected migration draft."""
-
-    def __init__(self, code: str, message: str) -> None:
-        super().__init__(f"{code}: {message}")
-        self.code = code
-        self.message = message
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,40 +42,6 @@ class MigrationImportDraft:
 
     def state_mapping(self) -> dict[EntryKey, tuple[str, int]]:
         return dict(self.states)
-
-
-class _DsdKey(NamedTuple):
-    form: str
-    field: str
-    index: int | None
-    conditions: tuple[str, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class _ImportedEntry:
-    identity: EntryKey | None
-    legacy_id: str
-    legacy_key: str
-    translation: str
-    stage: int
-    external_refs: tuple[ExternalEntryRef, ...] = ()
-    sst_key: tuple[int, str] | None = None
-    original: str | None = None
-    requires_original_match: bool = False
-    dsd_key: _DsdKey | None = None
-    editor_id: str | None = None
-
-
-def _check_cancelled(cancellation: object | None) -> None:
-    if cancellation is None:
-        return
-    state = getattr(cancellation, "is_cancelled", None)
-    cancelled = bool(state() if callable(state) else state) if state is not None else False
-    if not cancelled:
-        is_set = getattr(cancellation, "is_set", None)
-        cancelled = bool(is_set()) if callable(is_set) else False
-    if cancelled:
-        raise MigrationImportError("IMPORT_CANCELLED", "已取消导入翻译文件。")
 
 
 def prepare_migration_import(
@@ -110,7 +64,7 @@ def prepare_migration_import(
     proposals still reject the whole draft.
     """
 
-    _check_cancelled(cancellation)
+    check_import_cancelled(cancellation)
     path = Path(source_path)
     try:
         content = path.read_bytes()
@@ -137,7 +91,7 @@ def prepare_migration_import(
         raise MigrationImportError("MIGRATION_FORMAT_UNSUPPORTED", f"当前迁移入口不支持 {format_id.value}。")
 
     skipped_conflicts = 0
-    _check_cancelled(cancellation)
+    check_import_cancelled(cancellation)
     if format_id is FormatId.PLUGIN_SSE:
         read_options = (
             ("input_encoding", input_encoding),
@@ -146,12 +100,14 @@ def prepare_migration_import(
         )
         imported, skipped_conflicts = _parse_plugin(source, context, read_options, cancellation=cancellation)
     elif format_id in _JSON_FORMATS:
-        imported, skipped_conflicts = _parse_json(path, content, format_id, source, context, cancellation=cancellation)
+        imported, skipped_conflicts = parse_migration_json(
+            content, format_id, source, context, cancellation=cancellation
+        )
     elif format_id is FormatId.BINARY_EET:
         imported = _parse_binary_eet(content, cancellation=cancellation)
     else:
         imported = _parse_sst(path, content, format_id, cancellation=cancellation)
-    _check_cancelled(cancellation)
+    check_import_cancelled(cancellation)
     if not imported:
         if skipped_conflicts:
             return MigrationImportDraft(str(path), format_id, (), skipped_conflicts=skipped_conflicts)
@@ -195,10 +151,10 @@ def _parse_plugin(
     read_options: tuple[tuple[str, str], ...],
     *,
     cancellation: object | None = None,
-) -> tuple[tuple[_ImportedEntry, ...], int]:
+) -> tuple[tuple[ImportedEntry, ...], int]:
     from .sse_plugin_adapter import SsePluginAdapter
 
-    _check_cancelled(cancellation)
+    check_import_cancelled(cancellation)
     try:
         result = SsePluginAdapter().parse(
             ParseRequest(
@@ -223,7 +179,7 @@ def _parse_plugin(
     # Its source namespace may differ; match record IDs against the target.
     return (
         tuple(
-            _ImportedEntry(
+            ImportedEntry(
                 None,
                 entry.id,
                 entry.id,
@@ -247,115 +203,10 @@ def _coerce_format_hint(value: FormatId | str | None) -> FormatId | None:
         raise MigrationImportError("MIGRATION_FORMAT_HINT_INVALID", f"未知的迁移格式：{value}") from exc
 
 
-def _parse_json(
-    path: Path,
-    content: bytes,
-    format_id: FormatId,
-    source: SourceDescriptor,
-    context: RequestContext | None,
-    *,
-    cancellation: object | None = None,
-) -> tuple[tuple[_ImportedEntry, ...], int]:
-    if format_id is FormatId.JSON_PARATRANZ:
-        request_context = context or RequestContext("ui.migration-import")
-        result = ParatranzJsonAdapter().parse(
-            ParseRequest(source, request_context, format_hint=format_id, cancellation=cancellation)
-        )
-        if result.outcome is OperationOutcome.CANCELLED:
-            raise MigrationImportError("IMPORT_CANCELLED", "已取消导入翻译文件。")
-        if result.outcome is not OperationOutcome.COMPLETED:
-            diagnostic = result.diagnostics[0] if result.diagnostics else None
-            code = "MIGRATION_JSON_INVALID" if diagnostic is None else diagnostic.code
-            message = "ParaTranz JSON 无法完整解析。" if diagnostic is None else diagnostic.message
-            raise MigrationImportError(code, message)
-        return tuple(
-            _ImportedEntry(
-                item.entry_key,
-                item.key,
-                item.key,
-                item.translation,
-                item.stage,
-                item.external_refs,
-                original=item.original,
-                requires_original_match=item.entry_key.original is not None,
-            )
-            for item in result.entries
-        ), 0
-
-    try:
-        payload = json.loads(content.decode("utf-8-sig"))
-    except UnicodeDecodeError as exc:
-        raise MigrationImportError("MIGRATION_JSON_ENCODING_INVALID", "JSON 必须使用 UTF-8 编码。") from exc
-    except json.JSONDecodeError as exc:
-        raise MigrationImportError(
-            "MIGRATION_JSON_INVALID",
-            f"JSON 语法无效（第 {exc.lineno} 行，第 {exc.colno} 列）。",
-        ) from exc
-
-    records = payload.get("entries") if isinstance(payload, dict) else payload
-    if not isinstance(records, list):
-        raise MigrationImportError("MIGRATION_JSON_ROOT_INVALID", "JSON 根节点必须是条目数组或 entries 数组。")
-
-    if format_id is FormatId.JSON_DSD:
-        from transbridge.converter.dsd_entries import parse_dsd_entries
-
-        if any(not isinstance(record, dict) for record in records):
-            raise MigrationImportError("MIGRATION_JSON_RECORD_INVALID", "DSD 记录必须是对象。")
-        try:
-            parsed = parse_dsd_entries(records)
-        except (KeyError, TypeError, ValueError) as exc:
-            raise MigrationImportError("MIGRATION_JSON_RECORD_INVALID", "记录不符合 DSD 格式。") from exc
-        if any(_dsd_record_key(entry) is None for entry in parsed):
-            raise MigrationImportError("MIGRATION_DSD_LOCATOR_INVALID", "DSD 记录缺少插件归属或字段，无法安全匹配。")
-        return tuple(
-            _ImportedEntry(
-                entry.identity,
-                entry.id,
-                entry.key,
-                entry.translation,
-                entry.stage,
-                original=entry.original if "original" in (dsd_native_fields(entry) or ()) else None,
-                requires_original_match=entry.requires_original_match or entry.dsd_type == "QUST CNAM",
-                dsd_key=_dsd_record_key(entry),
-            )
-            for entry in parsed
-        ), len(records) - len(parsed)
-
-    entries: list[_ImportedEntry] = []
-    seen: set[tuple[EntryKey | None, str, str]] = set()
-    for index, record in enumerate(records):
-        _check_cancelled(cancellation)
-        if not isinstance(record, dict):
-            raise MigrationImportError("MIGRATION_JSON_RECORD_INVALID", f"第 {index + 1} 条记录不是对象。")
-        try:
-            entry = TranslationEntry.from_dict(record)
-        except (KeyError, TypeError, ValueError) as exc:
-            raise MigrationImportError(
-                "MIGRATION_JSON_RECORD_INVALID",
-                f"第 {index + 1} 条记录不符合 {format_id.value} 格式。",
-            ) from exc
-        imported = _ImportedEntry(
-            entry.identity,
-            entry.id,
-            entry.key,
-            entry.translation,
-            entry.stage,
-            entry.external_refs,
-            original=entry.original,
-            requires_original_match=entry.requires_original_match,
-        )
-        identity = (imported.identity, imported.legacy_id, imported.legacy_key)
-        if identity in seen:
-            raise MigrationImportError("MIGRATION_SOURCE_KEY_DUPLICATE", f"第 {index + 1} 条记录重复声明同一词条。")
-        seen.add(identity)
-        entries.append(imported)
-    return tuple(entries), 0
-
-
 def _parse_sst(
     path: Path, content: bytes, format_id: FormatId, *, cancellation: object | None = None
-) -> tuple[_ImportedEntry, ...]:
-    _check_cancelled(cancellation)
+) -> tuple[ImportedEntry, ...]:
+    check_import_cancelled(cancellation)
     try:
         parsed = SST_Parser.from_bytes(content, source_name=str(path))
     except Exception as exc:  # noqa: BLE001 - normalize all legacy parser failures at this boundary
@@ -364,11 +215,11 @@ def _parse_sst(
     if actual is not format_id:
         raise MigrationImportError("MIGRATION_FORMAT_HINT_CONFLICT", "所选 SST 格式与文件签名不一致。")
 
-    imported: list[_ImportedEntry] = []
+    imported: list[ImportedEntry] = []
     for entry in parsed.entries:
         key = (entry.form_id, entry.rec)
         imported.append(
-            _ImportedEntry(
+            ImportedEntry(
                 None,
                 "",
                 "",
@@ -382,18 +233,18 @@ def _parse_sst(
     return tuple(imported)
 
 
-def _parse_binary_eet(content: bytes, *, cancellation: object | None = None) -> tuple[_ImportedEntry, ...]:
+def _parse_binary_eet(content: bytes, *, cancellation: object | None = None) -> tuple[ImportedEntry, ...]:
     from transbridge.converter.eet_entries import document_entries
     from transbridge.parser.eet_binary_codec import EetDocument
 
-    _check_cancelled(cancellation)
+    check_import_cancelled(cancellation)
 
     try:
         entries = document_entries(EetDocument.from_bytes(content))
     except (ValueError, TypeError) as exc:
         raise MigrationImportError("MIGRATION_EET_INVALID", f"EET 文件无法完整解析：{exc}") from exc
     return tuple(
-        _ImportedEntry(
+        ImportedEntry(
             None,
             "",
             "",
@@ -409,22 +260,22 @@ def _parse_binary_eet(content: bytes, *, cancellation: object | None = None) -> 
 
 
 def _map_to_target(
-    imported: tuple[_ImportedEntry, ...],
+    imported: tuple[ImportedEntry, ...],
     target: TranslationEntryCollection,
     *,
     require_original_match: bool = False,
     cancellation: object | None = None,
 ) -> tuple[dict[EntryKey, tuple[str, int]], int, int]:
-    _check_cancelled(cancellation)
+    check_import_cancelled(cancellation)
     by_key = {entry.identity: entry for entry in target}
     by_legacy: dict[str, set[EntryKey]] = {}
     by_external: dict[tuple[str, str, str, object], set[EntryKey]] = {}
     by_sst: dict[tuple[int, str], set[EntryKey]] = {}
-    by_dsd: dict[_DsdKey, set[EntryKey]] = {}
+    by_dsd: dict[DsdKey, set[EntryKey]] = {}
     match_dsd = bool(imported and imported[0].dsd_key is not None)
     for entry in by_key.values():
         if match_dsd:
-            if (dsd_key := _dsd_record_key(entry)) is not None:
+            if (dsd_key := dsd_record_key(entry)) is not None:
                 by_dsd.setdefault(dsd_key, set()).add(entry.identity)
                 if dsd_key.field in _DSD_EXPLICIT_INDEX_FIELDS and dsd_key.index is not None:
                     by_dsd.setdefault(dsd_key._replace(index=None), set()).add(entry.identity)
@@ -442,7 +293,7 @@ def _map_to_target(
     unproved = 0
     unproved_locator = 0
     for source in imported:
-        _check_cancelled(cancellation)
+        check_import_cancelled(cancellation)
         proven_dsd_index = False
         if (dsd_key := source.dsd_key) is not None:
             candidates = set(by_dsd.get(dsd_key, ()))
@@ -509,31 +360,6 @@ def _map_to_target(
     if unproved_locator:
         logger.warning("SOURCE_LOCATOR_CONFLICT: 跳过 %d 条无法唯一匹配定位和条件的 DSD 词条。", unproved_locator)
     return proposals, unmatched, unproved + unproved_locator
-
-
-def _dsd_record_key(entry: TranslationEntry) -> _DsdKey | None:
-    if not entry.dsd_type or not entry.form_id_with_plugin:
-        return None
-    form_id, _, owner = entry.form_id_with_plugin.partition("|")
-    digits = form_id.casefold().removeprefix("0x")
-    if not owner or "|" in owner or not re.fullmatch("[0-9a-f]{1,8}", digits):
-        return None
-    # Once qualified by the defining plugin, only the local object ID
-    # identifies the record (12 bits for a packed FE light ID, otherwise 24).
-    value = int(digits, 16)
-    local_id = value & (0xFFF if value >> 24 == 0xFE else 0xFFFFFF)
-    index = entry.dsd_index
-    if entry.dsd_type == "QUST CNAM":
-        index = dsd_quest_index(entry)
-    elif entry.dsd_type == "REGN RDMP":
-        region_index = dsd_region_index(entry)
-        index = index if region_index is None and index != 1 else region_index
-    return _DsdKey(
-        f"{local_id:x}|{owner.casefold()}",
-        entry.dsd_type,
-        index,
-        dsd_conditions(entry) or (),
-    )
 
 
 __all__ = ["MigrationImportDraft", "MigrationImportError", "prepare_migration_import"]

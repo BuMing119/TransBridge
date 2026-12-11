@@ -66,17 +66,17 @@ def _case(tmp_path):
 
 
 def test_unselected_output_stays_empty_and_never_resolves_to_working_directory(tmp_path, monkeypatch):
-    from transbridge.application.io import plugin_transfer
+    from transbridge.application.io.plugin_transfer import preflight
 
     source, target, _output = _case(tmp_path)
     draft = _draft(source, target, "", {"First": "一", "Second": "二"})
-    original = plugin_transfer.canonical
+    original = preflight.canonical
 
     def require_selected_path(path):
         assert str(path).strip(), "An unselected output must not resolve to the working directory"
         return original(path)
 
-    monkeypatch.setattr(plugin_transfer, "canonical", require_selected_path)
+    monkeypatch.setattr(preflight, "canonical", require_selected_path)
     checked = PluginTransferPreflightService().preflight(draft)
 
     assert not checked.ready

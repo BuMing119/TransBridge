@@ -3,83 +3,24 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import replace
 import logging
 from pathlib import Path
 
 from transbridge.application.io import FormatId, legacy_migration, migration_import
 from transbridge.application.io.eet_source import probe_eet_format
 from transbridge.application.io.migration_import import MigrationImportError
-from transbridge.application.io.migration_snapshot import detached_entries
+from transbridge.application.io.migration_target import TARGET_CHANGED as _TARGET_CHANGED, MigrationTarget
 from transbridge.application.io.translation_import import changed_translation_states, prepare_translation_import
-from transbridge.converter.translation_entry import STAGE_HIDDEN, TranslationEntry
+from transbridge.converter.translation_entry import STAGE_HIDDEN
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
-from transbridge.persistence.project_store.format import ProjectStorageConflict
 from transbridge.persistence.v2.ids import ProjectId, VariantId, VariantRef
-from transbridge.ui.project_rows import ProjectRowsCollection
 from transbridge.ui.source_input_state import SourceInputScope, ensure_source_input
 from transbridge.ui.text_encoding import context_text_encodings
 from transbridge.ui.workers import ApiWorker
 
 logger = logging.getLogger(__name__)
-_TARGET_CHANGED = (
-    "MIGRATION_TARGET_CHANGED: 工程或翻译版本已变化，请在工作台刷新后重新导入。若提示仍在，请重新打开工程。"
-)
-
-
-@dataclass(frozen=True)
-class MigrationTarget:
-    slot: object
-    collection: TranslationEntryCollection | ProjectRowsCollection
-    revision: object
-    entries: Iterable[TranslationEntry]
-    paths: tuple
-    strings_lookup: object
-    source_snapshot: object
-
-    @classmethod
-    def capture(cls, slot):
-        collection = slot.collection
-        return cls(
-            slot,
-            collection,
-            collection.collection_revision,
-            iter(collection) if isinstance(collection, ProjectRowsCollection) else detached_entries(collection),
-            _paths(slot),
-            getattr(slot, "strings_lookup", None),
-            getattr(slot, "source_snapshot", None),
-        )
-
-    def read_entries(self):
-        if isinstance(self.collection, ProjectRowsCollection):
-            try:
-                return detached_entries(self.entries)
-            except ProjectStorageConflict as exc:
-                raise RuntimeError(_TARGET_CHANGED) from exc
-        return self.entries
-
-    def is_current(self, context):
-        if not (
-            any(slot is self.slot for slot in context.slots.values())
-            and self.slot.collection is self.collection
-            and self.collection.collection_revision == self.revision
-            and _paths(self.slot) == self.paths
-            and getattr(self.slot, "strings_lookup", None) is self.strings_lookup
-            and getattr(self.slot, "source_snapshot", None) is self.source_snapshot
-        ):
-            return False
-        if isinstance(self.collection, ProjectRowsCollection):
-            token = self.collection.token
-            return self.collection.reader.store.read_token(token.variant_id) == token
-        return tuple(self.collection) == self.entries
-
-
-def _paths(slot):
-    return tuple(
-        getattr(slot, field, None) for field in ("esp_path", "eet_path", "xt_path", "strings_path", "strings_lang")
-    )
 
 
 def run_migration(host, slot, config, *, source_keys=None, on_finished=None) -> None:

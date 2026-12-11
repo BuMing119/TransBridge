@@ -6,6 +6,8 @@ import hashlib
 import json
 from pathlib import Path
 
+import pytest
+
 from transbridge.application.contracts import OperationOutcome
 from transbridge.application.fomod import (
     CleanupPolicy,
@@ -16,6 +18,7 @@ from transbridge.application.fomod import (
     StageContext,
     StagingPackPublisher,
 )
+from transbridge.application.fomod.publish import StagedPack, TargetFingerprintConflict, validate_publish_target
 from transbridge.fomod.stages import PublishStage
 
 
@@ -150,6 +153,13 @@ def test_cancel_before_commit_leaves_target_untouched(tmp_path) -> None:
     assert result.outcome is OperationOutcome.CANCELLED
     assert result.published is False
     assert _sha256(target) == old_hash
+
+
+@pytest.mark.parametrize(("initial", "current"), [(None, "added"), ("removed", None), ("before", "after")])
+def test_publish_target_must_remain_unchanged_while_staging(initial, current) -> None:
+    staged = StagedPack("stage.zip", "target.zip", initial)
+    with pytest.raises(TargetFingerprintConflict, match="while the staged archive was being built"):
+        validate_publish_target(current, expected=initial, require_missing=initial is None, staged=staged)
 
 
 def test_target_fingerprint_conflict_fails_without_touching_target(tmp_path) -> None:

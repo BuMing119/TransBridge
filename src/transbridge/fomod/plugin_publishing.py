@@ -22,7 +22,7 @@ from transbridge.application.io.operation_write import (
     HydratedWriteDraft,
     HydratedWritePreflightService,
     HydratedWriteWorkload,
-    _translation_entries,
+    translation_entries,
 )
 from transbridge.application.io.plugin_localized_sources import (
     localized_physical_inputs,
@@ -54,7 +54,7 @@ class FomodPluginSource:
     encodings: TextEncodings = TextEncodings()
 
     def collection_entries(self):
-        return _translation_entries(self.entries)
+        return translation_entries(self.entries)
 
 
 def prepare_plugin_source(
@@ -183,7 +183,7 @@ def publish_plugin_collection(
     if not checked.ready:
         codes = ",".join(item.code for item in checked.checks if not item.passed and not item.warning)
         stage_codes = ",".join(
-            item.code for item in blocking_stage_diagnostics(_translation_entries(entries), DEFAULT_STAGE_POLICY)
+            item.code for item in blocking_stage_diagnostics(translation_entries(entries), DEFAULT_STAGE_POLICY)
         )
         if stage_codes:
             codes = f"{codes},{stage_codes}"

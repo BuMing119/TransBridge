@@ -255,6 +255,21 @@ def test_7z_uses_same_policy_and_extracts_without_extractall(workdir, monkeypatc
     assert (workdir / "destination" / "Mod" / "插件.esp").read_bytes() == b"plugin"
 
 
+@pytest.mark.parametrize("relative", ["bin/unrar.exe", "unrar.exe"])
+def test_packaged_extractor_keeps_the_fileops_helper_search_paths(tmp_path, monkeypatch, relative):
+    from transbridge.fileops.archive import extractor
+
+    fileops = tmp_path / "fileops"
+    helper = fileops / relative
+    helper.parent.mkdir(parents=True)
+    helper.touch()
+    monkeypatch.setattr(extractor, "__file__", str(fileops / "archive" / "extractor.py"))
+    monkeypatch.delattr(extractor.sys, "_MEIPASS", raising=False)
+    monkeypatch.setattr(extractor.shutil, "which", lambda _: None)
+
+    assert Path(extractor._find_unrar()) == helper
+
+
 @pytest.mark.parametrize("archive_format", ["zip", "7z", "rar"])
 def test_policy_is_backend_neutral(archive_format):
     policy = ArchivePolicy(ArchiveBudget(max_total_uncompressed=10))
@@ -269,7 +284,7 @@ def test_policy_is_backend_neutral(archive_format):
 def test_rar_missing_backend_is_explicit_and_writes_nothing(workdir, monkeypatch):
     import rarfile
 
-    from transbridge.fileops import archive as archive_module
+    from transbridge.fileops.archive import extractor as archive_module
 
     monkeypatch.setattr(
         archive_module,
@@ -322,7 +337,7 @@ def test_stored_rar_real_corpus_uses_same_staged_boundary(workdir):
 
 
 def test_commit_permission_failure_cleans_staging_and_preserves_empty_target(workdir, monkeypatch):
-    from transbridge.fileops import archive as archive_module
+    from transbridge.fileops.archive import extractor as archive_module
 
     archive = workdir / "permission.zip"
     _zip(archive, {"safe.txt": b"safe"})
@@ -343,7 +358,7 @@ def test_commit_permission_failure_cleans_staging_and_preserves_empty_target(wor
 
 
 def test_windows_transient_commit_permission_failure_is_retried(workdir, monkeypatch):
-    from transbridge.fileops import archive as archive_module
+    from transbridge.fileops.archive import extractor as archive_module
 
     archive = workdir / "transient-permission.zip"
     _zip(archive, {"safe.txt": b"safe"})
