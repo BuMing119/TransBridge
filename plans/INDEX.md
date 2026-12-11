@@ -2,9 +2,9 @@
 
 ## 新增规划（草稿）
 
-- [热点模块职责复审](hotspot-modularity-governance/plan.md)（2026-12-11）。覆盖 S01–S12、超长文件复查及 S13 仓储、变体与自动翻译业务包迁移。
+- [热点模块职责复审](hotspot-modularity-governance/plan.md)（2026-12-11）。覆盖 S01–S13 及 S14–S19 全库职责治理与回归。
 
-- [translation-memory（词典 UX 模式重构：S14～S18）](translation-memory/plan.md#词典-ux-模式重构计划s14s18已实现)：对应已确认的[翻译词典 UX 模式重构需求](../docs/requirements/dictionary-ux-overhaul.md)，S14～S18 共 5 个 Story（5/5 已实现），覆盖套用分级阶段（路线 A）、排除有疑问入库与 SQLite Schema v4（废除旧库）、手动弹窗反馈、通用设置「术语库 / 翻译词典」拆分与主库外部导入、统一双视图只读搜索窗口及 FOMOD 对齐 Schema v4 精确匹配，见[交付记录](../docs/changelogs/translation-memory/story-14-to-18/2026-12-07-001-dictionary-ux-overhaul.md)。
+- [translation-memory（词典 UX 模式重构：S14～S18）](translation-memory/plan.md#词典-ux-模式重构计划s14s18已实现)：对应已确认的[翻译词典 UX 模式重构需求](../docs/requirements/dictionary-ux-overhaul.md)，S14～S18 共 5 个 Story（5/5 已实现），覆盖套用分级阶段（路线 A）、排除有疑问入库与 SQLite Schema v4（废除旧库）、手动弹窗反馈、通用设置「术语库 / 翻译词典」拆分与主库外部导入、统一双视图只读搜索窗口及 FOMOD 对齐 Schema v4 精确匹配，见[交付记录](../docs/changelogs/translation-memory/story-14-to-18/2026-12-07-001-dictionary-ux-overhaul.md)及[主库导入与 FOMOD 词典快照修复](../docs/changelogs/translation-memory/story-14-to-18/2026-12-11-006-main-import-and-fomod-snapshot.md)。
 
 - [助手工具复用桌面功能](assistant-shared-business-tools/plan.md) S1 至 S5 已验收。任务控制与成果、配置与术语、文件登记、译文导入和正式写回均已对照桌面入口。[最终记录](../docs/changelogs/assistant-shared-business-tools/story-05/2026-11-22-005-final-registry-acceptance.md)列出 63 个工具及其参数。
 
@@ -14,7 +14,7 @@
 
 ## 当前实施
 
-- [terminology-workbench-ux-overhaul](terminology-workbench-ux-overhaul/plan.md)：项目术语工作台内容优先 UX 重构与视觉/零布局偏移统一（S01～S03 已完成；`tests/ui/tools/terminology` 与视觉一致性测试 360 passed，Ruff 与格式检查通过，见[增量记录](../docs/changelogs/terminology-workbench-ux-overhaul/story-01-to-03/2026-12-07-001-content-first-terminology-workbench.md)）。
+- [terminology-workbench-ux-overhaul](terminology-workbench-ux-overhaul/plan.md)：项目术语工作台内容优先 UX 重构与视觉/零布局偏移统一（S01～S03 已完成；`tests/ui/tools/terminology` 与视觉一致性测试 360 passed，Ruff 与格式检查通过，见[增量记录](../docs/changelogs/terminology-workbench-ux-overhaul/story-01-to-03/2026-12-07-001-content-first-terminology-workbench.md)）。[草稿筛选栏窄屏修复](../docs/changelogs/terminology-workbench-ux-overhaul/story-01-to-03/2026-12-11-003-draft-filter-wrapping.md)。
 
 - [paratranz-panel-ui-polish](paratranz-panel-ui-polish/plan.md)：S01～S03 已实现并完成 QA（视觉统一与列宽/导出修复、导航与统一分页、列表卡片化/概览多段进度/术语搜索/文件跳转），371 项 ParaTranz 与视觉壳回归、3 项样式表测试及 Ruff 检查通过，见[增量记录](../docs/changelogs/paratranz-panel-ui-polish/story-01-to-03/2026-12-02-001-paratranz-panel-ui-polish.md)。
 
@@ -215,7 +215,7 @@
 | session-manager | ✅ 全部完成 | 3 | [plan](session-manager/plan.md) · [007-恢复轮次与连续裁剪修复](../docs/changelogs/session-manager/story-01-session-manager/2026-09-12-007-修复会话恢复轮次计数与连续裁剪.md) |
 | task-monitor | ✔️ 已实现 | 2 | [plan](task-monitor/plan.md) |
 | fr5.12-embedding-optimization | ✔️ 已实现 | 3 | [plan](fr5.12-embedding-optimization/plan.md) · [s01](fr5.12-embedding-optimization/stories/story-01-batch-recall-threshold.md) [s02](fr5.12-embedding-optimization/stories/story-02-incremental-index-cache.md) [s03](fr5.12-embedding-optimization/stories/story-03-bm25-hybrid.md) |
-| translation-memory | S11–13 为当前实现；S01–10 为历史记录 | 13 | [plan](translation-memory/plan.md) · [s01](translation-memory/stories/story-01-data-model.md) [s02](translation-memory/stories/story-02-query-fallback.md) [s03](translation-memory/stories/story-03-save-from-collection.md) [s04](translation-memory/stories/story-04-query-apply.md) [s05](translation-memory/stories/story-05-gui.md) · [s06](translation-memory/stories/story-06-model-refactor.md) [s07](translation-memory/stories/story-07-locate-load-refactor.md) [s08](translation-memory/stories/story-08-multi-dict-query.md) [s09](translation-memory/stories/story-09-scope-share.md) [s10](translation-memory/stories/story-10-gui-arbitration.md) |
+| translation-memory | S11–18 已实现，S01–10 为历史记录 | 18 | [plan](translation-memory/plan.md) · [s01](translation-memory/stories/story-01-data-model.md) [s02](translation-memory/stories/story-02-query-fallback.md) [s03](translation-memory/stories/story-03-save-from-collection.md) [s04](translation-memory/stories/story-04-query-apply.md) [s05](translation-memory/stories/story-05-gui.md) · [s06](translation-memory/stories/story-06-model-refactor.md) [s07](translation-memory/stories/story-07-locate-load-refactor.md) [s08](translation-memory/stories/story-08-multi-dict-query.md) [s09](translation-memory/stories/story-09-scope-share.md) [s10](translation-memory/stories/story-10-gui-arbitration.md) |
 | agent-infra-tools | ✔️ 已实现（S01-05，12 测试通过） | 5 | [plan](agent-infra-tools/plan.md) · [s01](agent-infra-tools/stories/story-01-archive.md) [s02](agent-infra-tools/stories/story-02-differ.md) [s03](agent-infra-tools/stories/story-03-filter-rules.md) [s04](agent-infra-tools/stories/story-04-key-migrator.md) [s05](agent-infra-tools/stories/story-05-dictionary-tools.md) |
 | fomod-translation | ✔️ 已实现（S01-04，4 测试通过） | 4 | [plan](fomod-translation/plan.md) · [s01](fomod-translation/stories/story-01-fomod-xml.md) [s02](fomod-translation/stories/story-02-builder.md) [s03](fomod-translation/stories/story-03-pipeline.md) [s04](fomod-translation/stories/story-04-gui.md) |
 

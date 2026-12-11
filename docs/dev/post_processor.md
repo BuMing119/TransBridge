@@ -66,7 +66,7 @@ class PostProcessResult:
 
 ### 后处理恢复记录
 
-当前记录位于 `application/translation/postprocess_checkpoint.py`，由应用层后处理任务适配负责。综合校对使用 `application/translation/proofread_checkpoint.py`。两者根据固定输入和运行身份恢复，计算器不维护按插件名称写入的第二份进度文件。
+当前记录位于 `application/translation/postprocess_checkpoint/checkpoint.py`，由应用层后处理任务适配负责。综合校对使用 `application/translation/proofread_checkpoint.py`。两者根据固定输入和运行身份恢复，计算器不维护按插件名称写入的第二份进度文件。
 
 ---
 
@@ -634,7 +634,7 @@ post_processor.process_entries(
 
 后处理的恢复由应用层任务适配负责，`PostProcessor.process_entries()` 不再接受旧 `checkpoint` 参数，也不写入 `{esp_stem}_post_process.json`。
 
-严格后处理使用 `application/translation/postprocess_checkpoint.py` 的当前候选记录；综合校对使用 `ProofreadCheckpoint` 保存已完成批次。记录绑定任务身份、固定输入和执行条件，只有匹配的成功结果可以复用。最终成果先保留，再通过公共逐条合入处理工作台变化；取消和部分失败不删除已经保存的成果。
+严格后处理使用 `application/translation/postprocess_checkpoint/checkpoint.py` 的当前候选记录；综合校对使用 `ProofreadCheckpoint` 保存已完成批次。记录绑定任务身份、固定输入和执行条件，只有匹配的成功结果可以复用。最终成果先保留，再通过公共逐条合入处理工作台变化；取消和部分失败不删除已经保存的成果。
 
 #### 译文优先级
 

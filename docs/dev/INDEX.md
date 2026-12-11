@@ -55,8 +55,8 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 | `SSEPluginWithContext` | `src/transbridge/parser/plugin/plugin_with_context.py` | 带上下文的插件解析器 |
 | `PluginStringWithContext` | `src/transbridge/parser/plugin/plugin_string_with_context.py` | 插件解析中间结构 |
 | `NPCContext` / `InfoContext` / `DialContext` | `src/transbridge/parser/plugin/item.py` | 上下文数据类 |
-| `PluginStringsLookup` | `src/transbridge/parser/strings_file.py` | 本地化字符串查表 |
-| `PluginStringsWriter` | `src/transbridge/parser/strings_file.py` | 本地化字符串写入器 |
+| `PluginStringsLookup` | `src/transbridge/parser/strings_file/plugin_lookup.py` | 本地化字符串查表 |
+| `PluginStringsWriter` | `src/transbridge/parser/strings_file/plugin_writer.py` | 本地化字符串写入器 |
 | `EET_Entry` / `EET_XmlParser` | `src/transbridge/parser/eet_parser.py` | ESP-ESM Translator XML条目与解析器 |
 | `EetDocument` / `EetRecord` | `src/transbridge/parser/eet_binary_codec.py` | EET v3 完整二进制模型与读写 |
 | `EetNumberCache` / `EetNumberOptions` | `src/transbridge/parser/eet_number_cache.py` | 数字缓存读写与显式生成规则 |
@@ -67,7 +67,7 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 | `AutoTranslator` | `src/transbridge/ai_translator/translator/auto_translator.py` | AI翻译控制器，支持暂停/停止/断点续传 |
 | `TranslatorConfig` | `src/transbridge/ai_translator/translator/config.py` | 翻译配置（llm_config/esp_path/overwrite） |
 | `TranslationResult` | `src/transbridge/ai_translator/translator/result.py` | 翻译结果（success/failed/skipped/new_terms） |
-| `FilesystemTranslationCheckpointPort` | `src/transbridge/application/translation/candidate_checkpoint.py` | 当前候选恢复存储，按运行身份隔离 |
+| `FilesystemTranslationCheckpointPort` | `src/transbridge/application/translation/candidate_checkpoint/filesystem.py` | 当前候选恢复存储，按运行身份隔离 |
 | `TermDatabaseManager` | `src/transbridge/ai_translator/term_database.py` | 四来源术语库管理器，支持向量语义检索 |
 | `DynamicTermDatabase` | `src/transbridge/ai_translator/term_database.py` | 动态术语库（按ESP绑定） |
 | `TermEntry` | `src/transbridge/ai_translator/term_database.py` | 术语条目数据类 |
@@ -93,7 +93,7 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 | `ArbitrationContext` | `src/transbridge/ai_translator/post_processor/llm_arbiter.py` | 裁决上下文数据类 |
 | `PostProcessorConfig` | `src/transbridge/ai_translator/post_processor/post_processor.py` | 后处理器配置（14个字段，支持从LLMConfig加载） |
 | `PostProcessor` | `src/transbridge/ai_translator/post_processor/post_processor.py` | 后处理主控器，协调五阶段执行 |
-| `PostProcessCheckpoint` | `src/transbridge/application/translation/postprocess_checkpoint.py` | 应用层后处理候选与恢复记录 |
+| `PostProcessCheckpoint` | `src/transbridge/application/translation/postprocess_checkpoint/checkpoint.py` | 应用层后处理候选与恢复记录 |
 | `ParatranzConfig` | `src/transbridge/paratranz/config_manager.py` | ParaTranz API 配置管理器，INI 持久化 |
 | `LLMConfig` | `src/transbridge/paratranz/config_manager.py` | AI 翻译配置管理器，共享 INI 文件 [llm] 节 |
 | `ParatranzClient` | `src/transbridge/paratranz/paratranz_client.py` | API 客户端基类，HTTP 请求封装 |

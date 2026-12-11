@@ -18,7 +18,7 @@ parser/
 │   ├── sst_codec.py                # SSU8/SSU9完整二进制布局与无损读写
 │   ├── sst_parser.py               # 兼容SST_Entry接口，保留document与物理ordinal
 │   └── sst_serializer.py           # 明确身份更新、新建、默认不覆盖保存
-├── strings_file.py                 # .strings文件读写（本地化插件支持）
+├── strings_file/                   # .strings文件读写（本地化插件支持）
 ├── plugin/
 │   ├── __init__.py
 │   ├── plugin_with_context.py      # SSEPluginWithContext，带上下文提取
@@ -421,7 +421,7 @@ writer.save("new-output.sst")               # 已有目标将被拒绝
 
 ### Strings文件处理
 
-**路径**: `src/transbridge/parser/strings_file.py`
+**路径**: `src/transbridge/parser/strings_file/`。单表读写见 `strings_file.py` 和 `strings_writer.py`，插件级查表和写入见 `plugin_lookup.py` 和 `plugin_writer.py`。
 
 #### SkyrimStringsFile
 

@@ -20,7 +20,7 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 
 - [FR34 热点模块职责复审](requirements/hotspot-modularity-governance.md)（原清单已复核）。以规则归属、写入入口和模块公开操作核对维护成本，同时验收结构与行为。
 
-- [翻译词典用户体验（UX）模式重构需求](requirements/dictionary-ux-overhaul.md)：词典套用分级阶段（路线 A）、排除有疑问入库（SQLite Schema v4，废除旧库）、手动弹窗反馈、通用设置「术语库 / 翻译词典」拆分与主库外部导入、统一双视图搜索窗口及 FOMOD 对齐 Schema v4 精确匹配；S14–S18 已实现（2026-12-07），见[实施计划](../plans/translation-memory/plan.md#词典-ux-模式重构计划s14s18已实现)与[交付记录](changelogs/translation-memory/story-14-to-18/2026-12-07-001-dictionary-ux-overhaul.md)。
+- [翻译词典用户体验（UX）模式重构需求](requirements/dictionary-ux-overhaul.md)：词典套用分级阶段（路线 A）、排除有疑问入库（SQLite Schema v4，废除旧库）、手动弹窗反馈、通用设置「术语库 / 翻译词典」拆分与主库外部导入、统一双视图搜索窗口及 FOMOD 对齐 Schema v4 精确匹配；S14–S18 已实现（2026-12-07），见[实施计划](../plans/translation-memory/plan.md#词典-ux-模式重构计划s14s18已实现)与[交付记录](changelogs/translation-memory/story-14-to-18/2026-12-07-001-dictionary-ux-overhaul.md)。另见[主库配对导入、工程编码与 FOMOD 词典快照修复](changelogs/translation-memory/story-14-to-18/2026-12-11-006-main-import-and-fomod-snapshot.md)。
 
 - [FR33：项目文本语言与输入、输出编码](requirements/project-text-encoding.md)：七项修订需求已确认，S07～S12 本地实现与相关 QA、真实两插件/20,075 条目项目副本验证完成；语言备用、历史读取事实、完整严格输出及复用更新来源。见 [ADR-055](adr/055-project-text-encoding.md)（提议）、[计划](../plans/project-text-encoding/plan.md)和[本轮记录](changelogs/project-text-encoding/story-07-to-12/2026-11-14-001-language-reading-legacy-compatibility.md)；五项已复证既有失败及未运行范围明确保留，S01～S06 日志保持历史事实。
 
