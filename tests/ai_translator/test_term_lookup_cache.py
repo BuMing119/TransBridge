@@ -15,7 +15,7 @@ from transbridge.ai_translator.shared_term_pool import SharedTermPool
 from transbridge.ai_translator.term_database import TermDatabaseManager
 from transbridge.ai_translator.term_formats import TermEntry, dump_terms_json
 from transbridge.ai_translator.term_lookup_cache import TermLookupCache
-from transbridge.ai_translator.translation_request import translation_request
+from transbridge.ai_translator.translator.request import translation_request
 from transbridge.application.terminology.effective import (
     EffectiveSnapshotStatus,
     EffectiveTerminologySnapshot,

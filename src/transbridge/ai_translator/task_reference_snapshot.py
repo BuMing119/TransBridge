@@ -13,6 +13,7 @@ from transbridge.application.translation.task_history import atomic_json
 from transbridge.filesystem_paths import native_path
 
 from .shared_term_snapshot import FrozenTermEntry
+from .term_database import shared_term_pool_for
 from .term_formats import term_entries_from_data, term_entry_to_canonical_dict
 
 
@@ -182,7 +183,7 @@ def load_reference_source(manager, source, loader):
         return entries, ((source, len(entries), diagnostic),)
 
     store = getattr(manager, "_reference_store", None)
-    if store is None or (source == "dynamic" and manager._shared_term_pool is None):
+    if store is None or (source == "dynamic" and shared_term_pool_for(manager) is None):
         # get_dynamic_db captures the input and owns the task's mutable overlay.
         entries, log = capture()
         return entries, log[0][2]

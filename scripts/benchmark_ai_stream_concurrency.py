@@ -132,6 +132,11 @@ def _runtime(source):
         "logging": "transbridge.ui.tools.ai_translator.workflow_logging_client",
     }
     loaded = {name: importlib.import_module(module) for name, module in modules.items()}
+    if hasattr(loaded["translator"], "__path__"):
+        for name in ("batch_runner", "run_terms"):
+            loaded[name] = importlib.import_module(f"transbridge.ai_translator.translator.{name}")
+        for name in ("term_database", "prompt_builder", "generated_term_writer", "noun_extractor"):
+            loaded[name] = importlib.import_module(f"transbridge.ai_translator.{name}")
     for module in loaded.values():
         if not Path(module.__file__).resolve().is_relative_to(source.resolve()):
             raise RuntimeError(f"Import escaped --source: {module.__file__}")
@@ -142,6 +147,59 @@ def _runtime(source):
     except ImportError:
         loaded["process"] = None
     return SimpleNamespace(**loaded)
+
+
+def _prepare_batch_operation(runtime, cfg, folder, client, session, provider, budget, checkpoint, timings):
+    source = str(folder / "benchmark.esp")
+    if hasattr(runtime, "batch_runner"):
+        manager = runtime.term_database.TermDatabaseManager(cfg, source)
+        builder = runtime.prompt_builder.PromptBuilder(game_profile=cfg.game_profile, target_lang=cfg.target_lang)
+        terms = runtime.run_terms.TranslationRunTerms(
+            manager=manager,
+            config=cfg,
+            extractor=runtime.noun_extractor.NounExtractor(client, builder),
+            save_terms=runtime.generated_term_writer.GeneratedTermWriter(manager).save,
+            in_flight={},
+            lock=threading.Lock(),
+            defer_publication=False,
+        )
+        operation = runtime.batch_runner.TranslationBatchRunner(
+            client=client,
+            builder=builder,
+            session=session,
+            max_output_tokens=cfg.max_output_tokens,
+            prepared_names={},
+            terms=terms,
+        ).run
+    else:
+        # Only --source snapshots from before the migration need the legacy private entry point.
+        translator = runtime.translator.AutoTranslator(
+            runtime.translator.TranslatorConfig(cfg, source),
+            llm_client=provider,
+            candidate_checkpoint=checkpoint,
+            request_budget=budget,
+        )
+        translator._llm = client
+        translator._candidate_session = session
+        manager, builder, operation = translator._term_mgr, translator._builder, translator._run_batch
+
+    manager.load_all()
+
+    def timed(phase, call):
+        def measure(*args, **kwargs):
+            start = time.perf_counter()
+            try:
+                return call(*args, **kwargs)
+            finally:
+                timings.append({phase: time.perf_counter() - start})
+
+        return measure
+
+    # Instrument the same boundaries on both snapshots. The logged request includes preparation time.
+    manager.match_terms_scoped = timed("t_terms", manager.match_terms_scoped)
+    client.chat_stream_prepared = timed("t_llm", client.chat_stream_prepared)
+    builder.parse_translation_response = timed("t_parse", builder.parse_translation_response)
+    return operation
 
 
 def _measure(args, runtime, app, folder):
@@ -192,17 +250,8 @@ def _measure(args, runtime, app, folder):
         return str(path)
 
     with patch.object(runtime.config.LLMConfig, "get_ai_translator_dir", staticmethod(data_dir)):
-        translator = runtime.translator.AutoTranslator(
-            runtime.translator.TranslatorConfig(cfg, str(folder / "benchmark.esp")),
-            llm_client=provider,
-            candidate_checkpoint=checkpoint,
-            request_budget=budget,
-        )
-        translator._term_mgr.load_all()
-        translator._llm = runtime.logging.WorkflowLoggingLLMClient(
-            runtime.limited.LimitedLLMClient(provider, budget), store
-        )
-        translator._candidate_session = runtime.candidate.LegacyTranslationCandidateSession(
+        client = runtime.logging.WorkflowLoggingLLMClient(runtime.limited.LimitedLLMClient(provider, budget), store)
+        session = runtime.candidate.LegacyTranslationCandidateSession(
             run_id="offline",
             owner_id="offline",
             spec_fingerprint="a" * 64,
@@ -210,6 +259,10 @@ def _measure(args, runtime, app, folder):
             checkpoint=checkpoint,
             provider="fake",
             model="offline",
+        )
+        timings = []
+        run_batch = _prepare_batch_operation(
+            runtime, cfg, folder, client, session, provider, budget, checkpoint, timings
         )
         batches = [runtime.batch.Batch(entries[i : i + args.rows], "长文本") for i in range(0, len(entries), args.rows)]
         result, lock = runtime.translator.TranslationResult(), threading.Lock()
@@ -227,7 +280,7 @@ def _measure(args, runtime, app, folder):
         poll.timeout.connect(feedback.poll)
         poll.start()
         ticks, memory, threads, handles = [], [], [], []
-        timings, checkpoint_times, close_times = [], [], []
+        checkpoint_times, close_times = [], []
         append_batch = checkpoint.append_batch
 
         def timed_append(*a, **kw):
@@ -254,8 +307,7 @@ def _measure(args, runtime, app, folder):
 
         def operation(batch):
             index = int(batch.entries[0].key[1:]) // args.rows
-            timing = {}
-            translator._run_batch(
+            run_batch(
                 batch,
                 collection,
                 result,
@@ -264,9 +316,7 @@ def _measure(args, runtime, app, folder):
                 stream_callback=lambda chunk: store.write_chunk(f"batch_{index:03d}", chunk),
                 progress_emit=lambda: feedback.progress("source", "translate", result.success_count, len(entries), ""),
                 update_terms=False,
-                _timing_out=timing,
             )
-            timings.append(timing)
 
         started, cpu_start = time.perf_counter(), time.process_time()
         ticks.append(started)

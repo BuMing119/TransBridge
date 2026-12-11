@@ -5,19 +5,15 @@ LLM裁决者。
 对"模棱两可"的问题做最终判定，决定条目是接受、打回还是待审。
 """
 
-from dataclasses import dataclass, field
-import json
-from pathlib import Path
-import re
-import tomllib
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 import warnings
 
+from transbridge.ai_translator.prompt_resources import load_review_prompts
 from transbridge.application.security.diagnostic_logging import client_diagnostic_redactor, diagnostic_exception_text
 from transbridge.application.translation.entry_alias import ai_entry_id, ai_entry_key
-from transbridge.config.language_profiles import load_language_profile
-from transbridge.config.paths import get_data_resource_dir
 
+from .arbitration_response import parse_arbitration_response, parse_batch_arbitration_response
+from .arbitration_rules import failed_arbitration, quick_decision
 from .base import output_token_limit, validate_max_output_tokens
 from .prompt_contract import (
     PromptTemplateContractError,
@@ -25,46 +21,13 @@ from .prompt_contract import (
     render_prompt_template,
     validate_prompt_template,
 )
-from .review_decision import review_fields, reviewed_decision, substantive_errors
-from .review_evidence import capture_arbitration, format_review_evidence, review_result_fields
+from .review_decision import ArbiterDecision, ArbitrationContext
+from .review_evidence import capture_arbitration, format_review_evidence
 
 if TYPE_CHECKING:
-    from ...converter.translation_entry import TranslationEntry
     from ..llm_client import LLMClient
-    from .base import PostProcessIssue
     from .llm_refiner import RefineResult
     from .polisher import PolishResult
-
-
-@dataclass
-class ArbiterDecision:
-    """裁决结果。"""
-
-    entry_id: str
-    verdict: Literal["pass", "reject", "pending"]  # 最终裁决
-    reason: str  # 裁决理由
-    confidence: float  # 裁决信心度 (0-1)
-    suggested_action: str  # 建议动作
-    alternatives: list[str] = field(default_factory=list)  # 替代方案
-    review_status: str = ""
-    review_reason: str = ""
-    valid: bool = True
-    review_contract_version: int = 0
-    review_reference_terms: dict = field(default_factory=dict)
-    detected_issues: tuple[dict, ...] = ()
-    review_before_text: str | None = None
-    reviewed_translation: str | None = None
-
-
-@dataclass
-class ArbitrationContext:
-    """裁决上下文。"""
-
-    entry: "TranslationEntry"
-    original_issues: list["PostProcessIssue"] = field(default_factory=list)
-    refine_result: "RefineResult | None" = None
-    polish_result: "PolishResult | None" = None  # 新增：润色结果
-    quality_gate_verdict: str | None = None  # 原质量关卡判定
 
 
 # ── 内置默认提示词 ─────────────────────────────────────────────────────────
@@ -149,24 +112,6 @@ with the explanation in review_reason.
 
 Return only the structured arbitration decisions, with one decision for every input entry. Preserve each entry ID
 exactly. Confidence above 0.9 means high certainty; below 0.7 suggests pending."""
-
-
-def _get_prompts_dir() -> Path:
-    """定位 data/prompts/ 目录。"""
-
-    return Path(get_data_resource_dir("prompts"))
-
-
-def _load_toml(path: Path) -> dict:
-    """加载 TOML 文件，失败时返回空字典。"""
-    try:
-        with open(path, "rb") as f:
-            return tomllib.load(f)
-    except FileNotFoundError:
-        return {}
-    except Exception as e:
-        warnings.warn(f"加载 {path.name} 失败，使用内置默认提示词：{e}")
-        return {}
 
 
 # System 只允许稳定变量：game_name / source_lang / target_lang
@@ -268,23 +213,7 @@ class LLMArbiter:
 
     def _load_prompts(self, game_profile: str, target_lang: str) -> dict:
         """从 TOML 文件加载提示词配置。"""
-        prompts_dir = _get_prompts_dir()
-
-        # 加载游戏和语言配置
-        game_data = _load_toml(prompts_dir / "games" / f"{game_profile}.toml")
-        language = load_language_profile(target_lang, prompts_dir=prompts_dir)
-
-        # 阶段提示词与目标语言解耦；语言名称通过 ctx 在渲染时注入。
-        arb_path = prompts_dir / "arbitration" / "default.toml"
-        arb_data = _load_toml(arb_path)
-
-        # 构建变量上下文
-        game = game_data.get("game", {})
-        ctx = {
-            "game_name": game.get("name", "The Elder Scrolls V: Skyrim Special Edition (SSE)"),
-            "source_lang": language.source_language,
-            "target_lang": language.target_language,
-        }
+        arb_data, ctx = load_review_prompts("arbitration", game_profile=game_profile, target_lang=target_lang)
 
         arb_cfg = arb_data.get("arbitration", {})
 
@@ -339,7 +268,7 @@ class LLMArbiter:
             裁决结果
         """
         # 首先尝试快速判定（无需LLM）
-        quick_decision = self._quick_decide(ctx)
+        quick_decision = self.quick_decide(ctx)
         if quick_decision:
             return quick_decision
 
@@ -351,7 +280,7 @@ class LLMArbiter:
                 messages=messages,
                 max_tokens=output_token_limit(self._max_output_tokens, 1000),
             )
-            return self._parse_arbitration_response(ai_entry_id(ctx.entry), response, evidence)
+            return parse_arbitration_response(ai_entry_id(ctx.entry), response, evidence)
         except Exception as e:
             # LLM调用失败，基于规则做保守判定
             return self._fallback_decision(
@@ -379,7 +308,7 @@ class LLMArbiter:
         needs_llm = []
 
         for ctx in contexts:
-            quick = self._quick_decide(ctx)
+            quick = self.quick_decide(ctx)
             if quick:
                 decisions[ai_entry_key(ctx.entry)] = quick
             else:
@@ -394,7 +323,9 @@ class LLMArbiter:
                     messages=messages,
                     max_tokens=output_token_limit(self._max_output_tokens, 3000),
                 )
-                batch_decisions = self._parse_batch_arbitration_response(needs_llm, response, evidence)
+                batch_decisions = parse_batch_arbitration_response(
+                    needs_llm, response, evidence, strict_mode=self._strict_mode
+                )
                 decisions.update(batch_decisions)
             except Exception as e:
                 # 批量失败，逐个使用fallback
@@ -405,132 +336,15 @@ class LLMArbiter:
 
         return decisions
 
+    def quick_decide(self, ctx: ArbitrationContext) -> ArbiterDecision | None:
+        """Return a deterministic result, or None when the model must decide."""
+        return self._quick_decide(ctx)
+
     def _quick_decide(self, ctx: ArbitrationContext) -> ArbiterDecision | None:
-        """
-        快速判定：基于规则直接裁决，无需LLM。
+        return quick_decision(ctx, strict_mode=self._strict_mode)
 
-        返回 None 表示需要LLM裁决。
-        """
-        entry = ctx.entry
-        issues = ctx.original_issues
-        refine = ctx.refine_result
-        polish = ctx.polish_result
-
-        # 情况1：无问题且无修复/润色 -> 直接通过
-        if not issues and not refine and not polish:
-            return ArbiterDecision(
-                entry_id=ai_entry_key(entry),
-                verdict="pass",
-                reason="无检测到的问题，无需修复或润色",
-                confidence=1.0,
-                suggested_action="无需操作",
-            )
-
-        # 情况2：修复失败（confidence=0）-> 根据严格模式决定
-        if refine and refine.confidence == 0 and refine.note.startswith("LLM修复失败"):
-            if self._strict_mode:
-                return ArbiterDecision(
-                    entry_id=ai_entry_key(entry),
-                    verdict="reject",
-                    reason=f"修复失败: {refine.note}",
-                    confidence=0.9,
-                    suggested_action="打回重翻",
-                )
-            return ArbiterDecision(
-                entry_id=ai_entry_key(entry),
-                verdict="pending",
-                reason=f"修复失败: {refine.note}，需人工处理",
-                confidence=0.8,
-                suggested_action="人工审核",
-            )
-
-        if polish and polish.confidence == 0 and polish.note:
-            return ArbiterDecision(
-                entry_id=ai_entry_key(entry),
-                verdict="reject" if self._strict_mode else "pending",
-                reason=f"润色失败: {polish.note}",
-                confidence=0.0,
-                suggested_action="打回重翻" if self._strict_mode else "人工审核",
-            )
-
-        semantic_decision = reviewed_decision(ctx)
-        if semantic_decision is not None:
-            return semantic_decision
-
-        # Historical terminology findings remain advisory, even if stored as errors.
-        error_issues = substantive_errors(issues)
-        if refine and not polish and refine.confidence > 0.9 and not error_issues:
-            # 检查是否修复了所有问题
-            fixed_types = {f.issue_type for f in refine.fixes_applied}
-            remaining_issues = [i for i in issues if i.issue_type not in fixed_types]
-            if not remaining_issues:
-                return ArbiterDecision(
-                    entry_id=ai_entry_key(entry),
-                    verdict="pass",
-                    reason=f"修复信心度高({refine.confidence:.2f})，所有问题已修复",
-                    confidence=refine.confidence,
-                    suggested_action="接受修复后译文",
-                )
-
-        # 情况4：修复信心度很低（<0.5）-> pending或reject
-        if refine and refine.confidence < 0.5:
-            advisory_only = issues and all(
-                issue.issue_type in {"term_mismatch", "cross_entry_inconsistency"} for issue in issues
-            )
-            if self._strict_mode and not advisory_only:
-                return ArbiterDecision(
-                    entry_id=ai_entry_key(entry),
-                    verdict="reject",
-                    reason=f"修复信心度过低({refine.confidence:.2f})，存在风险",
-                    confidence=0.8,
-                    suggested_action="打回重翻",
-                )
-            else:
-                return ArbiterDecision(
-                    entry_id=ai_entry_key(entry),
-                    verdict="pending",
-                    reason=f"修复信心度低({refine.confidence:.2f})，需要人工确认",
-                    confidence=0.7,
-                    suggested_action="人工审核",
-                )
-
-        # 情况5：有严重error且未修复 -> 根据严格模式
-        if error_issues:
-            if self._strict_mode:
-                return ArbiterDecision(
-                    entry_id=ai_entry_key(entry),
-                    verdict="reject",
-                    reason=f"存在未修复的严重问题: {error_issues[0].message}",
-                    confidence=0.85,
-                    suggested_action="打回重翻",
-                )
-            # 非严格模式需要LLM判断是否可以接受
-
-        # 需要LLM进行复杂判定
-        return None
-
-    def _fallback_decision(
-        self,
-        ctx: ArbitrationContext,
-        error_msg: str,
-    ) -> ArbiterDecision:
-        """LLM失败时的降级裁决。"""
-        # 保守策略：有问题就pending
-        has_errors = bool(substantive_errors(ctx.original_issues))
-
-        if has_errors:
-            verdict = "reject" if self._strict_mode else "pending"
-        else:
-            verdict = "pending"
-
-        return ArbiterDecision(
-            entry_id=ai_entry_key(ctx.entry),
-            verdict=verdict,
-            reason=f"LLM裁决失败: {error_msg}，使用保守策略",
-            confidence=0.5,
-            suggested_action="人工审核" if verdict == "pending" else "打回重翻",
-            valid=False,
-        )
+    def _fallback_decision(self, ctx: ArbitrationContext, error_msg: str) -> ArbiterDecision:
+        return failed_arbitration(ctx, error_msg, strict_mode=self._strict_mode)
 
     def _build_arbitration_prompt(
         self,
@@ -696,109 +510,3 @@ class LLMArbiter:
             lines.append(f"Note: {polish.note}")
 
         return "\n".join(lines)
-
-    def _parse_arbitration_response(
-        self,
-        entry_id: str,
-        response: str,
-        evidence=None,
-    ) -> ArbiterDecision:
-        """解析裁决响应。"""
-        try:
-            # 提取JSON
-            json_match = re.search(r"\{[\s\S]*\}", response)
-            if json_match:
-                data = json.loads(json_match.group())
-            else:
-                data = json.loads(response)
-
-            verdict = data.get("verdict", "pending").lower()
-            if verdict not in ("pass", "reject", "pending"):
-                verdict = "pending"
-
-            return ArbiterDecision(
-                entry_id=entry_id,
-                verdict=verdict,
-                reason=data.get("reason", ""),
-                confidence=data.get("confidence", 0.5),
-                suggested_action=data.get("suggested_action", ""),
-                alternatives=data.get("alternatives", []),
-                **(
-                    review_fields(data) | review_result_fields(data, evidence, evidence.before_text if evidence else "")
-                ),
-            )
-
-        except (AttributeError, TypeError, json.JSONDecodeError):
-            return ArbiterDecision(
-                entry_id=entry_id,
-                verdict="pending",
-                reason=f"响应解析异常: {response[:200]}",
-                confidence=0.5,
-                suggested_action="建议人工确认",
-                valid=False,
-            )
-
-    def _parse_batch_arbitration_response(
-        self,
-        contexts: list[ArbitrationContext],
-        response: str,
-        evidence=None,
-    ) -> dict[str, ArbiterDecision]:
-        """解析批量裁决响应。"""
-        context_map = {
-            alias: ctx for ctx in contexts for alias in {str(ai_entry_id(ctx.entry)), str(ai_entry_key(ctx.entry))}
-        }
-        decisions = {}
-        duplicate_entry_ids: set[str] = set()
-
-        try:
-            payload = json.loads(response)
-            if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
-                raise TypeError("arbitration batch response must contain a results array")
-            data = payload["results"]
-
-            for item in data:
-                response_id = str(item.get("entry_id", ""))
-                ctx = context_map.get(response_id)
-                if ctx is None:
-                    continue
-                entry_id = str(ai_entry_id(ctx.entry))
-                if entry_id in decisions:
-                    duplicate_entry_ids.add(entry_id)
-                    continue
-
-                verdict = item.get("verdict", "pending").lower()
-                if verdict not in ("pass", "reject", "pending"):
-                    verdict = "pending"
-
-                decisions[entry_id] = ArbiterDecision(
-                    entry_id=entry_id,
-                    verdict=verdict,
-                    reason=item.get("reason", ""),
-                    confidence=item.get("confidence", 0.5),
-                    suggested_action=item.get("suggested_action", ""),
-                    alternatives=item.get("alternatives", []),
-                    **(
-                        review_fields(item)
-                        | review_result_fields(
-                            item,
-                            (evidence or {}).get(entry_id),
-                            evidence[entry_id].before_text if evidence and entry_id in evidence else "",
-                        )
-                    ),
-                )
-
-            for ctx in contexts:
-                entry_id = str(ai_entry_id(ctx.entry))
-                if entry_id in duplicate_entry_ids:
-                    decisions[entry_id] = self._fallback_decision(ctx, "批量响应重复返回该条目")
-                    continue
-                if entry_id not in decisions:
-                    decisions[entry_id] = self._fallback_decision(ctx, "批量响应缺少该条目")
-
-        except (AttributeError, TypeError, json.JSONDecodeError):
-            # JSON解析失败，所有条目使用fallback
-            for ctx in contexts:
-                decisions[ai_entry_id(ctx.entry)] = self._fallback_decision(ctx, "批量响应解析失败")
-
-        return decisions

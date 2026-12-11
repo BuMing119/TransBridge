@@ -11,7 +11,7 @@ from transbridge.application.contracts import OperationOutcome, RequestContext
 from transbridge.application.io.identity import Provenance
 from transbridge.application.io.mutation import ChangeSet, EntryPatch, MutationStatus
 from transbridge.application.translation.entry_alias import ai_entry_id
-from transbridge.application.translation.postprocess import PostProcessCandidate, ReportSnapshot
+from transbridge.application.translation.postprocess_snapshot import PostProcessCandidate, ReportSnapshot
 
 
 @dataclass(frozen=True)

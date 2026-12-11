@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import threading
 from types import SimpleNamespace
 
 from transbridge.ai_translator.project_terminology_adapter import (
@@ -10,6 +9,7 @@ from transbridge.ai_translator.project_terminology_adapter import (
 )
 from transbridge.ai_translator.term_database import TermDatabaseManager
 from transbridge.ai_translator.term_formats import TermEntry
+from transbridge.ai_translator.term_semantic_retriever import TermSemanticRetriever
 from transbridge.ai_translator.term_vector_index import TermVectorIndex
 from transbridge.application.io.identity import EntryKey, EntryRevision, SourceNamespace
 from transbridge.application.terminology.effective import (
@@ -168,7 +168,6 @@ def test_term_database_contextual_facade_scopes_plugin_entries_and_blocks_suppre
     manager._merged_terms = list(adapter.load(base, legacy).entries)
     manager._project_terminology_status = EffectiveSnapshotStatus.READY
     manager._retrieval_enabled = True
-    manager._vector_index = None
     manager._dynamic_db = SimpleNamespace(as_list=lambda: [])
 
     plugin_entry_context = SimpleNamespace(
@@ -206,8 +205,6 @@ def test_plugin_semantic_lookup_rebuilds_and_searches_the_scope_bound_index():
     manager._merged_terms = list(adapter.load(base, ()).entries)
     manager._load_completed = True
     manager._dynamic_db = SimpleNamespace(as_list=lambda: [])
-    manager._vector_snapshot_identity = adapter.snapshot_identity(base)
-    manager._vector_lock = threading.RLock()
 
     class _Index:
         available = True
@@ -224,7 +221,9 @@ def test_plugin_semantic_lookup_rebuilds_and_searches_the_scope_bound_index():
             assert texts == ["weapon"] and top_k == 3
             return {"weapon": (SimpleNamespace(term="Sword", translation=self.translation),)}
 
-    manager._vector_index = _Index()
+    manager._semantic_index = TermSemanticRetriever(
+        manager._snapshot_identity, manager._effective_terms, index=_Index(), identity=adapter.snapshot_identity(base)
+    )
 
     assert manager.semantic_match(["weapon"], top_k=3, context=base.for_plugin("plugin-a.esp")) == {"Sword": "插件剑"}
 

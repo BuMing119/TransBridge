@@ -8,7 +8,8 @@ import pytest
 from tests.ai_translator import test_prepared_names as support
 from transbridge.ai_translator.batch_planner import Batch
 from transbridge.ai_translator.prepared_names import PreparedName
-from transbridge.ai_translator.translation_reuse import admit_translation_reuse, select_translation_reuse
+from transbridge.ai_translator.translator.batch_runner import TranslationBatchRunner
+from transbridge.ai_translator.translator.reuse import admit_translation_reuse, select_translation_reuse
 from transbridge.application.translation import InMemoryTranslationCheckpointPort
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 
@@ -28,7 +29,7 @@ def test_later_round_reuse_is_persisted_before_first_model_call(make_translator,
     collection = TranslationEntryCollection([pending, reusable])
     snapshots, phases, batches = [], [], []
     original_chat = provider.chat
-    original_batch = translator._run_batch
+    original_batch = TranslationBatchRunner.run
 
     def chat(*args, **kwargs):
         checkpoint = port.load("reuse-first")
@@ -38,12 +39,12 @@ def test_later_round_reuse_is_persisted_before_first_model_call(make_translator,
         assert collection.get(reusable.identity).translation == ""
         return original_chat(*args, **kwargs)
 
-    def batch(value, *args, **kwargs):
+    def batch(runner, value, *args, **kwargs):
         batches.append(tuple(entry.identity for entry in value.entries))
-        return original_batch(value, *args, **kwargs)
+        return original_batch(runner, value, *args, **kwargs)
 
     monkeypatch.setattr(provider, "chat", chat)
-    monkeypatch.setattr(translator, "_run_batch", batch)
+    monkeypatch.setattr(TranslationBatchRunner, "run", batch)
     result = translator.translate(
         collection, None, lambda *_: None, Event(), stage_progress_callback=lambda *args: phases.append(args)
     )
@@ -68,13 +69,13 @@ def test_mixed_batch_sends_only_unresolved_entries_without_duplicate_candidates(
     translator._run_id_factory = lambda: "mixed-reuse"
     terms.exact[known.original] = "已有译文"
     batches = []
-    original_batch = translator._run_batch
+    original_batch = TranslationBatchRunner.run
 
-    def batch(value, *args, **kwargs):
+    def batch(runner, value, *args, **kwargs):
         batches.append(tuple(entry.identity for entry in value.entries))
-        return original_batch(value, *args, **kwargs)
+        return original_batch(runner, value, *args, **kwargs)
 
-    monkeypatch.setattr(translator, "_run_batch", batch)
+    monkeypatch.setattr(TranslationBatchRunner, "run", batch)
     result, collection = support._translate(translator, [known, pending])
 
     assert batches == [(pending.identity,)]

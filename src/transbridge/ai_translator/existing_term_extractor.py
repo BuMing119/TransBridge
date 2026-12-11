@@ -6,13 +6,13 @@ from __future__ import annotations
 from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
-import re
 import threading
 import time
-from typing import TYPE_CHECKING, Literal
-import unicodedata
+from typing import TYPE_CHECKING
 
+from transbridge.ai_translator.existing_term_selection import TermCandidate, TermConflictEvidence, select_existing_terms
 from transbridge.ai_translator.generated_term_writer import GeneratedTerms
+from transbridge.ai_translator.term_database import shared_term_pool_for
 from transbridge.ai_translator.term_formats import TermEntry
 from transbridge.ai_translator.term_validation import contains_term, valid_term_pair
 from transbridge.application.io.identity import EntryKey, SourceNamespace
@@ -37,8 +37,6 @@ EXISTING_TEXT_SOURCE = "existing_text"
 _DEFAULT_STALL_TIMEOUT_SECONDS = 90.0
 _DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 10.0
 
-_WHITESPACE_RE = re.compile(r"\s+")
-
 
 @dataclass(frozen=True)
 class ExistingTermSeedResult:
@@ -58,27 +56,6 @@ class ExistingTermSeedResult:
     @property
     def added_count(self) -> int:
         return self.direct_added + self.text_added
-
-
-@dataclass(frozen=True, slots=True)
-class TermConflictEvidence:
-    """One immutable entry-level explanation of a rejected terminology candidate."""
-
-    entry_key: EntryKey
-    term: str
-    observed_translation: str
-    canonical_translation: str
-    kind: Literal["candidate_internal", "effective_library"]
-    candidate_source: str = ""
-    candidate_context: str = ""
-    canonical_source: str = ""
-    canonical_context: str = ""
-
-
-@dataclass(frozen=True, slots=True)
-class _TermCandidate:
-    entry: TermEntry
-    entry_keys: tuple[EntryKey, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,7 +133,7 @@ class ExistingTermSeeder:
         dynamic_db = self._term_manager.get_dynamic_db()
         direct_terms = self._extract_direct_terms(eligible)
 
-        shared_pool = getattr(self._term_manager, "_shared_term_pool", None)
+        shared_pool = shared_term_pool_for(self._term_manager)
         text_extraction_attempted = shared_pool is not None or not any(
             entry.source == EXISTING_TEXT_SOURCE for entry in dynamic_db.as_list()
         )
@@ -219,31 +196,12 @@ class ExistingTermSeeder:
             if log_callback:
                 log_callback("术语初始化：检测到 existing_text 结果，本次跳过 LLM 抽取")
 
-        merged, conflicts, conflict_records = _merge_without_conflicts([*direct_terms, *text_terms])
-        accepted: list[_TermCandidate] = []
-        skipped_existing = 0
-        for candidate in merged:
-            term = candidate.entry
-            canonical = _lookup_effective_term(self._term_manager, term.term)
-            if canonical is not None:
-                if _normalized_translation(canonical.translation) == _normalized_translation(term.translation):
-                    skipped_existing += 1
-                    continue
-                conflicts += 1
-                conflict_records.extend(
-                    _library_conflict_records(
-                        candidate,
-                        canonical,
-                    )
-                )
-                continue
-            # Transitional compatibility until TermDatabaseManager implements
-            # resolve_term(term) -> TermEntry | None.
-            if self._term_manager.has_term(term.term):
-                skipped_existing += 1
-                continue
-            accepted.append(candidate)
-
+        selection = select_existing_terms(
+            [*direct_terms, *text_terms],
+            resolve=getattr(self._term_manager, "resolve_term", None),
+            has_term=lambda term: self._term_manager.has_term(term),
+        )
+        accepted = selection.accepted
         added_by_source = {
             source: sum(candidate.entry.source == source for candidate in accepted)
             for source in (EXISTING_NAME_SOURCE, EXISTING_TEXT_SOURCE)
@@ -270,25 +228,25 @@ class ExistingTermSeeder:
         return ExistingTermSeedResult(
             direct_added=added_by_source[EXISTING_NAME_SOURCE],
             text_added=added_by_source[EXISTING_TEXT_SOURCE],
-            conflicts=conflicts,
-            skipped_existing=skipped_existing,
+            conflicts=selection.conflicts,
+            skipped_existing=selection.skipped_existing,
             text_extraction_attempted=text_extraction_attempted,
             text_batches_completed=text_batches_completed,
             text_batches_total=text_batches_total,
             error=str(extraction_error) if extraction_error is not None else None,
-            conflict_records=tuple(conflict_records),
+            conflict_records=selection.conflict_records,
         )
 
     @staticmethod
-    def _extract_direct_terms(entries: list[TranslationEntry]) -> list[_TermCandidate]:
-        terms: list[_TermCandidate] = []
+    def _extract_direct_terms(entries: list[TranslationEntry]) -> list[TermCandidate]:
+        terms: list[TermCandidate] = []
         for entry in entries:
             context = entry.context or ""
             context_base = context.split("|", 1)[0]
             if context_base not in AUTO_TERM_CONTEXTS or not valid_term_pair(entry.original, entry.translation):
                 continue
             terms.append(
-                _TermCandidate(
+                TermCandidate(
                     entry=TermEntry(
                         term=entry.original.strip(),
                         translation=entry.translation.strip(),
@@ -320,16 +278,16 @@ class ExistingTermSeeder:
         log_callback: Callable[[str], None] | None,
         stop_event: threading.Event | None,
         pause_event: threading.Event | None,
-    ) -> tuple[list[_TermCandidate], int, bool, Exception | None]:
+    ) -> tuple[list[TermCandidate], int, bool, Exception | None]:
         if not batches:
             return [], 0, False, None
 
         total = len(batches)
         completed = 0
-        results: dict[int, list[_TermCandidate]] = {}
+        results: dict[int, list[TermCandidate]] = {}
         next_batch = 0
-        futures: dict[Future[list[_TermCandidate]], ContentBatch[_ExistingTextPair]] = {}
-        submitted_at: dict[Future[list[_TermCandidate]], float] = {}
+        futures: dict[Future[list[TermCandidate]], ContentBatch[_ExistingTextPair]] = {}
+        submitted_at: dict[Future[list[TermCandidate]], float] = {}
         cancelled = False
         extraction_error: Exception | None = None
         abort_event = threading.Event()
@@ -446,7 +404,7 @@ class ExistingTermSeeder:
         if extraction_error is not None:
             return [], completed, False, extraction_error
 
-        terms: list[_TermCandidate] = []
+        terms: list[TermCandidate] = []
         for batch_index in range(total):
             terms.extend(results[batch_index])
         return terms, completed, False, None
@@ -470,14 +428,14 @@ class ExistingTermSeeder:
         stop_event: threading.Event | None,
         pause_event: threading.Event | None,
         abort_event: threading.Event,
-    ) -> list[_TermCandidate]:
+    ) -> list[TermCandidate]:
         if not _wait_until_runnable(stop_event, pause_event, abort_event):
             raise _ExtractionCancelled
         extracted = self._noun_extractor.extract(
             [pair.as_payload() for pair in batch.items],
             raise_on_error=True,
         )
-        candidates: list[_TermCandidate] = []
+        candidates: list[TermCandidate] = []
         for entry in extracted:
             entry_keys = tuple(
                 pair.entry_key
@@ -489,7 +447,7 @@ class ExistingTermSeeder:
             if not entry_keys:
                 continue
             candidates.append(
-                _TermCandidate(
+                TermCandidate(
                     entry=TermEntry(
                         term=entry.term,
                         translation=entry.translation,
@@ -553,102 +511,6 @@ def _is_eligible_existing_entry(entry: TranslationEntry) -> bool:
     return bool(
         entry.original.strip() and entry.translation.strip() and entry.stage not in {STAGE_HIDDEN, STAGE_QUESTIONABLE}
     )
-
-
-def _normalized_source(value: str) -> str:
-    return _WHITESPACE_RE.sub(" ", unicodedata.normalize("NFKC", value)).strip().casefold()
-
-
-def _normalized_translation(value: str) -> str:
-    return _WHITESPACE_RE.sub(" ", unicodedata.normalize("NFKC", value)).strip()
-
-
-def _merge_without_conflicts(
-    candidates: list[_TermCandidate],
-) -> tuple[list[_TermCandidate], int, list[TermConflictEvidence]]:
-    grouped: dict[str, dict[str, _TermCandidate]] = {}
-    for candidate in candidates:
-        entry = candidate.entry
-        term = entry.term.strip()
-        translation = entry.translation.strip()
-        if not term or not translation:
-            continue
-        source_key = _normalized_source(term)
-        target_key = _normalized_translation(translation)
-        translations = grouped.setdefault(source_key, {})
-        existing = translations.get(target_key)
-        if existing is None:
-            translations[target_key] = candidate
-        else:
-            translations[target_key] = _TermCandidate(
-                entry=existing.entry,
-                entry_keys=_unique_keys((*existing.entry_keys, *candidate.entry_keys)),
-            )
-
-    merged: list[_TermCandidate] = []
-    conflicts = 0
-    records: list[TermConflictEvidence] = []
-    for translations in grouped.values():
-        if len(translations) != 1:
-            conflicts += 1
-            records.extend(_internal_conflict_records(tuple(translations.values())))
-            continue
-        merged.append(next(iter(translations.values())))
-    return merged, conflicts, records
-
-
-def _internal_conflict_records(candidates: tuple[_TermCandidate, ...]) -> list[TermConflictEvidence]:
-    records: list[TermConflictEvidence] = []
-    reference = candidates[0]
-    alternative = candidates[1]
-    for candidate in candidates:
-        canonical = alternative if candidate is reference else reference
-        records.extend(
-            TermConflictEvidence(
-                entry_key=entry_key,
-                term=candidate.entry.term,
-                observed_translation=candidate.entry.translation,
-                canonical_translation=canonical.entry.translation,
-                kind="candidate_internal",
-                candidate_source=candidate.entry.source,
-                candidate_context=candidate.entry.context,
-                canonical_source=canonical.entry.source,
-                canonical_context=canonical.entry.context,
-            )
-            for entry_key in candidate.entry_keys
-        )
-    return records
-
-
-def _library_conflict_records(candidate: _TermCandidate, canonical: TermEntry) -> list[TermConflictEvidence]:
-    return [
-        TermConflictEvidence(
-            entry_key=entry_key,
-            term=candidate.entry.term,
-            observed_translation=candidate.entry.translation,
-            canonical_translation=canonical.translation,
-            kind="effective_library",
-            candidate_source=candidate.entry.source,
-            candidate_context=candidate.entry.context,
-            canonical_source=canonical.source,
-            canonical_context=canonical.context,
-        )
-        for entry_key in candidate.entry_keys
-    ]
-
-
-def _lookup_effective_term(term_manager: TermDatabaseManager, term: str) -> TermEntry | None:
-    lookup = getattr(term_manager, "resolve_term", None)
-    if not callable(lookup):
-        return None
-    result = lookup(term)
-    if result is not None and not isinstance(result, TermEntry):
-        raise TypeError("resolve_term() must return TermEntry or None")
-    return result
-
-
-def _unique_keys(keys: tuple[EntryKey, ...]) -> tuple[EntryKey, ...]:
-    return tuple(dict.fromkeys(keys))
 
 
 __all__ = [

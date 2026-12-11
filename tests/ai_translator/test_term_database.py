@@ -10,7 +10,8 @@ import pytest
 
 from transbridge.ai_translator.prompt_builder import PromptBuilder
 from transbridge.ai_translator.term_database import TermDatabaseManager, TermEntry
-from transbridge.ai_translator.translation_request import translation_request
+from transbridge.ai_translator.term_semantic_retriever import TermSemanticRetriever
+from transbridge.ai_translator.translator.request import translation_request
 
 
 def _entry(key: str, original: str):
@@ -20,8 +21,10 @@ def _entry(key: str, original: str):
 def _manager(terms: list[TermEntry], vector_index=None) -> TermDatabaseManager:
     manager = object.__new__(TermDatabaseManager)
     manager._retrieval_enabled = True
-    manager._vector_index = vector_index
     manager._effective_terms = lambda: terms
+    manager._semantic_index = TermSemanticRetriever(
+        manager._snapshot_identity, manager._effective_terms, index=vector_index
+    )
     return manager
 
 
@@ -228,11 +231,11 @@ def test_request_separates_ranked_candidates_after_fresh_terms_arrive(contextual
         }
 
     manager = _manager([], SimpleNamespace(available=True, search_hybrid_batch=search, search_batch=search))
-    manager._uses_project_context = lambda: contextual
+    manager.uses_project_context = lambda: contextual
     manager.lookup_context_for_entry = lambda _entry: None
     manager._snapshot_identity = lambda _context: "legacy-global"
-    manager._vector_lock = Lock()
     shared_terms = {}
+    events = []
     request = translation_request(
         manager=manager,
         builder=PromptBuilder(),
@@ -244,10 +247,14 @@ def test_request_separates_ranked_candidates_after_fresh_terms_arrive(contextual
         required_terms={},
         effective_required={},
         log=lambda _: None,
+        prepared=lambda: events.append("prepared"),
+        stream=lambda _: events.append("stream"),
     )
     matches = request.prepare()
+    assert events == []
     shared_terms["Hero"] = "英雄"
     messages = request.finalize(matches)
+    assert events[:2] == ["prepared", "stream"]
     payload = json.loads(messages[-1]["content"].split("<translation_entries>")[1].split("</translation_entries>")[0])
 
     assert "related_terms" in messages[0]["content"]

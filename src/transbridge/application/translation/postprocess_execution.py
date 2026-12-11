@@ -14,7 +14,8 @@ from transbridge.application.io.publish import PublishCommitGuard
 from .candidate_checkpoint import TranslationCheckpointPort
 from .commit import CommitTranslations, CommitTranslationsRequest
 from .models import TranslationAction
-from .postprocess import PostProcessWorkload, ReportSnapshot
+from .postprocess import PostProcessWorkload
+from .postprocess_snapshot import ReportSnapshot
 from .workload_models import (
     CandidateSet,
     CandidateTranslation,

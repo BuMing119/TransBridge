@@ -17,6 +17,7 @@ from pathlib import Path
 import re
 from unittest.mock import patch
 
+from transbridge.ai_translator.post_processor.arbitration_response import parse_batch_arbitration_response
 from transbridge.ai_translator.post_processor.llm_arbiter import (
     ArbitrationContext,
     LLMArbiter,
@@ -63,7 +64,7 @@ def _entry(eid: str, original: str, translation: str, context: str | None = "NPC
 
 def _make_arbiter(llm: _CapturingLLM, strict_mode: bool = False) -> LLMArbiter:
     with patch(
-        "transbridge.ai_translator.post_processor.llm_arbiter._get_prompts_dir",
+        "transbridge.ai_translator.prompt_resources.get_prompts_dir",
         return_value=_PROMPTS_DIR,
     ):
         return LLMArbiter(
@@ -340,7 +341,7 @@ def test_batch_duplicate_result_falls_back_to_pending():
         ]
     })
 
-    decision = _make_arbiter(_CapturingLLM())._parse_batch_arbitration_response([context], response)["e1"]
+    decision = parse_batch_arbitration_response([context], response, strict_mode=False)["e1"]
 
     assert decision.verdict == "pending"
     assert "重复" in decision.reason

@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
-from transbridge.ai_translator.term_database import DynamicTermDatabase, TermDatabaseManager
+from transbridge.ai_translator.term_database import DynamicTermDatabase, TermDatabaseManager, TermEntry
 from transbridge.paratranz.config_manager import LLMConfig
 
 
@@ -209,3 +209,25 @@ def test_corrupt_local_source_falls_back_to_existing_source_cache(monkeypatch, t
     source, count, detail = second_manager.get_load_log()[0]
     assert (source, count) == ("json", 1)
     assert detail is not None and detail.startswith("from cache (source failed:")
+
+
+def test_failed_merged_cache_replacement_preserves_last_complete_snapshot(monkeypatch, tmp_path, caplog):
+    _redirect_term_data(monkeypatch, tmp_path)
+    manager = TermDatabaseManager(_config(term_priority=["json"]), "Cache.esp")
+    previous = TermEntry("Dragon", "旧译", "json", metadata={"vendor": "example"})
+    manager.save_merged_cache([previous])
+    target = tmp_path / "ai_translator" / "Cache" / "cache" / "merged_terms.json"
+    initial = target.read_bytes()
+    assert json.loads(initial)["sources"] == ["json"]
+
+    def fail_replace(self, destination):
+        assert destination == target
+        raise OSError("replacement unavailable")
+
+    monkeypatch.setattr(Path, "replace", fail_replace)
+    manager.save_merged_cache([])
+
+    assert "replacement unavailable" in caplog.text
+    assert target.read_bytes() == initial
+    assert TermDatabaseManager.load_merged_cache("Cache.esp") == [previous]
+    assert list(target.parent.iterdir()) == [target]

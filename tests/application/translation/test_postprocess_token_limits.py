@@ -4,7 +4,7 @@ import hashlib
 import threading
 from types import SimpleNamespace
 
-from transbridge.ai_translator.translator import AutoTranslator
+from transbridge.ai_translator.translator.run_terms import TranslationRunTerms
 from transbridge.application.io import EntryKey, EntryRevision, SourceNamespace
 from transbridge.application.translation.postprocess import PostProcessCandidate
 from transbridge.application.translation.postprocess_stages import (
@@ -83,11 +83,16 @@ def test_dialogue_term_extraction_rebatches_and_sends_oversized_alone() -> None:
             self.calls.append(pairs)
             return []
 
-    translator = object.__new__(AutoTranslator)
-    translator._cfg = SimpleNamespace(
-        llm_config=SimpleNamespace(model="unknown-compatible-model", max_tokens_per_batch=6)
+    extractor = Extractor()
+    terms = TranslationRunTerms(
+        manager=None,
+        config=SimpleNamespace(model="unknown-compatible-model", max_tokens_per_batch=6),
+        extractor=extractor,
+        save_terms=None,
+        in_flight={},
+        lock=threading.Lock(),
+        defer_publication=False,
     )
-    translator._extractor = Extractor()
     entries = [
         SimpleNamespace(id="one", identity=EntryKey(SourceNamespace.legacy(), "one"), original="a"),
         SimpleNamespace(id="two", identity=EntryKey(SourceNamespace.legacy(), "two"), original="b"),
@@ -95,7 +100,7 @@ def test_dialogue_term_extraction_rebatches_and_sends_oversized_alone() -> None:
     ]
     logs: list[str] = []
 
-    translator._extract_dialogue_terms(
+    terms.publish_dialogue(
         entries,
         {"one": "甲", "two": "乙", "long": "很长"},
         SimpleNamespace(new_dynamic_terms=0),
@@ -103,7 +108,7 @@ def test_dialogue_term_extraction_rebatches_and_sends_oversized_alone() -> None:
         logs.append,
     )
 
-    assert translator._extractor.calls == [
+    assert extractor.calls == [
         [{"original": "a", "translation": "甲"}],
         [{"original": "b", "translation": "乙"}],
         [{"original": "too-long", "translation": "很长"}],

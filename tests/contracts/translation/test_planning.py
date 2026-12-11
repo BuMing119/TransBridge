@@ -193,9 +193,8 @@ def test_legacy_term_manager_disabled_path_loads_no_corpus_or_vector(tmp_path, m
 
     manager = term_database.TermDatabaseManager(config, "fixture.esp")
     monkeypatch.setattr(
-        manager,
-        "_init_vector_index",
-        lambda: (_ for _ in ()).throw(AssertionError("disabled retrieval initialized vector")),
+        "transbridge.infra.embedding_client.create_embedding_client",
+        lambda *_: pytest.fail("disabled retrieval initialized vector"),
     )
 
     assert manager.load_all() == {}

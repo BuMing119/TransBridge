@@ -9,7 +9,7 @@ from typing import Any
 
 from transbridge.application.io import EntryKey
 
-from .postprocess import PostProcessCandidate
+from .postprocess_snapshot import PostProcessCandidate
 from .proofread_advisory import REVIEW_CONTRACT_VERSION, REVIEW_STATUSES, has_review_evidence
 
 

@@ -82,7 +82,7 @@ def _make_checker(
     terms: _StubTermManager | None = None,
 ) -> QualityGateChecker:
     with patch(
-        "transbridge.ai_translator.post_processor.quality_gate._get_prompts_dir",
+        "transbridge.ai_translator.prompt_resources.get_prompts_dir",
         return_value=_PROMPTS_DIR,
     ):
         return QualityGateChecker(

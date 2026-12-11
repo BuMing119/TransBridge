@@ -12,7 +12,9 @@ from transbridge.ai_translator.project_terminology_adapter import (
     ProjectTerminologyAdapter,
 )
 from transbridge.ai_translator.term_database import DynamicTermDatabase, TermDatabaseManager
+from transbridge.ai_translator.term_semantic_retriever import TermSemanticRetriever
 from transbridge.ai_translator.translator import AutoTranslator, TranslatorConfig
+from transbridge.ai_translator.translator.run_terms import TranslationRunTerms
 from transbridge.application.terminology.effective import (
     EffectiveSnapshotStatus,
     EffectiveTerminologySnapshot,
@@ -79,7 +81,9 @@ def test_disabled_retrieval_does_not_query_or_rebuild_an_existing_vector_index(t
         def build_index(self, *_args, **_kwargs):
             raise AssertionError("disabled retrieval must not build a vector index")
 
-    manager._vector_index = UnavailableIndex()
+    manager._semantic_index = TermSemanticRetriever(
+        manager._snapshot_identity, manager._effective_terms, index=UnavailableIndex()
+    )
     assert manager.semantic_match(["Sword"]) == {}
     assert manager.rebuild_vector_index() is False
 
@@ -121,9 +125,12 @@ def test_disabled_retrieval_translates_with_model_instead_of_project_direct_fill
             pass
 
     client = Client()
+    shared_terms = {}
     translator = AutoTranslator(
         TranslatorConfig(config, "fixture.esp"),
         llm_client=client,
+        shared_in_flight_terms=shared_terms,
+        shared_in_flight_lock=threading.Lock(),
         effective_terminology=adapter,
         terminology_context=context,
         candidate_checkpoint=InMemoryTranslationCheckpointPort(),
@@ -132,8 +139,8 @@ def test_disabled_retrieval_translates_with_model_instead_of_project_direct_fill
     def reject_term_updates(*_args, **_kwargs):
         pytest.fail("disabled retrieval must not update or extract terms")
 
-    monkeypatch.setattr(translator, "_update_dynamic_terms", reject_term_updates)
-    monkeypatch.setattr(translator, "_extract_dialogue_terms", reject_term_updates)
+    monkeypatch.setattr(TranslationRunTerms, "publish_names", reject_term_updates)
+    monkeypatch.setattr(TranslationRunTerms, "publish_dialogue", reject_term_updates)
     result = translator.translate(collection, None, lambda *_args: None, threading.Event())
 
     assert result.success_count == 2 and result.failed_count == 0
@@ -141,4 +148,4 @@ def test_disabled_retrieval_translates_with_model_instead_of_project_direct_fill
     assert client.calls == (1 if response_shape == "complete" else 2)
     assert all(collection.get(entry.identity).translation == "模型译文" for entry in entries)
     assert translator._term_mgr._dynamic_db is None
-    assert translator._in_flight_terms == {}
+    assert shared_terms == {}

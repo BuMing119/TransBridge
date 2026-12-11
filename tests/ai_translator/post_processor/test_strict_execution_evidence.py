@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -15,6 +16,34 @@ from transbridge.ai_translator.post_processor.quality_gate import QualityGateChe
 from transbridge.application.translation.ai_execution_profile import AiExecutionProfile
 from transbridge.config.llm import LLMConfig
 from transbridge.converter.translation_entry import TranslationEntry
+
+
+def test_stop_releases_a_paused_postprocessor_without_a_resume():
+    processor = PostProcessor()
+    processor.register_checker(SimpleNamespace(check=lambda entry: ()))
+    pause, stop, paused = threading.Event(), threading.Event(), threading.Event()
+    messages = []
+
+    def log(message):
+        messages.append(message)
+        if "已暂停" in message:
+            paused.set()
+
+    worker = threading.Thread(
+        target=processor.process_entries,
+        args=([_entry()],),
+        kwargs={"pause_event": pause, "stop_event": stop, "log_callback": log},
+    )
+    worker.start()
+    try:
+        assert paused.wait(2)
+        stop.set()
+        worker.join(1)
+        assert not worker.is_alive()
+        assert not any("已恢复" in message for message in messages)
+    finally:
+        pause.set()
+        worker.join(2)
 
 
 def _pipeline(stage, operation):

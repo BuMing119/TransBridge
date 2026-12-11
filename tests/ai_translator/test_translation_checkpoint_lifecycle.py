@@ -7,7 +7,7 @@ import pytest
 
 from tests.ai_translator import test_prepared_names as support
 from transbridge.ai_translator.batch_planner import Batch, BatchPlan
-from transbridge.application.translation import FilesystemTranslationCheckpointPort
+from transbridge.application.translation import FilesystemTranslationCheckpointPort, InMemoryTranslationCheckpointPort
 from transbridge.application.translation.task_candidate_recovery import source_digest
 from transbridge.application.translation.task_scope import SourceTask
 from transbridge.config.llm import LLMConfig
@@ -24,6 +24,27 @@ class _SerialBatches:
                 if stop_event.is_set():
                     return
                 operation(batch)
+
+
+def test_nested_translation_keeps_each_runs_own_candidates(make_translator):
+    checkpoints = InMemoryTranslationCheckpointPort()
+    translator, _provider, _terms = make_translator(checkpoint=checkpoints)
+    identities = iter(("outer", "inner"))
+    translator._run_id_factory = lambda: next(identities)
+    outer = TranslationEntryCollection([support._entry("first", original="First")])
+    inner = TranslationEntryCollection([support._entry("second", original="Second")])
+    nested = []
+
+    def progress(_done, _total, _message, *_counts):
+        if not nested:
+            nested.append(translator.translate(inner, None, lambda *_: None, Event()))
+
+    result = translator.translate(outer, None, progress, Event())
+
+    assert [entry.entry_key.local_key for entry in checkpoints.load("outer").candidates] == ["first"]
+    assert [entry.entry_key.local_key for entry in checkpoints.load("inner").candidates] == ["second"]
+    assert result.success_count == nested[0].success_count == 1
+    assert not result.failed_entries and not nested[0].failed_entries
 
 
 @pytest.mark.parametrize("existing", [False, True], ids=["no-legacy-files", "legacy-files-retained"])

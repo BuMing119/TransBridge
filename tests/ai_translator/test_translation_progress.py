@@ -17,7 +17,8 @@ from transbridge.converter.translation_entry_collection import TranslationEntryC
 
 @pytest.mark.parametrize("strategy", ["proofread", "strict", "disabled"])
 def test_translation_replaces_full_progress_before_postprocess_request(monkeypatch, tmp_path, strategy):
-    from transbridge.ai_translator import existing_term_extractor, noun_extractor, term_database, translator
+    from transbridge.ai_translator import existing_term_extractor, noun_extractor, term_database
+    from transbridge.ai_translator.translator import auto_translator
 
     events, logs = [], []
     elapsed = [0.0]
@@ -74,7 +75,7 @@ def test_translation_replaces_full_progress_before_postprocess_request(monkeypat
     monkeypatch.setattr(term_database, "TermDatabaseManager", lambda **kwargs: Terms())
     monkeypatch.setattr(noun_extractor, "NounExtractor", lambda *args, **kwargs: None)
     monkeypatch.setattr(existing_term_extractor, "should_seed_existing_terms", lambda *args: False)
-    monkeypatch.setattr(translator.time, "perf_counter", lambda: elapsed[0])
+    monkeypatch.setattr(auto_translator.time, "perf_counter", lambda: elapsed[0])
     collection = TranslationEntryCollection([TranslationEntry("one", "one", "Hello", "", 0, "BOOK:DESC")])
     config = LLMConfig(
         retrieval_enabled=False,

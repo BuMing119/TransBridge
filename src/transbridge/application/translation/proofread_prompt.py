@@ -10,7 +10,7 @@ from transbridge.ai_translator.structured_schemas import PROOFREAD_OUTPUT_SCHEMA
 from transbridge.application.contracts import Diagnostic
 from transbridge.infra.llm_structured_outputs import attach_structured_output_directive
 
-from .postprocess import PostProcessCandidate
+from .postprocess_snapshot import PostProcessCandidate
 from .proofread_advisory import prepare_review_candidate
 from .proofread_feedback import recovery_feedback
 

@@ -152,6 +152,19 @@ def test_search_filters_inactive_rows(index):
     assert all(r.term != "Jarl" for r in results)
 
 
+def test_single_and_batch_keep_first_active_variant_and_filter_low_scores(index):
+    index.build_index(_make_terms())
+    index._inactive_rows.add(index._row_map["Whiterun"])
+    rows = [index._row_map[name] for name in ("Whiterun", "Dragons", "Dragon", "Jarl")]
+    scores = [0.99, 0.9, 0.8, 0.4]
+    with patch.object(index._index, "search", return_value=(np.array([scores]), np.array([rows]))):
+        hits = index.search("query", top_k=3)
+        assert [(hit.term, hit.translation, hit.matched_variant, hit.similarity) for hit in hits] == [
+            ("Dragon", "龙", "Dragons", 0.9)
+        ]
+        assert index.search_batch(["query"], top_k=3) == {"query": hits}
+
+
 def test_cache_hit_skips_encode(index):
     """Story 2 验收：编码缓存命中时跳过 encode。"""
     index.build_index(_make_terms())
@@ -199,6 +212,25 @@ def test_load_index_rebuilds_row_map(tmp_path):
     # 融合检索向量分不丢失（不会退化为纯 BM25）
     results = idx2.search_hybrid("Dragon", top_k=3)
     assert any(r.term == "Dragon" for r in results)
+
+
+def test_soft_deleted_rows_stay_deleted_after_reopen_and_can_be_readded(tmp_path):
+    def create():
+        value = TermVectorIndex("Deleted.esp", _FakeEmbeddingClient(), similarity_threshold=0)
+        value._index_path = str(tmp_path / "rows.faiss")
+        value._meta_path = str(tmp_path / "rows.json")
+        return value
+
+    terms = [TermEntry(f"Castle {n}", f"城堡 {n}", "test") for n in range(10)] + _make_terms()
+    first = create()
+    assert first.build_index(terms)
+    assert first.build_index(terms[:-1])
+    reopened = create()
+    assert reopened.build_index(terms[:-1])
+    assert not reopened._embedding_client.encode_calls
+    assert "Jarl" not in {hit.term for hit in reopened.search("Jarl", top_k=10)}
+    assert first.build_index(terms)
+    assert "Jarl" in {hit.term for hit in first.search("Jarl", top_k=10)}
 
 
 def test_embedding_identity_change_rebuilds_persisted_index(tmp_path):

@@ -17,7 +17,7 @@ import uuid
 from transbridge.converter.translation_entry import STAGE_QUESTIONABLE
 from transbridge.filesystem_paths import native_path, sqlite_uri
 
-from .postprocess import PostProcessCandidate
+from .postprocess_snapshot import PostProcessCandidate
 from .proofread_advisory import has_review_evidence, prepare_review_candidate
 from .protected_syntax import protected_syntax_matches
 

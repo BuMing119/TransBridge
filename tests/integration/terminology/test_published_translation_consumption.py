@@ -12,7 +12,10 @@ from transbridge.ai_translator.project_terminology_adapter import (
 from transbridge.ai_translator.project_terminology_runtime import resolve_project_terminology
 from transbridge.ai_translator.term_database import TermDatabaseManager
 from transbridge.ai_translator.term_formats import TermEntry
-from transbridge.ai_translator.translator import AutoTranslator, TranslationResult, TranslatorConfig
+from transbridge.ai_translator.term_semantic_retriever import TermSemanticRetriever
+from transbridge.ai_translator.translator import TranslationResult
+from transbridge.ai_translator.translator.batch_runner import TranslationBatchRunner
+from transbridge.ai_translator.translator.run_terms import TranslationRunTerms
 from transbridge.application.terminology.effective import (
     EffectiveSnapshotStatus,
     SnapshotEffectiveTerminologyPort,
@@ -89,7 +92,7 @@ def _manager(adapter: ProjectTerminologyAdapter) -> TermDatabaseManager:
     manager._merged_terms = list(projected.entries)
     manager._project_terminology_status = projected.status
     manager._retrieval_enabled = True
-    manager._vector_index = None
+    manager._semantic_index = TermSemanticRetriever(manager._snapshot_identity, manager._effective_terms)
     manager._dynamic_db = SimpleNamespace(as_list=lambda: [])
     manager._load_completed = True
     return manager
@@ -130,13 +133,21 @@ def test_formal_publish_is_consumed_by_the_next_real_translator_batch_with_scope
             accepted.append(dict(values))
             return SimpleNamespace(accepted=len(values))
 
-    translator = object.__new__(AutoTranslator)
-    translator._cfg = TranslatorConfig(LLMConfig(retrieval_enabled=True), "plugin-a.esp")
-    translator._term_mgr = manager
-    translator._candidate_session = _CandidateSession()
+    terms = TranslationRunTerms(
+        manager=manager,
+        config=LLMConfig(retrieval_enabled=True),
+        extractor=None,
+        save_terms=None,
+        in_flight={},
+        lock=threading.Lock(),
+        defer_publication=False,
+    )
+    runner = TranslationBatchRunner(
+        client=None, builder=None, session=_CandidateSession(), max_output_tokens=0, prepared_names={}, terms=terms
+    )
     result = TranslationResult()
 
-    translated = translator._run_batch(
+    translated = runner.run(
         Batch([global_entry, plugin_entry], "其他"),
         collection,
         result,

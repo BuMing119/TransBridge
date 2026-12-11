@@ -15,12 +15,9 @@ Prompt 构建器与响应解析器。
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import re
 from string import Template
-import tomllib
 from typing import TYPE_CHECKING, Literal
-import warnings
 
 from transbridge.application.translation.entry_alias import ai_entry_key
 
@@ -29,8 +26,8 @@ if TYPE_CHECKING:
 
     from transbridge.converter.translation_entry import TranslationEntry
 
-from transbridge.config.language_profiles import LanguageProfile, load_language_profile
-from transbridge.config.paths import get_data_resource_dir
+from transbridge.ai_translator.prompt_resources import load_prompt_toml
+from transbridge.config.language_profiles import LanguageProfile, get_prompts_dir, load_language_profile
 from transbridge.infra.llm_structured_outputs import attach_structured_output_directive
 from transbridge.infra.prompt_cache import (
     attach_prompt_cache_directive,
@@ -115,26 +112,6 @@ _DEFAULT_EXTRACTION_SYSTEM = (
 _DEFAULT_EXTRACTION_USER = "Extract proper nouns from the following source-translation pairs:\n$pairs_json"
 
 
-# ── TOML 加载 ────────────────────────────────────────────────────────────────
-
-
-def _get_prompts_dir() -> Path:
-    """定位 data/prompts/ 目录，兼容开发环境和 PyInstaller 打包环境。"""
-
-    return Path(get_data_resource_dir("prompts"))
-
-
-def _load_toml(path: Path) -> dict:
-    try:
-        with open(path, "rb") as f:
-            return tomllib.load(f)
-    except FileNotFoundError:
-        return {}
-    except Exception as e:
-        warnings.warn(f"加载 {path.name} 失败，使用内置默认提示词：{e}")
-        return {}
-
-
 # ── 截断 JSON 容错提取 ────────────────────────────────────────────────────────
 
 
@@ -181,11 +158,11 @@ class PromptBuilder:
     """
 
     def __init__(self, game_profile: str = "skyrim_se", target_lang: str = "zh_CN") -> None:
-        prompts_dir = _get_prompts_dir()
-        game_data = _load_toml(prompts_dir / "games" / f"{game_profile}.toml")
+        prompts_dir = get_prompts_dir()
+        game_data = load_prompt_toml(prompts_dir / "games" / f"{game_profile}.toml")
         language = load_language_profile(target_lang, prompts_dir=prompts_dir)
-        translation_data = _load_toml(prompts_dir / "translation" / "default.toml")
-        extraction_data = _load_toml(prompts_dir / "extraction" / "default.toml")
+        translation_data = load_prompt_toml(prompts_dir / "translation" / "default.toml")
+        extraction_data = load_prompt_toml(prompts_dir / "extraction" / "default.toml")
 
         game = game_data.get("game", {})
         trans = translation_data.get("translation", {})

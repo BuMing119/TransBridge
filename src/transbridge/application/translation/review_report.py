@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 import json
 
-from .postprocess import ReportSnapshot
+from .postprocess_snapshot import ReportSnapshot
 
 REVIEW_STATUS_LABELS = {
     "revised": "AI 已修订",

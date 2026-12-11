@@ -9,7 +9,8 @@ import logging
 from threading import RLock
 from typing import TYPE_CHECKING
 
-from .dynamic_term_transaction import dynamic_term_transaction
+from .dynamic_term_db import dynamic_term_transaction
+from .term_database import shared_term_pool_for
 from .term_publication_conflict import TermPublicationConflict
 
 if TYPE_CHECKING:
@@ -44,7 +45,7 @@ class GeneratedTermWriter:
         try:
             return self._save(terms, observer=observer, context=context, scope_plugin_id=scope_plugin_id)
         except TermPublicationConflict as exc:
-            pool = getattr(self._manager, "_shared_term_pool", None)
+            pool = shared_term_pool_for(self._manager)
             if pool is not None:
                 pool.record_publication_conflict(
                     terms,
@@ -65,7 +66,7 @@ class GeneratedTermWriter:
         # keeps writes and notifications ordered for standalone translators.
         with (self._access or nullcontext)(), self._lock:
             database = self._manager.get_dynamic_db()
-            pool = getattr(self._manager, "_shared_term_pool", None)
+            pool = shared_term_pool_for(self._manager)
             if pool is not None:
                 lookup = context or getattr(self._manager, "_terminology_context", None)
                 plugin_id = scope_plugin_id or getattr(self._manager, "_generated_term_plugin_id", None)
