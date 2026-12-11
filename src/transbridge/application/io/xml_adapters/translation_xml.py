@@ -1,5 +1,4 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""EET and xTranslator XML adapters sharing snapshot mapping and template writes."""
 
 from __future__ import annotations
 
@@ -10,17 +9,10 @@ from pathlib import Path
 import re
 import xml.etree.ElementTree as ET
 
-from transbridge.application.contracts import (
-    Diagnostic,
-    OperationCounts,
-    OperationOutcome,
-    OperationResult,
-)
-from transbridge.converter.translation_entry import STAGE_TRANSLATED, TranslationEntry
-from transbridge.parser.eet_parser import EET_XmlParser
-from transbridge.parser.xt import XT_XmlParser
+from transbridge.application.contracts import Diagnostic, OperationCounts, OperationOutcome, OperationResult
+from transbridge.converter.translation_entry import TranslationEntry
 
-from .contracts import (
+from ..contracts import (
     FormatId,
     FormatProbe,
     ParseRequest,
@@ -35,89 +27,13 @@ from .contracts import (
     WriteRequest,
     cancellation_requested,
 )
-from .identity import EntryKey, SourceNamespace
-from .snapshot_adapter import SnapshotFormatAdapter
-from .stage_policy import DEFAULT_STAGE_POLICY
-from .xml_template import TranslationXmlTemplate, xt_locator
+from ..identity import EntryKey, SourceNamespace
+from ..snapshot_adapter import SnapshotFormatAdapter
+from ..stage_policy import DEFAULT_STAGE_POLICY
+from ..xml_template import TranslationXmlTemplate
 
 
-class EetXmlAdapter(SnapshotFormatAdapter):
-    format_id = FormatId.XML_EET
-    adapter_id = "transbridge.io.eet-xml"
-
-    def probe(self, request: ProbeRequest) -> FormatProbe:
-        return _xml_probe(request, self.format_id, "DocumentElement")
-
-    def parse(self, request: ParseRequest) -> ParseResult:
-        if cancellation_requested(request.cancellation):
-            return self._cancelled_parse(request)
-        try:
-            content = request.source.local_path().read_bytes()
-        except (OSError, ValueError) as exc:
-            return self._failed_parse(request, Diagnostic("EET_PARSE_FAILED", f"EET XML cannot be read: {exc}"))
-        return self.parse_bytes(request, content)
-
-    def parse_bytes(self, request: ParseRequest, content: bytes) -> ParseResult:
-        if cancellation_requested(request.cancellation):
-            return self._cancelled_parse(request)
-        try:
-            root = ET.fromstring(content)
-            if root.tag.rsplit("}", 1)[-1] != "DocumentElement":
-                raise ValueError("unexpected EET root element")
-            parser = EET_XmlParser.from_string(content)
-        except (OSError, ValueError, ET.ParseError) as exc:
-            return self._failed_parse(
-                request,
-                Diagnostic("EET_PARSE_FAILED", f"EET XML is invalid ({type(exc).__name__})."),
-            )
-        snapshot = _xml_snapshot(request, self.format_id, content)
-        entries = [TranslationEntry.create_from_eet_entry(entry) for entry in parser.entries]
-        return _map_xml_entries(self, request, snapshot, entries)
-
-    def write(self, request: WriteRequest) -> OperationResult[tuple[str, ...]]:
-        return _write_translation_xml(request, self.validate_write(request), "EET")
-
-
-class XtXmlAdapter(SnapshotFormatAdapter):
-    format_id = FormatId.XML_XT
-    adapter_id = "transbridge.io.xt-xml"
-
-    def probe(self, request: ProbeRequest) -> FormatProbe:
-        return _xml_probe(request, self.format_id, "SSTXMLRessources")
-
-    def parse(self, request: ParseRequest) -> ParseResult:
-        if cancellation_requested(request.cancellation):
-            return self._cancelled_parse(request)
-        try:
-            content = request.source.local_path().read_bytes()
-            root = ET.fromstring(content)
-            if root.tag.rsplit("}", 1)[-1] != "SSTXMLRessources":
-                raise ValueError("unexpected XT root element")
-            parser = XT_XmlParser.from_file(str(request.source.local_path()))
-        except (OSError, ValueError, ET.ParseError) as exc:
-            return self._failed_parse(
-                request,
-                Diagnostic("XT_PARSE_FAILED", f"XT XML is invalid ({type(exc).__name__})."),
-            )
-        snapshot = _xml_snapshot(request, self.format_id, content)
-        entries = [
-            TranslationEntry(
-                xt_locator(entry.list_id, entry.edid, entry.rec, entry.index),
-                xt_locator(entry.list_id, entry.edid, entry.rec, entry.index),
-                entry.source,
-                entry.dest,
-                STAGE_TRANSLATED if entry.dest else 0,
-                entry.rec,
-            )
-            for entry in parser.entries
-        ]
-        return _map_xml_entries(self, request, snapshot, entries)
-
-    def write(self, request: WriteRequest) -> OperationResult[tuple[str, ...]]:
-        return _write_translation_xml(request, self.validate_write(request), "XT")
-
-
-def _map_xml_entries(
+def map_xml_entries(
     adapter: SnapshotFormatAdapter,
     request: ParseRequest,
     snapshot: SourceSnapshot,
@@ -190,7 +106,7 @@ def _map_xml_entries(
     )
 
 
-def _xml_snapshot(
+def xml_snapshot(
     request: ParseRequest,
     format_id: FormatId,
     content: bytes,
@@ -227,7 +143,7 @@ def _xml_encoding(content: bytes) -> tuple[str, bytes]:
         return "utf-8", b""
 
 
-def _xml_probe(request: ProbeRequest, format_id: FormatId, expected_root: str) -> FormatProbe:
+def xml_probe(request: ProbeRequest, format_id: FormatId, expected_root: str) -> FormatProbe:
     try:
         root = ET.fromstring(request.content)
     except ET.ParseError:
@@ -249,7 +165,7 @@ def _xml_probe(request: ProbeRequest, format_id: FormatId, expected_root: str) -
     )
 
 
-def _write_translation_xml(
+def write_translation_xml(
     request: WriteRequest, validation: OperationResult, format_name: str
 ) -> OperationResult[tuple[str, ...]]:
     if validation.outcome is not OperationOutcome.COMPLETED:

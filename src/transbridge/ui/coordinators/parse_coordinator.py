@@ -99,9 +99,42 @@ class ParseCoordinator:
         dlg.activateWindow()
         return dlg
 
-    def _run_parse_esp(self, cfg):
+    def _parse_and_publish_plugin(self, esp_path, cfg, *, read_options, library, authority, publication):
+        """Use the same migration, dictionary and publication order for single and batch imports."""
         from transbridge.parser.plugin_parser import PluginParser
 
+        parser = PluginParser()
+        entries = parser.parse_plugin(Path(esp_path), raise_on_error=True, **read_options)
+        collection = TranslationEntryCollection(entries)
+        migration = prepare_parse_migrations(
+            collection,
+            cfg,
+            plugin_path=esp_path,
+            context=self._host.context.runtime_context,
+            **read_options,
+        )
+        collection, filled = _apply_dictionary_to_collection(
+            migration.collection, library, Path(esp_path).stem, plugin_scope=Path(esp_path).name
+        )
+        migrate_count = migration.applied_count + filled
+        collection, hydration = self._commit_authoritative_source(
+            esp_path,
+            collection,
+            format_id="plugin.sse",
+            expected_authority=authority,
+            committed_authority=publication,
+        )
+        return (
+            collection,
+            migrate_count,
+            parser.get_plugin(),
+            parser.get_strings_lookup(),
+            hydration,
+            migration,
+            reading_entries_from_hydration(hydration),
+        )
+
+    def _run_parse_esp(self, cfg):
         esp_path = cfg.esp_paths[0]
         authority = self.capture_authoritative_target()
         publication = [authority]
@@ -118,35 +151,13 @@ class ParseCoordinator:
         self._host.workbench.set_step2_parsing(True)
 
         def _do():
-            parser = PluginParser()
-            entries = parser.parse_plugin(Path(esp_path), raise_on_error=True, **read_options)
-            collection = TranslationEntryCollection(entries)
-            migration = prepare_parse_migrations(
-                collection,
-                cfg,
-                plugin_path=esp_path,
-                context=self._host.context.runtime_context,
-                **read_options,
-            )
-            collection, filled = _apply_dictionary_to_collection(
-                migration.collection, library, Path(esp_path).stem, plugin_scope=Path(esp_path).name
-            )
-            migrate_count = migration.applied_count + filled
-            collection, hydration = self._commit_authoritative_source(
+            return self._parse_and_publish_plugin(
                 esp_path,
-                collection,
-                format_id="plugin.sse",
-                expected_authority=authority,
-                committed_authority=publication,
-            )
-            return (
-                collection,
-                migrate_count,
-                parser.get_plugin(),
-                parser.get_strings_lookup(),
-                hydration,
-                migration,
-                reading_entries_from_hydration(hydration),
+                cfg,
+                read_options=read_options,
+                library=library,
+                authority=authority,
+                publication=publication,
             )
 
         def _on_done(result):
@@ -194,8 +205,6 @@ class ParseCoordinator:
         self._host.workers.append(w)
 
     def _run_batch_parse_esp(self, cfg):
-        from transbridge.parser.plugin_parser import PluginParser
-
         esp_paths = cfg.esp_paths
         total = len(esp_paths)
         batch_identity = self._host.context.active_version_identity
@@ -235,39 +244,13 @@ class ParseCoordinator:
             self._host.workbench.update_step2_progress(current[0], total, f"批量解析中 ({current[0] + 1}/{total})…")
 
             def _do():
-                parser = PluginParser()
-                entries = parser.parse_plugin(
-                    Path(esp_path),
-                    raise_on_error=True,
-                    **encodings.read_options(),
-                )
-                collection = TranslationEntryCollection(entries)
-                migration = prepare_parse_migrations(
-                    collection,
-                    cfg,
-                    plugin_path=esp_path,
-                    context=self._host.context.runtime_context,
-                    **encodings.read_options(),
-                )
-                collection, filled = _apply_dictionary_to_collection(
-                    migration.collection, library, Path(esp_path).stem, plugin_scope=Path(esp_path).name
-                )
-                migrate_count = migration.applied_count + filled
-                collection, hydration = self._commit_authoritative_source(
+                return self._parse_and_publish_plugin(
                     esp_path,
-                    collection,
-                    format_id="plugin.sse",
-                    expected_authority=authority,
-                    committed_authority=publication,
-                )
-                return (
-                    collection,
-                    migrate_count,
-                    parser.get_plugin(),
-                    parser.get_strings_lookup(),
-                    hydration,
-                    migration,
-                    reading_entries_from_hydration(hydration),
+                    cfg,
+                    read_options=encodings.read_options(),
+                    library=library,
+                    authority=authority,
+                    publication=publication,
                 )
 
             def _on_one_done(result):

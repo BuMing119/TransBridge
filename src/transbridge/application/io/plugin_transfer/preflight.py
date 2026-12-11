@@ -1,31 +1,20 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Apply a frozen project's proved translations to a separately selected plugin."""
 
 from dataclasses import dataclass, replace
 
-from transbridge.application.contracts import (
-    Diagnostic,
-    DiagnosticSeverity,
-    DomainError,
-    ErrorCategory,
-    OperationCounts,
-    OperationOutcome,
-    OperationResult,
-)
+from transbridge.application.contracts import OperationOutcome
 
-from .contracts import FormatId, ParseRequest, SourceDescriptor
-from .operation_write import (
+from ..contracts import FormatId, ParseRequest, SourceDescriptor
+from ..operation_write import (
     HydratedWriteDraft,
     HydratedWritePreflight,
     HydratedWritePreflightService,
-    HydratedWriteWorkload,
     WritePreflightCheck,
-    _translation_entries,
+    translation_entries,
 )
-from .plugin_localized_sources import snapshot_localized_sources
-from .plugin_transfer_matching import PluginTransferIssue, PluginTransferReport, match_plugin_translations
-from .plugin_transfer_snapshot import (
-    TransferCommitGuard,
+from ..plugin_localized_sources import snapshot_localized_sources
+from ..plugin_transfer_matching import PluginTransferIssue, PluginTransferReport, match_plugin_translations
+from ..plugin_transfer_snapshot import (
     TransferFileLease,
     canonical,
     freeze_template,
@@ -33,9 +22,9 @@ from .plugin_transfer_snapshot import (
     target_entries_from_snapshot,
     verify_leases,
 )
-from .plugin_write import plugin_artifact_paths
-from .publish import BackupPolicy
-from .sse_plugin_adapter import SsePluginAdapter
+from ..plugin_write import plugin_artifact_paths
+from ..publish import BackupPolicy
+from ..sse_plugin_adapter import SsePluginAdapter
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,7 +72,7 @@ class PluginTransferPreflightService:
         try:
             if draft.write.format_id is not FormatId.PLUGIN_SSE:
                 raise ValueError("套用译文需要项目的 ESP/ESM 来源快照。")
-            entries = _translation_entries(draft.write.entries)
+            entries = translation_entries(draft.write.entries)
             projection = self._project_preflights.freeze_projection(draft.write)
             projection_metadata = ()
             projection_issues = ()
@@ -176,60 +165,3 @@ class PluginTransferPreflightService:
         except (OSError, TypeError, ValueError) as exc:
             checks.append(WritePreflightCheck("TRANSFER_PREFLIGHT_FAILED", False, f"套用预检失败：{exc}"))
             return PluginTransferPreflight(draft, None, tuple(checks), report)
-
-
-class PluginTransferWorkload:
-    supports_cancel = True
-
-    def __init__(self, checked: PluginTransferPreflight) -> None:
-        if not checked.ready:
-            raise ValueError("cannot execute a blocked plugin transfer")
-        self._checked = checked
-
-    def __call__(self, run_context):
-        token = run_context.cancellation
-        if token is not None and token.is_cancelled:
-            return OperationResult.cancelled(run_id=run_context.ref.run_id)
-        try:
-            verify_leases(self._checked.leases)
-        except (OSError, ValueError) as exc:
-            return _failed(str(exc), run_context.ref.run_id)
-        guard = TransferCommitGuard(run_context.publish_commit_guard(), self._checked.leases)
-        result = HydratedWriteWorkload(self._checked.write_preflight)(_TransferRunContext(run_context, guard))
-        if guard.conflict:
-            return _failed(guard.conflict, run_context.ref.run_id)
-        if result.outcome not in {OperationOutcome.COMPLETED, OperationOutcome.PARTIAL}:
-            return result
-        value = dict(result.value or {})
-        value["transfer_report"] = self._checked.report.to_dict()
-        if result.outcome is OperationOutcome.COMPLETED:
-            diagnostics = result.diagnostics
-            if self._checked.report.issues:
-                diagnostics += (
-                    Diagnostic("TRANSFER_PRESERVED", self._checked.report.summary, severity=DiagnosticSeverity.WARNING),
-                )
-            return replace(
-                result,
-                value=value,
-                counts=OperationCounts(
-                    succeeded=self._checked.report.writable_count, skipped=self._checked.report.preserved_count
-                ),
-                diagnostics=diagnostics,
-            )
-        return replace(result, value=value)
-
-
-class _TransferRunContext:
-    def __init__(self, delegate, guard) -> None:
-        self._delegate = delegate
-        self._guard = guard
-
-    def __getattr__(self, name):
-        return getattr(self._delegate, name)
-
-    def publish_commit_guard(self):
-        return self._guard
-
-
-def _failed(message, run_id):
-    return OperationResult.failed(DomainError(ErrorCategory.CONFLICT, "TRANSFER_FILES_CHANGED", message), run_id=run_id)

@@ -1,10 +1,8 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Safe ZIP/7z/RAR inspection and extraction behind one policy boundary."""
 
 from __future__ import annotations
 
 from collections.abc import Callable, Collection
-from dataclasses import dataclass
 import os
 from pathlib import Path
 import shutil
@@ -12,52 +10,25 @@ import stat
 import sys
 import tempfile
 import time
-from typing import Protocol
 import zipfile
 
-from .archive_policy import (
+from ..archive_policy import (
     ArchiveBudget,
     ArchiveManifest,
     ArchiveMember,
-    ArchiveMemberType,
     ArchivePolicy,
     ArchivePolicyDiagnostic,
     ArchivePolicyError,
 )
-
-
-class CancellationSignal(Protocol):
-    @property
-    def is_cancelled(self) -> bool: ...
-
-
-class ArchiveInspector(Protocol):
-    """Read-only archive boundary. Implementations must not extract members."""
-
-    def list_members(self, archive_path: str) -> tuple[str, tuple[ArchiveMember, ...]]: ...
-
-
-@dataclass(frozen=True, slots=True)
-class ExtractionResult:
-    dest_dir: str
-    extracted_count: int
-    manifest: ArchiveManifest
-    expanded_bytes: int
-
-
-class ArchiveCapabilityError(RuntimeError, ValueError):
-    """The selected archive backend cannot provide the required safe capability."""
-
-
-class ArchiveExtractionError(RuntimeError):
-    def __init__(self, code: str, message: str) -> None:
-        self.code = code
-        super().__init__(f"{code}: {message}")
-
-
-class ArchiveCancelledError(ArchiveExtractionError):
-    def __init__(self) -> None:
-        super().__init__("ARCHIVE_CANCELLED", "archive operation was cancelled")
+from .contract import (
+    ArchiveCancelledError,
+    ArchiveCapabilityError,
+    ArchiveExtractionError,
+    ArchiveInspector,
+    ExtractionResult,
+    is_cancelled,
+)
+from .inspector import LibraryArchiveInspector
 
 
 def _find_unrar() -> str:
@@ -66,8 +37,8 @@ def _find_unrar() -> str:
     meipass = getattr(sys, "_MEIPASS", None)
     if meipass:
         candidates.append(str(Path(meipass) / "unrar.exe"))
-    candidates.append(str(Path(__file__).resolve().parent / "bin" / "unrar.exe"))
-    candidates.append(str(Path(__file__).resolve().parent / "unrar.exe"))
+    candidates.append(str(Path(__file__).resolve().parents[1] / "bin" / "unrar.exe"))
+    candidates.append(str(Path(__file__).resolve().parents[1] / "unrar.exe"))
     which = shutil.which("unrar") or shutil.which("unrar.exe")
     if which:
         candidates.append(which)
@@ -75,86 +46,6 @@ def _find_unrar() -> str:
         if candidate and Path(candidate).is_file():
             return candidate
     raise ArchiveCapabilityError("ARCHIVE_RAR_BACKEND_UNAVAILABLE: safe RAR extraction requires unrar.exe")
-
-
-class LibraryArchiveInspector:
-    """Metadata adapters for the three supported archive libraries."""
-
-    def list_members(self, archive_path: str) -> tuple[str, tuple[ArchiveMember, ...]]:
-        suffix = Path(archive_path).suffix.lower()
-        if suffix == ".zip":
-            return "zip", self._list_zip(archive_path)
-        if suffix == ".7z":
-            return "7z", self._list_7z(archive_path)
-        if suffix == ".rar":
-            return "rar", self._list_rar(archive_path)
-        raise ArchiveCapabilityError(f"ARCHIVE_FORMAT_UNAVAILABLE: unsupported archive format {suffix or '<none>'}")
-
-    @staticmethod
-    def _list_zip(archive_path: str) -> tuple[ArchiveMember, ...]:
-        try:
-            with zipfile.ZipFile(archive_path) as archive:
-                return tuple(_zip_member(info) for info in archive.infolist())
-        except zipfile.BadZipFile as exc:
-            raise ArchiveExtractionError("ARCHIVE_CORRUPT", "ZIP central directory is invalid") from exc
-
-    @staticmethod
-    def _list_7z(archive_path: str) -> tuple[ArchiveMember, ...]:
-        try:
-            import py7zr
-        except ImportError as exc:
-            raise ArchiveCapabilityError("ARCHIVE_7Z_BACKEND_UNAVAILABLE: py7zr is not installed") from exc
-        try:
-            with py7zr.SevenZipFile(archive_path, mode="r") as archive:
-                return tuple(
-                    ArchiveMember(
-                        name=info.filename,
-                        uncompressed_size=info.uncompressed,
-                        compressed_size=info.compressed,
-                        member_type=(
-                            ArchiveMemberType.DIRECTORY
-                            if info.is_directory
-                            else ArchiveMemberType.FILE
-                            if info.is_file
-                            else ArchiveMemberType.SYMLINK
-                            if info.is_symlink
-                            else ArchiveMemberType.SPECIAL
-                        ),
-                    )
-                    for info in archive.list()
-                )
-        except ArchiveCapabilityError:
-            raise
-        except Exception as exc:
-            raise ArchiveExtractionError("ARCHIVE_CORRUPT", "7z metadata cannot be enumerated") from exc
-
-    @staticmethod
-    def _list_rar(archive_path: str) -> tuple[ArchiveMember, ...]:
-        try:
-            import rarfile
-        except ImportError as exc:
-            raise ArchiveCapabilityError("ARCHIVE_RAR_BACKEND_UNAVAILABLE: rarfile is not installed") from exc
-        try:
-            with rarfile.RarFile(archive_path) as archive:
-                return tuple(
-                    ArchiveMember(
-                        name=info.filename,
-                        uncompressed_size=info.file_size,
-                        compressed_size=info.compress_size,
-                        member_type=(
-                            ArchiveMemberType.DIRECTORY
-                            if info.is_dir()
-                            else ArchiveMemberType.SYMLINK
-                            if info.is_symlink()
-                            else ArchiveMemberType.FILE
-                            if info.is_file()
-                            else ArchiveMemberType.SPECIAL
-                        ),
-                    )
-                    for info in archive.infolist()
-                )
-        except Exception as exc:
-            raise ArchiveExtractionError("ARCHIVE_CORRUPT", "RAR metadata cannot be enumerated") from exc
 
 
 def _replace_directory_with_retry(source: Path, destination: Path) -> None:
@@ -415,7 +306,7 @@ class ArchiveExtractor:
             raise ArchiveExtractionError("ARCHIVE_EXTRACT_MISMATCH", "staged output does not match approved manifest")
 
     def _check_control(self, cancellation: object | None, started: float) -> None:
-        if _is_cancelled(cancellation):
+        if is_cancelled(cancellation):
             raise ArchiveCancelledError()
         if self._clock() - started > self._policy.budget.timeout_seconds:
             raise ArchiveExtractionError("ARCHIVE_TIMEOUT", "archive extraction exceeded time budget")
@@ -452,88 +343,6 @@ def extract(
         cancellation=cancellation,
     )
     return {"dest_dir": result.dest_dir, "extracted_count": result.extracted_count}
-
-
-def pack(
-    src_dir: str,
-    archive_path: str,
-    *,
-    fmt: str = "zip",
-    progress: Callable[[int, int], None] | None = None,
-    cancellation: object | None = None,
-) -> str:
-    """Finish a ZIP/7z before replacing the destination, including on cancellation."""
-    packer = {"zip": _pack_zip, "7z": _pack_7z}.get(fmt)
-    if packer is None:
-        raise ValueError(f"unsupported archive format for packing: {fmt}")
-    destination = Path(archive_path)
-    if destination.resolve().is_relative_to(Path(src_dir).resolve()):
-        raise ValueError("output archive must be outside its source directory")
-
-    def report(done, total):
-        if _is_cancelled(cancellation):
-            raise ArchiveCancelledError()
-        if progress is not None:
-            progress(done, total)
-
-    if _is_cancelled(cancellation):
-        raise ArchiveCancelledError()
-    with tempfile.TemporaryDirectory(prefix=".tb_pack_", dir=destination.parent) as workspace:
-        staged = Path(workspace) / destination.name
-        packer(src_dir, str(staged), report)
-        if _is_cancelled(cancellation):
-            raise ArchiveCancelledError()
-        os.replace(staged, destination)
-    return os.fspath(archive_path)
-
-
-def _pack_zip(src_dir, archive_path, progress) -> str:
-    source = Path(src_dir)
-    files = [path for path in source.rglob("*") if path.is_file()]
-    with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED) as archive:
-        for index, path in enumerate(files, 1):
-            archive.write(path, path.relative_to(source))
-            if progress:
-                progress(index, len(files))
-    return os.fspath(archive_path)
-
-
-def _pack_7z(src_dir, archive_path, progress) -> str:
-    try:
-        import py7zr
-    except ImportError as exc:
-        raise ArchiveCapabilityError("ARCHIVE_7Z_BACKEND_UNAVAILABLE: py7zr is not installed") from exc
-    source = Path(src_dir)
-    members = sorted(source.rglob("*"))
-    with py7zr.SevenZipFile(archive_path, mode="w") as archive:
-        for index, member in enumerate(members, 1):
-            archive.write(member, arcname=member.relative_to(source).as_posix())
-            if progress:
-                progress(index, len(members))
-    return os.fspath(archive_path)
-
-
-def _zip_member(info: zipfile.ZipInfo) -> ArchiveMember:
-    mode = (info.external_attr >> 16) & 0xFFFF
-    if info.is_dir():
-        member_type = ArchiveMemberType.DIRECTORY
-    elif stat.S_ISLNK(mode):
-        member_type = ArchiveMemberType.SYMLINK
-    elif stat.S_IFMT(mode) and not stat.S_ISREG(mode):
-        member_type = ArchiveMemberType.SPECIAL
-    else:
-        member_type = ArchiveMemberType.FILE
-    return ArchiveMember(info.filename, info.file_size, info.compress_size, member_type)
-
-
-def _is_cancelled(signal: object | None) -> bool:
-    if signal is None:
-        return False
-    state = getattr(signal, "is_cancelled", None)
-    if state is not None:
-        return bool(state() if callable(state) else state)
-    is_set = getattr(signal, "is_set", None)
-    return bool(is_set()) if callable(is_set) else False
 
 
 def _is_reparse_point(path: Path) -> bool:

@@ -76,6 +76,21 @@ def test_nested_mutable_metadata_is_detached_and_detected_as_stale(where):
     assert dict(saved_metadata)["nested"] == {"items": ["before"]}
 
 
+def test_revision_change_during_row_capture_invalidates_target():
+    from types import SimpleNamespace
+
+    class ChangingRows:
+        collection_revision = 1
+
+        def capture_migration_rows(self):
+            self.collection_revision += 1
+            return iter(()), lambda: True
+
+    slot = SimpleNamespace(collection=ChangingRows())
+    target = MigrationTarget.capture(slot)
+    assert not target.is_current(SimpleNamespace(slots={"test": slot}))
+
+
 def test_no_source_legacy_draft_still_owns_mutable_entries():
     entry = _entry()
     target = TranslationEntryCollection([entry])

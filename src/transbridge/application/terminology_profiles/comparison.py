@@ -4,7 +4,7 @@
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from transbridge.application.io.operation_write import _translation_entries
+from transbridge.application.io.operation_write import translation_entries
 from transbridge.application.terminology_profiles.entry_projection import ProfileEntryProjector
 
 
@@ -40,7 +40,7 @@ def compare_scheme_translations(sources, projections, *, cancellation=None):
     )
     items, total, warning_count = [], 0, 0
     for source in sources:
-        for entry in _translation_entries(source.entries):
+        for entry in translation_entries(source.entries):
             if cancellation is not None:
                 cancellation.raise_if_cancelled()
             total += 1
