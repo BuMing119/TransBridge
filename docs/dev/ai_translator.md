@@ -234,7 +234,8 @@ while not done.wait(timeout=0.05):
 | `get_load_log()` | 返回各来源加载结果 `[(source, count, error_or_None), ...]` |
 | `match_terms(text_batch)` | 在原文列表中扫描匹配的术语（正向子串 + 冠词规范化 + 反向匹配） |
 | `match_terms_enhanced(entries, enable_semantic, max_terms, in_flight_terms)` | 两阶段增强匹配（精确 + 子串 + 语义召回），支持并发术语缓存 |
-| `exact_match(originals)` | 精确全等匹配，返回 `{original: translation}`，用于术语直填 |
+| `exact_match(originals)` | 按主术语汇总精确命中，返回 `{term: translation}`，用于术语召回 |
+| `exact_translations(originals)` | 按输入原文返回精确命中 `{original: translation}`，用于术语直填 |
 | `semantic_match(text_batch, top_k)` | 语义召回术语（基于向量索引） |
 | `has_term(term)` | 检查术语是否已存在（大小写不敏感） |
 | `get_dynamic_db()` | 获取动态术语库实例 |
@@ -275,7 +276,7 @@ dynamic > paratranz > json > excel
 
 #### 动态术语实时可见（`_effective_terms`）
 
-`match_terms` 和 `exact_match` 内部调用 `_effective_terms()` 而非直接读 `_merged_terms` 缓存。`_effective_terms` 会额外合并 `_dynamic_db` 中在初始加载之后新增的条目，确保 Round1 翻译后加入动态库的术语在 Round2/3 中即可命中精确匹配，不再发给 LLM。
+`match_terms`、`exact_match` 和 `exact_translations` 共用按作用域和修订缓存的术语视图。构建视图时，`_effective_terms()` 会合并初始加载后新增的动态术语。第一轮加入动态库的术语在后续批次中即可参与精确直填。
 
 ```python
 def _effective_terms(self) -> list[TermEntry]:
@@ -864,12 +865,14 @@ def add(self, term: str, translation: str, source: str, context: str = "") -> No
 
 ### 6. 术语直填与动态术语库写入的关系
 
-`exact_match` 命中的条目（原文与术语完全相同）直接填充译文，**不会**写入动态术语库——它们本身已来源于术语库，写回无意义。只有通过 LLM 新翻译的 Round1 条目才会写入动态 DB（`source='auto_name'`）。
+`ProjectTerminologyAdapter.load` 按插件、项目的顺序解析已发布的主词决定。已采纳的主词译法优先于其他术语的同名别名。主词被抑制、未解决或待复核时，别名也不能用于直填。当前作用域没有明确决定时，保留原有别名优先级。
+
+`select_translation_reuse` 按插件作用域调用 `exact_translations`，沿用精确索引的大小写和空白规范化规则。命中同一术语的每条原文都按自己的条目身份接纳译文。未命中或受保护标记不一致的条目留给翻译模型。直填结果不会重复写入动态术语库，第一轮由模型新译的名称才会以 `source='auto_name'` 写入。
 
 日志中可通过 `[直填]` 标记区分两种来源：
 
 ```
-Alduin -> 阿尔杜因 [直填]   ← exact_match 直接填充
+Alduin -> 阿尔杜因 [直填]   ← 精确术语直接填充
 Miraak -> 米拉克             ← LLM 翻译结果
 ```
 

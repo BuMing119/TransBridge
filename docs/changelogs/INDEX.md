@@ -1,5 +1,7 @@
 # 变更日志索引
 
+- 2026-12-12 [H2 至 H7、M1 至 M11 共 17 项排查修复与联合验证](maintenance/regression-suite/2026-12-12-004-audit-fixes.md)。
+- 2026-12-12 [Strings 目录导入按表区分重号并保留缺项](paratranz-categorized-upload/story-24/2026-12-12-002-strings-directory-import.md)。
 - 2026-12-12 [T2 至 T4 界面回归、会话保存和主题性能诊断](maintenance/regression-suite/2026-12-12-003-ui-session-regressions.md)。
 - 2026-12-12 [H1 配套 Strings 后缀与解码语言](project-text-encoding/story-13-xt-native-reading/2026-12-12-002-localized-read-options.md)。
 - 2026-12-12 [H2 术语同步核对后保留失败项](project-terminology-paratranz-sync/story-00-to-08-implementation/2026-12-12-002-mixed-recovery.md)。
