@@ -30,6 +30,7 @@ from ..contracts import (
 from ..identity import EntryKey, SourceNamespace
 from ..snapshot_adapter import SnapshotFormatAdapter
 from ..stage_policy import DEFAULT_STAGE_POLICY
+from ..xml_parsing import parse_xml_root
 from ..xml_template import TranslationXmlTemplate
 
 
@@ -130,9 +131,10 @@ def _xml_encoding(content: bytes) -> tuple[str, bytes]:
     for bom, encoding in signatures:
         if content.startswith(bom):
             return encoding, bom
-    if content.startswith(b"<\x00?\x00"):
+    # Without a declaration, XML can start with markup or XML whitespace.
+    if re.match(rb"[< \t\r\n]\x00", content):
         return "utf-16-le", b""
-    if content.startswith(b"\x00<\x00?"):
+    if re.match(rb"\x00[< \t\r\n]", content):
         return "utf-16-be", b""
     declaration = re.search(rb"<\?xml[^>]+encoding=[\"']([^\"']+)[\"']", content[:256], re.IGNORECASE)
     if declaration is None:
@@ -145,8 +147,8 @@ def _xml_encoding(content: bytes) -> tuple[str, bytes]:
 
 def xml_probe(request: ProbeRequest, format_id: FormatId, expected_root: str) -> FormatProbe:
     try:
-        root = ET.fromstring(request.content)
-    except ET.ParseError:
+        root = parse_xml_root(request.content)
+    except (ET.ParseError, ValueError):
         return FormatProbe(ProbeStatus.UNSUPPORTED)
     actual = root.tag.rsplit("}", 1)[-1]
     if actual != expected_root:

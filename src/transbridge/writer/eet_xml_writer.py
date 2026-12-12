@@ -12,6 +12,7 @@ from transbridge.application.io.stage_policy import (
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 from transbridge.parser.eet_parser import EET_XmlParser, eet_node_local_key
+from transbridge.parser.translation_xml_names import eet_record_nodes, tag_namespace
 
 
 class EETWriter:
@@ -49,7 +50,8 @@ class EETWriter:
 
         updated = 0
 
-        nodes = self.root.findall(".//ESP")
+        ns = tag_namespace(self.root)
+        nodes = eet_record_nodes(self.root)
         node_counts = Counter(_node_identity(esp) for esp in nodes)
         for esp in nodes:
             # Phase 1：精确 id 匹配
@@ -67,7 +69,7 @@ class EETWriter:
                 entry = collection.get(full_id)
             if entry is None:
                 # Phase 2：(original, type_field) 回退
-                type_field = f"{esp.findtext('GRUP', '').strip()}:{esp.findtext('CHAMP', '').strip()}"
+                type_field = f"{esp.findtext(ns + 'GRUP', '').strip()}:{esp.findtext(ns + 'CHAMP', '').strip()}"
                 entry = fallback_index.get((original, type_field))
 
             if entry is None:
@@ -93,11 +95,12 @@ class EETWriter:
                 Stage.LOCKED,
             }
             status = "99" if decision.stage in translated_stages and bool(entry.translation) else "0"
-            trad_node = esp.find("TRADUIT")
-            if trad_node is not None:
-                trad_node.text = decision.publish_text
+            trad_node = esp.find(f"{ns}TRADUIT")
+            if trad_node is None:
+                continue
+            trad_node.text = decision.publish_text
 
-            status_node = esp.find("STATUS")
+            status_node = esp.find(f"{ns}STATUS")
             if status_node is not None:
                 status_node.text = status
 
@@ -113,4 +116,4 @@ class EETWriter:
 
 
 def _node_identity(node: ET.Element) -> tuple[str, str]:
-    return eet_node_local_key(node), node.findtext("ORIGINAL", "") or ""
+    return eet_node_local_key(node), node.findtext(f"{tag_namespace(node)}ORIGINAL", "") or ""

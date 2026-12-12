@@ -6,7 +6,10 @@ import xml.etree.ElementTree as ET
 
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
+from transbridge.parser.translation_xml_names import tag_namespace, xt_string_nodes
 from transbridge.parser.xt import XT_XmlParser
+
+from .translation_xml import serialize_translation_xml
 
 
 class XTWriter:
@@ -52,12 +55,12 @@ class XTWriter:
 
         updated = 0
 
-        nodes = self.root.findall(".//Content/String")
+        dest_tag = f"{tag_namespace(self.root)}Dest"
+        nodes = xt_string_nodes(self.root)
         node_counts = Counter(_node_identity(node) for node in nodes)
         for string in nodes:
-            edid = string.findtext("EDID", "").strip()
-            rec = string.findtext("REC", "").strip()
-            source = string.findtext("Source", "") or ""
+            locator = _node_identity(string)
+            edid, rec, _, source = locator
 
             candidates_by_identity = {
                 item.identity: item
@@ -65,7 +68,6 @@ class XTWriter:
                 for item in bucket
             }
             if any(item.requires_original_match for item in candidates_by_identity.values()):
-                locator = _node_identity(string)
                 matches = [
                     item
                     for item in candidates_by_identity.values()
@@ -80,7 +82,7 @@ class XTWriter:
                     )
                     continue
                 entry = matches[0]
-                dest_node = string.find("Dest")
+                dest_node = string.find(dest_tag)
                 if entry.translation and dest_node is not None:
                     dest_node.text = entry.translation
                     updated += 1
@@ -109,7 +111,7 @@ class XTWriter:
             if entry is None or not entry.translation:
                 continue
 
-            dest_node = string.find("Dest")
+            dest_node = string.find(dest_tag)
             if dest_node is not None:
                 dest_node.text = entry.translation
                 updated += 1
@@ -117,7 +119,7 @@ class XTWriter:
         return updated
 
     def write(self, path: str | Path):
-        self.tree.write(path, encoding="utf-8", xml_declaration=True)
+        Path(path).write_bytes(serialize_translation_xml(self.root))
 
 
 def _entry_index(entry: TranslationEntry) -> int | None:
@@ -129,14 +131,15 @@ def _entry_index(entry: TranslationEntry) -> int | None:
 
 
 def _node_identity(node: ET.Element) -> tuple[str, str, int | None, str]:
-    rec = node.find("REC")
+    ns = tag_namespace(node)
+    rec = node.find(f"{ns}REC")
     try:
         index = int(rec.get("id", "0")) + 1 if rec is not None else 1
     except ValueError:
         index = None
     return (
-        (node.findtext("EDID", "") or "").strip(),
-        (node.findtext("REC", "") or "").strip(),
+        (node.findtext(f"{ns}EDID", "") or "").strip(),
+        (rec.text or "").strip() if rec is not None else "",
         index,
-        node.findtext("Source", "") or "",
+        node.findtext(f"{ns}Source", "") or "",
     )

@@ -18,6 +18,7 @@ from ..contracts import (
     cancellation_requested,
 )
 from ..snapshot_adapter import SnapshotFormatAdapter
+from ..xml_parsing import parse_xml_root
 from ..xml_template import xt_locator
 from .translation_xml import map_xml_entries, write_translation_xml, xml_probe, xml_snapshot
 
@@ -33,11 +34,12 @@ class XtXmlAdapter(SnapshotFormatAdapter):
         if cancellation_requested(request.cancellation):
             return self._cancelled_parse(request)
         try:
-            content = request.source.local_path().read_bytes()
-            root = ET.fromstring(content)
+            source_path = request.source.local_path()
+            content = source_path.read_bytes()
+            root = parse_xml_root(content)
             if root.tag.rsplit("}", 1)[-1] != "SSTXMLRessources":
                 raise ValueError("unexpected XT root element")
-            parser = XT_XmlParser.from_file(str(request.source.local_path()))
+            parser = XT_XmlParser.from_tree(ET.ElementTree(root), xml_path=source_path)
         except (OSError, ValueError, ET.ParseError) as exc:
             return self._failed_parse(
                 request,

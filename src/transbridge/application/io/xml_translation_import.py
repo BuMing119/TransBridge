@@ -9,9 +9,11 @@ import xml.etree.ElementTree as ET
 from transbridge.converter.eet_matching import known_editor_id
 from transbridge.converter.sst_matching import target_locator
 from transbridge.parser.eet_parser import EET_Entry
+from transbridge.parser.translation_xml_names import tag_namespace, xt_string_nodes
 
 from .contracts import FormatId
 from .migration_import import MigrationImportError
+from .xml_parsing import parse_xml_root
 
 
 def _check_cancelled(cancellation: object | None) -> None:
@@ -30,30 +32,31 @@ def xml_translation_proposals(content, format_id, target, *, cancellation=None):
     """Match field, original and index; never choose among duplicate records."""
     _check_cancelled(cancellation)
     try:
-        root = ET.fromstring(content)
+        root = parse_xml_root(content)
+        ns = tag_namespace(root)
         sources = defaultdict(list)
         if format_id is FormatId.XML_EET:
-            if root.tag != "DocumentElement":
+            if root.tag != f"{ns}DocumentElement":
                 raise ValueError("不是 ESP-ESM Translator XML")
-            for node in root.findall("ESP"):
+            for node in root.findall(f"{ns}ESP"):
                 _check_cancelled(cancellation)
                 item = EET_Entry.from_xml(node)
                 key = (int(item.id, 16), item.grup + item.champ, item.index or 1, item.original)
                 sources[key].append((item.traduit, item.edid.casefold()))
         else:
-            if root.tag != "SSTXMLRessources":
+            if root.tag != f"{ns}SSTXMLRessources":
                 raise ValueError("不是 xTranslator XML")
-            for node in root.findall(".//Content/String"):
+            for node in xt_string_nodes(root):
                 _check_cancelled(cancellation)
-                rec = node.find("REC")
+                rec = node.find(f"{ns}REC")
                 index = int(rec.get("id", "0")) + 1 if rec is not None else 1
                 key = (
-                    node.findtext("EDID", "").strip().casefold(),
-                    node.findtext("REC", "").strip().replace(":", ""),
+                    node.findtext(f"{ns}EDID", "").strip().casefold(),
+                    node.findtext(f"{ns}REC", "").strip().replace(":", ""),
                     index,
-                    node.findtext("Source", ""),
+                    node.findtext(f"{ns}Source", ""),
                 )
-                sources[key].append((node.findtext("Dest", ""), ""))
+                sources[key].append((node.findtext(f"{ns}Dest", ""), ""))
     except MigrationImportError:
         raise
     except (ET.ParseError, ValueError, TypeError) as exc:
