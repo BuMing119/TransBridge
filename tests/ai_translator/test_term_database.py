@@ -148,6 +148,30 @@ def test_case_sensitive_term_only_binds_matching_case():
     assert scoped.terms_by_entry["lower"] == {}
 
 
+def test_reverse_recall_preserves_literal_boundaries_order_and_entry_ownership():
+    manager = _manager([
+        _term("Red Rock", "红岩"),
+        _term("Rock", "岩石", case_sensitive=True),
+        _term("Rock Camp", "岩石营地", case_sensitive=True),
+        _term("Dawnstar", "晨星城", variants=["Dawn Star"]),
+        _term("Sky Temple", "天空神殿"),
+        _term("Rockfall", "落石"),
+        _term("Bedrock", "基岩"),
+        _term("Rock\tMine", "矿场"),
+        _term("First-Dawn", "破晓"),
+        _term("Old Rock Hall", "旧岩厅"),
+    ])
+    entries = [_entry("prefix", "DAWN"), _entry("both", "rock"), _entry("short", "Sky")]
+
+    scoped = manager.match_terms_scoped(entries, enable_semantic=False)
+
+    rock_terms = [("Red Rock", "红岩"), ("Rock", "岩石"), ("Rock Camp", "岩石营地")]
+    assert list(scoped.flat_terms.items()) == [*rock_terms, ("Dawnstar", "晨星城")]
+    assert list(scoped.terms_by_entry["both"].items()) == rock_terms
+    assert scoped.terms_by_entry["prefix"] == {"Dawnstar": "晨星城"}
+    assert scoped.terms_by_entry["short"] == {}
+
+
 def test_in_flight_terms_keep_flat_compatibility_but_only_bind_related_entry():
     manager = _manager([])
     entries = [_entry("related", "Ask New Hero for help."), _entry("other", "Good morning.")]

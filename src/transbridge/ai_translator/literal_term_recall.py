@@ -12,6 +12,8 @@ class LiteralTermRecall:
         self._text = "\n".join(originals)
         self._lower = self._text.lower()
         self._reverse_candidates = tuple(original.lower() for original in originals if len(original) >= 4)
+        self._reverse_prefixes = tuple(source + " " for source in self._reverse_candidates)
+        self._reverse_suffixes = tuple(" " + source for source in self._reverse_candidates)
 
     def matches(self, form: str, *, case_sensitive: bool) -> bool:
         lower = form.lower()
@@ -21,7 +23,8 @@ class LiteralTermRecall:
         without_article = _ARTICLE.sub("", lower)
         if without_article != lower and without_article in self._lower:
             return True
-        return any(
-            lower == source or lower.startswith(source + " ") or lower.endswith(" " + source)
-            for source in self._reverse_candidates
+        return (
+            lower in self._reverse_candidates
+            or lower.startswith(self._reverse_prefixes)
+            or lower.endswith(self._reverse_suffixes)
         )
