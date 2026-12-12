@@ -74,8 +74,21 @@ def test_long_profile_name_keeps_edit_save_and_cancel_reachable(layout_app, them
         for mode in (ThemeMode.LIGHT, ThemeMode.DARK, ThemeMode.LIGHT):
             _large_narrow(view, theme, layout_app, mode)
             assert view.mapping_search.font().pointSizeF() == 14
-            for button in (view.save_button, view.publish_button, view.publish_use_button, view.close_button):
-                _inside(view, button)
+            for widget in (
+                view.profile_combo,
+                view.copy_button,
+                view.rename_button,
+                view.archive_button,
+                view.create_button,
+                view.base_create_button,
+                view.show_archived,
+                view.save_button,
+                view.publish_button,
+                view.publish_use_button,
+                view.close_button,
+            ):
+                assert widget.isVisible()
+                _inside(view, widget)
             assert name in view.profile_combo.toolTip()
         table = view.mapping_table
         index = table.model().index(0, 2)
