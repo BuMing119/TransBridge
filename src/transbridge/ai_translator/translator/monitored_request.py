@@ -7,6 +7,7 @@ from collections.abc import Callable
 import threading
 from typing import TYPE_CHECKING
 
+from transbridge.application.translation.ai_request_budget import AiRequestCancelledError
 from transbridge.application.translation.batch_execution import wait_until_runnable
 
 if TYPE_CHECKING:
@@ -69,8 +70,13 @@ def monitored_chat(
                 # Provider cancellation can return before the request exits.
                 # Keep its owner alive until callbacks and budget leases drain.
                 t.join()
-            raise TranslationRequestStopped()
+            raise TranslationRequestStopped() from error_holder[0]
 
-    if error_holder[0] is not None:
-        raise error_holder[0]
+    t.join()
+    error = error_holder[0]
+    # The limiter can observe stop during retrieval or admission before our next poll.
+    if isinstance(error, AiRequestCancelledError) and stop_event is not None and stop_event.is_set():
+        raise TranslationRequestStopped() from error
+    if error is not None:
+        raise error
     return result_holder[0]
