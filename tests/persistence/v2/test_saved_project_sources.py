@@ -70,7 +70,8 @@ def test_restart_and_variant_switch_use_saved_hydration_without_live_reads(saved
         assert result.value.hydrations[0].source_snapshot.content
         assert result.value.records.baselines[0].fingerprint == expected.source_fingerprints[0]
         assert result.value.sources[0]["display_name"] == source.name
-        assert str(source) not in repr(result.value.sources)
+        assert result.value.sources[0]["location"] == ""
+        assert result.value.hydrations[0].reference_location == str(source)
         activated = services.current_project_opener.activate(result.value, context)
         assert activated.is_success, activated.diagnostics
         result = services.current_project_opener.prepare_identity(
@@ -80,8 +81,9 @@ def test_restart_and_variant_switch_use_saved_hydration_without_live_reads(saved
         assert services.current_project_opener.activate(result.value, context).is_success
         assert preparer.calls == 0
         assert services.project_lifecycle.active.variant.snapshot().entries == expected.entries
-        assert len(ProjectStore(path).summary().variants) == 2
-        assert str(source).encode() not in path.read_bytes()
+        store = ProjectStore(path)
+        assert len(store.summary().variants) == 2
+        assert store.sources()[0].reference_path == str(source)
     finally:
         services.close()
 
