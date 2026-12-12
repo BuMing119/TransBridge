@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Restore a named snapshot whose source revisions differ from the current project."""
+"""Restore a named snapshot whose source revisions or registrations differ from the current project."""
 
 from __future__ import annotations
 
@@ -11,7 +11,10 @@ from uuid import uuid4
 from transbridge.application.contracts import OperationResult
 from transbridge.application.io.identity import EntryRevision
 from transbridge.application.projects.models import LifecycleSnapshot
+from transbridge.application.projects.provisioning import translation_registry
+from transbridge.application.projects.source_content import authoritative_baseline_sources, source_content_identity
 from transbridge.application.projects.source_input_publication import publish_source_baselines
+from transbridge.application.projects.source_registry import SourceRegistrySnapshot
 from transbridge.application.projects.storage_contracts import ProjectReadToken
 from transbridge.config.text_encoding import (
     DEFAULT_TEXT_ENCODING,
@@ -35,6 +38,37 @@ from .variant_rows import write_variant
 _logger = logging.getLogger(__name__)
 
 
+def _registry(settings: dict) -> SourceRegistrySnapshot:
+    """Compare and restore canonical registrations independently of current file references."""
+    return translation_registry(SourceRegistrySnapshot.from_project_data(settings))
+
+
+def _restore_registry(captured: dict, historical: VariantSnapshot) -> dict:
+    registry = _registry(captured)
+    settings = registry.to_project_data()
+    baselines = authoritative_baseline_sources(tuple(settings["sources"]), tuple(settings["source_relations"]))
+    # Legacy readers infer pairs from a shared namespace. Persisting a fold needs the recorded relation.
+    folded = {item.from_source_id for item in registry.relations if item.folded_into_baseline}
+    if {item.source_id for item in registry.sources} - {item["source_id"] for item in baselines} != folded:
+        raise ValueError("快照中的来源登记与配对关系不一致，无法安全切换来源。")
+    registered = {source_content_identity(item): item.get("fingerprint") for item in baselines}
+    expected = {item.namespace.value: item.sha256 for item in historical.source_fingerprints}
+    if len(baselines) != len(expected) or registered != expected:
+        raise ValueError("快照中的来源登记不完整或与来源修订不一致，无法安全切换来源。")
+    return settings
+
+
+def _source_revisions_differ(connection, identity: str) -> bool:
+    current = tuple(row[0] for row in connection.execute("SELECT source_id FROM project_source ORDER BY ordinal"))
+    historical = tuple(
+        row[0]
+        for row in connection.execute(
+            "SELECT source_id FROM snapshot_source WHERE snapshot_id = ? ORDER BY ordinal", (identity,)
+        )
+    )
+    return current != historical
+
+
 class HistoricalSourceRestore:
     def __init__(self, projects, lifecycle, baselines) -> None:
         self.projects = projects
@@ -43,17 +77,15 @@ class HistoricalSourceRestore:
 
     def required(self, identity: str, ref: VariantRef) -> bool:
         with project_connection(self.projects.store_for(ref.project_id).path) as connection:
-            snapshot_record(connection, identity, ref)
-            current = tuple(
-                row[0] for row in connection.execute("SELECT source_id FROM project_source ORDER BY ordinal")
-            )
-            historical = tuple(
-                row[0]
-                for row in connection.execute(
-                    "SELECT source_id FROM snapshot_source WHERE snapshot_id = ? ORDER BY ordinal", (identity,)
-                )
-            )
-        return current != historical
+            snapshot = snapshot_record(connection, identity, ref)
+            if _source_revisions_differ(connection, identity):
+                return True
+            # A folded import has a registration and relation but shares its primary's source revision.
+            settings = json.loads(snapshot["source_settings"])
+            if settings.keys().isdisjoint({"sources", "source_relations", "source_registry_diagnostics"}):
+                return False
+            saved = json.loads(connection.execute("SELECT settings FROM project").fetchone()[0])
+            return _registry(settings) != _registry(saved)
 
     def restore(self, identity: str, active, historical: VariantSnapshot, context) -> OperationResult:
         if active.dirty:
@@ -65,12 +97,15 @@ class HistoricalSourceRestore:
             if saved.envelope.revision != active.persisted_project_revision:
                 raise ProjectStorageConflict("project changed before restoring the snapshot")
             row = snapshot_record(connection, identity, historical.ref)
-            settings = json.loads(row["source_settings"])
-            legacy_encoding_settings = TEXT_OUTPUT_ENCODING in settings
+            captured = json.loads(row["source_settings"])
+            settings = _restore_registry(captured, historical)
+            # Only old re-decoding snapshots restore the codec pair together with physical source revisions.
+            legacy_encoding_settings = TEXT_OUTPUT_ENCODING in captured and _source_revisions_differ(
+                connection, identity
+            )
             if legacy_encoding_settings:
-                settings.setdefault(TEXT_INPUT_ENCODING, DEFAULT_TEXT_ENCODING)
-            else:
-                settings.pop(TEXT_INPUT_ENCODING, None)
+                settings[TEXT_INPUT_ENCODING] = captured.get(TEXT_INPUT_ENCODING, DEFAULT_TEXT_ENCODING)
+                settings[TEXT_OUTPUT_ENCODING] = captured[TEXT_OUTPUT_ENCODING]
             variants = tuple(
                 read_variant(connection, VariantRef(VariantId(value), ref.identity))
                 for value in saved.envelope.data["variant_ids"]

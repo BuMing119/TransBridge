@@ -45,6 +45,8 @@ class ProjectSnapshotCommands:
         """Restore content in the formal Variant, preserving a requested preimage."""
         try:
             active = self._active(context)
+            if active.project_dirty:
+                raise ValueError("请先保存工程中的来源变更，再恢复快照。")
             current = active.variant.snapshot()
             project_revision = active.project.envelope.revision
             snapshot = self._repository.load(identity, current.ref)
