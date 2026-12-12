@@ -185,38 +185,61 @@ def test_smart_assistant_input_is_one_bounded_composer_card(qapp) -> None:
     input_view.build_editor(layout, host)
 
     try:
+        composer = input_view.host_widget
+        editor = input_view.input
+        send_button = input_view.send_button
         assert layout.count() == 1
-        assert layout.itemAt(0).widget() is input_view._card
-        assert input_view.input.minimumHeight() == ComposerEditor.MINIMUM_HEIGHT
-        assert input_view.input.maximumHeight() <= ComposerEditor.MAXIMUM_HEIGHT
-        assert input_view.input.sizePolicy().verticalPolicy() is QSizePolicy.Policy.Preferred
+        assert layout.itemAt(0).widget() is composer
+        assert editor.minimumHeight() == ComposerEditor.MINIMUM_HEIGHT
+        assert editor.maximumHeight() <= ComposerEditor.MAXIMUM_HEIGHT
+        assert editor.sizePolicy().verticalPolicy() is QSizePolicy.Policy.Preferred
         assert input_view.auto_checkbox.isCheckable()
-        assert input_view.send_button.text() == "发送"
-        assert input_view.send_button.minimumWidth() == input_view.send_button.maximumWidth() == 96
-        assert not input_view.send_button.icon().isNull()
+        assert send_button.text() == "发送"
+        assert not send_button.icon().isNull()
 
         host.resize(600, 400)
         host.show()
         qapp.processEvents()
         host_size = host.size()
-        compact_height = input_view.input.height()
-        send_size = input_view.send_button.size()
+        cards = [
+            widget
+            for widget in composer.findChildren(QWidget)
+            if widget.isVisible() and widget.property("tbSurface") == "card"
+        ]
+        assert len(cards) == 1
+        card = cards[0]
+        assert card.width() == composer.width()
+        for control in (editor, send_button):
+            assert card.isAncestorOf(control)
+            assert control.isVisible()
+
+        left, right = 17, 31
+        input_view.set_horizontal_margin(left, right)
+        qapp.processEvents()
+        assert card.mapTo(composer, card.rect().topLeft()).x() == left
+        assert card.width() == composer.width() - left - right
+        compact_height = editor.height()
+        send_size = send_button.size()
+        send_x = send_button.mapTo(host, send_button.rect().topLeft()).x()
         assert compact_height == ComposerEditor.MINIMUM_HEIGHT
-        assert input_view.send_button.isVisible()
+        assert 0 < send_button.minimumWidth() == send_size.width() == send_button.maximumWidth()
 
         message = "long message\n" * 1000
-        input_view.input.setPlainText(message)
+        editor.setPlainText(message)
         qapp.processEvents()
 
-        assert compact_height < input_view.input.height() == ComposerEditor.MAXIMUM_HEIGHT
-        assert input_view.input.verticalScrollBar().maximum() > 0
-        assert input_view.input.toPlainText() == message
+        assert compact_height < editor.height() == ComposerEditor.MAXIMUM_HEIGHT
+        assert editor.verticalScrollBar().isVisible()
+        assert editor.verticalScrollBar().maximum() > 0
+        assert editor.toPlainText() == message
         assert host.size() == host_size
-        assert input_view.send_button.size() == send_size
-        assert input_view.send_button.isVisible()
-        assert input_view._card.rect().contains(input_view.send_button.geometry())
-        for point in (input_view.send_button.rect().topLeft(), input_view.send_button.rect().bottomRight()):
-            assert host.rect().contains(input_view.send_button.mapTo(host, point))
+        assert send_button.size() == send_size
+        assert send_button.mapTo(host, send_button.rect().topLeft()).x() == send_x
+        for control in (editor, send_button):
+            assert control.isVisible()
+            for point in (control.rect().topLeft(), control.rect().bottomRight()):
+                assert card.rect().contains(control.mapTo(card, point))
+                assert host.rect().contains(control.mapTo(host, point))
     finally:
         input_view.close()
         host.close()

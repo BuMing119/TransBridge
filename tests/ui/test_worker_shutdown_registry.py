@@ -113,14 +113,11 @@ def test_cancelled_close_notifies_update_handoff(host) -> None:
     host.close_cancelled.emit.assert_called_once_with()
 
 
-def test_browsing_terminology_then_quitting_skips_build_input_capture(host, monkeypatch):
-    from PyQt6 import sip
-
+def _terminology_launcher(host, monkeypatch, capture):
     from transbridge.application.contracts import RequestContext
     from transbridge.ui.tools.terminology.launcher import TerminologyLauncher
     from transbridge.ui.tools.terminology.presenter import TerminologyUiServices
 
-    capture = Mock(side_effect=AssertionError("Browsing must not read the project sources"))
     build = SimpleNamespace(
         completeness="full", freshness="current", llm_status="skipped", diagnostics=("LLM_DISABLED",)
     )
@@ -132,15 +129,22 @@ def test_browsing_terminology_then_quitting_skips_build_input_capture(host, monk
     host.app_runtime = SimpleNamespace()
     host.runtime_context = RequestContext("operator")
     host.context.active_version_identity = ("project", "variant")
-    launcher = TerminologyLauncher(host)
+    return TerminologyLauncher(host)
+
+
+def test_browsing_terminology_then_quitting_skips_build_input_capture(host, monkeypatch):
+    from PyQt6 import sip
+
+    capture = Mock(side_effect=AssertionError("Browsing must not read the project sources"))
+    launcher = _terminology_launcher(host, monkeypatch, capture)
     for _ in range(5):
         window = launcher.open()
         _wait(lambda: window._workflow.state is not None)
         assert not window.build_view.extraction_options.configuration()["llm_enabled"]
-        assert window.build_view.preflight_button.isVisible()
-        assert window.build_view.build_button.isEnabled()
-        window.build_view.extraction_options.mode.setCurrentIndex(0)
-        assert window.presenter._build_config["llm_enabled"]
+        assert window.terms_view.extract_button.isVisible()
+        assert window.terms_view.extract_button.isEnabled()
+        assert window.terms_view.extract_dialog.isHidden()
+        assert not window.build_view.preflight_button.isVisible()
         assert window.close()
         assert launcher.window is None
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
@@ -149,6 +153,41 @@ def test_browsing_terminology_then_quitting_skips_build_input_capture(host, monk
     _wait(lambda: host.close_ready)
     assert host.order == ["save", "disposed", "closed"]
     capture.assert_not_called()
+
+
+def test_opening_terminology_extraction_checks_restored_and_changed_modes(host, monkeypatch):
+    from tests.ui.tools.terminology.test_llm_extraction_workflow import _snapshot
+    from transbridge.application.contracts import OperationResult
+
+    modes = []
+
+    def capture(_context, *, config):
+        modes.append(config["llm_enabled"])
+        snapshot = _snapshot()
+        if not config["llm_enabled"]:
+            snapshot.extraction = None
+        return OperationResult.completed(snapshot)
+
+    launcher = _terminology_launcher(host, monkeypatch, capture)
+    window = launcher.open()
+    try:
+        _wait(lambda: window._workflow.state is not None)
+        assert not modes
+        window.terms_view.extract_button.click()
+        view = window.build_view
+        assert window.terms_view.extract_dialog.isVisible()
+        assert view.preflight_button.isVisible()
+        _wait(view.preflight_button.isEnabled)
+        assert modes == [False]
+        assert view.build_button.isVisible() and view.build_button.isEnabled()
+
+        mode = view.extraction_options.mode
+        mode.setCurrentIndex(mode.findData(True))
+        _wait(view.preflight_button.isEnabled)
+        assert modes == [False, True]
+        assert view.build_button.isEnabled()
+    finally:
+        launcher.close()
 
 
 @pytest.mark.parametrize("owner", ["host", "child"])

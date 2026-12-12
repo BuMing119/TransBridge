@@ -275,8 +275,22 @@ def test_ai_result_selects_requested_persisted_record_and_recovery_opens_real_hi
     store.save({"run_id": "newer-unrelated", "created_at": "2026-10-13T00:00:00Z", "state": "completed", "sources": []})
     store.save({"run_id": ref.run_id, "created_at": "2026-10-12T00:00:00Z", "state": "failed", "sources": []})
     panel = _panel(desktop, ref.run_id)
-    assert panel._open_result.isEnabled()
-    panel._open_result.click()
+
+    def trigger_more_action(text: str) -> None:
+        button = panel._more_button
+        assert button.isVisible() and button.isEnabled()
+        menu = button.menu()
+        assert menu is not None
+        try:
+            menu.popup(button.mapToGlobal(button.rect().bottomLeft()))
+            assert menu.isVisible()
+            action = next((item for item in menu.actions() if item.text() == text), None)
+            assert action is not None and action.isVisible() and action.isEnabled(), text
+            action.trigger()
+        finally:
+            menu.close()
+
+    trigger_more_action("打开结果")
     registry = desktop.host.workbench.ai_tasks
     assert len(registry.history_windows) == 1
     dialog = registry.history_windows[0]
@@ -285,9 +299,9 @@ def test_ai_result_selects_requested_persisted_record_and_recovery_opens_real_hi
     assert dialog.tasks.currentItem().data(0, Qt.ItemDataRole.UserRole) == ref.run_id
     _until(lambda: bool(dialog._dialogs))
     assert dialog._dialogs[0].record["run_id"] == ref.run_id
-    assert not panel._feature_recovery.isHidden()
-    panel._feature_recovery.click()
+    trigger_more_action("查看任务成果与恢复记录…")
     assert len(registry.history_windows) == 2
+    assert registry.history_windows[-1] is not dialog
     assert isinstance(registry.history_windows[-1], TaskHistoryDialog)
     _until(lambda: not registry.busy)
     assert registry.history_windows[-1].tasks.topLevelItemCount() == 2
