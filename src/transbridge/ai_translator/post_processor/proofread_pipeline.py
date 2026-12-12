@@ -301,7 +301,8 @@ class ProofreadPipeline:
                 note=note,
                 processing_status=processing_status,
                 candidate_translation=candidate.text if candidate else None,
-                target_stage=candidate.stage if valid else None,
+                # Cancellation blocks automatic acceptance. Completed rows keep their stage for a later merge.
+                target_stage=candidate.stage if candidate is not None and processing_status == "completed" else None,
                 review_details=dict(candidate.report_details) if candidate else {},
             )
         accepted = sum(result.accepted for result in projected.values())
