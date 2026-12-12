@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from threading import Lock
 from typing import Protocol
 
@@ -106,13 +106,31 @@ class ProjectTerminologyAdapter:
         merged: dict[str, TermEntry] = {}
         for entry in legacy:
             merged[normalize_original(entry.term)] = entry
+        decided: set[str] = set()
         for term in index.originals:
             resolution = index.resolve(term, context)
+            if resolution.decision is None and not resolution.blocks_legacy_fallback:
+                continue
             key = normalize_original(term)
+            decided.add(key)
             if resolution.decision is not None:
                 merged[key] = project_term_entry(resolution.decision)
-            elif resolution.blocks_legacy_fallback:
+            else:
                 merged.pop(key, None)
+
+        # Another term's alias must not override a published primary or revive
+        # a blocked spelling. Keep the original records intact for other scopes.
+        if decided:
+            for key, entry in merged.items():
+                if not entry.variants:
+                    continue
+                variants = [
+                    alias
+                    for alias in entry.variants
+                    if (alias_key := normalize_original(alias)) == key or alias_key not in decided
+                ]
+                if len(variants) != len(entry.variants):
+                    merged[key] = replace(entry, variants=variants)
         return ProjectTerminologyLoad(
             tuple(merged.values()),
             snapshot.status,

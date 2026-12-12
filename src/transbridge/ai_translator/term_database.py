@@ -579,11 +579,18 @@ class TermDatabaseManager:
         *,
         context: TerminologyLookupContext | None = None,
     ) -> dict[str, str]:
-        """对 originals 列表做精确全等匹配，返回 {original: translation}。
-        区分大小写的术语要求精确相等；不区分大小写的术语忽略大小写。
-        支持变体：如果原文精确匹配某个变体，返回主术语的译文。
-        """
+        """精确匹配并按主术语汇总，供术语召回使用。"""
         return lookup_view(self, context).exact.match(originals)
+
+    def exact_translations(
+        self,
+        originals: list[str],
+        *,
+        context: TerminologyLookupContext | None = None,
+    ) -> dict[str, str]:
+        """按输入原文返回精确译法，保留命中同一主术语的不同拼写。"""
+        exact = lookup_view(self, context).exact
+        return {text: translation for text in originals if (translation := exact.translation_for(text)) is not None}
 
     def _load_dynamic(self) -> list[TermEntry]:
         if getattr(self, "_shared_term_pool", None) is not None:
