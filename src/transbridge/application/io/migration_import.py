@@ -60,8 +60,9 @@ def prepare_migration_import(
 ) -> MigrationImportDraft:
     """Parse and map one source without changing ``target``.
 
-    Every accepted proposal names an existing target ``EntryKey``. Plugin
-    locator conflicts require exact original text; indistinguishable or
+    Every accepted proposal names an existing target ``EntryKey``. Offline
+    ParaTranz JSON matches only by decoded local key and exact original.
+    Plugin locator conflicts require exact original text; indistinguishable or
     unproved entries are skipped. Other ambiguous mappings or conflicting
     proposals still reject the whole draft.
     """
@@ -136,6 +137,7 @@ def prepare_migration_import(
     states, unmatched, unproved = _map_to_target(
         translated,
         target,
+        format_id=format_id,
         require_original_match=require_original_match and format_id is not FormatId.PLUGIN_SSE,
         match_supplied_originals=for_main_library and format_id is not FormatId.PLUGIN_SSE,
         cancellation=cancellation,
@@ -274,19 +276,23 @@ def _map_to_target(
     imported: tuple[ImportedEntry, ...],
     target: TranslationEntryCollection,
     *,
+    format_id: FormatId,
     require_original_match: bool = False,
     match_supplied_originals: bool = False,
     cancellation: object | None = None,
 ) -> tuple[dict[EntryKey, tuple[str, int]], int, int]:
     check_import_cancelled(cancellation)
     by_key = {entry.identity: entry for entry in target}
+    by_local_key: dict[str, set[EntryKey]] = {}
     by_legacy: dict[str, set[EntryKey]] = {}
     by_external: dict[tuple[str, str, str, object], set[EntryKey]] = {}
     by_sst: dict[tuple[int, str], set[EntryKey]] = {}
     by_dsd: dict[DsdKey, set[EntryKey]] = {}
-    match_dsd = bool(imported and imported[0].dsd_key is not None)
     for entry in by_key.values():
-        if match_dsd:
+        if format_id is FormatId.JSON_PARATRANZ:
+            by_local_key.setdefault(entry.key, set()).add(entry.identity)
+            continue
+        if format_id is FormatId.JSON_DSD:
             if (dsd_key := dsd_record_key(entry)) is not None:
                 by_dsd.setdefault(dsd_key, set()).add(entry.identity)
                 if dsd_key.field in _DSD_EXPLICIT_INDEX_FIELDS and dsd_key.index is not None:
@@ -313,6 +319,18 @@ def _map_to_target(
             if (proven_dsd_index or dsd_key.field == "REGN RDMP") and len(candidates) != 1:
                 unproved_locator += 1
                 continue
+        elif format_id is FormatId.JSON_PARATRANZ:
+            candidates = by_local_key.get(source.legacy_key, set())
+            if not candidates:
+                unmatched += 1
+                continue
+            # A bare key cannot select a source namespace. Within one source,
+            # exact original text can distinguish siblings sharing that key.
+            if len(candidates) > 1 and len({key.namespace for key in candidates}) > 1:
+                raise MigrationImportError(
+                    "MIGRATION_MAPPING_AMBIGUOUS",
+                    f"词条 {source.legacy_key!r} 出现在多个目标来源中，请选择单个来源后导入。",
+                )
         else:
             candidates = set()
             if source.identity is not None and source.identity in by_key:

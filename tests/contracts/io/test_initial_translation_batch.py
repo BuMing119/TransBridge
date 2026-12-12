@@ -93,3 +93,21 @@ def test_same_json_key_with_changed_original_is_not_applied(tmp_path):
     result = prepare(tmp_path / "Test.esp", [donor])
     assert result.hydration.entries[0].translation == ""
     assert result.diagnostics[-1].code == "INITIAL_TRANSLATION_NO_UPDATES"
+
+
+def test_initial_paratranz_translation_keeps_primary_ids_when_donor_ids_are_swapped(tmp_path):
+    primary = tmp_path / "source.json"
+    records = [{"key": "K1", "id": 1, "original": "Same"}, {"key": "K2", "id": 2, "original": "Same"}]
+    primary.write_text(json.dumps(records), encoding="utf-8")
+    donor = tmp_path / "translated.json"
+    donor.write_text(
+        json.dumps([dict(records[0], id=2, translation="甲"), dict(records[1], id=1, translation="乙")]),
+        encoding="utf-8",
+    )
+
+    entries = prepare(primary, [donor]).hydration.entries
+
+    assert [(row.entry_key.local_key, row.translation, row.external_refs[0].opaque_id) for row in entries] == [
+        ("K1", "甲", 1),
+        ("K2", "乙", 2),
+    ]

@@ -126,6 +126,36 @@ def test_paired_json_only_writes_matching_originals_and_eligible_source_stages(t
     }
 
 
+def test_paired_paratranz_id_cannot_redirect_a_translation_to_another_key(tmp_path):
+    primary = tmp_path / "source.json"
+    primary.write_text(
+        json.dumps([
+            {"key": "K1", "id": 1, "original": "New"},
+            {"key": "K2", "id": 2, "original": "Old"},
+            {"key": "K3", "id": 3, "original": "New"},
+        ]),
+        encoding="utf-8",
+    )
+    pair = tmp_path / "pair.json"
+    pair.write_text(
+        json.dumps([
+            {"key": "K1", "id": 2, "original": "Old", "translation": "过期译文", "stage": 1},
+            {"key": "K3", "id": 1, "original": "New", "translation": "有效译文", "stage": 3},
+        ]),
+        encoding="utf-8",
+    )
+    request = MainLibraryImportRequest(
+        source_path=str(primary), translation_path=str(pair), main_name="Quest", create_new=True, base_dir=tmp_path
+    )
+
+    result = import_main_library_from_file(request, RequestContext("test"))
+
+    assert result.imported_count == result.eligible_entries == 1
+    assert list(DictionaryLibrary(tmp_path).library_entries(library_name="Quest")) == [
+        ("New", "有效译文", "Quest", "source")
+    ]
+
+
 @pytest.mark.parametrize(("original", "stage"), [("Old", 1), ("Hello", 0)])
 def test_rejected_pair_does_not_create_empty_main(tmp_path, original, stage):
     plugin = write_plugin(tmp_path / "Hello.esp", [(0x800, "Greeting", "Hello")])

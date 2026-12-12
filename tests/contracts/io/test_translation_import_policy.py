@@ -9,8 +9,10 @@ import pytest
 from tests.contracts.io.test_sst_export import _plugin
 from tests.plugin_fixtures import _field, _record, write_plugin
 from tests.source_format_fixtures import write_translation_source
+from transbridge.application.io import ExternalEntryRef
 from transbridge.application.io.migration_import import MigrationImportError
 from transbridge.application.io.translation_import import prepare_translation_import
+from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 from transbridge.parser.plugin_parser import PluginParser
 
@@ -71,6 +73,61 @@ def test_default_fills_empty_and_never_adds_source_entries(tmp_path):
     draft = prepare_translation_import(str(source), target)
     assert len(draft.collection) == 1
     assert next(iter(draft.collection)).translation == "你好"
+
+
+@pytest.mark.parametrize(
+    ("key", "original", "remote_id", "matches"),
+    [
+        ("K1", "New", 1, True),
+        ("K1", "New", 2, True),
+        ("00000001|TB2|K1", "New", None, True),
+        ("K1", "Old", 1, False),
+        ("K1", "New ", None, False),
+        ("K1", "Old", 2, False),
+        ("renamed", "New", 1, False),
+        ("legacy-id", "New", None, False),
+    ],
+)
+def test_paratranz_import_uses_only_decoded_key_and_exact_original(tmp_path, key, original, remote_id, matches):
+    refs = (ExternalEntryRef("paratranz", "offline", 1),)
+    target = TranslationEntryCollection([
+        TranslationEntry("legacy-id", "K1", "New", "原译文", 3, None, external_refs=refs),
+        TranslationEntry("K2", "K2", "Old", "", 0, None, external_refs=(ExternalEntryRef("paratranz", "offline", 2),)),
+        TranslationEntry("K3", "K3", "Other", "", 0, None),
+    ])
+    donor = {"key": key, "original": original, "translation": "新译文", "stage": 1}
+    if remote_id is not None:
+        donor["id"] = remote_id
+    source = tmp_path / "donor.json"
+    valid = {"key": "K3", "original": "Other", "translation": "其他", "stage": 1}
+    source.write_text(json.dumps([donor, valid]), encoding="utf-8")
+
+    draft = prepare_translation_import(str(source), target, replace_existing=True)
+
+    first, second, third = draft.collection
+    assert (first.translation, first.stage) == (("新译文", 1) if matches else ("原译文", 3))
+    assert first.external_refs == refs
+    assert second.snapshot() == target.get("K2").snapshot()
+    assert third.translation == "其他"
+    assert draft.applied_count == (2 if matches else 1)
+
+
+def test_internal_json_cannot_use_saved_paratranz_ref_to_match_a_different_key(tmp_path):
+    refs = (ExternalEntryRef("paratranz", "project:5", 17),)
+    target = TranslationEntryCollection([
+        TranslationEntry("K1", "K1", "Text", "", 0, None, external_refs=refs),
+        TranslationEntry("K2", "K2", "Other", "", 0, None),
+    ])
+    donor = TranslationEntry("renamed", "renamed", "Text", "错误译文", 1, None, external_refs=refs)
+    valid = replace(target.get("K2"), translation="正确译文", stage=1)
+    source = tmp_path / "donor.json"
+    source.write_text(json.dumps([donor.to_dict(), valid.to_dict()]), encoding="utf-8")
+
+    draft = prepare_translation_import(str(source), target)
+
+    assert draft.applied_count == 1
+    assert draft.collection.get("K1").snapshot() == target.get("K1").snapshot()
+    assert draft.collection.get("K2").translation == "正确译文"
 
 
 def test_json_conflicting_explicit_format_fails_without_mutation(tmp_path):
