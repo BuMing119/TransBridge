@@ -9,7 +9,8 @@ from transbridge.application.contracts import DomainError, ErrorCategory, Reques
 from transbridge.persistence.v2.models import ProjectDto
 from transbridge.persistence.v2.variant import VariantAggregate, VariantChangeSet, VariantSnapshot
 
-from .models import ActiveProject
+from .models import ActiveProject, LifecycleProjectUpdate, TransitionTarget
+from .ports import CandidateLoaderPort
 
 
 def require_edit_target(active: ActiveProject | None, context: RequestContext, message: str) -> ActiveProject:
@@ -145,6 +146,36 @@ def validate_project_update(
             "PROJECT_UPDATE_REVISION_INVALID",
             "The updated Project must advance its revision exactly once.",
         )
+
+
+def prepare_project_update(
+    active: ActiveProject, project: ProjectDto, loader: CandidateLoaderPort, context: RequestContext
+) -> LifecycleProjectUpdate:
+    """Apply just this metadata edit to the saved Project, leaving pending sources for save_active."""
+    expected = active.persisted_project_revision
+    if active.project.envelope.revision == expected:
+        return LifecycleProjectUpdate(project, expected)
+
+    persisted = loader.prepare_candidate(TransitionTarget(active.project_ref), context)
+    if (
+        persisted is None
+        or persisted.project_ref != active.project_ref
+        or persisted.project.envelope.revision != expected
+    ):
+        raise DomainError(
+            ErrorCategory.CONFLICT,
+            "PROJECT_UPDATE_PERSISTED_STALE",
+            "工程已在其他位置更改，请重新打开后重试。",
+        )
+
+    before = active.project.envelope.data
+    after = project.envelope.data
+    data = persisted.project.envelope.data.copy()
+    for key in before.keys() - after.keys():
+        data.pop(key, None)
+    data.update((key, value) for key, value in after.items() if key not in before or before[key] != value)
+    saved = ProjectDto(replace(persisted.project.envelope, revision=expected + 1, data=data))
+    return LifecycleProjectUpdate(saved, expected)
 
 
 def build_content_candidate(

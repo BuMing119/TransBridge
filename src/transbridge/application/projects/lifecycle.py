@@ -31,6 +31,7 @@ from transbridge.persistence.v2.variant import VariantChangeSet, VariantSnapshot
 from .active_edit_rules import (
     build_content_candidate,
     changes_source_inputs,
+    prepare_project_update,
     project_update_receipt,
     require_edit_target,
     validate_content_edit,
@@ -45,7 +46,6 @@ from .models import (
     LifecycleActivation,
     LifecycleEvent,
     LifecycleLease,
-    LifecycleProjectUpdate,
     LifecycleSave,
     LifecycleSnapshot,
     TransitionTarget,
@@ -670,11 +670,7 @@ class ProjectLifecycleService:
         expected_generation: int | None = None,
         require_clean: bool = False,
     ) -> OperationResult[dict[str, Any]]:
-        """Atomically replace only the active Project document.
-
-        Variant dirty state is intentionally preserved; changing remote metadata
-        must not implicitly save or discard translation edits.
-        """
+        """Commit Project metadata while preserving pending source and translation edits."""
 
         with self._lock:
             if expected_generation is not None and expected_generation != self._generation:
@@ -686,11 +682,11 @@ class ProjectLifecycleService:
                 validate_project_update(
                     active, project, context, expected_project_revision, require_clean=require_clean
                 )
-            except DomainError as exc:
-                return OperationResult.failed(exc, run_id=context.run_id)
-
-            update = LifecycleProjectUpdate(project, active.persisted_project_revision)
-            try:
+                if self._save_in_flight:
+                    return _failed(
+                        "ACTIVE_SAVE_IN_PROGRESS", "工程正在保存，请在保存完成后重试。", ErrorCategory.CONFLICT, context
+                    )
+                update = prepare_project_update(active, project, self._loader, context)
                 commit_lifecycle_change(
                     self._unit_of_work, lambda transaction: transaction.stage_project_update(update)
                 )
@@ -698,13 +694,10 @@ class ProjectLifecycleService:
                 return _from_exception(exc, "PROJECT_UPDATE_COMMIT_FAILED", context)
 
             old = active
+            persisted_revision = update.project.envelope.revision
             if active.variant is not None and active.persisted_variant_revision is not None:
-                active.variant.rebase_project_revision(project.envelope.revision, active.persisted_variant_revision)
-            self._active = replace(
-                active,
-                project=project,
-                persisted_project_revision=project.envelope.revision,
-            )
+                active.variant.rebase_project_revision(persisted_revision, active.persisted_variant_revision)
+            self._active = replace(active, project=project, persisted_project_revision=persisted_revision)
             self._generation += 1
             diagnostics: list[Diagnostic] = []
             event = LifecycleEvent(
