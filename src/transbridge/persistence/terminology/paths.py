@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 
 from transbridge.persistence.project_store.format import PROJECT_ROOT
+from transbridge.persistence.v2.filesystem import OsPersistenceFilesystem
 from transbridge.persistence.v2.ids import OpaqueId, ProjectId
 from transbridge.persistence.v2.models import PathBoundaryError
 
@@ -15,12 +16,19 @@ _SUFFIX = re.compile(r"^\.[A-Za-z0-9]{1,12}$")
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 
+def _resolve(path: str | Path) -> Path:
+    if os.name == "nt":
+        # Resolve junctions beyond MAX_PATH before checking the root boundary.
+        return Path(OsPersistenceFilesystem().canonicalize(str(path)))
+    return Path(path).resolve(strict=False)
+
+
 class TerminologyPaths:
     def __init__(self, root: str | Path) -> None:
         raw = Path(root)
         if not raw.is_absolute():
             raise PathBoundaryError("terminology persistence root must be absolute")
-        self.root = raw.resolve(strict=False)
+        self.root = _resolve(raw)
 
     def project_root(self, project_id: str) -> Path:
         encoded = ProjectId(project_id).encoded
@@ -64,7 +72,7 @@ class TerminologyPaths:
         return self.guard(self.artifact_directory(project_id) / f"{OpaqueId(artifact_id).encoded}{suffix.lower()}")
 
     def guard(self, path: str | Path) -> Path:
-        canonical = Path(path).resolve(strict=False)
+        canonical = _resolve(path)
         try:
             common = os.path.commonpath((self.root, canonical))
         except ValueError as exc:

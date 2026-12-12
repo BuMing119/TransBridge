@@ -11,6 +11,7 @@ import sqlite3
 import uuid
 
 from transbridge.application.terminology.models import ChangeLogDocument, TerminologyReportSnapshot
+from transbridge.filesystem_paths import extended_path, sqlite_uri
 
 from .changelog import ChangelogDocumentStore
 from .codec import loads
@@ -108,12 +109,10 @@ class TerminologyMigrator:
         project_id: str,
         from_version: int,
     ) -> tuple[Path, str, str]:
-        staging_path = self._paths.staging(
-            project_id,
-            f"migration-backup-{from_version}-{SCHEMA_VERSION}-{uuid.uuid4().hex}",
-        )
+        token = f"migration-backup-{from_version}-{SCHEMA_VERSION}-{uuid.uuid4().hex}"
+        staging_path = extended_path(self._paths.staging(project_id, token))
         staging_path.parent.mkdir(parents=True, exist_ok=True)
-        backup = sqlite3.connect(staging_path)
+        backup = sqlite3.connect(sqlite_uri(staging_path), uri=True)
         try:
             connection.backup(backup)
             backup.commit()
@@ -134,20 +133,21 @@ class TerminologyMigrator:
                 SCHEMA_VERSION,
                 source_digest=source_digest,
             )
-            backup_path.parent.mkdir(parents=True, exist_ok=True)
-            if backup_path.exists():
-                backup_digest = _verified_backup_digest(backup_path, existing=True)
+            backup_file = extended_path(backup_path)
+            backup_file.parent.mkdir(parents=True, exist_ok=True)
+            if backup_file.exists():
+                backup_digest = _verified_backup_digest(backup_file, existing=True)
                 if backup_digest != source_digest:
                     raise TerminologyMigrationError("existing migration backup does not match the current source")
                 staging_path.unlink(missing_ok=True)
             else:
                 try:
-                    staging_path.replace(backup_path)
+                    staging_path.replace(backup_file)
                 except OSError as exc:
                     raise TerminologyMigrationError("failed to publish SQLite migration backup") from exc
-                backup_digest = _verified_backup_digest(backup_path, existing=False)
+                backup_digest = _verified_backup_digest(backup_file, existing=False)
                 if backup_digest != source_digest:
-                    backup_path.unlink(missing_ok=True)
+                    backup_file.unlink(missing_ok=True)
                     raise TerminologyMigrationError("new migration backup does not match the captured source")
             return backup_path, source_digest, backup_digest
         except Exception:
@@ -168,8 +168,7 @@ def integrity_check(connection: sqlite3.Connection) -> str:
 
 
 def integrity_check_path(path: Path) -> str:
-    uri = f"{path.resolve().as_uri()}?mode=ro"
-    connection = sqlite3.connect(uri, uri=True)
+    connection = sqlite3.connect(sqlite_uri(path, mode="ro"), uri=True)
     try:
         return integrity_check(connection)
     finally:
