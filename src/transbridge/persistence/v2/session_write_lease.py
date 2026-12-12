@@ -11,10 +11,35 @@ from threading import local
 
 from transbridge.filesystem_paths import native_path
 
-from .filesystem import OsPersistenceFilesystem, PersistenceFilesystemPort, RepositoryPaths
+from .filesystem import OsPersistenceFilesystem, PersistenceFilesystemPort, RepositoryPaths, canonical_path_key
 from .models import ReadOnlyWriteRefused
 
 _HELD = local()
+_ERROR_LOCK_VIOLATION = 33
+
+
+if os.name == "nt":
+    import ctypes
+    from ctypes import wintypes
+    import msvcrt
+
+    _kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    for _operation in (_kernel.LockFile, _kernel.UnlockFile):
+        _operation.argtypes = (wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD)
+        _operation.restype = wintypes.BOOL
+else:
+    import fcntl
+
+
+def _set_lock(fd: int, *, acquire: bool) -> None:
+    if os.name == "nt":
+        # The CRT maps both ERROR_LOCK_VIOLATION and access denied to EACCES.
+        # Use the same nonblocking byte range but keep the Win32 error code.
+        operation = _kernel.LockFile if acquire else _kernel.UnlockFile
+        if not operation(msvcrt.get_osfhandle(fd), 0, 0, 1, 0):
+            raise ctypes.WinError(ctypes.get_last_error())
+    else:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB if acquire else fcntl.LOCK_UN)
 
 
 @contextmanager
@@ -40,7 +65,7 @@ def persistence_write_lease(
         return
     paths = RepositoryPaths(root, filesystem)
     path = str(native_path(paths.guard(os.path.join(paths.root, ".leases", f"{identity}.lock"))))
-    lease_key = os.path.normcase(path)
+    lease_key = canonical_path_key(path)
     held = getattr(_HELD, "paths", None)
     if held is None:
         held = _HELD.paths = set()
@@ -48,24 +73,19 @@ def persistence_write_lease(
         yield
         return
     filesystem.make_dirs(os.path.dirname(path))
-    # Opening the same persistent inode matters: unlinking lock files can allow
-    # old/new processes to lock different inodes for the same Session.
+    # Keep one persistent file. Windows can lock a byte beyond EOF, so even
+    # first-time contenders need no initialization write into a locked range.
     with open(path, "a+b") as stream:
-        stream.seek(0, os.SEEK_END)
-        if stream.tell() == 0:
-            stream.write(b"0")
-            stream.flush()
-        stream.seek(0)
         try:
-            if os.name == "nt":
-                import msvcrt
-
-                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _set_lock(stream.fileno(), acquire=True)
         except OSError as exc:
+            busy = (
+                getattr(exc, "winerror", None) == _ERROR_LOCK_VIOLATION
+                if os.name == "nt"
+                else isinstance(exc, BlockingIOError)
+            )
+            if not busy:
+                raise
             raise ReadOnlyWriteRefused(
                 busy_code, "Another process owns this persistence write boundary; reload and retry after it releases."
             ) from exc
@@ -74,12 +94,4 @@ def persistence_write_lease(
             yield
         finally:
             held.remove(lease_key)
-            stream.seek(0)
-            if os.name == "nt":
-                import msvcrt
-
-                msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
+            _set_lock(stream.fileno(), acquire=False)
