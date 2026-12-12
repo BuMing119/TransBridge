@@ -1,5 +1,6 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 from collections.abc import Callable
+from dataclasses import replace
 from io import BytesIO
 import logging
 from pathlib import Path
@@ -16,6 +17,7 @@ from transbridge.config.text_encoding import (
     language_from_suffix,
 )
 from transbridge.converter.plugin_entry_conflicts import resolve_plugin_entry_conflicts
+from transbridge.converter.plugin_entry_metadata import PLUGIN_STRING_TABLE
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.parser.plugin._field_locators import plugin_field_locators
 from transbridge.parser.plugin.binary_io import PluginBinaryIO
@@ -144,9 +146,11 @@ class PluginParser:
             self.fallback_count += strings_lookup.fallback_count
         if self.fallback_count:
             self.log.info("%s game text field(s) used a fallback encoding in %s", self.fallback_count, path.name)
-        return self.create_entries(strings_with_context, progress_callback=progress_callback)
+        return self.create_entries(
+            strings_with_context, progress_callback=progress_callback, strings_lookup=strings_lookup
+        )
 
-    def create_entries(self, strings_with_context, *, progress_callback=None):
+    def create_entries(self, strings_with_context, *, progress_callback=None, strings_lookup=None):
         """Return translatable rows, qualifying identities against every physical locator first."""
         items, conflicts = resolve_plugin_entry_conflicts(
             plugin_field_locators(strings_with_context, progress_callback=progress_callback)
@@ -169,6 +173,10 @@ class PluginParser:
         gaps = []
         for entry in items:
             if entry.original.strip():
+                if entry.string_id is not None and isinstance(strings_lookup, PluginStringsLookup):
+                    hint = strings_lookup.source_table_hint(entry.string_id, entry.dsd_type.rsplit(" ", 1)[-1])
+                    if hint is not None:
+                        entry = replace(entry, metadata=(*entry.metadata, (PLUGIN_STRING_TABLE, hint)))
                 entries.append(entry)
             else:
                 gaps.append(entry)

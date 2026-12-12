@@ -4,14 +4,18 @@
 from dataclasses import replace
 import hashlib
 
-from transbridge.converter.dsd_metadata import DSD_NATIVE_FIELDS, DSD_QUEST_INDEX, DSD_RECORD_METADATA, DSD_REGION_INDEX
+from transbridge.converter.dsd_metadata import (
+    DSD_LOCATOR_METADATA as DSD_LOCATOR_METADATA,
+    DSD_NATIVE_FIELDS,
+    DSD_QUEST_INDEX,
+    DSD_RECORD_METADATA,
+    DSD_REGION_INDEX,
+)
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 
 from .contracts import FormatId
 from .json_source import parse_json_source
 from .plugin_transfer_snapshot import target_entries_from_snapshot
-
-DSD_LOCATOR_METADATA = "transbridge.io.dsd.locator"
 
 
 def restore_extracted_dsd_locator(entry, *, source_format=None):

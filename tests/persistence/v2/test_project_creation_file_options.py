@@ -177,6 +177,39 @@ def test_strings_directory_applies_to_each_localized_plugin(creation, tmp_path):
     ]
 
 
+def test_reopened_plugin_keeps_shared_id_even_when_only_one_table_is_referenced(creation, tmp_path):
+    from tests.parser.test_localized_variant_identity import _resources
+    from tests.ui.test_parse_migrations import _localized_plugin
+    from transbridge.application.io.translation_import import prepare_translation_import
+    from transbridge.parser.strings_file import SkyrimStringsWriter
+    from transbridge.ui.source_hydration import slot_from_hydration
+
+    services, coordinator, context = creation
+    plugin = tmp_path / "Shared.esp"
+    _localized_plugin(plugin, 148)
+    _resources(plugin)
+    coordinator.begin(str(plugin))
+    assert coordinator.create()
+    assert coordinator.state.phase is GuidedDraftPhase.COMPLETED, coordinator.state.diagnostic_message
+    assert services.gui_project_commands.save(context).is_success
+    plugin.unlink()
+    opened = services.current_project_opener.prepare_active(context)
+    assert opened.is_success and opened.value.recovery is None, opened.diagnostics
+    slot = slot_from_hydration(opened.value.hydrations[0])
+    assert slot.esp_path is None
+    assert [row.original for row in slot.collection] == ["Item display name"]
+
+    donor = tmp_path / "Chinese"
+    donor.mkdir()
+    (donor / "Shared_Chinese.dlstrings").write_bytes(SkyrimStringsWriter.to_bytes({148: "说明"}, True))
+    draft = prepare_translation_import(
+        str(donor), slot.collection, format_hint="strings-directory", target_snapshot=slot.source_snapshot
+    )
+    assert draft.strings_lookup.get(148) == "说明"
+    assert draft.applied_count == 0
+    assert [row.translation for row in draft.collection] == [""]
+
+
 def test_strings_directory_rejects_nonplugin_primary(creation, tmp_path):
     services, coordinator, _ = creation
     path = source_file(tmp_path, "binary.eet")

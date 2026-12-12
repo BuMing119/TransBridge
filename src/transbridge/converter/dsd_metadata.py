@@ -6,6 +6,7 @@ from typing import Any, Protocol
 
 from transbridge.application.io.mutation import VALID_STAGES
 
+DSD_LOCATOR_METADATA = "transbridge.io.dsd.locator"
 DSD_NATIVE_FIELDS = "transbridge.io.dsd.native_fields"
 DSD_CONDITIONS = "transbridge.io.dsd.conditions"
 DSD_EMPTY_REPLACEMENT = "transbridge.io.dsd.empty_replacement"

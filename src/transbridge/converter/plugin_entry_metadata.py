@@ -6,6 +6,8 @@ from typing import Any, Protocol
 
 PLUGIN_PARENT_DIAL_FORMID = "plugin.parent_dial_formid"
 PLUGIN_SOURCE_ORDER = "plugin.source_order"
+# (actual suffix, shared across tables) for collisions and unique IDs outside their usual table.
+PLUGIN_STRING_TABLE = "plugin.string_table"
 
 
 class _EntryWithMetadata(Protocol):

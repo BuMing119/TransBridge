@@ -6,6 +6,9 @@ from collections.abc import Iterable, Iterator
 from dataclasses import replace
 import logging
 
+from transbridge.application.dialogue.record_fields import record_field_id
+from transbridge.converter.dsd_metadata import DSD_LOCATOR_METADATA
+from transbridge.converter.plugin_entry_metadata import PLUGIN_STRING_TABLE
 from transbridge.converter.translation_entry import STAGE_TRANSLATED, TranslationEntry, _normalize_text
 from transbridge.parser.eet_parser import EET_Entry, eet_entry_local_key
 from transbridge.parser.strings_file import PluginStringsLookup
@@ -102,16 +105,44 @@ def match_xt_updates(entries: Iterable[TranslationEntry], source: Iterable[XT_En
                 yield replace(entry, translation=item.dest, stage=STAGE_TRANSLATED)
 
 
+def _source_table(entry: TranslationEntry) -> tuple[str | None, bool]:
+    """Prefer the captured table, then native or persisted field data from older projects."""
+    metadata = dict(entry.metadata)
+    hint = metadata.get(PLUGIN_STRING_TABLE)
+    if isinstance(hint, (tuple, list)) and len(hint) == 2 and isinstance(hint[0], str) and type(hint[1]) is bool:
+        return hint[0], hint[1]
+    descriptor = entry.dsd_type
+    locator = metadata.get(DSD_LOCATOR_METADATA)
+    if not descriptor and isinstance(locator, (tuple, list)) and len(locator) == 4:
+        descriptor = locator[1]
+    if isinstance(descriptor, str) and descriptor:
+        field = descriptor.replace(":", " ").rsplit(" ", 1)[-1]
+    else:
+        field = record_field_id(entry)
+    if len(field) != 4:
+        return None, False
+    return PluginStringsLookup.table_for_type(field), False
+
+
 def match_strings_updates(
     entries: Iterable[TranslationEntry], lookup: PluginStringsLookup, *, overwrite: bool
 ) -> Iterator[TranslationEntry]:
-    """Match string ids, retaining the legacy empty-translation behavior."""
+    """Scope shared IDs even when the translation directory contains only one of their tables."""
+    first_table = {}
+    shared_ids = set()
+    candidates = []
     for entry in entries:
-        if entry.translation and not overwrite:
-            continue
         if entry.string_id is None:
             continue
-        text = lookup.get(entry.string_id)
+        # Older projects have no pinned table. Include protected rows when detecting collisions.
+        table, shared = _source_table(entry)
+        if shared or first_table.setdefault(entry.string_id, table) != table:
+            shared_ids.add(entry.string_id)
+        if overwrite or not entry.translation:
+            candidates.append((entry, table))
+
+    for entry, table in candidates:
+        text = lookup.get_for_table(entry.string_id, table, source_shared=entry.string_id in shared_ids)
         if text is None or text == entry.original:
             continue
         yield replace(entry, translation=text, stage=STAGE_TRANSLATED)

@@ -13,7 +13,7 @@ from transbridge.parser.strings_file import PluginStringsLookup
 from transbridge.parser.xt import XT_XmlParser
 
 from .catalog import FormatCatalog
-from .contracts import FormatId, ParseRequest, ProbeRequest, ProbeStatus, SourceDescriptor
+from .contracts import FormatId, ParseRequest, ProbeRequest, ProbeStatus, SourceDescriptor, SourceSnapshot
 from .migration_import import MigrationImportError
 from .migration_snapshot import detached_entries
 from .strings_adapter import LocalizedStringsAdapter
@@ -46,6 +46,7 @@ def prepare_legacy_migration(
     xt_path: str | None = None,
     strings_dir: str | None = None,
     plugin_stem: str = "",
+    target_snapshot: SourceSnapshot | None = None,
     strings_lang: str = "english",
     context: RequestContext | None = None,
     overwrite_strings: bool = False,
@@ -74,6 +75,9 @@ def prepare_legacy_migration(
             applied_count += candidate.apply_xt_entries(XT_XmlParser.from_file(xt_path).entries)
         if strings_dir:
             _check_cancelled(cancellation)
+            if not plugin_stem and target_snapshot is not None and target_snapshot.format_id is FormatId.PLUGIN_SSE:
+                # Reopened projects retain the plugin name without depending on its original path.
+                plugin_stem = Path(target_snapshot.source.display_name or "").stem
             if source_language is None:
                 source_language = language_from_suffix(strings_lang)
             read_options = (
@@ -120,8 +124,7 @@ def _read_strings(
 ) -> PluginStringsLookup | None:
     if not directory.is_dir():
         raise MigrationImportError("MIGRATION_STRINGS_DIRECTORY_INVALID", f"Strings 目录不可用：{directory}")
-    merged = {}
-    # Keep the existing discovery order and cross-file ID precedence.
+    tables = {}
     for suffix, format_id in (
         (".strings", FormatId.STRINGS),
         (".dlstrings", FormatId.DLSTRINGS),
@@ -145,5 +148,5 @@ def _read_strings(
             diagnostic = result.diagnostics[0] if result.diagnostics else None
             detail = diagnostic.message if diagnostic is not None else "文件无法完整解析"
             raise MigrationImportError("MIGRATION_STRINGS_INVALID", f"{path.name}：{detail}")
-        merged.update((entry.string_id, entry.original) for entry in result.entries)
-    return PluginStringsLookup(merged) if merged else None
+        tables[suffix] = {entry.string_id: entry.original for entry in result.entries}
+    return PluginStringsLookup.from_tables(tables)

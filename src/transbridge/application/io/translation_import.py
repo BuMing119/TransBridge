@@ -61,6 +61,7 @@ def prepare_translation_import(
             target,
             strings_dir=str(path),
             plugin_stem=plugin_stem,
+            target_snapshot=target_snapshot,
             strings_lang=strings_lang,
             context=context,
             overwrite_strings=replace_existing,

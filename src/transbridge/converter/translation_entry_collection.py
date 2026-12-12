@@ -490,7 +490,7 @@ class TranslationEntryCollection:
         """
         从 PluginStringsLookup 批量更新译文（用于导入已翻译的 strings 文件）。
 
-        通过 entry.string_id 精确匹配 strings 文件中的翻译。
+        原文或译文跨表重号时按字段对应的表匹配，唯一编号沿用数字匹配。
 
         注意：此方法仅适用于本地化插件（有 string_id 的条目）。
         strings 文件存储的是翻译文本，无法通过文本内容回退匹配。
