@@ -3,6 +3,7 @@
 
 from collections.abc import Callable
 import logging
+from threading import get_ident
 
 from transbridge.application.contracts import Diagnostic, DiagnosticSeverity, DomainError, ErrorCategory
 
@@ -16,16 +17,17 @@ def publish_guarded(
     *,
     denied_message: str = "本次合入未获执行，成果已保留。",
 ) -> None:
-    """Allow one publication within the synchronous lifecycle guard."""
+    """Allow one synchronous publication on the thread holding the lifecycle lock."""
     if guard is None:
         publish()
         return
+    owner_thread = get_ident()
     available = True
     published = False
 
     def publish_once() -> None:
         nonlocal available, published
-        if available:
+        if get_ident() == owner_thread and available:
             available = False
             publish()
             published = True
