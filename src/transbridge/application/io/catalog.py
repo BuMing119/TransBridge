@@ -312,7 +312,7 @@ def _xml_root(data: bytes) -> str | None:
     try:
         parser.feed(data)
         _, element = next(iter(parser.read_events()))
-    except (ET.ParseError, StopIteration):
+    except (ET.ParseError, LookupError, ValueError, StopIteration):
         return None
     return element.tag.rsplit("}", 1)[-1]
 

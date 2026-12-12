@@ -10,6 +10,8 @@ import xml.etree.ElementTree as ET
 
 from transbridge.application.contracts import Diagnostic
 from transbridge.parser.eet_parser import eet_node_local_key
+from transbridge.parser.translation_xml_names import eet_record_nodes, tag_namespace, xt_string_nodes
+from transbridge.writer.translation_xml import serialize_translation_xml
 
 from .contracts import FormatId, SourceSnapshot
 from .identity import EntryKey, SourceNamespace
@@ -19,12 +21,13 @@ from .stage_policy import StageOperation, StagePolicyPort
 class TranslationXmlTemplate:
     def __init__(self, content: bytes, format_id: FormatId) -> None:
         self.root = ET.fromstring(content)
+        ns = tag_namespace(self.root)
         if format_id is FormatId.XML_EET:
             self.nodes = _eet_nodes(self.root)
-            self.original_tag, self.translation_tag, self.status_tag = "ORIGINAL", "TRADUIT", "STATUS"
+            self.original_tag, self.translation_tag, self.status_tag = f"{ns}ORIGINAL", f"{ns}TRADUIT", f"{ns}STATUS"
         elif format_id is FormatId.XML_XT:
             self.nodes = _xt_nodes(self.root)
-            self.original_tag, self.translation_tag, self.status_tag = "Source", "Dest", None
+            self.original_tag, self.translation_tag, self.status_tag = f"{ns}Source", f"{ns}Dest", None
         else:
             raise ValueError("source preservation is not supported by this exchange format")
 
@@ -98,15 +101,13 @@ class TranslationXmlTemplate:
         return tuple(diagnostics)
 
     def write_to(self, target: Path, snapshot: SourceSnapshot) -> None:
-        rendered = ET.tostring(self.root, encoding=snapshot.encoding or "utf-8", xml_declaration=True)
-        if snapshot.bom and not rendered.startswith(snapshot.bom):
-            rendered = snapshot.bom + rendered
+        rendered = serialize_translation_xml(self.root, encoding=snapshot.encoding or "utf-8", bom=snapshot.bom)
         target.write_bytes(rendered)
 
 
 def _eet_nodes(root: ET.Element) -> dict[str, list[ET.Element]]:
     nodes: dict[str, list[ET.Element]] = defaultdict(list)
-    for node in root.findall(".//ESP"):
+    for node in eet_record_nodes(root):
         nodes[eet_node_local_key(node)].append(node)
     return nodes
 
@@ -117,14 +118,15 @@ def xt_locator(list_id: int | None, edid: str, rec: str, index: int) -> str:
 
 def _xt_nodes(root: ET.Element) -> dict[str, list[ET.Element]]:
     nodes: dict[str, list[ET.Element]] = defaultdict(list)
-    for node in root.findall(".//Content/String"):
+    ns = tag_namespace(root)
+    for node in xt_string_nodes(root):
         list_id = _optional_int(node.attrib.get("List"))
-        rec_node = node.find("REC")
+        rec_node = node.find(f"{ns}REC")
         index = (_optional_int(rec_node.attrib.get("id")) or 0) + 1 if rec_node is not None else 1
         locator = xt_locator(
             list_id,
-            (node.findtext("EDID", "") or "").strip(),
-            (node.findtext("REC", "") or "").strip(),
+            (node.findtext(f"{ns}EDID", "") or "").strip(),
+            (node.findtext(f"{ns}REC", "") or "").strip(),
             index,
         )
         nodes[locator].append(node)

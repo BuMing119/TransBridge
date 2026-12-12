@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 
 from transbridge.application.io.contracts import FormatId
 from transbridge.parser.localized_string_records import LocalizedStringRecord, encode_chunk, render
+from transbridge.writer.translation_xml import reference_carriage_returns, serialize_xml_fragment
 
 from .storage_contracts import StoredEntry
 
@@ -21,7 +22,7 @@ def extract_xml_records(content: bytes) -> tuple[tuple, tuple[tuple[str, str | N
     records = []
     for item in root:
         tail, item.tail = item.tail, None
-        records.append((ET.tostring(item, encoding="unicode"), tail))
+        records.append((serialize_xml_fragment(item), tail))
     return (root.tag, tuple(root.attrib.items()), root.text), tuple(records)
 
 
@@ -30,6 +31,8 @@ def rebuild_xml(header: tuple, records: tuple[tuple[str, str | None], ...], enco
     root = ET.Element(tag, dict(attrs))
     root.text = text
     for fragment, tail in records:
+        # Projects saved before CR escaping contain literal CR in serialized fragments.
+        fragment = reference_carriage_returns(fragment)
         wrapper = ET.fromstring(f"<record>{fragment}</record>", parser=_xml_parser())
         if len(wrapper) != 1:
             raise ValueError("invalid XML physical translation record")
@@ -38,9 +41,8 @@ def rebuild_xml(header: tuple, records: tuple[tuple[str, str | None], ...], enco
         root.append(item)
     codec = codecs.lookup(encoding).name
     declaration_encoding = "utf-16" if codec.startswith("utf-16") else codec
-    data = (
-        f'<?xml version="1.0" encoding="{declaration_encoding}"?>\n' + ET.tostring(root, encoding="unicode")
-    ).encode(codec)
+    declaration = f'<?xml version="1.0" encoding="{declaration_encoding}"?>\n'
+    data = (declaration + serialize_xml_fragment(root)).encode(codec, errors="xmlcharrefreplace")
     return bom + data if bom and not data.startswith(bom) else data
 
 

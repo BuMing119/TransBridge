@@ -18,6 +18,7 @@ from ..contracts import (
     cancellation_requested,
 )
 from ..snapshot_adapter import SnapshotFormatAdapter
+from ..xml_parsing import parse_xml_root
 from .translation_xml import map_xml_entries, write_translation_xml, xml_probe, xml_snapshot
 
 
@@ -41,7 +42,7 @@ class EetXmlAdapter(SnapshotFormatAdapter):
         if cancellation_requested(request.cancellation):
             return self._cancelled_parse(request)
         try:
-            root = ET.fromstring(content)
+            root = parse_xml_root(content)
             if root.tag.rsplit("}", 1)[-1] != "DocumentElement":
                 raise ValueError("unexpected EET root element")
             parser = EET_XmlParser.from_string(content)

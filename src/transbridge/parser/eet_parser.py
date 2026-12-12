@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
+from transbridge.parser.translation_xml_names import eet_record_nodes, tag_namespace
+
 
 def _text_or_empty(elem: ET.Element | None) -> str:
     """取元素文本；若为空/自闭合则返回空串；保留换行等原样。"""
@@ -47,8 +49,10 @@ class EET_Entry:
 
     @classmethod
     def from_xml(cls, esp_elem: ET.Element) -> "EET_Entry":
+        ns = tag_namespace(esp_elem)
+
         def get(tag: str) -> str:
-            return _text_or_empty(esp_elem.find(tag))
+            return _text_or_empty(esp_elem.find(ns + tag))
 
         return cls(
             grup=get("GRUP").strip(),
@@ -76,12 +80,13 @@ def eet_entry_local_key(entry: EET_Entry) -> str:
 
 def eet_node_local_key(node: ET.Element) -> str:
     """Read the translation locator without decoding the entire record."""
+    ns = tag_namespace(node)
     return _local_key(
-        node.findtext("EDID", "").strip(),
-        node.findtext("ID", "").strip(),
-        _int_or_none(node.findtext("INDEX", "")),
-        node.findtext("GRUP", "").strip(),
-        node.findtext("CHAMP", "").strip(),
+        node.findtext(f"{ns}EDID", "").strip(),
+        node.findtext(f"{ns}ID", "").strip(),
+        _int_or_none(node.findtext(f"{ns}INDEX", "")),
+        node.findtext(f"{ns}GRUP", "").strip(),
+        node.findtext(f"{ns}CHAMP", "").strip(),
     )
 
 
@@ -139,7 +144,7 @@ class EET_XmlParser:
     @classmethod
     def _from_root(cls, root: ET.Element) -> "EET_XmlParser":
         # 允许 root 不是 DocumentElement，但里面有 ESP 也行
-        entries = [EET_Entry.from_xml(e) for e in root.findall(".//ESP")]
+        entries = [EET_Entry.from_xml(e) for e in eet_record_nodes(root)]
         return cls(entries)
 
     # ----------- 常用查询 -----------
