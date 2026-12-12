@@ -174,6 +174,61 @@ def test_localized_suffix_is_independent_of_source_encoding_language(tmp_path, l
     assert metadata["localized_language"] == (language or "english")
 
 
+@pytest.mark.parametrize(
+    ("with_english", "language", "expected"),
+    [
+        (True, None, "Hello"),
+        (True, "japanese", "こんにちは"),
+        (False, "japanese", "こんにちは"),
+        (False, None, None),
+    ],
+)
+def test_japanese_source_language_does_not_select_another_strings_file(tmp_path, with_english, language, expected):
+    path = _plugin(tmp_path, localized=True)
+    strings = tmp_path / "Strings"
+    strings.mkdir()
+    (strings / "mod_Japanese.strings").write_bytes(_strings({1: "こんにちは".encode("cp932")}, "strings"))
+    if with_english:
+        (strings / "mod_English.strings").write_bytes(_strings({1: b"Hello"}, "strings"))
+    options = {"source_language": "japanese"}
+    if language is not None:
+        options["language"] = language
+
+    parsed = SsePluginAdapter().parse(replace(_request(path), options=tuple(options.items())))
+
+    if expected is None:
+        assert parsed.outcome is OperationOutcome.FAILED
+        assert parsed.source_snapshot is None
+        assert any(item.code == "PLUGIN_LOCALIZED_INPUT_REQUIRED" for item in parsed.diagnostics)
+        return
+    assert parsed.outcome is OperationOutcome.COMPLETED, parsed.diagnostics
+    assert [entry.original for entry in parsed.entries] == [expected]
+    metadata = dict(parsed.source_snapshot.metadata)
+    assert metadata["localized_language"] == (language or "english")
+    ((companion, entries),) = metadata["localized_sources"]
+    assert companion.source.display_name == f"mod_{(language or 'english').capitalize()}.strings"
+    assert [entry.original for entry in entries] == [expected]
+
+
+@pytest.mark.parametrize(("source_language", "expected"), [("english", "20°"), (None, "20ｰ")])
+def test_japanese_suffix_only_supplies_a_decoder_when_source_language_is_omitted(tmp_path, source_language, expected):
+    path = _plugin(tmp_path, localized=True)
+    strings = tmp_path / "Strings"
+    strings.mkdir()
+    # 0xB0 is a degree sign in CP1252 and a half-width prolonged sound mark in CP932.
+    (strings / "mod_Japanese.strings").write_bytes(_strings({1: b"20\xb0"}, "strings"))
+    options = {"language": "japanese"}
+    if source_language is not None:
+        options["source_language"] = source_language
+
+    parsed = SsePluginAdapter().parse(replace(_request(path), options=tuple(options.items())))
+
+    assert parsed.outcome is OperationOutcome.COMPLETED, parsed.diagnostics
+    assert [entry.original for entry in parsed.entries] == [expected]
+    ((_, entries),) = dict(parsed.source_snapshot.metadata)["localized_sources"]
+    assert [entry.original for entry in entries] == [expected]
+
+
 def test_legacy_parser_reports_missing_text_instead_of_returning_a_partial_plugin(tmp_path):
     path = _plugin(tmp_path, localized=True)
     parser = PluginParser()

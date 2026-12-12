@@ -125,10 +125,12 @@ class PluginParser:
                 discover_archive = bool(int.from_bytes(header[8:12], "little") & RecordFlags.Localized)
         strings_lookup = None
         if discover_sibling_strings:
+            # Omitting even the default decoder would let the lookup infer it from the filename suffix.
+            read_options = options.as_options()
             strings_lookup = (
-                PluginStringsLookup.from_plugin(path, language=language, **codec_options)
+                PluginStringsLookup.from_plugin(path, language=language, **read_options)
                 if discover_archive
-                else PluginStringsLookup.from_strings_dir(path.parent / "Strings", path.stem, language, **codec_options)
+                else PluginStringsLookup.from_strings_dir(path.parent / "Strings", path.stem, language, **read_options)
             )
         self._strings_lookup = strings_lookup
         if strings_lookup:
