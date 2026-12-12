@@ -19,6 +19,7 @@ from transbridge.application.contracts import (
     RequestContext,
 )
 from transbridge.persistence.v2.ids import SessionRef
+from transbridge.persistence.v2.models import ReadOnlyWriteRefused
 
 from .aggregate import EventApplication, SessionAggregate, SessionRuntimeEvent
 from .commands import save_command
@@ -479,16 +480,27 @@ def _failed[T](
 
 
 def _from_exception[T](exc: Exception, fallback: str, context: RequestContext) -> OperationResult[T]:
-    error = (
-        exc
-        if isinstance(exc, DomainError)
-        else DomainError(
+    if isinstance(exc, DomainError):
+        error = exc
+    elif (
+        fallback in {"SESSION_COMMAND_FAILED", "SESSION_SAVE_FAILED"}
+        and isinstance(exc, ReadOnlyWriteRefused)
+        and exc.code == "SESSION_WRITER_BUSY"
+    ):
+        error = DomainError(
+            ErrorCategory.CONFLICT,
+            exc.code,
+            "会话文件正被占用，本次更改未保存。请等其他实例写入完成后重试。",
+            retryable=True,
+            cause=exc,
+        )
+    else:
+        error = DomainError(
             ErrorCategory.INTERNAL,
             fallback,
             "The Session lifecycle failed before committing active state.",
             cause=exc,
         )
-    )
     return OperationResult.failed(error, run_id=context.run_id)
 
 
