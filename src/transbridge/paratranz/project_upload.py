@@ -149,6 +149,7 @@ class CategorizedUploadSession:
         self.snapshot = None
         self._retry_selection = None
         self._retry_files = None
+        self._batch_paths: frozenset[str] = frozenset()
         self._retry_categorized = categorized
         self.session_id = uuid4().hex
 
@@ -284,6 +285,8 @@ class CategorizedUploadSession:
             )
         progress(0, 0, "正在读取本次上传的工程来源和文件…")
         self._retry_files = self._selected_files(selection, cancel, categorized=categorized)
+        # A later retry can split a file after its numbered neighbour has already succeeded.
+        self._batch_paths = frozenset(file.path for file in self._retry_files)
         return self._execute_upload(self._retry_files, selection.translation_mode, progress, cancel)
 
     def _selected_files(self, selection, cancel, *, categorized=None):
@@ -343,6 +346,7 @@ class CategorizedUploadSession:
                 files,
                 gateway,
                 mode=mode,
+                reserved_paths=self._batch_paths,
                 cancelled=cancel.is_set,
                 progress=progress,
                 check_current=self._check_current,

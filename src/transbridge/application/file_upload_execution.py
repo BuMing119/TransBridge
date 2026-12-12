@@ -34,6 +34,7 @@ def upload_one(
     cancelled,
     check_current,
     *,
+    stop_reason=lambda: "",
     archive_reader=None,
     defer_renames=None,
 ):
@@ -112,15 +113,21 @@ def upload_one(
             log_failure("file_upload_request", exc, path=path, project_id=project_id)
             if exc.status == 404 and attempt == 0:
                 try:
+                    _check_cancelled(cancelled)
                     inventory.relocate(port, project_id, remote_path)
                 except Exception as refresh_error:
                     log_failure("file_upload_relocate", refresh_error, path=path)
+                    if getattr(refresh_error, "category", None) is ExternalServiceCategory.CANCELLED:
+                        status, message = _interrupted(stop_reason())
+                    else:
+                        status, message = "failed", f"重新定位文件失败：{refresh_error}"
                     return FileReceipt(
                         path,
-                        "failed",
-                        _committed_message(f"重新定位文件失败：{refresh_error}", renamed, source_applied),
+                        status,
+                        _committed_message(message, renamed, source_applied),
                         source_applied or renamed,
                         translation_applied,
+                        getattr(refresh_error, "status", None),
                     )
                 continue
             if exc.status == 413:
@@ -134,7 +141,7 @@ def upload_one(
                 message = f"{operation}超过服务器大小限制，未创建其他文件。"
                 status = "failed"
             elif exc.category is ExternalServiceCategory.CANCELLED:
-                status, message = "cancelled", "请求已取消；已提交的文件操作可能已生效。"
+                status, message = _interrupted(stop_reason())
             elif phase == "comparison":
                 status, message = "failed", f"无法读取云端文件进行比较，后续写入已停止：{exc}"
             elif exc.status == 403:
@@ -175,6 +182,12 @@ def upload_one(
 def _check_cancelled(cancelled):
     if cancelled():
         raise ExternalServiceError(ExternalServiceCategory.CANCELLED, "文件上传已取消。")
+
+
+def _interrupted(stop_reason):
+    if stop_reason:
+        return "skipped", stop_reason
+    return "cancelled", "请求已取消；已提交的文件操作可能已生效。"
 
 
 def _committed_message(message, renamed, source_applied):

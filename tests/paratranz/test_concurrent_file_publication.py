@@ -169,15 +169,16 @@ def test_split_path_related_files_keep_input_order_and_complete_retry_facts(rela
 
     backend = Backend(handler=handle)
     related = artifact(path=related_path)
-    related = replace(related, entries=(replace(related.entries[0], original="Related source"),))
+    related = replace(related, source_id="related", entries=(replace(related.entries[0], original="Related source"),))
     files = (artifact(4, path="A.json"), related, artifact(path="B.json"))
     result = upload(backend, files, mode="orig_only")
     assert result.succeeded == 4 and not result.retry_files
-    writes = [row for row in backend.calls if row["path"].casefold() == "a_1.json"]
-    assert len(writes) == 2
-    assert writes[0]["endpoint"].endswith("/files")
-    assert not writes[1]["endpoint"].endswith("/files")
-    assert writes[0]["finished"] <= writes[1]["started"]
+    assert [row.path for row in result.files] == ["A_2.json", "A_3.json", related_path, "B.json"]
+    writes = [row for row in backend.calls if row["kind"] == "source" and row["path"] != "B.json"]
+    assert [row["path"] for row in writes] == ["A.json", "A_2.json", "A_3.json", related_path]
+    assert all(row["endpoint"].endswith("/files") for row in writes)
+    assert writes[-2]["finished"] <= writes[-1]["started"]
+    assert backend.rows[backend.inventory[related_path]][0]["original"] == "Related source"
 
 
 def test_global_refusal_interrupts_long_429_wait_without_releasing_shared_deadline():
