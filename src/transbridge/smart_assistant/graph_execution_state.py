@@ -95,17 +95,16 @@ class GraphExecutionState:
             self._save_locked()
         self._manager.inject("loop_iteration", self._identity.run_id)
 
-    def record_subnode(self, node_id: str, result: StepResult) -> None:
-        with self._lock:
-            self._results[node_id] = result
-
-    def complete_iteration(self, node_id: str, next_iteration: int, result: StepResult | None) -> None:
+    def complete_iteration(self, node_id: str, next_iteration: int, children: dict[str, StepResult]) -> StepResult:
+        """Publish the complete body and its last result together with the counter."""
+        result = next(reversed(children.values()))
         with self._lock:
             self._iterations[node_id] = next_iteration
-            if result is not None:
-                self._results[node_id] = result
+            self._results.update(children)
+            self._results[node_id] = result
             self._save_locked()
         self._manager.inject("loop_iteration_completed", self._identity.run_id)
+        return result
 
     def confirmation(self, node_id: str) -> str | None:
         with self._lock:
