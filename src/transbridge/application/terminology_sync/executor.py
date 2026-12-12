@@ -113,14 +113,12 @@ class TerminologyBackupExecutor:
         outcomes: list[TerminologySyncItemOutcome] = []
         updates: list[TerminologySyncItemLinkUpdate] = []
         confirmed_ids = set(() if retry is None else retry.confirmed_item_ids)
-        cancelled = False
         stop_scheduling = False
         for item in plan.items:
             if item.item_id in confirmed_ids:
                 outcomes.append(self._skipped(item, "ALREADY_CONFIRMED", "item was confirmed by an earlier attempt"))
                 continue
             if _cancelled(request.cancellation):
-                cancelled = True
                 outcomes.append(self._cancelled(item))
                 continue
             if stop_scheduling:
@@ -151,7 +149,7 @@ class TerminologyBackupExecutor:
                 stop_scheduling = True
 
         completed_at = self._clock()
-        run_outcome = _run_outcome(outcomes, cancelled=cancelled)
+        run_outcome = _run_outcome(outcomes)
         retry_token = build_retry_token(
             request.authorized_plan,
             outcomes,
@@ -180,7 +178,7 @@ class TerminologyBackupExecutor:
             plan.plan_hash,
             tuple(outcomes),
             retry_token=retry_token,
-            reconcile_required=any(item.status is TerminologySyncItemStatus.UNKNOWN for item in outcomes),
+            reconcile_required=run_outcome is TerminologySyncRunOutcome.UNKNOWN,
         )
 
     def reconcile(self, request: ExecuteTerminologyBackupRequest) -> TerminologyBackupExecutionResult:
@@ -200,37 +198,28 @@ class TerminologyBackupExecutor:
         links = {item.item_id: item for item in inputs.item_links}
         plan_items = {item.item_id: item for item in plan.items}
         unknown_items = tuple(plan_items[item_id] for item_id in token.unknown_item_ids)
-        outcomes = reconcile_remote_writes(unknown_items, inputs.remote_snapshot)
+        checked = reconcile_remote_writes(unknown_items, inputs.remote_snapshot)
         updates = [
             confirmed_link_update(plan, item, outcome, links.get(item.item_id))
-            for item, outcome in zip(unknown_items, outcomes, strict=True)
+            for item, outcome in zip(unknown_items, checked, strict=True)
             if outcome.status is TerminologySyncItemStatus.RECONCILED
         ]
         completed_at = self._clock()
-        remaining = tuple(item.item_id for item in outcomes if item.status is TerminologySyncItemStatus.UNKNOWN)
-        confirmed = tuple(
-            sorted(
-                set(token.confirmed_item_ids)
-                | {item.item_id for item in outcomes if item.status is TerminologySyncItemStatus.RECONCILED}
-            )
+        # A fresh read can only resolve unknown writes. Earlier failures still need an explicit retry.
+        outcomes = checked + token.pending_outcomes
+        run_outcome = _run_outcome(outcomes)
+        next_token = build_retry_token(
+            request.authorized_plan,
+            outcomes,
+            previous=token,
+            baseline_revision=0 if current_baseline_revision is None else current_baseline_revision + 1,
         )
-        next_token = None
-        if remaining:
-            next_token = TerminologySyncRetryToken(
-                plan.line_id,
-                plan.target_identity,
-                plan.plan_hash,
-                request.authorized_plan.owner_id,
-                confirmed,
-                remaining,
-                0 if current_baseline_revision is None else current_baseline_revision + 1,
-            )
         self._commit(
             request,
             inputs,
             outcomes,
             updates,
-            TerminologySyncRunOutcome.UNKNOWN if remaining else TerminologySyncRunOutcome.SUCCEEDED,
+            run_outcome,
             started_at,
             completed_at,
             remote_snapshot_digest=inputs.remote_snapshot.observed_digest,
@@ -238,9 +227,9 @@ class TerminologyBackupExecutor:
         return TerminologyBackupExecutionResult(
             request.run_id,
             plan.plan_hash,
-            tuple(outcomes),
+            outcomes,
             retry_token=next_token,
-            reconcile_required=bool(remaining),
+            reconcile_required=run_outcome is TerminologySyncRunOutcome.UNKNOWN,
         )
 
     def _execute_item(
@@ -440,7 +429,7 @@ class TerminologyBackupExecutor:
         return TerminologyBackupExecutionResult(
             request.run_id,
             plan.plan_hash,
-            outcomes,
+            outcomes + token.pending_outcomes,
             retry_token=token,
             reconcile_required=True,
         )
@@ -503,18 +492,14 @@ def _remote_outcome(item: TerminologySyncPlanItem, result: ParaTranzTermWriteRes
     )
 
 
-def _run_outcome(
-    outcomes: list[TerminologySyncItemOutcome],
-    *,
-    cancelled: bool,
-) -> TerminologySyncRunOutcome:
+def _run_outcome(outcomes: Sequence[TerminologySyncItemOutcome]) -> TerminologySyncRunOutcome:
     statuses = {item.status for item in outcomes}
     if TerminologySyncItemStatus.UNKNOWN in statuses:
         return TerminologySyncRunOutcome.UNKNOWN
-    if cancelled:
+    if TerminologySyncItemStatus.CANCELLED in statuses:
         return TerminologySyncRunOutcome.CANCELLED
     if TerminologySyncItemStatus.FAILED in statuses:
-        succeeded = TerminologySyncItemStatus.SUCCEEDED in statuses
+        succeeded = any(status.confirmed for status in statuses)
         return TerminologySyncRunOutcome.PARTIAL if succeeded else TerminologySyncRunOutcome.FAILED
     return TerminologySyncRunOutcome.SUCCEEDED
 

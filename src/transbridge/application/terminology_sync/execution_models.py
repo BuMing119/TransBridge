@@ -19,6 +19,14 @@ class TerminologySyncItemStatus(StrEnum):
     CANCELLED = "cancelled"
     RECONCILED = "reconciled"
 
+    @property
+    def confirmed(self) -> bool:
+        return self in {self.SUCCEEDED, self.RECONCILED}
+
+    @property
+    def retryable(self) -> bool:
+        return self in {self.FAILED, self.CANCELLED}
+
 
 @dataclass(frozen=True, slots=True)
 class TerminologySyncItemOutcome:
@@ -69,6 +77,7 @@ class TerminologySyncRetryToken:
     unknown_item_ids: tuple[str, ...]
     baseline_revision: int | None = None
     token_digest: str = ""
+    pending_outcomes: tuple[TerminologySyncItemOutcome, ...] = ()
 
     def __post_init__(self) -> None:
         for value, label in (
@@ -81,7 +90,11 @@ class TerminologySyncRetryToken:
                 raise ValueError(f"{label} must not be empty")
         confirmed = tuple(sorted(set(self.confirmed_item_ids)))
         unknown = tuple(sorted(set(self.unknown_item_ids)))
-        if set(confirmed) & set(unknown):
+        pending = tuple(sorted(self.pending_outcomes, key=lambda item: item.item_id))
+        if any(not item.status.retryable for item in pending):
+            raise ValueError("only failed or cancelled outcomes can be pending during reconciliation")
+        item_ids = {*confirmed, *unknown, *(item.item_id for item in pending)}
+        if len(item_ids) != len(confirmed) + len(unknown) + len(pending):
             raise ValueError("retry token item sets must be disjoint")
         if self.baseline_revision is not None and (
             isinstance(self.baseline_revision, bool) or self.baseline_revision < 0
@@ -89,6 +102,7 @@ class TerminologySyncRetryToken:
             raise ValueError("retry baseline revision must be absent or non-negative")
         object.__setattr__(self, "confirmed_item_ids", confirmed)
         object.__setattr__(self, "unknown_item_ids", unknown)
+        object.__setattr__(self, "pending_outcomes", pending)
         expected = self.compute_digest()
         if self.token_digest and self.token_digest != expected:
             raise ValueError("retry token digest does not match its content")
@@ -104,6 +118,8 @@ class TerminologySyncRetryToken:
             "unknown": list(self.unknown_item_ids),
             "baseline_revision": self.baseline_revision,
         }
+        if self.pending_outcomes:
+            payload["pending"] = [dict(item.canonical_payload, message=item.message) for item in self.pending_outcomes]
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(encoded.encode()).hexdigest()
 
