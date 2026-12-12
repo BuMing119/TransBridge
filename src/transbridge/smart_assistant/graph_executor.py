@@ -19,7 +19,7 @@ from .condition_evaluator import ConditionEvaluator
 from .graph_checkpoint_identity import checkpoint_expectation, graph_spec_fingerprint
 from .graph_execution_state import GraphExecutionState
 from .graph_tasks import GraphTaskAwaiter
-from .graph_types import StepResult as StepResult
+from .graph_types import ActionNode, ConditionNode, GraphSpec, HumanConfirmNode, LoopNode, StepResult as StepResult
 from .step_plan_compiler import compile_step_plan
 
 logger = logging.getLogger(__name__)
@@ -27,6 +27,15 @@ logger = logging.getLogger(__name__)
 
 class GraphCheckpointFault(RuntimeError):
     """Fault-injection exception that must escape result conversion."""
+
+
+def _ready_nodes(graph: GraphSpec, completed: set[str], visited: set[str]) -> list[str]:
+    """Use the same join barrier after a crash as at a normal level boundary."""
+    predecessors: dict[str, set[str]] = {}
+    for edge in graph.edges:
+        if edge.edge_type != "loop_back" and edge.to_node not in visited:
+            predecessors.setdefault(edge.to_node, set()).add(edge.from_node)
+    return [node_id for node_id, required in predecessors.items() if required <= completed]
 
 
 class GraphExecutor:
@@ -391,14 +400,19 @@ class GraphExecutor:
     # ── Graph 编排扩展 (S09/S10) ──────────────────────────────
 
     def _dispatch_node(
-        self, node, node_map: dict, state: GraphExecutionState, _visited: set | None = None, _depth: int = 0
-    ):
+        self,
+        node,
+        node_map: dict,
+        state: GraphExecutionState,
+        _visited: set | None = None,
+        _depth: int = 0,
+        *,
+        iteration_results: dict[str, StepResult] | None = None,
+    ) -> StepResult | None:
         """调度单个图节点：根据节点类型执行相应逻辑。
 
         C9: _visited 防止环路导致的无限递归，_depth 作为硬上限兜底。
         """
-        from .graph_types import ActionNode, ConditionNode, HumanConfirmNode, LoopNode
-
         if _visited is None:
             _visited = set()
 
@@ -416,7 +430,8 @@ class GraphExecutor:
 
         _visited.add(node.node_id)
 
-        if self._cancelled.is_set():
+        # A condition inside a loop can dispatch another child after saving its decision.
+        if self._cancelled.is_set() or (iteration_results is not None and not self._wait_if_paused()):
             return None
         if isinstance(node, ActionNode):
             step = {
@@ -432,33 +447,16 @@ class GraphExecutor:
         elif isinstance(node, ConditionNode):
             next_id = state.branch(node.node_id)
             if next_id is None:
-                cond = self._condition_evaluator.eval_condition(node.condition, state.results())
+                cond = self._condition_evaluator.eval_condition(node.condition, iteration_results or state.results())
                 next_id = node.true_node if cond else node.false_node
                 state.record_branch(node.node_id, next_id)
             if next_id and next_id in node_map:
-                return self._dispatch_node(node_map[next_id], node_map, state, _visited, _depth + 1)
+                return self._dispatch_node(
+                    node_map[next_id], node_map, state, _visited, _depth + 1, iteration_results=iteration_results
+                )
             return None
         elif isinstance(node, LoopNode):
-            start_iteration, last_result = state.loop_position(node)
-            for i in range(start_iteration, node.max_iterations):
-                if last_result and self._condition_evaluator.eval_condition(
-                    node.exit_condition, {node.node_id: last_result}
-                ):
-                    break
-                if self._cancelled.is_set():
-                    break
-                if not self._wait_if_paused():
-                    break
-                state.start_iteration(node.node_id, i)
-                # C9: 每轮迭代使用 _visited 副本，允许跨迭代重入但阻断单次内环路
-                iter_visited = set(_visited)
-                for sub_node in node.sub_nodes:
-                    r = self._dispatch_node(sub_node, node_map, state, iter_visited, _depth + 1)
-                    if r is not None:
-                        state.record_subnode(sub_node.node_id, r)
-                        last_result = r
-                state.complete_iteration(node.node_id, i + 1, last_result)
-            return last_result
+            return self._dispatch_loop(node, node_map, state, _visited, _depth)
         elif isinstance(node, HumanConfirmNode):
             decision = state.confirmation(node.node_id)
             if decision is None:
@@ -476,6 +474,33 @@ class GraphExecutor:
             )
         return None
 
+    def _dispatch_loop(
+        self, node: LoopNode, node_map: dict, state: GraphExecutionState, visited: set, depth: int
+    ) -> StepResult | None:
+        """Only reaching the limit or satisfying the exit condition completes the node."""
+        iteration, previous = state.loop_position(node)
+        while iteration < node.max_iterations:
+            if previous is not None and self._condition_evaluator.eval_condition(
+                node.exit_condition, {node.node_id: previous}
+            ):
+                return previous
+            if not self._wait_if_paused() or not node.sub_nodes:
+                return None
+            state.start_iteration(node.node_id, iteration)
+            # Keep partial results local even if another worker saves a checkpoint.
+            children: dict[str, StepResult] = {}
+            iter_visited = visited.copy()
+            for child in node.sub_nodes:
+                result = self._dispatch_node(
+                    child, node_map, state, iter_visited, depth + 1, iteration_results=children
+                )
+                if result is None or (not result.success and self._cancelled.is_set()):
+                    return None
+                children[child.node_id] = result
+            iteration += 1
+            previous = state.complete_iteration(node.node_id, iteration, children)
+        return previous
+
     @staticmethod
     def _stable_step_id(node_id: str) -> int:
         return int.from_bytes(hashlib.sha256(node_id.encode("utf-8")).digest()[:4], "big") % 1_000_000
@@ -484,8 +509,6 @@ class GraphExecutor:
 
     def _bfs_one_level(self, pending: list, node_map: dict, visited: set, graph, state: GraphExecutionState) -> list:
         """执行一层 BFS：并行执行当前层所有节点，返回下一层待处理节点 ID 列表。"""
-        from .graph_types import ActionNode
-
         # 构建当前层节点列表
         level_nodes = []
         for nid in pending:
@@ -529,6 +552,9 @@ class GraphExecutor:
             except GraphCheckpointFault:
                 raise
             except Exception as exc:
+                # A condition can dispatch a loop. Neither may commit an interrupted traversal.
+                if isinstance(node, (LoopNode, ConditionNode)):
+                    raise
                 r = StepResult(
                     step_id=self._stable_step_id(node.node_id),
                     tool=getattr(node, "tool", "?"),
@@ -540,20 +566,12 @@ class GraphExecutor:
                 self._emit(self._on_step_finished, r)
                 self._emit(self._on_progress, count, total)
 
-        # 找下一层节点
         completed = state.completed_nodes()
-        next_pending = []
-        for edge in graph.edges:
-            if edge.from_node in completed and edge.to_node not in visited and edge.edge_type != "loop_back":
-                predecessors = (
-                    incoming.from_node
-                    for incoming in graph.edges
-                    if incoming.to_node == edge.to_node and incoming.edge_type != "loop_back"
-                )
-                if all(predecessor in completed for predecessor in predecessors):
-                    next_pending.append(edge.to_node)
-
-        return list(set(next_pending))
+        next_pending = _ready_nodes(graph, completed, visited)
+        if self._cancelled.is_set():
+            # The next executor must also resume interrupted siblings from this level.
+            next_pending.extend(node.node_id for node in level_nodes if node.node_id not in completed)
+        return next_pending
 
     # ── Graph 执行入口 ────────────────────────────────────────
 
@@ -574,13 +592,7 @@ class GraphExecutor:
         visited = set(completed)
         pending = state.pending()
         if not pending and completed != set(node_map):
-            pending = list(
-                dict.fromkeys(
-                    edge.to_node
-                    for edge in graph.edges
-                    if edge.from_node in completed and edge.to_node not in completed
-                )
-            )
+            pending = _ready_nodes(graph, completed, visited)
             if not pending and graph.entry_node and graph.entry_node not in completed:
                 pending = [graph.entry_node]
 
@@ -591,10 +603,11 @@ class GraphExecutor:
             pending = self._bfs_one_level(pending, node_map, visited, graph, state)
             state.set_frontier(ready=pending)
 
+        completed = state.completed_nodes()
         results = state.results()
-        final = [results.get(n.node_id) for n in graph.nodes if n.node_id in results]
+        final = [results[n.node_id] for n in graph.nodes if n.node_id in completed and n.node_id in results]
         self._emit(self._on_all_finished, final)
-        return [r for r in final if r is not None]
+        return final
 
     graph_spec_fingerprint = staticmethod(graph_spec_fingerprint)
 
