@@ -99,8 +99,12 @@ class ActiveProject:
         return ProjectRef(ProjectId(self.project.envelope.identity))
 
     @property
+    def project_dirty(self) -> bool:
+        return self.persisted_project_revision != self.project.envelope.revision
+
+    @property
     def dirty(self) -> bool:
-        if self.persisted_project_revision != self.project.envelope.revision:
+        if self.project_dirty:
             return True
         if self.variant is None:
             return False
@@ -125,6 +129,7 @@ class LifecycleSnapshot:
     formal_variant_ref: VariantRef
     variant: VariantSnapshot
     name: str
+    expected_project_revision: int | None = None
 
     @classmethod
     def capture(cls, name: str, active: ActiveProject | None, context: RequestContext) -> LifecycleSnapshot:
@@ -142,7 +147,20 @@ class LifecycleSnapshot:
                 raise DomainError(
                     ErrorCategory.PERMISSION, code, "The snapshot context no longer matches the active Variant."
                 )
-        return cls(active.project_ref, active.formal_variant_ref, active.variant.snapshot(), name.strip())
+        # Removing a folded registration changes the Project without changing any Variant fingerprint.
+        if active.project_dirty:
+            raise DomainError(
+                ErrorCategory.PREREQUISITE,
+                "SNAPSHOT_SOURCE_SAVE_REQUIRED",
+                "请先保存工程中的来源变更，再创建快照。",
+            )
+        return cls(
+            active.project_ref,
+            active.formal_variant_ref,
+            active.variant.snapshot(),
+            name.strip(),
+            expected_project_revision=active.persisted_project_revision,
+        )
 
     def receipt(self) -> dict[str, Any]:
         return {
