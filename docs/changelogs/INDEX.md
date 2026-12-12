@@ -1,5 +1,13 @@
 # 变更日志索引
 
+- 2026-12-12 [T2 至 T4 界面回归、会话保存和主题性能诊断](maintenance/regression-suite/2026-12-12-003-ui-session-regressions.md)。
+- 2026-12-12 [H1 配套 Strings 后缀与解码语言](project-text-encoding/story-13-xt-native-reading/2026-12-12-002-localized-read-options.md)。
+- 2026-12-12 [H2 术语同步核对后保留失败项](project-terminology-paratranz-sync/story-00-to-08-implementation/2026-12-12-002-mixed-recovery.md)。
+- 2026-12-12 [T1 Windows 工程包并发导入与写入锁](project-storage-redesign/story-01-to-10/2026-12-12-002-windows-archive-lease.md)。
+- 2026-12-12 [H3 翻译准备阶段停止与 H5 工程提交线程约束](hotspot-modularity-governance/story-04-and-05/2026-12-12-001-stop-and-commit-guards.md)。
+- 2026-12-12 [P1-2 历史主库配对译文的合成核查](translation-memory/story-15-main-library-storage-and-import/2026-12-12-001-synthetic-pair-audit.md)。
+- 2026-12-12 [P3-1 术语反向匹配性能与 P3-2 转换测试收集](hotspot-modularity-governance/round-02/2026-12-12-002-term-recall-and-test-discovery.md)。
+- 2026-12-12 [H4 工程重开与来源路径引用的回归测试](project-storage-redesign/story-11-source-references/2026-12-12-002-saved-source-reference-tests.md)。
 - 2026-12-12 [智能助手循环暂停、取消后的检查点恢复](unified-task-translation-runtime-v2/story-03-checkpoint-graph-recovery/2026-12-12-002-loop-recovery.md)。
 - 2026-12-12 [离线 ParaTranz 译文按 Key 和原文精确匹配](translation-io-kernel-v2/story-03-paratranz-json-adapter/2026-12-12-002-离线译文按键和原文匹配.md)。
 
