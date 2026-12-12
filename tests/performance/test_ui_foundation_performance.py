@@ -33,6 +33,7 @@ import time
 from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+profile_started = time.perf_counter()
 
 from PyQt6.QtCore import QTimer
 from PyQt6.QtGui import QPalette
@@ -44,6 +45,10 @@ from transbridge.config.ui_preferences import DEFAULT_THEME_ID, ThemeMode, UiPre
 from transbridge.ui.foundation.icons import IconProvider
 from transbridge.ui.foundation.runtime import GuiFoundation
 from transbridge.ui.foundation.theme_service import ThemePreference
+
+
+def progress(message):
+    print(f"FR24 {time.perf_counter() - profile_started:.1f}s {message}", file=sys.stderr, flush=True)
 
 
 def percentile(values, fraction):
@@ -68,6 +73,7 @@ def load_fixture(path):
     return module
 
 
+progress("initializing fixture and Qt")
 fixture = load_fixture(Path(os.environ["FR24_FIXTURE_PATH"]))
 authoritative_requested = os.environ.get("TRANSBRIDGE_UI_FOUNDATION_AUTHORITATIVE") == "1"
 app = QApplication.instance() or QApplication([])
@@ -95,6 +101,7 @@ with tempfile.TemporaryDirectory(prefix="fr24-foundation-") as directory:
     cold_samples = []
     cold_rss_samples = []
     foundation = None
+    progress(f"cold_init 0/{repetitions} authority={authority} entries={entries}")
     for index in range(repetitions):
         sample_path = Path(directory) / f"cold-{index}.ini"
         sample_preferences = UiPreferenceRepository(
@@ -111,6 +118,7 @@ with tempfile.TemporaryDirectory(prefix="fr24-foundation-") as directory:
         after_rss = rss_bytes()
         cold_rss_samples.append(max(0, after_rss - before_rss) if before_rss and after_rss else 0)
         candidate.close()
+    progress(f"cold_init {repetitions}/{repetitions} p95={percentile(cold_samples, 0.95):.3f}s")
 
     def window_sample(factory_patch=None):
         # Collect deferred QObject/Python garbage outside the measured region.
@@ -163,6 +171,8 @@ with tempfile.TemporaryDirectory(prefix="fr24-foundation-") as directory:
     baseline_window = ([], [], [], [], [])
     final_window = ([], [], [], [], [])
     for index in range(warmup + repetitions):
+        if index % 5 == 0:
+            progress(f"window_open pairs {index}/{warmup + repetitions}")
         # Alternate order to expose both variants to the same process/Qt drift.
         variants = ((baseline_window, None), (final_window, inject_foundation))
         if index % 2:
@@ -175,7 +185,12 @@ with tempfile.TemporaryDirectory(prefix="fr24-foundation-") as directory:
 
     baseline_window_samples = baseline_window[0]
     final_window_samples = final_window[0]
+    progress(
+        f"window_open done baseline_p95={percentile(baseline_window_samples, 0.95):.3f}s "
+        f"final_p95={percentile(final_window_samples, 0.95):.3f}s"
+    )
 
+    progress("hot_switch setup")
     injection = inject_foundation()
     injection.start()
     tree = fixture.build_representative_window_tree(
@@ -190,6 +205,7 @@ with tempfile.TemporaryDirectory(prefix="fr24-foundation-") as directory:
         foundation.theme.set_preference(light, persist=False)
         foundation.theme.set_preference(dark, persist=False)
 
+        progress(f"hot_switch 0/{repetitions}")
         switch_samples = []
         heartbeat_ticks = [time.perf_counter()]
         heartbeat = QTimer()
@@ -208,6 +224,10 @@ with tempfile.TemporaryDirectory(prefix="fr24-foundation-") as directory:
         heartbeat_gaps_ms = [
             (right - left) * 1000.0 for left, right in zip(heartbeat_ticks, heartbeat_ticks[1:])
         ]
+        progress(
+            f"hot_switch {repetitions}/{repetitions} p95={percentile(switch_samples, 0.95) * 1000:.1f}ms "
+            f"heartbeat_p95={percentile(heartbeat_gaps_ms, 0.95):.1f}ms"
+        )
 
         icon_provider = IconProvider()
         # Reach the bounded Qt/process-allocator high-water mark before taking
@@ -216,6 +236,8 @@ with tempfile.TemporaryDirectory(prefix="fr24-foundation-") as directory:
         # though RSS pages can continue to be committed during shorter runs.
         lifecycle_warmup_iterations = max(500, iterations)
         for index in range(lifecycle_warmup_iterations):
+            if index % 50 == 0:
+                progress(f"lifecycle_warmup {index}/{lifecycle_warmup_iterations}")
             preference = light if index % 2 == 0 else dark
             result = foundation.theme.set_preference(preference, persist=False)
             assert result.snapshot is not None
@@ -226,6 +248,8 @@ with tempfile.TemporaryDirectory(prefix="fr24-foundation-") as directory:
         gc.collect()
         rss_warmed = rss_bytes()
         for index in range(iterations):
+            if index % 25 == 0:
+                progress(f"lifecycle_measure {index}/{iterations} rss_warmed_bytes={rss_warmed}")
             preference = light if index % 2 == 0 else dark
             result = foundation.theme.set_preference(preference, persist=False)
             assert result.snapshot is not None
@@ -236,6 +260,7 @@ with tempfile.TemporaryDirectory(prefix="fr24-foundation-") as directory:
         gc.collect()
         rss_after = rss_bytes()
         rss_delta = max(0, rss_after - rss_warmed) if rss_warmed and rss_after else 0
+        progress(f"lifecycle_measure done rss_delta_bytes={rss_delta}, checking idle and noop")
 
         idle_scans = 0
         original_all_widgets = QApplication.allWidgets
@@ -275,6 +300,7 @@ with tempfile.TemporaryDirectory(prefix="fr24-foundation-") as directory:
         palette_cache_entries = len(foundation.theme._palette_cache)
         icon_stats = icon_provider.stats
     finally:
+        progress("cleanup")
         tree.close()
         injection.stop()
         foundation.close()
@@ -566,6 +592,26 @@ def test_real_qt_baseline_runs_in_an_isolated_process_and_marks_its_authority() 
         assert result["authority"] == "partial-boundary"
 
 
+def _run_final_profile(environment: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            [sys.executable, "-c", textwrap.dedent(_FINAL_FOUNDATION_PROFILE)],
+            cwd=REPO_ROOT,
+            env=environment,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+    except subprocess.TimeoutExpired as exc:
+        stderr = exc.stderr or ""
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode(errors="replace")
+        progress = "\n".join(line for line in stderr.splitlines() if line.startswith("FR24 "))
+        detail = progress or "No progress received during startup."
+        pytest.fail(f"Foundation profile timed out after {exc.timeout}s\n{detail}", pytrace=False)
+
+
 def test_final_gui_foundation_profile_enforces_budgets_with_advisory_theme_switch(tmp_path: Path) -> None:
     """Exercise the real Foundation, temporarily reporting theme-switch overruns as warnings."""
 
@@ -575,15 +621,7 @@ def test_final_gui_foundation_profile_enforces_budgets_with_advisory_theme_switc
     environment.setdefault("QT_QPA_PLATFORM", "offscreen")
     environment["FR24_FIXTURE_PATH"] = str(FIXTURE_PATH)
     environment["FR24_LIFECYCLE_ITERATIONS"] = str(cases.THRESHOLDS_V1.ui_lifecycle_iterations)
-    completed = subprocess.run(
-        [sys.executable, "-c", textwrap.dedent(_FINAL_FOUNDATION_PROFILE)],
-        cwd=REPO_ROOT,
-        env=environment,
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=300,
-    )
+    completed = _run_final_profile(environment)
     result = json.loads(completed.stdout)
     thresholds = cases.THRESHOLDS_V1
     print(f"FR24_FINAL_PROFILE_JSON={completed.stdout.strip()}")
