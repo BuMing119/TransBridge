@@ -8,6 +8,8 @@ from enum import StrEnum
 from pathlib import Path
 import sqlite3
 
+from transbridge.filesystem_paths import extended_path, sqlite_uri
+
 from .migration import TerminologyMigrationError, TerminologyMigrator, integrity_check
 from .paths import TerminologyPaths
 from .schema import SCHEMA_VERSION, initialize_schema, validate_schema
@@ -66,12 +68,13 @@ class TerminologyConnectionFactory:
 
     def open(self, project_id: str, *, writable: bool = True) -> OpenedTerminologyConnection:
         path = self.paths.database(project_id)
-        existed = path.exists()
+        database = extended_path(path)
+        existed = database.exists()
         if not existed and not writable:
             state = TerminologyStorageState(StorageMode.READ_ONLY, None, None, False, "database does not exist")
             raise TerminologyStorageReadOnlyError("terminology database does not exist", state)
         if not existed:
-            path.parent.mkdir(parents=True, exist_ok=True)
+            database.parent.mkdir(parents=True, exist_ok=True)
 
         probe: sqlite3.Connection | None = None
         try:
@@ -173,11 +176,8 @@ class TerminologyConnectionFactory:
 
     @staticmethod
     def _connect(path: Path, *, read_only: bool) -> sqlite3.Connection:
-        if read_only:
-            return sqlite3.connect(
-                f"{path.resolve().as_uri()}?mode=ro", uri=True, isolation_level=None, check_same_thread=False
-            )
-        return sqlite3.connect(path, isolation_level=None, check_same_thread=False)
+        uri = sqlite_uri(path, mode="ro" if read_only else "rwc")
+        return sqlite3.connect(uri, uri=True, isolation_level=None, check_same_thread=False)
 
 
 def translate_sqlite_error(exc: sqlite3.Error, state: TerminologyStorageState) -> TerminologyStorageError:

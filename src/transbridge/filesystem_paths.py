@@ -13,7 +13,9 @@ def extended_path(path: str | os.PathLike[str], *, force: bool = False) -> Path:
     Force it for a traversal root when its children may exceed MAX_PATH.
     """
     resolved = os.path.abspath(path)
-    if os.name == "nt" and not resolved.startswith("\\\\?\\") and (force or len(resolved) >= 240):
+    if os.name != "nt" or resolved.startswith("\\\\?\\"):
+        return Path(resolved)
+    if force or len(resolved.encode("utf-16-le", errors="surrogatepass")) // 2 >= 240:
         resolved = "\\\\?\\UNC\\" + resolved[2:] if resolved.startswith("\\\\") else "\\\\?\\" + resolved
     return Path(resolved)
 
