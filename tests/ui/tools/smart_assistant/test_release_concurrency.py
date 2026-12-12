@@ -23,17 +23,62 @@ def disable_automatic_request_scheduling(monkeypatch):
     monkeypatch.setattr(RequestBinding, "_next", lambda _binding: None)
 
 
+def _admit_request(environment, *, execution=False):
+    binding, service = environment.binding, environment.service
+    assert not binding._user_stopped, "initial session restore stopped before the release scenario"
+    request = _seed_long_request(environment)
+    if execution:
+        request = replace(request, items=tuple(replace(item, kind=ItemKind.EXECUTION) for item in request.items))
+        service.update_request(binding.context, request.request_id, lambda _old: request)
+    selected = service.scheduler.select_next_turn(
+        request.session_id,
+        binding.view_id,
+        (request,),
+        allowed_tools=("get_statistics",) if execution else (),
+        automatic=False,
+    )
+    binding.accept_execution(selected.admission)
+    return request
+
+
+@pytest.mark.parametrize("receipt_failure", [False, True])
+def test_release_completed_before_callback_registration_is_current(environment, monkeypatch, receipt_failure):
+    binding = environment.binding
+    _admit_request(environment)
+    messages, wakeups = [], []
+    submit = binding._queue.submit
+
+    def finish_before_registration(work):
+        future = submit(work)
+        # A completed Future invokes add_done_callback on the registering Qt thread.
+        future.exception(timeout=2)
+        return future
+
+    def receipt():
+        if receipt_failure:
+            raise RequestError("ADMISSION_PERSIST_FAILED", "immediate receipt failure")
+
+    monkeypatch.setattr(binding.gate, "interrupt_steps", receipt)
+    monkeypatch.setattr(binding.facade, "add_system_message", messages.append)
+    with monkeypatch.context() as immediate:
+        immediate.setattr(binding._queue, "submit", finish_before_registration)
+        immediate.setattr(binding, "wake", lambda: wakeups.append(binding.admission))
+        binding.release(interrupt=False)
+
+    assert binding.admission is None
+    assert binding._user_stopped is receipt_failure
+    assert messages == (["ADMISSION_PERSIST_FAILED: immediate receipt failure"] if receipt_failure else [])
+    assert wakeups == ([] if receipt_failure else [None])
+
+
 @pytest.mark.parametrize("replacement", ["session", "turn", "generation", "closed", "current"])
 @pytest.mark.parametrize("receipt_failure", [False, True])
 def test_delayed_release_cleans_original_waiters_without_touching_replacement(
     environment, monkeypatch, replacement, receipt_failure
 ):
     binding, service = environment.binding, environment.service
-    request = _seed_long_request(environment)
-    selected = service.scheduler.select_next_turn(request.session_id, binding.view_id, (request,), automatic=False)
-    admission = selected.admission
-    binding.admission = admission
-    binding._set_gate()
+    request = _admit_request(environment)
+    admission = binding.admission
     entered, proceed, finished = Event(), Event(), Event()
     callbacks, messages = [], []
     original_release = service.scheduler.release
@@ -53,11 +98,11 @@ def test_delayed_release_cleans_original_waiters_without_touching_replacement(
     monkeypatch.setattr(service.scheduler, "release", release)
     monkeypatch.setattr(binding.gate, "interrupt_steps", receipt)
     monkeypatch.setattr(binding.facade, "add_system_message", messages.append)
-    binding.release(interrupt=False)
-    assert entered.wait(2)
-    assert binding.confirmations._defer(admission, lambda: callbacks.append("old confirmation"))
     next_admission = None
     try:
+        binding.release(interrupt=False)
+        assert entered.wait(2)
+        assert binding.confirmations._defer(admission, lambda: callbacks.append("old confirmation"))
         if replacement == "session":
             result = environment.services.gui_session_commands.create_and_activate("Other", RequestContext("owner"))
             assert result.is_success
@@ -66,8 +111,7 @@ def test_delayed_release_cleans_original_waiters_without_touching_replacement(
             next_admission = service.scheduler.select_next_turn(
                 request.session_id, binding.view_id, (request,), automatic=False
             ).admission
-            binding.admission = next_admission
-            binding._set_gate()
+            binding.accept_execution(next_admission)
         elif replacement == "generation":
             binding.interrupt()
         proceed.set()
@@ -78,8 +122,9 @@ def test_delayed_release_cleans_original_waiters_without_touching_replacement(
         _APP.processEvents()
         assert admission.turn_id not in binding.confirmations._release_waiters
         assert callbacks == (["old confirmation"] if replacement == "current" and not receipt_failure else [])
-        assert binding._user_stopped is (replacement == "current" and receipt_failure)
-        assert bool(messages) is (replacement == "current" and receipt_failure)
+        current_failed = replacement == "current" and receipt_failure
+        assert binding._user_stopped is current_failed
+        assert messages == (["ADMISSION_PERSIST_FAILED: delayed receipt failure"] if current_failed else [])
         if next_admission is not None:
             assert binding.admission == next_admission
             service.scheduler.validate(next_admission)
@@ -91,14 +136,8 @@ def test_delayed_release_cleans_original_waiters_without_touching_replacement(
 
 def test_real_interrupted_step_receipt_storage_failure_stays_with_original_session(environment, monkeypatch):
     binding, service = environment.binding, environment.service
-    request = _seed_long_request(environment)
-    request = replace(request, items=tuple(replace(item, kind=ItemKind.EXECUTION) for item in request.items))
-    service.update_request(binding.context, request.request_id, lambda _old: request)
-    selected = service.scheduler.select_next_turn(
-        request.session_id, binding.view_id, (request,), allowed_tools=("get_statistics",), automatic=False
-    )
-    binding.admission = selected.admission
-    binding._set_gate()
+    request = _admit_request(environment, execution=True)
+    admission = binding.admission
     gate = binding.gate
     gate.prepare_steps([{"tool": "get_statistics", "args": {}}])
     gate._begin_steps()
@@ -123,10 +162,10 @@ def test_real_interrupted_step_receipt_storage_failure_stays_with_original_sessi
         service.scheduler, "release", lambda value, wait=True: original_release(value) if wait else False
     )
     monkeypatch.setattr(binding.facade, "add_system_message", messages.append)
-    binding.release(interrupt=False)
     try:
+        binding.release(interrupt=False)
         assert entered.wait(2)
-        assert binding.confirmations._defer(selected.admission, lambda: callbacks.append("old approval"))
+        assert binding.confirmations._defer(admission, lambda: callbacks.append("old approval"))
         result = environment.services.gui_session_commands.create_and_activate("Other", RequestContext("owner"))
         assert result.is_success
         assert binding.context.session_id != original_context.session_id
@@ -137,4 +176,4 @@ def test_real_interrupted_step_receipt_storage_failure_stays_with_original_sessi
     assert service.step_receipts.has_pending(original_context, request.request_id)
     assert not service.step_receipts.has_pending(binding.context, request.request_id)
     assert not binding._user_stopped and not messages and not callbacks
-    assert selected.admission.turn_id not in binding.confirmations._release_waiters
+    assert admission.turn_id not in binding.confirmations._release_waiters

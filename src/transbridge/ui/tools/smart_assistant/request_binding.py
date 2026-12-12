@@ -359,9 +359,14 @@ class RequestBinding(QObject):
         self.answers.reset()
         self.control_results.cancel()
         self.undo.invalidate()
-        if self.admission is not None:
-            admission = self.admission
-            gate = self.gate
+        admission, gate = self.admission, self.gate
+        # A confirmation can be clicked before the background writer runs.
+        # A commit may own the scheduler lock, so the UI must never wait for it.
+        if admission is not None and not self.service.scheduler.release(admission, wait=False):
+            self.confirmations.releasing(admission)
+        # A fast worker may deliver its result inline during callback registration.
+        self.admission = self.batch = self.gate = None
+        if admission is not None:
             context, generation, view_id = self.context, self._turn_generation, self.view_id
 
             def current():
@@ -373,11 +378,6 @@ class RequestBinding(QObject):
                     and self._turn_generation == generation
                     and self.admission is None
                 )
-
-            # A confirmation can be clicked before the background writer runs.
-            # A commit may own the scheduler lock, so the UI must never wait for it.
-            if not self.service.scheduler.release(admission, wait=False):
-                self.confirmations.releasing(admission)
 
             def release_turn():
                 self.service.scheduler.release(admission)
@@ -405,7 +405,6 @@ class RequestBinding(QObject):
                 failed=release_failed,
                 settled=lambda: self.confirmations.discard_release(admission),
             )
-        self.admission = self.batch = self.gate = None
         if interrupt:
             self.chat.controller.handle_round_interrupted()
         self.refresh()
