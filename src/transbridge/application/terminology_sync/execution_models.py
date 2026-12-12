@@ -78,6 +78,8 @@ class TerminologySyncRetryToken:
     baseline_revision: int | None = None
     token_digest: str = ""
     pending_outcomes: tuple[TerminologySyncItemOutcome, ...] = ()
+    remote_observations: tuple[tuple[int, str | None, str], ...] = ()
+    expected_remote_snapshot_digest: str | None = None
 
     def __post_init__(self) -> None:
         for value, label in (
@@ -103,6 +105,7 @@ class TerminologySyncRetryToken:
         object.__setattr__(self, "confirmed_item_ids", confirmed)
         object.__setattr__(self, "unknown_item_ids", unknown)
         object.__setattr__(self, "pending_outcomes", pending)
+        object.__setattr__(self, "remote_observations", tuple(self.remote_observations))
         expected = self.compute_digest()
         if self.token_digest and self.token_digest != expected:
             raise ValueError("retry token digest does not match its content")
@@ -120,6 +123,10 @@ class TerminologySyncRetryToken:
         }
         if self.pending_outcomes:
             payload["pending"] = [dict(item.canonical_payload, message=item.message) for item in self.pending_outcomes]
+        if self.remote_observations:
+            payload["remote_observations"] = self.remote_observations
+        if self.expected_remote_snapshot_digest is not None:
+            payload["expected_remote_snapshot_digest"] = self.expected_remote_snapshot_digest
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(encoded.encode()).hexdigest()
 

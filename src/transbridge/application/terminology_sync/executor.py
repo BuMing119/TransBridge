@@ -32,6 +32,7 @@ from .execution_models import (
 )
 from .execution_retry import build_retry_token, recovery_snapshot_matches, validate_retry_inputs, validate_retry_token
 from .inbound import InboundChangeSetStorePort, InboundTerminologyChangeSet, build_inbound_change_set
+from .inbound_actions import inbound_effect
 from .link_updates import confirmed_link_update, unknown_link_update
 from .models import (
     TerminologySyncBaseline,
@@ -155,13 +156,7 @@ class TerminologyBackupExecutor:
             outcomes,
             previous=retry,
             baseline_revision=0 if current_inputs.baseline is None else current_inputs.baseline.revision + 1,
-        )
-        inbound_change_set = self._build_inbound_change_set(
-            plan,
-            current_inputs,
-            request.run_id,
-            run_outcome,
-            completed_at,
+            remote_snapshot=current_inputs.remote_snapshot,
         )
         self._commit(
             request,
@@ -171,7 +166,7 @@ class TerminologyBackupExecutor:
             run_outcome,
             started_at,
             completed_at,
-            inbound_change_set=inbound_change_set,
+            inbound_change_set=self._build_inbound_change_set(request, current_inputs, run_outcome, completed_at),
         )
         return TerminologyBackupExecutionResult(
             request.run_id,
@@ -213,6 +208,7 @@ class TerminologyBackupExecutor:
             outcomes,
             previous=token,
             baseline_revision=0 if current_baseline_revision is None else current_baseline_revision + 1,
+            remote_snapshot=inputs.remote_snapshot,
         )
         self._commit(
             request,
@@ -222,7 +218,6 @@ class TerminologyBackupExecutor:
             run_outcome,
             started_at,
             completed_at,
-            remote_snapshot_digest=inputs.remote_snapshot.observed_digest,
         )
         return TerminologyBackupExecutionResult(
             request.run_id,
@@ -331,7 +326,6 @@ class TerminologyBackupExecutor:
         run_outcome: TerminologySyncRunOutcome,
         started_at: datetime,
         completed_at: datetime,
-        remote_snapshot_digest: str | None = None,
         inbound_change_set: InboundTerminologyChangeSet | None = None,
     ) -> None:
         plan = request.authorized_plan.plan
@@ -341,7 +335,7 @@ class TerminologyBackupExecutor:
             0 if current_revision is None else current_revision + 1,
             plan.local_version_id,
             plan.local_content_digest,
-            remote_snapshot_digest or plan.remote_snapshot_digest,
+            inputs.remote_snapshot.observed_digest,
             _common_snapshot_digest(updates, inputs.item_links),
             request.run_id,
         )
@@ -386,26 +380,21 @@ class TerminologyBackupExecutor:
 
     @staticmethod
     def _build_inbound_change_set(
-        plan: TerminologySyncPlan,
+        request: ExecuteTerminologyBackupRequest,
         inputs: TerminologySyncPlannerInput,
-        run_id: str,
         run_outcome: TerminologySyncRunOutcome,
         completed_at: datetime,
     ) -> InboundTerminologyChangeSet | None:
-        if plan.mode is not TerminologySyncMode.BIDIRECTIONAL:
+        plan = request.authorized_plan.plan
+        # Retries resume outbound work. The initial commit owns the immutable inbound facts.
+        if request.retry_token is not None or plan.mode is not TerminologySyncMode.BIDIRECTIONAL:
             return None
-        inbound_actions = {
-            TerminologySyncAction.PROPOSE_LOCAL_ADD,
-            TerminologySyncAction.PROPOSE_LOCAL_UPDATE,
-            TerminologySyncAction.PROPOSE_LOCAL_SUPPRESSION,
-            TerminologySyncAction.CONFLICT,
-        }
-        if not any(item.action in inbound_actions for item in plan.items):
+        if not any(item.remote_id is not None and inbound_effect(item.action) is not None for item in plan.items):
             return None
         return build_inbound_change_set(
             plan,
             inputs.remote_snapshot,
-            source_run_id=run_id,
+            source_run_id=request.run_id,
             source_run_outcome=run_outcome,
             created_at=completed_at,
         )
