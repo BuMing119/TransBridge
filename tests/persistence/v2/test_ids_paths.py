@@ -54,6 +54,40 @@ def test_persistence_root_must_be_absolute() -> None:
         RepositoryPaths("relative-root", MemoryFilesystem())
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows path syntax")
+@pytest.mark.parametrize(
+    ("root", "candidate"),
+    [
+        (r"C:\vault", r"\\?\C:\Vault\.leases\catalog.lock"),
+        (r"\\?\C:\Vault", r"c:\vault\.leases\catalog.lock"),
+        ("C:\\", r"\\?\C:\vault"),
+        (r"\\server\share", r"\\?\UNC\Server\share\vault"),
+        (r"\\?\UNC\server\share\vault", r"\\server\share\vault\projects"),
+    ],
+)
+def test_guard_accepts_equivalent_windows_roots_and_preserves_the_io_path(root, candidate):
+    assert RepositoryPaths(root, MemoryFilesystem()).guard(candidate) == candidate
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows path syntax")
+@pytest.mark.parametrize(
+    ("root", "destination"),
+    [
+        (r"C:\vault", r"\\?\C:\vault-other"),
+        (r"C:\vault", r"\\?\D:\vault"),
+        (r"C:\vault", r"\\.\C:\vault"),
+        (r"C:\vault", r"\\?\GLOBALROOT\Device\HarddiskVolume1\vault"),
+        (r"\\server\share", r"\\?\UNC\server\other"),
+        (r"\\server\share", r"\\?\UNC\other\share"),
+    ],
+)
+def test_guard_rejects_windows_aliases_outside_the_root(root, destination):
+    filesystem = MemoryFilesystem()
+    filesystem.canonical_aliases[os.path.join(root, ".leases")] = destination
+    with pytest.raises(PathBoundaryError):
+        RepositoryPaths(root, filesystem).guard(os.path.join(root, ".leases", "catalog.lock"))
+
+
 def test_same_variant_id_is_namespaced_by_encoded_project_id() -> None:
     filesystem = MemoryFilesystem()
     paths = RepositoryPaths(ROOT, filesystem)

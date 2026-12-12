@@ -9,6 +9,7 @@ from typing import cast
 from ..filesystem import (
     PersistenceFilesystemPort,
     RepositoryPaths,
+    session_record_io,
     staging_replace,
     verified_copy,
 )
@@ -74,7 +75,9 @@ class JsonRepository[RefT, DtoT]:
         ``migrated`` marks a legacy document normalized only in memory. Such a
         view cannot seed current-schema evidence or bypass load-time migration.
         """
-        raw = self._filesystem.read_bytes(self.path_for(ref))
+        path = self.path_for(ref)
+        with session_record_io(ref, path):
+            raw = self._filesystem.read_bytes(path)
         cached = validated_read(self, ref, raw)
         if cached is not None:
             return cached
@@ -188,7 +191,8 @@ class JsonRepository[RefT, DtoT]:
         self._check_ref(ref)
         path = self.path_for(ref)
         self._assert_writable_destination(ref, path)
-        self._filesystem.remove(path, missing_ok=False)
+        with session_record_io(ref, path):
+            self._filesystem.remove(path, missing_ok=False)
 
     def restore_bytes_if_match(
         self,

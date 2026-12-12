@@ -3,14 +3,23 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 import ctypes
 import hashlib
 import os
 from pathlib import Path
+from threading import Lock, RLock
 from typing import Protocol, runtime_checkable
+from weakref import WeakValueDictionary
+
+from transbridge.filesystem_paths import extended_path
 
 from .ids import EntityKind, EntityRef, ProjectRef
 from .models import AtomicWriteError, BackupVerificationError, PathBoundaryError
+
+_session_io_locks: WeakValueDictionary[str, RLock] = WeakValueDictionary()
+_session_io_guard = Lock()
 
 
 @runtime_checkable
@@ -43,6 +52,35 @@ class PersistenceFilesystemPort(Protocol):
 FilesystemPort = PersistenceFilesystemPort
 
 
+def canonical_path_key(path: str) -> str:
+    """Compare resolved paths without changing the filename used for I/O."""
+    # Windows realpath can retain the extended prefix when a file appears
+    # during resolution. Compare both drive and UNC paths in extended form.
+    if os.name == "nt" and not path.startswith("\\\\.\\"):
+        path = str(extended_path(path, force=True))
+    return os.path.normcase(path)
+
+
+@contextmanager
+def session_record_io(ref: EntityRef, path: str) -> Iterator[None]:
+    """Keep Windows snapshot handles closed during replacement of the same record."""
+    if os.name != "nt" or ref.kind is not EntityKind.SESSION:
+        yield
+        return
+    # Catalog recovery can read snapshots while holding its own lock. Never
+    # take the root write lease here or hold this lock across validation.
+    key = canonical_path_key(path)
+    with _session_io_guard:
+        lock = _session_io_locks.setdefault(key, RLock())
+    with lock:
+        yield
+
+
+def _within_root(root: str, canonical: str) -> bool:
+    root_key = canonical_path_key(root)
+    return os.path.commonpath((root_key, canonical_path_key(canonical))) == root_key
+
+
 def _fsync_directory(path: str) -> None:
     flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
     descriptor = os.open(path, flags)
@@ -56,18 +94,28 @@ class OsPersistenceFilesystem:
     """Local adapter. Repository tests use injected fakes, never real project data."""
 
     def canonicalize(self, path: str) -> str:
-        return os.path.realpath(os.path.abspath(path))
+        absolute = os.path.abspath(path)
+        native = str(extended_path(absolute))
+        canonical = os.path.realpath(native)
+        # Resolve junctions even beyond MAX_PATH, but do not mix path forms
+        # when only a child of an ordinary root needed the extended prefix.
+        if os.name == "nt" and native != absolute:
+            if canonical.startswith("\\\\?\\UNC\\"):
+                return "\\\\" + canonical[8:]
+            if canonical.startswith("\\\\?\\") and canonical[5:7] == ":\\":
+                return canonical[4:]
+        return canonical
 
     def exists(self, path: str) -> bool:
-        return Path(path).exists()
+        return extended_path(path).exists()
 
     def read_bytes(self, path: str) -> bytes:
-        return Path(path).read_bytes()
+        return extended_path(path).read_bytes()
 
     def list_files(self, directory: str) -> tuple[str, ...]:
         try:
-            entries = Path(directory).iterdir()
-            files = (self.canonicalize(str(entry)) for entry in entries if entry.is_file())
+            entries = extended_path(directory, force=True).iterdir()
+            files = (self.canonicalize(os.path.join(directory, entry.name)) for entry in entries if entry.is_file())
             return tuple(sorted(files, key=os.path.normcase))
         except FileNotFoundError:
             return ()
@@ -81,10 +129,10 @@ class OsPersistenceFilesystem:
         for current_root, directory_names, file_names in os.walk(root, followlinks=False):
             canonical_current = self.canonicalize(current_root)
             try:
-                common = os.path.commonpath((canonical_root, canonical_current))
+                within_root = _within_root(canonical_root, canonical_current)
             except ValueError as exc:
                 raise OSError("Project-owned directory escaped its authorized root") from exc
-            if os.path.normcase(common) != os.path.normcase(canonical_root):
+            if not within_root:
                 raise OSError("Project-owned directory escaped its authorized root")
             for name in tuple(directory_names):
                 path = os.path.join(current_root, name)
@@ -98,16 +146,16 @@ class OsPersistenceFilesystem:
         return tuple(sorted(files, key=os.path.normcase))
 
     def make_dirs(self, path: str) -> None:
-        Path(path).mkdir(parents=True, exist_ok=True)
+        extended_path(path).mkdir(parents=True, exist_ok=True)
 
     def write_bytes(self, path: str, data: bytes) -> None:
-        with Path(path).open("xb") as stream:
+        with extended_path(path).open("xb") as stream:
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
 
     def replace(self, source: str, destination: str) -> None:
-        os.replace(source, destination)
+        os.replace(extended_path(source), extended_path(destination))
 
     def replace_durable(self, source: str, destination: str) -> None:
         """Replace a recovery boundary and flush its directory entry."""
@@ -119,8 +167,8 @@ class OsPersistenceFilesystem:
             movefile_replace_existing = 0x00000001
             movefile_write_through = 0x00000008
             if not move_file(
-                source,
-                destination,
+                str(extended_path(source)),
+                str(extended_path(destination)),
                 movefile_replace_existing | movefile_write_through,
             ):
                 raise ctypes.WinError(ctypes.get_last_error())
@@ -134,7 +182,7 @@ class OsPersistenceFilesystem:
             _fsync_directory(source_parent)
 
     def remove(self, path: str, *, missing_ok: bool = False) -> None:
-        Path(path).unlink(missing_ok=missing_ok)
+        extended_path(path).unlink(missing_ok=missing_ok)
 
     def remove_empty_tree(self, directory: str) -> None:
         root = Path(directory)
@@ -198,10 +246,10 @@ class RepositoryPaths:
     def guard(self, path: str) -> str:
         canonical = self._filesystem.canonicalize(path)
         try:
-            common = os.path.commonpath((self.root, canonical))
+            within_root = _within_root(self.root, canonical)
         except ValueError as exc:
             raise PathBoundaryError("persistence path is on a different root") from exc
-        if os.path.normcase(common) != os.path.normcase(self.root):
+        if not within_root:
             raise PathBoundaryError("persistence path escapes its authorized root")
         return canonical
 
@@ -229,10 +277,11 @@ def staging_replace(
         filesystem.write_bytes(stage, data)
         if filesystem.read_bytes(stage) != data:
             raise AtomicWriteError("staging verification failed")
-        if durable:
-            filesystem.replace_durable(stage, destination)
-        else:
-            filesystem.replace(stage, destination)
+        with session_record_io(ref, destination):
+            if durable:
+                filesystem.replace_durable(stage, destination)
+            else:
+                filesystem.replace(stage, destination)
     except Exception as exc:
         try:
             filesystem.remove(stage, missing_ok=True)
@@ -292,6 +341,8 @@ __all__ = [
     "OsPersistenceFilesystem",
     "PersistenceFilesystemPort",
     "RepositoryPaths",
+    "canonical_path_key",
+    "session_record_io",
     "staging_replace",
     "verified_copy",
 ]
