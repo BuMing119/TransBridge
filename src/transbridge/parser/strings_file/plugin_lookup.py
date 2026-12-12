@@ -64,6 +64,23 @@ class PluginStringsLookup:
         return self._resources
 
     @classmethod
+    def from_tables(
+        cls,
+        tables: dict[str, dict[int, str]],
+        *,
+        resources: tuple[LocalizedResource, ...] = (),
+        fallback_count: int = 0,
+    ) -> "PluginStringsLookup | None":
+        """Keep typed tables and build the legacy numeric view in discovery order."""
+        merged: dict[int, str] = {}
+        for table in tables.values():
+            merged.update(table)
+        if not merged:
+            return None
+        log.info("PluginStringsLookup ready: %s total strings", len(merged))
+        return cls(merged, resources, tables=tables, fallback_count=fallback_count)
+
+    @classmethod
     def from_strings_dir(
         cls,
         strings_dir: Path,
@@ -126,7 +143,6 @@ class PluginStringsLookup:
     def _from_resources(
         cls, resources: tuple[LocalizedResource, ...], options: TextReadOptions
     ) -> "PluginStringsLookup | None":
-        merged: dict[int, str] = {}
         tables = {}
         fallback_count = 0
         for resource in resources:
@@ -142,14 +158,10 @@ class PluginStringsLookup:
             except ValueError as exc:
                 log.warning("Failed to parse localized resource %s: %s", source, exc)
                 raise
-            merged.update(strings._strings)
             tables[resource.suffix] = strings._strings
             fallback_count += strings.fallback_count
             log.info("Loaded %s strings from %s", len(strings), source)
-        if not merged:
-            return None
-        log.info("PluginStringsLookup ready: %s total strings", len(merged))
-        return cls(merged, resources, tables=tables, fallback_count=fallback_count)
+        return cls.from_tables(tables, resources=resources, fallback_count=fallback_count)
 
     def get(self, string_id: int) -> str | None:
         """
@@ -163,18 +175,37 @@ class PluginStringsLookup:
         """
         return self._merged.get(string_id)
 
-    def get_for_type(self, string_id: int, subrecord_type: str | None) -> str | None:
-        """Resolve variant collisions through the existing subrecord routing policy.
+    @staticmethod
+    def table_for_type(subrecord_type: str | None) -> str | None:
+        """Use the same field routing for plugin reads, imports and writes."""
+        return PluginStringsWriter._ext_for(subrecord_type) if subrecord_type else None
 
-        Unique IDs and injected legacy dictionaries retain ``get`` behavior.
-        A shared ID without a type or its corresponding table is unresolved.
-        """
-        if string_id not in self._variant_duplicates:
-            return self.get(string_id)
-        if not subrecord_type:
+    def source_table_hint(self, string_id: int, subrecord_type: str) -> tuple[str, bool] | None:
+        """Retain exceptional source routing even if only one reference survives project extraction."""
+        expected = self.table_for_type(subrecord_type)
+        if expected is None:
             return None
-        suffix = PluginStringsWriter._ext_for(subrecord_type)
+        if string_id in self._variant_duplicates:
+            return expected, True
+        if string_id in self._tables.get(expected, {}):
+            return None
+        # A unique ID can legitimately be referenced by fields normally routed to different tables.
+        for suffix, table in self._tables.items():
+            if string_id in table:
+                return suffix, False
+        return None
+
+    def get_for_table(self, string_id: int, suffix: str | None, *, source_shared: bool = False) -> str | None:
+        """Only fall back to a numeric lookup when neither side has a collision."""
+        if not source_shared and string_id not in self._variant_duplicates:
+            return self.get(string_id)
+        if not suffix:
+            return None
         return self._tables.get(suffix, {}).get(string_id)
+
+    def get_for_type(self, string_id: int, subrecord_type: str | None) -> str | None:
+        """Resolve variant collisions through the existing subrecord routing policy."""
+        return self.get_for_table(string_id, self.table_for_type(subrecord_type))
 
     def create_writer(self) -> "PluginStringsWriter":
         """Seed a complete write from the same decoded variant tables."""

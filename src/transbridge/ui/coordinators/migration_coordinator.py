@@ -105,6 +105,7 @@ def run_migration(host, slot, config, *, source_keys=None, on_finished=None) -> 
                     xt_path=xt_source,
                     strings_dir=strings_source,
                     plugin_stem=Path(esp_path).stem if esp_path else "",
+                    target_snapshot=target.source_snapshot,
                     strings_lang=cfg.strings_lang,
                     context=runtime_context,
                     **read_options,

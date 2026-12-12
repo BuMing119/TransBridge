@@ -52,20 +52,32 @@ def test_xml_migration_rejects_wrong_root_without_touching_target(tmp_path, kind
 
 
 @pytest.mark.parametrize("suffix", ["strings", "dlstrings", "ilstrings"])
-def test_strings_draft_preserves_id_matching_and_existing_translation(tmp_path, suffix):
+@pytest.mark.parametrize("shared", [False, True])
+def test_strings_draft_preserves_id_matching_and_existing_translation(tmp_path, suffix, shared):
     source_text = "导入译文".encode() + b"\0"
     data = source_text if suffix == "strings" else struct.pack("<I", len(source_text)) + source_text
     (tmp_path / f"Plugin_Chinese.{suffix}").write_bytes(struct.pack("<IIII", 1, len(data), 7, 0) + data)
     target = _collection(
         TranslationEntry("empty", "empty", "Source", "", 0, "NPC_:FULL", string_id=7),
-        TranslationEntry("protected", "protected", "Other", "人工译文", 3, "INFO:NAM1", string_id=7),
+        TranslationEntry(
+            "protected",
+            "protected",
+            "Other" if shared else "Source",
+            "人工译文",
+            3,
+            "INFO:NAM1" if shared else "NPC_:FULL",
+            string_id=7,
+        ),
         TranslationEntry("unmatched", "unmatched", "Other", "", 0, "NPC_:FULL", string_id=8),
     )
     before = tuple(entry.snapshot() for entry in target)
 
     draft = prepare_legacy_migration(target, strings_dir=str(tmp_path), plugin_stem="Plugin", strings_lang="chinese")
 
-    assert draft.collection.get("empty").translation == "导入译文"
+    # The protected INFO row still proves that ID 7 is shared. Only FULL's own table can fill it.
+    expected = "导入译文" if not shared or suffix == "strings" else ""
+    assert draft.collection.get("empty").translation == expected
+    assert draft.applied_count == int(bool(expected))
     assert draft.collection.get("protected").translation == "人工译文"
     assert draft.collection.get("protected").stage == 3
     assert not draft.collection.get("unmatched").translation
