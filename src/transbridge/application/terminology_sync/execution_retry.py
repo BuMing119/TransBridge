@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
 
 from transbridge.application.terminology.effective import EffectiveSnapshotStatus
@@ -17,7 +18,7 @@ from .use_case import AuthorizedTerminologySyncPlan, TerminologySyncPlanStaleErr
 
 def build_retry_token(
     authorized: AuthorizedTerminologySyncPlan,
-    outcomes: list[TerminologySyncItemOutcome],
+    outcomes: Sequence[TerminologySyncItemOutcome],
     *,
     previous: TerminologySyncRetryToken | None,
     baseline_revision: int,
@@ -25,14 +26,12 @@ def build_retry_token(
     confirmed = tuple(
         sorted(
             set(() if previous is None else previous.confirmed_item_ids)
-            | {item.item_id for item in outcomes if item.status is TerminologySyncItemStatus.SUCCEEDED}
+            | {item.item_id for item in outcomes if item.status.confirmed}
         )
     )
     unknown = tuple(item.item_id for item in outcomes if item.status is TerminologySyncItemStatus.UNKNOWN)
-    failed = any(
-        item.status in {TerminologySyncItemStatus.FAILED, TerminologySyncItemStatus.CANCELLED} for item in outcomes
-    )
-    if not unknown and not failed:
+    pending = tuple(item for item in outcomes if item.status.retryable)
+    if not unknown and not pending:
         return None
     plan = authorized.plan
     return TerminologySyncRetryToken(
@@ -43,6 +42,7 @@ def build_retry_token(
         confirmed,
         unknown,
         baseline_revision,
+        pending_outcomes=pending if unknown else (),
     )
 
 
@@ -52,6 +52,10 @@ def validate_retry_token(token: TerminologySyncRetryToken, authorized: Authorize
     actual = (token.line_id, token.target_identity, token.plan_hash, token.owner_id)
     if actual != expected or token.compute_digest() != token.token_digest:
         raise ValueError("retry token does not belong to the authorized terminology sync plan")
+    if token.pending_outcomes:
+        actions = {item.item_id: item.action for item in plan.items}
+        if any(actions.get(item.item_id) is not item.action for item in token.pending_outcomes):
+            raise ValueError("pending outcome does not match the authorized terminology sync plan")
 
 
 def recovery_snapshot_matches(

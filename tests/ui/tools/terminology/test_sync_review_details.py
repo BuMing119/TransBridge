@@ -5,6 +5,7 @@ from PyQt6.QtWidgets import QApplication
 import pytest
 
 from tests.application.terminology_sync import test_draft_import as inbound
+from tests.application.terminology_sync.test_mixed_recovery import MixedBackup
 from tests.application.terminology_sync.test_service import _plan
 from tests.application.terminology_sync.test_task_failure_feedback import runtime_service
 from transbridge.application.contracts import JobRef, RequestContext
@@ -114,6 +115,39 @@ def test_partial_result_pages_keep_term_names_failure_reason_and_retry_recovery(
         assert panel.result_details.range_label.text() == "1-50 / 51"
     finally:
         panel.dispose()
+
+
+def test_reconciling_timeout_keeps_failed_item_visible_and_retryable():
+    backup = MixedBackup()
+    runtime, owner, context, _, service, plan = runtime_service(backup.executor, backup.plan)
+    panel = _panel(service, context, owner)
+    try:
+        ref = service.submit(AuthorizedTerminologySyncPlan(plan, owner.owner_id, "NOT_REQUIRED"), owner)
+        panel.render_sync(panel.presenter.complete_job(ref))
+        assert panel.reconcile_button.isEnabled() and not panel.retry_button.isEnabled()
+        original_calls = backup.calls.copy()
+
+        panel.reconcile_button.click()
+        assert backup.calls == original_calls
+        assert panel.presenter.state.job_state is JobState.FAILED
+        assert "同步部分完成" in panel.summary.text()
+        assert "失败 1 项" in panel.summary.text()
+        assert panel.reconcile_button.isHidden()
+        assert not panel.retry_button.isHidden() and panel.retry_button.isEnabled()
+        table = panel.result_details.table
+        assert table.rowCount() == 2
+        assert table.item(1, 0).text() == original_calls[2]
+        assert "REMOTE_CONFLICT" in table.item(1, 3).text()
+        assert "rejected-3" in table.item(1, 3).text()
+
+        panel.retry_button.click()
+        assert backup.calls == [*original_calls, original_calls[2]]
+        assert panel.presenter.state.job_state is JobState.COMPLETED
+        assert panel.retry_button.isHidden()
+        assert "同步完成" in panel.summary.text()
+    finally:
+        panel.dispose()
+        runtime.close()
 
 
 def test_runtime_failure_without_result_supersedes_old_plan_and_late_submit_completion(monkeypatch):
