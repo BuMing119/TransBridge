@@ -2,9 +2,10 @@
 """Prepare ParaTranz upload files and coordinate comparison, publication and retries."""
 
 from collections import Counter
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
+from itertools import count
 from pathlib import PurePosixPath
 import re
 from threading import Lock
@@ -67,10 +68,11 @@ class FileUploadPort(Protocol):
 
 
 class UploadInventory:
-    """Resolve full paths and serialize 404 refreshes across file pipelines."""
+    """Keep batch reservations separate from the refreshable remote file index."""
 
-    def __init__(self, inventory: dict[str, int], *, allow_refresh=True):
+    def __init__(self, inventory: dict[str, int], *, allow_refresh=True, reserved_paths: frozenset[str] = frozenset()):
         self._paths = self._index(inventory)
+        self._reserved = {path.casefold() for path in reserved_paths}
         self._allow_refresh = allow_refresh
         self._created: dict[str, int] = {}
         self._lock, self._refresh = Lock(), Lock()
@@ -97,6 +99,18 @@ class UploadInventory:
         with self._lock:
             self._paths.setdefault(path.casefold(), {})[path] = file_id
             self._created[path] = file_id
+
+    def reserve_split_paths(self, path: str) -> Iterator[str]:
+        """Claim each part before publication, including parts that may need a retry."""
+        target = PurePosixPath(path)
+        for number in count(1):
+            candidate = str(target.with_name(f"{target.stem}_{number}{target.suffix}"))
+            key = candidate.casefold()
+            with self._lock:
+                if key in self._reserved:
+                    continue
+                self._reserved.add(key)
+            yield candidate
 
     def relocate(self, port: FileUploadPort, project_id: int, remote_path: str) -> None:
         if not self._allow_refresh:
@@ -173,6 +187,7 @@ def execute_file_upload(
     port: FileUploadPort,
     *,
     mode: str = "orig_only",
+    reserved_paths: frozenset[str] = frozenset(),
     cancelled: Callable[[], bool] = lambda: False,
     check_current: Callable[[], None] = lambda: None,
     check_inventory: Callable[[Mapping[str, int]], None] | None = None,
@@ -182,12 +197,14 @@ def execute_file_upload(
 
     Only an explicit 404 permits one path refresh/replan. Timeouts are uncertain,
     never replayed. Every comparison remains scoped to the current target file.
+    On retry, reserved_paths keeps the original batch's names unavailable to
+    new parts without blocking updates to the explicitly requested files.
     """
     if mode not in UPLOAD_MODES:
         raise ValueError("未知文件上传模式。")
     if type(project_id) is not int or project_id < 1:
         raise ValueError("project_id must be a positive integer")
-    if len({file.path for file in files}) != len(files):
+    if len({file.path.casefold() for file in files}) != len(files):
         raise ValueError("多个本地分类指向相同上传路径。")
     if cancelled():
         return FileUploadReceipt(
@@ -200,7 +217,8 @@ def execute_file_upload(
     if check_inventory is not None:
         check_inventory(paths)
         check_current()
-    inventory = UploadInventory(paths)
+    targets = reserved_paths.union(file.path for file in files)
+    inventory = UploadInventory(paths, reserved_paths=targets)
     with ExitStack() as resources:
         archive_reader = None
         prepare = getattr(port, "force_comparison", None)
@@ -218,8 +236,10 @@ def execute_file_upload(
                 message = "已取消文件上传。" if was_cancelled else f"无法准备云端压缩包，本次未上传：{exc}"
                 return FileUploadReceipt(tuple(FileReceipt(file.path, state, message) for file in files), files)
         from .file_upload_renames import PendingFileRenames
+        from .file_upload_stop import UploadStop
 
-        pending = PendingFileRenames(mode)
+        stop = UploadStop(cancelled, check_current)
+        pending = PendingFileRenames(mode, reserved_paths=targets)
         groups = Counter(_split_group(file.path) for file in files)
 
         def defer(file, items):
@@ -233,13 +253,12 @@ def execute_file_upload(
             port,
             inventory,
             mode,
-            cancelled,
-            check_current,
+            stop,
             progress,
             archive_reader,
             defer if len(files) > 1 and mode in {"orig_only", "both"} else None,
         )
-        return pending.finish(receipt, project_id, port, cancelled, check_current)
+        return pending.finish(receipt, project_id, port, stop)
 
 
 def _split_group(path):
@@ -261,9 +280,7 @@ def _comparison_file_ids(files, inventory, mode="trans_force"):
     return selected_ids
 
 
-def _publish_files(
-    project_id, files, port, inventory, mode, cancelled, check_current, progress, archive_reader, defer_renames=None
-):
+def _publish_files(project_id, files, port, inventory, mode, stop, progress, archive_reader, defer_renames=None):
     if getattr(port, "max_workers", 1) > 1 and len(files) > 1:
         from .file_upload_parallel import publish_files_parallel
 
@@ -273,32 +290,25 @@ def _publish_files(
             port,
             inventory,
             mode,
-            cancelled,
-            check_current,
+            stop,
             progress,
             archive_reader=archive_reader,
             defer_renames=defer_renames,
         )
     receipts = []
     retry_files = []
-    stopped = ""
     for index, file in enumerate(files):
-        if cancelled():
-            receipts.append(FileReceipt(file.path, "cancelled", "已取消后续文件。"))
-            retry_files.append(file)
-            continue
-        if stopped:
-            receipts.append(FileReceipt(file.path, "skipped", stopped))
+        if stop.is_stopped():
+            receipts.append(stop.unsent(file.path))
             retry_files.append(file)
             continue
         if progress:
             progress(index, len(files), f"正在核对文件：{file.path}")
         try:
-            check_current()
+            stop.check_current()
         except Exception as exc:
             log_failure("file_upload_target", exc, path=file.path)
-            stopped = f"本地工程或目标已变化，后续文件未上传：{exc}"
-            receipts.append(FileReceipt(file.path, "skipped", stopped))
+            receipts.append(stop.unsent(file.path))
             retry_files.append(file)
             continue
         try:
@@ -315,8 +325,8 @@ def _publish_files(
             inventory,
             port,
             mode,
-            cancelled,
-            check_current,
+            stop,
+            stop.check_current,
             retry_files,
             archive_reader=archive_reader,
             defer_renames=defer_renames,
@@ -331,8 +341,6 @@ def _publish_files(
                 translation_applied=item.translation_applied,
             )
         receipt = parts[-1]
-        if any(item.http_status in {401, 403, 429} for item in parts):
-            stopped = "账号权限或请求限流未恢复，后续文件未上传。"
         if progress:
             progress(index + 1, len(files), f"{file.path}：{receipt.message}")
     return FileUploadReceipt(tuple(receipts), tuple(retry_files))
@@ -345,7 +353,7 @@ def _publish_parts(
     inventory,
     port,
     mode,
-    cancelled,
+    stop,
     check_current,
     retry_files,
     *,
@@ -353,11 +361,10 @@ def _publish_parts(
     defer_renames=None,
 ):
     """Retain deterministic 413 splitting without remapping keys or source order."""
-    target = PurePosixPath(file.path)
-    counter = 0
+    part_paths = inventory.reserve_split_paths(file.path)
 
-    def publish(rows, entries, split=False):
-        nonlocal counter
+    def publish(rows, entries, part_path):
+        split = part_path != file.path
         if split:
             entries = tuple(
                 replace(
@@ -371,7 +378,10 @@ def _publish_parts(
                 )
                 for entry, row in zip(entries, rows, strict=True)
             )
-        part_path = str(target.with_name(f"{target.stem}_{counter + 1}{target.suffix}")) if split else file.path
+        # Reserve the path and retain original key order even for an unsent branch.
+        if stop.is_stopped():
+            retry_files.append(replace(file, path=part_path, entries=entries))
+            return (stop.unsent(part_path),)
         result = _upload_one(
             project_id,
             part_path,
@@ -379,24 +389,27 @@ def _publish_parts(
             inventory,
             port,
             mode,
-            cancelled,
+            stop.is_stopped,
             check_current,
+            stop_reason=stop.global_reason,
             archive_reader=archive_reader if not split else None,
             defer_renames=(
                 (lambda items: defer_renames(file, items)) if not split and defer_renames is not None else None
             ),
         )
+        stop.observe(result)
         if result.status == "too_large" and len(rows) > 1:
             middle = len(rows) // 2
-            return (*publish(rows[:middle], entries[:middle], True), *publish(rows[middle:], entries[middle:], True))
-        counter += 1
+            # A rejected part has not been written. Reuse its number for the left subtree.
+            left = publish(rows[:middle], entries[:middle], part_path if split else next(part_paths))
+            return (*left, *publish(rows[middle:], entries[middle:], next(part_paths)))
         if result.status == "too_large":
             result = replace(result, status="failed", message="单条词条仍超过服务器文件大小限制。")
         if result.status not in {"succeeded", "unchanged", "pending_rename"}:
             retry_files.append(replace(file, path=part_path, entries=entries))
         return (result,)
 
-    return publish(records, file.entries)
+    return publish(records, file.entries, file.path)
 
 
 def _upload_one(*args, **kwargs):
