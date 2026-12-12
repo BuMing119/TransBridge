@@ -13,6 +13,7 @@ from .contracts import FormatId, ParseRequest, SourceDescriptor
 from .identity import EntryKey
 from .migration_entry import ImportedEntry, MigrationImportError, check_import_cancelled, dsd_record_key
 from .paratranz import ParatranzJsonAdapter
+from .paratranz_mapping import PARATRANZ_SYSTEM
 
 
 def parse_migration_json(
@@ -42,9 +43,8 @@ def parse_migration_json(
                 item.key,
                 item.translation,
                 item.stage,
-                item.external_refs,
                 original=item.original,
-                requires_original_match=item.entry_key.original is not None,
+                requires_original_match=True,
             )
             for item in result.entries
         ), 0
@@ -107,7 +107,8 @@ def parse_migration_json(
             entry.key,
             entry.translation,
             entry.stage,
-            entry.external_refs,
+            # A saved ParaTranz ID is still remote metadata in a TransBridge file.
+            external_refs=tuple(ref for ref in entry.external_refs if ref.system != PARATRANZ_SYSTEM),
             original=entry.original,
             requires_original_match=entry.requires_original_match,
         )
