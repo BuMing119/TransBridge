@@ -71,6 +71,7 @@ class SmartAssistantPanel(QDockWidget):
 
         self._session_commands = session_commands
         self._session_projection = session_projection
+        self._catalog_warning = None
         self._navigation = dict(navigation or {})
         self._session_subscription = None
         self._theme_view = theme_view
@@ -383,6 +384,11 @@ class SmartAssistantPanel(QDockWidget):
 
     def _show_session_result(self, result, title: str) -> bool:
         if result.is_success:
+            catalog_codes = {"SESSION_CATALOG_BUSY", "SESSION_CATALOG_UPDATE_FAILED"}
+            warning = next((item for item in result.diagnostics if item.code in catalog_codes), None)
+            if warning is not None and warning != self._catalog_warning:
+                self._chat.add_system_message(warning.message)
+            self._catalog_warning = warning
             return True
         message = "\n".join(f"{item.code}: {item.message}" for item in result.diagnostics) or "操作失败，请重试。"
         QMessageBox.warning(self, title, message)

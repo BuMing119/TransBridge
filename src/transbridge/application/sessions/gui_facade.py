@@ -4,26 +4,32 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import asdict, replace
+import logging
 from typing import Any, Protocol
 
 from transbridge.application.assistant_requests.attachments import attachment_snapshot
 from transbridge.application.contracts import (
+    Diagnostic,
+    DiagnosticSeverity,
     DomainError,
     ErrorCategory,
     OperationOutcome,
     OperationResult,
     RequestContext,
+    map_exception,
 )
 from transbridge.application.tasks.models import TERMINAL_STATES, OwnerRef
 from transbridge.persistence.v2.ids import ProjectId, SessionId, SessionRef, VariantId
-from transbridge.persistence.v2.models import SessionDto
+from transbridge.persistence.v2.models import ReadOnlyWriteRefused, SessionDto
 from transbridge.persistence.v2.session_catalog import SessionCatalogEntry, SessionCatalogRepository
 
 from .legacy_owner import session_snapshot_for_context
 from .lifecycle import SessionLifecycleService
 from .models import ControllerSnapshot, RecoveryStatus, SessionJobRef, SessionSnapshot
 from .scope_cache import SessionScopeCache
+
+_logger = logging.getLogger(__name__)
 
 
 class SessionCreateRepositoryPort(Protocol):
@@ -48,7 +54,7 @@ class GuiSessionCommandFacade:
         self._catalog = catalog
         self._id_factory = id_factory
         self._timestamp_factory = timestamp_factory
-        self._scope_cache = SessionScopeCache(repository, self._read_snapshot)
+        self._scope_cache = SessionScopeCache(repository, self._read_snapshot, project=_catalog_row)
         self.assistant_requests = assistant_requests
 
     def create_and_activate(
@@ -86,17 +92,7 @@ class GuiSessionCommandFacade:
                 last_active_at=now,
             )
             self._repository.save(ref, snapshot.to_dto())
-            self._catalog.upsert(
-                SessionCatalogEntry(
-                    ref.identity.value,
-                    snapshot.name,
-                    now,
-                    0,
-                    snapshot.recovery.value,
-                    context.project_id,
-                    context.variant_id,
-                )
-            )
+            self._catalog.upsert(_catalog_row(snapshot))
         except Exception as exc:  # noqa: BLE001
             return OperationResult.from_exception(exc, run_id=context.run_id)
         return self.switch(ref, context)
@@ -113,8 +109,9 @@ class GuiSessionCommandFacade:
             prepared.value["token"],
             replace(context, session_id=ref.identity.value),
         )
-        if result.is_success:
-            self._upsert_active_catalog()
+        active = self._lifecycle.active
+        if result.is_success and active is not None and active.aggregate.ref == ref:
+            return self._sync_catalog(result, active.aggregate.snapshot(), "会话已切换。")
         return result
 
     def read_conversation(self, ref: SessionRef, context: RequestContext) -> OperationResult[dict[str, Any]]:
@@ -156,7 +153,7 @@ class GuiSessionCommandFacade:
         backend_summary: str | None = None,
         controller: ControllerSnapshot | None = None,
         jobs: tuple[SessionJobRef, ...] | None = None,
-    ) -> OperationResult[dict[str, Any] | None]:
+    ) -> OperationResult[SessionSnapshot]:
         active = self._lifecycle.active
         if active is None or active.aggregate.ref != ref:
             return OperationResult.failed(
@@ -189,8 +186,8 @@ class GuiSessionCommandFacade:
             replace(context, session_id=ref.identity.value),
             update,
         )
-        if result.is_success:
-            self._upsert_active_catalog()
+        if result.is_success and result.value is not None:
+            return self._sync_catalog(result, result.value, "消息已保存，无需重发。")
         return result
 
     @property
@@ -202,23 +199,15 @@ class GuiSessionCommandFacade:
         entries = self._catalog.list()
         self._scope_cache.retain({item.session_id for item in entries})
         for item in entries:
-            row = {
-                "session_id": item.session_id,
-                "name": item.name,
-                "last_active_at": item.last_active_at,
-                "message_count": item.message_count,
-                "recovery": item.recovery,
-                "project_id": None,
-                "variant_id": None,
-                "available": True,
-            }
+            # A committed conversation can outlive a failed index update, even across restarts.
             try:
-                project_id, variant_id = self._scope_cache.read(SessionRef(SessionId(item.session_id)))
-                row.update({"project_id": project_id, "variant_id": variant_id})
+                current = self._scope_cache.read(SessionRef(SessionId(item.session_id)))
             except DomainError as exc:
-                row.update({"available": False, "read_error": str(exc)})
-            rows.append(row)
-        return rows
+                unavailable = replace(item, project_id=None, variant_id=None)
+                rows.append({**asdict(unavailable), "available": False, "read_error": str(exc)})
+            else:
+                rows.append({**asdict(current), "available": True})
+        return sorted(rows, key=lambda row: row["last_active_at"], reverse=True)
 
     def _read_snapshot(self, ref: SessionRef, context: RequestContext | None = None) -> SessionSnapshot:
         try:
@@ -271,25 +260,44 @@ class GuiSessionCommandFacade:
             raise DomainError(ErrorCategory.PREREQUISITE, "SESSION_NOT_LISTED", "会话已不存在，请刷新会话列表。")
         return entry
 
-    def _upsert_active_catalog(self) -> None:
-        active = self._lifecycle.active
-        if active is None:
-            return
-        snapshot = active.aggregate.snapshot()
-        self._catalog.upsert(
-            SessionCatalogEntry(
-                snapshot.ref.identity.value,
-                snapshot.name,
-                snapshot.last_active_at,
-                len(snapshot.messages),
-                snapshot.recovery.value,
-                None if snapshot.project_id is None else snapshot.project_id.value,
-                None if snapshot.variant_id is None else snapshot.variant_id.value,
+    def _sync_catalog[T](
+        self, result: OperationResult[T], snapshot: SessionSnapshot, committed: str
+    ) -> OperationResult[T]:
+        """Only the index may need a retry. Never replay a committed Session command."""
+        try:
+            self._catalog.upsert(_catalog_row(snapshot))
+        except Exception as exc:
+            _logger.warning("Could not update the catalog for Session %s", snapshot.ref.identity.value, exc_info=True)
+            busy = isinstance(exc, ReadOnlyWriteRefused) and exc.code == "SESSION_CATALOG_BUSY"
+            action = (
+                "会话目录正被占用，请稍后重新打开该会话以更新目录。"
+                if busy
+                else "会话目录更新失败，请检查本地目录的写入权限和可用空间后重新打开该会话。"
             )
-        )
+            warning = Diagnostic(
+                "SESSION_CATALOG_BUSY" if busy else "SESSION_CATALOG_UPDATE_FAILED",
+                committed + action,
+                DiagnosticSeverity.WARNING,
+                category=ErrorCategory.CONFLICT if busy else map_exception(exc).category,
+                details=(("session_id", snapshot.ref.identity.value),),
+            )
+            return replace(result, diagnostics=(*result.diagnostics, warning))
+        return result
 
 
 __all__ = ["GuiSessionCommandFacade", "SessionCreateRepositoryPort"]
+
+
+def _catalog_row(snapshot: SessionSnapshot) -> SessionCatalogEntry:
+    return SessionCatalogEntry(
+        snapshot.ref.identity.value,
+        snapshot.name,
+        snapshot.last_active_at,
+        len(snapshot.messages),
+        snapshot.recovery.value,
+        snapshot.owner.project_id,
+        snapshot.owner.variant_id,
+    )
 
 
 def _conversation_name(current: str, messages: list[dict[str, Any]]) -> str:
