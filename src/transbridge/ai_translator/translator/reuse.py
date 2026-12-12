@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from transbridge.application.translation.batch_execution import wait_until_runnable
 from transbridge.application.translation.entry_alias import ai_entry_key
+from transbridge.application.translation.protected_syntax import protected_syntax_matches
 
 from ..prepared_names import PreparedName, PreparedNameSelection, select_prepared_names
 
@@ -37,14 +38,14 @@ def select_translation_reuse(
         grouped.setdefault(context, []).append(entry)
     for context, contextual_entries in grouped.items():
         originals = [entry.original for entry in contextual_entries]
-        matches = (
-            manager.exact_match(originals, context=context)
-            if callable(context_resolver)
-            else manager.exact_match(originals)
-        )
+        # Older injected managers already key exact_match by input spelling.
+        # Remove the fallback when all providers expose exact_translations.
+        match = getattr(manager, "exact_translations", None) or manager.exact_match
+        matches = match(originals, context=context) if callable(context_resolver) else match(originals)
         for entry in contextual_entries:
-            if entry.original in matches:
-                accepted[ai_entry_key(entry)] = matches[entry.original]
+            translation = matches.get(entry.original)
+            if translation is not None and protected_syntax_matches(entry.original, translation):
+                accepted[ai_entry_key(entry)] = translation
     remaining = tuple(entry for entry in prepared.remaining if ai_entry_key(entry) not in accepted)
     return PreparedNameSelection(accepted, remaining, prepared.failures)
 
