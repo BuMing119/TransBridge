@@ -3,11 +3,23 @@
 
 from dataclasses import replace
 from pathlib import Path
+from threading import Event
 
 from PyQt6 import sip
 from PyQt6.QtCore import Qt, QUrl
 from PyQt6.QtGui import QDesktopServices
-from PyQt6.QtWidgets import QCheckBox, QComboBox, QDialog, QHBoxLayout, QLabel, QPlainTextEdit, QPushButton, QVBoxLayout
+from PyQt6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QHBoxLayout,
+    QLabel,
+    QPlainTextEdit,
+    QPushButton,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
 from transbridge.application.assistant_requests.result_review import read_request_review
 from transbridge.converter.translation_entry import STAGE_LABELS
@@ -15,8 +27,11 @@ from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, 
 from transbridge.ui.foundation.components.elided_combo_box import ElidedComboBox
 from transbridge.ui.foundation.components.review import style_readonly_field
 
+from .agent_progress_view import investigation_count
+from .agent_result_view import AgentResultView
 from .change_preview_view import ChangeReviewView
 from .operation_preview import operation_name
+from .session_execution_access import execution_allowed
 
 _STATUS = {
     "succeeded": "已完成",
@@ -29,8 +44,35 @@ _STATUS = {
 }
 
 
+def supports_project_review(service, context, request):
+    runtime = getattr(service, "agent_runtime", None)
+    if getattr(runtime, "projects", None) is None or context is None or request.status not in {"open", "completed"}:
+        return False
+    if getattr(runtime, "desktop", False):
+        return runtime.enabled and runtime.projects.has_binding(context, request)
+    from transbridge.application.assistant_agents.projects import ProjectRequest
+
+    try:
+        ProjectRequest.from_request(context, request)
+    except PermissionError:
+        return False
+    return True
+
+
 class RequestReviewDialog(QDialog):
-    def __init__(self, review, parent=None, *, failures_only=False, locate=None, open_directory=None, undo=None):
+    def __init__(
+        self,
+        review,
+        parent=None,
+        *,
+        failures_only=False,
+        locate=None,
+        open_directory=None,
+        undo=None,
+        findings=None,
+        choose=None,
+        projects_enabled=False,
+    ):
         super().__init__(parent)
         self.review = review
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
@@ -41,6 +83,21 @@ class RequestReviewDialog(QDialog):
         goal.setWordWrap(True)
         goal.setTextFormat(Qt.TextFormat.PlainText)
         layout.addWidget(goal)
+        self.tabs = None
+        self.investigations = None
+        if findings is not None or projects_enabled:
+            tabs = self.tabs = QTabWidget()
+            layout.addWidget(tabs)
+            if findings is not None:
+                self.investigations = AgentResultView(findings, edits_enabled=choose is not None)
+                if choose:
+                    self.investigations.choose.connect(choose)
+                tabs.addTab(self.investigations, "调查建议")
+            receipts = QWidget()
+            tabs.addTab(receipts, "操作凭据")
+            if failures_only:
+                tabs.setCurrentWidget(receipts)
+            layout = QVBoxLayout(receipts)
         self.summary = QLabel(
             f"已保存 {len(review.entry_ids)} 条词条的修改凭据；{len(review.exported_files)} 个导出文件。"
         )
@@ -159,14 +216,35 @@ class RequestResultReviewBinding:
             and self._sequence == sequence
         )
 
-    def show(self, request_id, failures_only=False):
+    def show(self, request_id, failures_only=False, *, investigation_revision=None):
         if self._closed or self.binding._closed:
             return
         self.invalidate()
         context, generation, sequence = self.binding.context, self.binding._turn_generation, self._sequence
+        service = self.binding.service
+        if investigation_revision is not None and not self._investigation_allowed():
+            self.binding.facade.add_system_message("请先切换到此会话所属工程，再审查调查建议。")
+            return
 
-        def received(review):
+        def read():
+            if investigation_revision is None:
+                return read_request_review(service, context, request_id), None, False
+            from transbridge.application.assistant_requests.agent_findings import read_agent_findings
+
+            with service.serialized(context):
+                requests = service.requests(service.state(context))
+                request = next((r for r in requests if r.request_id == request_id), None)
+                if request is None or request.revision != investigation_revision:
+                    raise ValueError("原调查请求已变化，请重新打开审查。")
+                review = read_request_review(service, context, request_id)
+                findings = read_agent_findings(service, context, request_id) if investigation_count(request) else None
+                return review, findings, supports_project_review(service, context, request)
+
+        def received(result):
             if not self._current(context, generation, sequence):
+                return
+            review, findings, projects_enabled = result
+            if investigation_revision is not None and not self._investigation_allowed():
                 return
             scope = dict(review.scope)
             target = replace(context, project_id=scope.get("project_id"), variant_id=scope.get("variant_id"))
@@ -185,6 +263,22 @@ class RequestResultReviewBinding:
                 self.binding.undo.request(request_id)
                 self.invalidate()
 
+            closed = Event()
+
+            def current():
+                return (
+                    not closed.is_set()
+                    and self._current(context, generation, sequence)
+                    and self._investigation_allowed()
+                )
+
+            def choose(refs):
+                if not current():
+                    self.invalidate()
+                    return
+                self._choose(context, generation, sequence, request_id, refs, closed)
+
+            runtime = getattr(service, "agent_runtime", None)
             dialog = RequestReviewDialog(
                 review,
                 self.binding.facade,
@@ -194,16 +288,60 @@ class RequestResultReviewBinding:
                 else None,
                 open_directory=lambda path: action(self.open_directory, str(Path(path).parent)),
                 undo=lambda: action(undo),
+                findings=findings,
+                choose=choose if getattr(runtime, "edits_enabled", False) else None,
+                projects_enabled=projects_enabled,
             )
+            dialog.finished.connect(lambda: closed.set())
+            dialog.destroyed.connect(lambda: closed.set())
+            if projects_enabled:
+                from .agent_project_review import AgentProjectReview
+
+                projects = AgentProjectReview(service, target, request_id, current=current, parent=dialog)
+                dialog.tabs.addTab(projects, "跨工程汇总")
+                if findings is None and not failures_only:
+                    dialog.tabs.setCurrentWidget(projects)
+                dialog.finished.connect(lambda: projects.close())
             self.dialog = dialog
             dialog.show()
 
         self.binding.background.submit(
-            lambda: read_request_review(self.binding.service, context, request_id),
+            read,
             received,
             context=context,
             failed=lambda exc: self._failed(context, generation, sequence, exc),
         )
+
+    def _investigation_allowed(self):
+        return (
+            self.binding.active and not self.binding.session_loading.preview and execution_allowed(self.binding.facade)
+        )
+
+    def _choose(self, context, generation, sequence, request_id, refs, closed):
+        from transbridge.application.assistant_requests.agent_findings import choose_suggestion
+
+        service = self.binding.service
+
+        def work():
+            if not closed.is_set() and self._current(context, generation, sequence):
+                return choose_suggestion(service, context, request_id, refs)
+
+        def display(findings):
+            if self._sequence != sequence:
+                return
+            if not self._current(context, generation, sequence) or not self._investigation_allowed():
+                self.invalidate()
+                return
+            if findings is not None:
+                self.binding.wake()
+            if closed.is_set():
+                return
+            if findings is None:
+                self.dialog.investigations.unavailable()
+            else:
+                self.dialog.investigations.display(findings, chosen=refs)
+
+        self.binding.background.submit(work, display, context=context, failed=lambda exc: display(None))
 
     def _failed(self, context, generation, sequence, exc):
         if self._current(context, generation, sequence):

@@ -4,13 +4,27 @@
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QMenu, QProgressBar, QPushButton, QVBoxLayout, QWidget
 
+from .agent_progress_view import AgentProgressView, investigation_count
+from .result_review import supports_project_review
 from .submission_scope import SubmissionScopeView
 from .task_presentation import related_tasks, request_status, task_progress_text, task_summary
 from .theme_support import BUTTON_STRUCTURE_STYLE, PROGRESS_STRUCTURE_STYLE, QUIET_BUTTON_STYLE, SmartAssistantTheme
 
 
 class RequestProgressCard(QFrame):
-    def __init__(self, request, *, control, timeline, undo, theme, locate=None, review=None):
+    def __init__(
+        self,
+        request,
+        *,
+        control,
+        timeline,
+        undo,
+        theme,
+        locate=None,
+        review=None,
+        investigations=None,
+        projects_enabled=False,
+    ):
         super().__init__()
         self.request = request
         self._control, self._timeline, self._undo = control, timeline, undo
@@ -94,6 +108,10 @@ class RequestProgressCard(QFrame):
         self.background.setWordWrap(True)
         self.background.setTextFormat(Qt.TextFormat.PlainText)
         details.addWidget(self.background)
+        self.investigations = QPushButton("调查进度与依据")
+        self.investigations.setEnabled(investigations is not None)
+        self.investigations.clicked.connect(lambda: investigations(self.request.request_id))
+        details.addWidget(self.investigations, alignment=Qt.AlignmentFlag.AlignLeft)
         primary = QHBoxLayout()
         primary.setSpacing(4)
         self.pause = QPushButton("暂停")
@@ -121,15 +139,17 @@ class RequestProgressCard(QFrame):
         layout.addWidget(self.details)
         self.details.hide()
         self.show_undo("", False)
-        self.update_request(request)
+        self.update_request(request, projects_enabled=projects_enabled)
 
     def _set_expanded(self, expanded):
         self.details.setVisible(expanded)
         self.expand.setText("收起" if expanded else "详情")
 
-    def update_request(self, request):
+    def update_request(self, request, *, projects_enabled=False):
         self.request = request
+        self.projects_enabled = projects_enabled
         self.goal.setText(request.goal)
+        self.investigations.setVisible(bool(investigation_count(request)))
         done = sum(item.status == "satisfied" for item in request.items)
         self._refresh_summary()
         self.progress.setRange(0, max(1, len(request.items)))
@@ -152,7 +172,22 @@ class RequestProgressCard(QFrame):
         )
         self.pause.setVisible(not request.pause_reasons and request.status == "open")
         self.cancel.setVisible(request.status == "open")
-        self.review.setVisible(request.status not in {"open", "stopping"})
+        reviewing = request.status == "open" and any(
+            getattr(dispatch, "delegation", None)
+            and dispatch.execution.request_revision == request.revision
+            and dispatch.delegation.result_ref
+            for dispatch in request.dispatches
+        )
+        if reviewing:
+            self.review.setText("审查建议")
+            self.review.setToolTip("核对本次调查的建议和依据")
+        elif projects_enabled and request.status == "open":
+            self.review.setText("跨工程汇总")
+            self.review.setToolTip("选择其他工程已授权的调查结果")
+        else:
+            self.review.setText("查看结果")
+            self.review.setToolTip("查看本次修改与执行结果")
+        self.review.setVisible(reviewing or projects_enabled or request.status not in {"open", "stopping"})
         self._update_attention()
         self.apply_theme(self._theme)
 
@@ -169,6 +204,8 @@ class RequestProgressCard(QFrame):
         active = tuple(task for task in related if task.get("status") not in {"completed", "failed", "cancelled"})
         visible = (active or related)[:1] if self.request.status in {"open", "stopping"} else ()
         text = task_summary(self.request, visible)
+        if count := investigation_count(self.request):
+            text += f" · {count} 项调查"
         if visible and len(related) > 1:
             text += f" · 另有 {len(related) - 1} 项后台工作"
         if self.request.status == "completed" and request_status(self.request) == "已完成":
@@ -267,6 +304,7 @@ class RequestProgressCard(QFrame):
             self.cancel,
             self.locate,
             self.review,
+            self.investigations,
             self.failures,
             self.undo_button,
             self.scope_view.details_button,
@@ -286,16 +324,30 @@ class RequestProgressPresenter:
         self.binding, self.message_list, self.theme = binding, message_list, theme
         self.cards = {}
         self._tasks = ()
+        self._investigation = None
+        self._closed = False
+        binding.view.investigations.connect(self.show_investigations)
         binding.view.requests_changed.connect(self.display)
         binding.view.undo_changed.connect(self.show_undo)
 
     def display(self, requests):
+        if self._investigation:
+            if any(
+                r.request_id == self._investigation.request_id and r.revision == self._investigation.revision
+                for r in requests
+            ):
+                self._investigation.refresh()
+            else:
+                self._investigation.view.close()
         current = {r.request_id for r in requests}
         for key in set(self.cards) - current:
             card = self.cards.pop(key)
             self.message_list.detach(card)
             card.deleteLater()
         for request in requests:
+            projects_enabled = supports_project_review(
+                getattr(self.binding, "service", None), getattr(self.binding, "context", None), request
+            )
             card = self.cards.get(request.request_id)
             if card is None:
                 card = RequestProgressCard(
@@ -306,10 +358,12 @@ class RequestProgressPresenter:
                     theme=self.theme,
                     locate=self.locate_source,
                     review=self.review_result,
+                    investigations=self.show_investigations,
+                    projects_enabled=projects_enabled,
                 )
                 self.cards[request.request_id] = card
             else:
-                card.update_request(request)
+                card.update_request(request, projects_enabled=projects_enabled)
             card.scope_view.set_scope(self.binding.view.scopes.get(request.request_id))
             card.set_context_wait(getattr(self.binding.view, "context_waits", {}).get(request.request_id))
             card.set_tasks(self._tasks)
@@ -327,7 +381,69 @@ class RequestProgressPresenter:
         self.binding.facade.add_system_message("这项任务的原始消息未保存在当前会话中。")
 
     def review_result(self, request_id, failures_only=False):
-        self.binding.result_review.show(request_id, failures_only=failures_only)
+        card = self.cards.get(request_id)
+        if card is not None and (card.projects_enabled or investigation_count(card.request)):
+            self.binding.result_review.show(
+                request_id, failures_only=failures_only, investigation_revision=card.request.revision
+            )
+        else:
+            self.binding.result_review.show(request_id, failures_only=failures_only)
+
+    def show_investigations(self, request_id):
+        from transbridge.smart_assistant.tools.task_manager import TaskManager
+
+        from .agent_binding import AgentBinding
+        from .session_execution_access import execution_allowed
+
+        binding = self.binding
+        card = self.cards.get(request_id)
+        if not card or not investigation_count(card.request) or self._closed:
+            return
+        context = binding.context
+        generation = binding.inputs.generation
+
+        def current():
+            return (
+                not binding.closed
+                and binding.active
+                and context is not None
+                and binding.context == context
+                and binding.inputs.generation == generation
+                and not binding.session_loading.preview
+                and execution_allowed(binding.facade)
+            )
+
+        if not current():
+            binding.facade.add_system_message("请先切换到此会话所属工程，再查看调查进度。")
+            return
+        if self._investigation:
+            self._investigation.view.close()
+        manager = TaskManager()
+        runtime = getattr(getattr(binding.service, "agent_runtime", None), "tasks", manager.runtime)
+        if runtime is manager.runtime:
+            projection = manager.task_projection
+        else:
+            from transbridge.application.assistant_requests.task_controls import request_task_control
+            from transbridge.application.tasks.projection import RuntimeTaskProjection
+
+            projection = RuntimeTaskProjection(runtime)
+            projection.set_request_control(request_task_control(binding.service, runtime))
+        view = AgentProgressView(binding.facade)
+        view.review.clicked.connect(lambda: self.review_result(request_id) if current() else None)
+        self._investigation = AgentBinding(
+            view,
+            service=binding.service,
+            context=context,
+            request=card.request,
+            runtime=runtime,
+            projection=projection,
+            current=current,
+        )
+        view.finished.connect(self._dismiss)
+        view.show()
+
+    def _dismiss(self):
+        self._investigation = None
 
     def show_undo(self, message, available):
         target = self.binding.undo._target
@@ -336,6 +452,10 @@ class RequestProgressPresenter:
             card.show_undo(message if active else "", available and active)
 
     def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        self.binding.view.investigations.disconnect(self.show_investigations)
         self.binding.view.requests_changed.disconnect(self.display)
         self.binding.view.undo_changed.disconnect(self.show_undo)
         self.display(())

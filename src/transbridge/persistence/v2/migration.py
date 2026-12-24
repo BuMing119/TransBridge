@@ -11,6 +11,7 @@ from transbridge.application.projects.source_registry import migrate_legacy_sour
 
 from .ids import EntityKind, EntityRef, OpaqueId
 from .models import SCHEMA_VERSION, MigrationDraft, SchemaValidationError
+from .schema_versions import supported_versions
 
 _V2_SCHEMA_VERSION = 2
 _V3_SCHEMA_VERSION = 3
@@ -129,7 +130,7 @@ def migrate_to_current(document: dict[str, Any], ref: EntityRef) -> MigrationDra
         defaults.extend(draft.defaults)
         conflicts.extend(draft.conflicts)
         version = SCHEMA_VERSION
-    if version != SCHEMA_VERSION:
+    if version not in supported_versions(ref.kind):
         raise SchemaValidationError("UNSUPPORTED_MIGRATION_PATH", "No migration path exists for this schema version.")
     return MigrationDraft(
         source,

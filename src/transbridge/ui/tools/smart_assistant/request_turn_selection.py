@@ -6,6 +6,7 @@ from transbridge.application.assistant_requests.turns import accept_turn
 from transbridge.smart_assistant.context_runtime import configuration_digest
 from transbridge.smart_assistant.native_tools import build_native_tool_definitions
 
+from .desktop_investigations import capture_project, desktop_tools
 from .session_execution_access import execution_allowed
 
 
@@ -14,8 +15,13 @@ def select_next(binding):
         return
     context, generation = binding.context, binding._turn_generation
     cfg = configuration_digest(getattr(binding.facade._orchestrator, "_cached_llm_config", None))
+    agents = getattr(binding.service, "agent_runtime", None)
+    project = capture_project(binding)
     tools = build_native_tool_definitions(
-        binding.facade._conversation.get_loaded_tool_namespaces(), request_stage="execution"
+        binding.facade._conversation.get_loaded_tool_namespaces(),
+        request_stage="execution",
+        delegation=bool(agents and agents.enabled),
+        agent_runtime=agents,
     )
     priority = binding.priority.snapshot
 
@@ -36,17 +42,32 @@ def select_next(binding):
         router = getattr(binding.service, "request_task_events", None)
         if router is not None:
             router.retry_pending(context.session_id)
+        if agents is not None:
+            agents.retry_pending(context.session_id)
         batch = binding.service.prepare_batch(context)
         if batch is not None:
             return batch, binding.service.scheduler.acquire_routing(context.session_id, binding.view_id)
         state = binding.service.state(context)
         requests = available_requests(state, binding.service.requests(state), cfg)
+        allowed = tuple(tool.name for tool in tools)
+        tools_by_request = None
+        if getattr(agents, "desktop", False):
+            allowed, tools_by_request = desktop_tools(agents, context, state, requests, project, allowed)
+        elif agents is not None and not agents.enabled and state.get("delegation_format"):
+            from transbridge.application.assistant_agents.capabilities import CANCEL_AGENT, READ_AGENT
+
+            allowed = (*allowed, READ_AGENT, CANCEL_AGENT)
+        if agents and agents.enabled and getattr(agents, "edits_enabled", False):
+            from transbridge.application.assistant_requests.agent_findings import pending_choices
+
+            requests = tuple(pending_choices(binding.service, context, request) for request in requests)
         selection = binding.service.scheduler.select_next_turn(
             context.session_id,
             binding.view_id,
             requests,
             priority_request_ids=priority.request_ids,
-            allowed_tools=tuple(tool.name for tool in tools),
+            allowed_tools=allowed,
+            tools_by_request=tools_by_request,
         )
         if selection is not None:
             if not current_scope():

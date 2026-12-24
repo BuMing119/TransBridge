@@ -151,6 +151,26 @@ class TestChatWorker(unittest.TestCase):
         QApplication.processEvents()
         self.assertEqual(len(self._finished), 1)
 
+    def test_truncated_native_turn_never_finishes_and_usage_is_counted_once(self):
+        from transbridge.infra.llm_usage import LlmUsage
+        from transbridge.smart_assistant.chat_worker import ChatWorker
+
+        class Client:
+            def chat_stream_with_tools(self, messages, max_tokens, tools, callback, *, usage_callback, purpose):
+                usage = LlmUsage(purpose=purpose, source="reported", output_tokens=1)
+                usage_callback(usage)
+                usage_callback(usage)
+                return LlmTurn(text="partial", stop_reason="length", usage=usage)
+
+        worker = ChatWorker(Client(), [], tools=[], purpose="routing")
+        self._connect_worker(worker)
+        usages = []
+        worker.on_usage = usages.append
+        worker.run()
+        self.assertEqual(self._finished, [])
+        self.assertEqual(len(self._errors), 1)
+        self.assertEqual([u.purpose for u in usages], ["routing"])
+
     def test_native_tool_turn_is_delivered_without_flattening(self):
         from transbridge.smart_assistant.chat_worker import ChatWorker
 

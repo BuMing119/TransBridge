@@ -187,8 +187,18 @@ def recover_session_requests(
         known = {key: value for key, value in record.items() if key in known_fields}
         request = UserRequest.from_dict(known)
         updated = recover_request(request, live_job_ids=frozenset(live_job_ids), proven_outcomes=proven_outcomes)
+        if restored.get("agent_messages"):
+            from .agent_messages import close_agent_messages
+
+            for dispatch in updated.dispatches:
+                if dispatch.delegation and dispatch.status != "running":
+                    close_agent_messages(restored, dispatch, dispatch.status)
         recovered.append({**record, **updated.to_dict()})
     restored["requests"] = recovered
+    if restored.get("agent_usage"):
+        from .agent_usage import recover_agent_usage
+
+        recover_agent_usage(restored, live_job_ids)
     return restored
 
 

@@ -3,6 +3,7 @@
 
 from collections import Counter
 
+from transbridge.application.assistant_requests.agent_results import agent_index
 from transbridge.application.assistant_requests.models import UNSETTLED_EFFECTS, ItemKind, ItemStatus
 
 
@@ -26,7 +27,9 @@ def decision_context(request, admission, state):
     )
     dependencies = {identity for item in active for identity in item.dependencies}
     settled = Counter(i.status.value for i in request.items if i.status in {ItemStatus.SATISFIED, ItemStatus.CANCELLED})
+    agents = agent_index(request, state)
     return {
+        **({"agents": agents[-6:]} if agents else {}),
         "purpose": purpose,
         "request_id": request.request_id,
         "goal": request.goal,
@@ -69,11 +72,11 @@ def decision_context(request, admission, state):
                 "run_id": dispatch.run_id,
             }
             for dispatch in request.dispatches
-            if dispatch.status in {"running", "outcome_unknown"}
+            if not dispatch.delegation and dispatch.status in {"running", "outcome_unknown"}
         ],
         "details": {
             "tool": "read_request_state",
-            "sections": ["items", "effects", "evidence", "dispatches", "selection"],
+            "sections": ["items", "effects", "evidence", "dispatches", "selection"] + (["agents"] if agents else []),
             "instruction": "Use recent tool results first; query details only when needed. Never replay settled work.",
         },
         **(

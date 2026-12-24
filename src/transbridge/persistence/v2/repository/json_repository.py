@@ -29,6 +29,7 @@ from ..models import (
 from ..project_record_guard import record_matches
 from ..project_write_lock import ProjectWriteLock, project_write_lock_for
 from ..schema import parse_json_bytes, serialize_document, validate_v2, version_of
+from ..schema_versions import refuse_schema_downgrade, supported_versions
 from ..validated_reads import decode_validated_read, remember_validated_read, validated_read, validated_record_version
 from .exceptions import RecordContentConflict
 
@@ -82,7 +83,7 @@ class JsonRepository[RefT, DtoT]:
         if cached is not None:
             return cached
         document = parse_json_bytes(raw)
-        if version_of(document) < SCHEMA_VERSION:
+        if version_of(document) < min(supported_versions(ref.kind)):
             document = migrate_to_current(document, ref).document
             return LoadedRecord(ref, validate_v2(document, ref), hashlib.sha256(raw).hexdigest(), migrated=True)
         return decode_validated_read(self, ref, raw, validate=validate_v2, document=document)
@@ -101,13 +102,14 @@ class JsonRepository[RefT, DtoT]:
         except SchemaValidationError as exc:
             return self._quarantine(ref, path, raw, digest, exc)
 
-        if version > SCHEMA_VERSION:
+        supported = supported_versions(ref.kind)
+        if version > max(supported):
             identity_error = _validate_future_identity(document, ref)
             if identity_error is not None:
                 return self._quarantine(ref, path, raw, digest, identity_error)
-            return FutureSchemaResult(ref=ref, found_version=version)
+            return FutureSchemaResult(ref=ref, found_version=version, supported_version=max(supported))
 
-        if version == SCHEMA_VERSION:
+        if version in supported:
             try:
                 return decode_validated_read(self, ref, raw, validate=validate_v2, document=document)
             except SchemaValidationError as exc:
@@ -172,7 +174,7 @@ class JsonRepository[RefT, DtoT]:
         validated = decode_validated_read(self, ref, raw, validate=validate_v2, remember=False, reuse_unchanged=True)
         digest = validated.source_hash
         path = self.path_for(ref)
-        self._assert_writable_destination(ref, path)
+        self._assert_writable_destination(ref, path, proposed=validated.value.envelope.schema_version)
         staging_replace(
             self._filesystem,
             self._paths,
@@ -223,6 +225,7 @@ class JsonRepository[RefT, DtoT]:
             restored = decode_validated_read(self, ref, raw, validate=validate_v2, remember=False, reuse_unchanged=True)
             if not isinstance(restored.value, self._dto_type):
                 raise TypeError("restored persistence preimage has the wrong DTO type")
+            refuse_schema_downgrade(current.value.envelope.schema_version, restored.value.envelope.schema_version)
             digest = hashlib.sha256(raw).hexdigest()
             path = self.path_for(ref)
             staging_replace(
@@ -240,11 +243,13 @@ class JsonRepository[RefT, DtoT]:
                 raise RuntimeError("restored persistence preimage could not be verified")
             return loaded
 
-    def _assert_writable_destination(self, ref: RefT, path: str) -> None:
+    def _assert_writable_destination(self, ref: RefT, path: str, *, proposed: int | None = None) -> None:
         if not self._filesystem.exists(path):
             return
         existing = self._filesystem.read_bytes(path)
-        if validated_record_version(self, ref, existing) is not None:
+        supported = supported_versions(ref.kind)
+        cached = validated_record_version(self, ref, existing)
+        if cached is not None and (proposed is None or proposed == max(supported)):
             return
         try:
             document = parse_json_bytes(existing)
@@ -254,16 +259,18 @@ class JsonRepository[RefT, DtoT]:
                 "INVALID_EXISTING_RECORD",
                 "Refusing to overwrite an invalid persistence record.",
             ) from exc
-        if version > SCHEMA_VERSION:
+        if version > max(supported):
             raise ReadOnlyWriteRefused(
                 "FUTURE_SCHEMA_READ_ONLY",
                 "Refusing to overwrite a future-schema persistence record.",
             )
-        if version < SCHEMA_VERSION:
+        if version not in supported:
             raise ReadOnlyWriteRefused(
                 "MIGRATION_REQUIRED",
                 "Load and migrate the legacy record before saving current-schema data.",
             )
+        if proposed is not None:
+            refuse_schema_downgrade(version, proposed)
         try:
             decode_validated_read(self, ref, existing, validate=validate_v2, document=document)
         except SchemaValidationError as exc:
@@ -344,9 +351,10 @@ class JsonRepository[RefT, DtoT]:
         try:
             document = parse_json_bytes(raw)
             version = version_of(document)
-            if version > SCHEMA_VERSION:
+            supported = supported_versions(ref.kind)
+            if version > max(supported):
                 return
-            if version == SCHEMA_VERSION:
+            if version in supported:
                 # The caller still owns the read lease. Reuse this validated
                 # read rather than parsing and validating the same file again.
                 return decode_validated_read(self, ref, raw, validate=validate_v2, document=document)

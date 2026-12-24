@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from contextlib import contextmanager, nullcontext
 import logging
 from pathlib import Path
 from typing import Any
@@ -50,6 +51,18 @@ from .persistence import build_persistence_v2_services
 from .runtime import AppRuntime, RuntimePorts, UseCaseRegistry
 
 _logger = logging.getLogger(__name__)
+
+
+def _project_deletion_scope(terminology, projects):
+    @contextmanager
+    def drain(project_id):
+        with (
+            projects.deletion_scope(project_id) if projects is not None else nullcontext(),
+            terminology.deletion_scope(project_id) if terminology is not None else nullcontext(),
+        ):
+            yield
+
+    return drain
 
 
 def build_runtime(
@@ -157,6 +170,20 @@ def build_runtime(
     from transbridge.application.assistant_requests.task_controls import request_task_control
 
     request_preflight = request_recovery_preflight(persistence.gui_session_commands.assistant_requests)
+    agent_projects = None
+    if runtime_settings.get("entrypoint") == "gui" and "assistant_agent_resources" not in runtime_use_cases.names():
+        from transbridge.smart_assistant.agents.desktop import desktop_agent_resources
+
+        defaults = desktop_agent_resources(directory=Path(persistence_root) / "assistant" / "agents")
+        if runtime_settings.get("assistant_agents_enabled", True) is not True:
+            defaults["enabled"] = False
+        runtime_use_cases.register("assistant_agent_resources", defaults)
+    if "assistant_agent_resources" in runtime_use_cases.names():
+        from .assistant_agents import bind_agent_runtime
+
+        agent_projects = bind_agent_runtime(
+            runtime_use_cases, persistence.gui_session_commands.assistant_requests, tasks
+        )
     from transbridge.application.assistant_requests.deletion import deletion_preflight
 
     persistence.session_lifecycle.set_delete_preflight(
@@ -241,7 +268,6 @@ def build_runtime(
                 runtime_settings.get("terminology_max_unstreamed_total_bytes", 256 * 1024 * 1024)
             ),
         )
-        persistence.project_management.bind_deletion_scope(terminology.deletion_scope)
         production_use_cases = {
             "terminology_repository": terminology.repositories,
             "terminology_repository_factory": terminology.repositories,
@@ -300,6 +326,7 @@ def build_runtime(
                 "terminology_tasks",
                 TerminologyTaskEntrypoint(tasks, runtime_use_cases.resolve("terminology_workloads"), commit_port),
             )
+    persistence.project_management.bind_deletion_scope(_project_deletion_scope(terminology_resource, agent_projects))
     if "history_search" not in runtime_use_cases.names():
         from transbridge.translation_memory.library import default_library_dir
 
@@ -324,8 +351,8 @@ def build_runtime(
         tasks=tasks,
         resources=closeables(resources),
         internal_resources=closeables(
-            (persistence, task_history_recorder)
-            if terminology_resource is None
-            else (persistence, task_history_recorder, terminology_resource)
+            resource
+            for resource in (persistence, task_history_recorder, terminology_resource, agent_projects)
+            if resource is not None
         ),
     )

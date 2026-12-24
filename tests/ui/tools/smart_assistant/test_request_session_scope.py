@@ -41,7 +41,7 @@ def _binding(*, ready=True):
         inputs.generation += 1
 
     inputs.invalidate = invalidate
-    service = Mock()
+    service = Mock(agent_runtime=None)
     service.requests = RequestService.requests
     binding = SimpleNamespace(
         facade=facade,

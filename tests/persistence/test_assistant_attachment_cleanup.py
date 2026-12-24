@@ -23,9 +23,9 @@ from transbridge.persistence.v2.schema import serialize_document
 from transbridge.persistence.v2.session_write_lease import session_write_lease
 
 
-def _document(sid, manifest, **values):
+def _document(sid, manifest, *, version=SCHEMA_VERSION, **values):
     return {
-        "schema_version": SCHEMA_VERSION,
+        "schema_version": version,
         "entity_type": "session",
         "id": sid,
         "revision": 0,
@@ -44,7 +44,8 @@ def _save(root, sid, manifest, **values):
     document = _document(sid, manifest, **values)
     repository = SessionRepository(str(root), OsPersistenceFilesystem())
     ref = SessionRef(SessionId(sid))
-    repository.save(ref, SessionDto(SchemaEnvelope(SCHEMA_VERSION, EntityKind.SESSION, sid, 0, document["data"])))
+    envelope = SchemaEnvelope(document["schema_version"], EntityKind.SESSION, sid, 0, document["data"])
+    repository.save(ref, SessionDto(envelope))
     return repository, ref
 
 
@@ -100,6 +101,129 @@ def test_nested_typed_reference_is_retained_and_an_unmanaged_text_file_is_never_
     assert result.removed == (orphan.path,)
     assert child.path in result.referenced
     assert note.read_text() == "not an owned attachment"
+
+
+def test_cleanup_handles_mixed_versions_and_result_evidence_across_retention_sources(tmp_path):
+    store = AssistantTranscriptStore(str(tmp_path))
+    ordinary = store.write_artifact("a", b"ordinary")
+    _save(tmp_path, "a", TranscriptManifest(artifacts=(ordinary,)))
+    proof = store.write_artifact("b", b"evidence")
+    result = store.write_artifact(
+        "b", serialize_document({"kind": "assistant_agent_result", "version": 1, "proof": proof.to_dict()})
+    )
+    protected = {"version": 6, "assistant_state": {"delegation_format": 1}}
+    repository, ref = _save(tmp_path, "b", TranscriptManifest(artifacts=(result,)), **protected)
+    backup_only = store.write_artifact("b", b"backup")
+    backup = serialize_document(_document("b", TranscriptManifest(artifacts=(backup_only,)), **protected))
+    _write(
+        tmp_path / "backups" / "sessions" / ref.identity.encoded / f"{hashlib.sha256(backup).hexdigest()}.v6.json",
+        backup,
+    )
+    retained = store.write_artifact("b", b"retained")
+    _write(
+        tmp_path / "retained" / "sessions" / "protected.json",
+        serialize_document(_document("b", TranscriptManifest(artifacts=(retained,)), **protected)),
+    )
+    orphan = store.write_artifact("b", b"unused")
+    cleanup = AssistantAttachmentCleanup(tmp_path)
+    preview = cleanup.collect()
+    assert preview.candidates == (orphan.path,) and not preview.removed
+    applied = cleanup.collect(dry_run=False, quiescent=True)
+    assert applied.removed == preview.candidates
+    assert set(applied.referenced) == {row.path for row in (ordinary, proof, result, backup_only, retained)}
+    assert repository.read_snapshot(ref).envelope.schema_version == 6
+    assert store.read_artifact("b", proof) == b"evidence"
+
+
+@pytest.mark.parametrize("source", ["pending", "inline", "archived"])
+def test_missing_delegated_manifest_reference_blocks_save_and_cleanup(tmp_path, source):
+    from transbridge.application.assistant_requests.archival import compact_request_state, hydrate_request_state
+    from transbridge.application.assistant_requests.models import (
+        AssistantExecutionRef,
+        Delegation,
+        ExecutionDispatch,
+        RequestItem,
+        RequestStatus,
+        UserRequest,
+    )
+
+    store = AssistantTranscriptStore(str(tmp_path))
+    result = store.write_artifact("s", serialize_document({"kind": "assistant_agent_result", "version": 1}))
+    orphan = store.write_artifact("s", b"unpublished")
+    pending = source == "pending"
+    grant = Delegation("batch", 0, "selection", "Review", ("read_entries",), result_ref="" if pending else result.path)
+    execution = AssistantExecutionRef("r", 1, ("i",), "attempt", "dispatch", "turn", "s")
+    child = ExecutionDispatch(
+        "dispatch", execution, "job", "run", "running" if pending else "completed", delegation=grant
+    )
+    request = UserRequest(
+        "r",
+        "s",
+        "Review",
+        (RequestItem("i", "Check"),),
+        status=RequestStatus.OPEN if pending else RequestStatus.COMPLETED,
+        dispatches=(child,),
+    )
+    state, manifest = compact_request_state(
+        {"delegation_format": 1, "requests": [request.to_dict()]},
+        TranscriptManifest(),
+        "s",
+        store,
+        keep_recent_terminal=0 if source == "archived" else 1,
+    )
+    if source == "archived":
+        restored = hydrate_request_state(state, "s", store)
+        # Older protected archive digests included only the original grant fields.
+        assert set(restored["requests"][0]["dispatches"][0]["delegation"]) == {
+            "batch_id",
+            "lease_epoch",
+            "scope_ref",
+            "goal",
+            "tools",
+            "skills",
+            "result_ref",
+        }
+    if pending:
+        state["pending_agent_results"] = {"run": result.to_dict()}
+        with pytest.raises(SchemaValidationError):
+            _save(tmp_path, "s", manifest, assistant_state={"pending_agent_results": state["pending_agent_results"]})
+    with pytest.raises(SchemaValidationError):
+        _save(tmp_path, "s", manifest, version=6, assistant_state=state)
+    raw = serialize_document(_document("s", manifest, version=6, assistant_state=state))
+    _write(tmp_path / "retained" / "sessions" / "broken.json", raw)
+    with pytest.raises(
+        BackupVerificationError, match="pending investigation result" if pending else "delegated result"
+    ):
+        AssistantAttachmentCleanup(tmp_path).collect(dry_run=False, quiescent=True)
+    assert (tmp_path / result.path).exists() and (tmp_path / orphan.path).exists()
+
+
+@pytest.mark.parametrize(
+    "damage", ["future-session", "future-result", "missing-proof", "missing-path", "missing-digest"]
+)
+def test_unverifiable_protected_source_aborts_entire_cleanup(tmp_path, damage):
+    store = AssistantTranscriptStore(str(tmp_path))
+    _save(tmp_path, "a", TranscriptManifest())
+    orphan = store.write_artifact("a", b"ordinary orphan")
+    proof = store.write_artifact("b", b"evidence")
+    result = {"kind": "assistant_agent_result", "version": 1, "proof": proof.to_dict()}
+    if damage == "future-result":
+        result["version"] = 2
+    elif damage == "missing-path":
+        del result["proof"]["path"]
+    elif damage == "missing-digest":
+        del result["proof"]["digest"]
+    artifact = store.write_artifact("b", serialize_document(result))
+    doc = _document("b", TranscriptManifest(artifacts=(artifact,)), version=6, assistant_state={"delegation_format": 1})
+    if damage == "future-session":
+        doc["schema_version"] = 7
+    elif damage == "missing-proof":
+        (tmp_path / proof.path).unlink()
+    _write(tmp_path / "retained" / "sessions" / "protected.json", serialize_document(doc))
+    for dry_run in (True, False):
+        with pytest.raises(BackupVerificationError):
+            AssistantAttachmentCleanup(tmp_path).collect(dry_run=dry_run, quiescent=True)
+        assert store.read_artifact("a", orphan) == b"ordinary orphan"
 
 
 def test_apply_requires_explicit_offline_assertion_and_preview_is_not_authority(tmp_path):
@@ -203,7 +327,8 @@ def test_retained_manifest_validates_segment_counts_and_digests(tmp_path):
     assert (tmp_path / manifest.segments[0].path).exists()
 
 
-def test_backup_archive_remains_hydratable_after_current_archive_replacement_and_cleanup(tmp_path):
+@pytest.mark.parametrize("protected", [False, True])
+def test_backup_archive_remains_hydratable_after_current_archive_replacement_and_cleanup(tmp_path, protected):
     from transbridge.application.assistant_requests.archival import compact_request_state, hydrate_request_state
     from transbridge.application.assistant_requests.models import ItemStatus, RequestItem, RequestStatus, UserRequest
 
@@ -230,7 +355,9 @@ def test_backup_archive_remains_hydratable_after_current_archive_replacement_and
     hydrated = hydrate_request_state(state, "s", store)
     hydrated["requests"][0]["stop_reason"] = "late audit detail"
     newer, newer_manifest = compact_request_state(hydrated, manifest, "s", store, keep_recent_terminal=0)
-    _save(tmp_path, "s", newer_manifest, assistant_state=newer)
+    if protected:
+        newer["delegation_format"] = 1
+    _save(tmp_path, "s", newer_manifest, version=6 if protected else 5, assistant_state=newer)
     orphan = store.write_artifact("s", b"abandoned write")
     report = AssistantAttachmentCleanup(tmp_path).collect(dry_run=False, quiescent=True)
     assert report.removed == (orphan.path,)

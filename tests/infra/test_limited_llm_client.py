@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
 import threading
 import time
 
@@ -12,6 +13,7 @@ from transbridge.application.translation.ai_request_budget import (
 )
 from transbridge.infra.limited_llm_client import LimitedLLMClient
 from transbridge.infra.llm_tool_calling import LlmToolCall, LlmToolDefinition, LlmTurn
+from transbridge.infra.llm_usage import UsageAttempt, supports_send_permit
 from transbridge.infra.prepared_llm_request import PreparedLlmRequest
 
 
@@ -174,6 +176,81 @@ def test_native_tool_stream_is_forwarded_without_falling_back_to_text() -> None:
     assert delegate.received == ([{"role": "user", "content": "stats"}], 64, [definition])
     assert chunks == ["checking"]
     assert client.budget.snapshot().in_flight == 0
+
+
+def test_legacy_kwargs_client_is_limited_but_rejected_when_per_attempt_admission_is_required():
+    budget = AiRequestBudget(1)
+    calls = []
+
+    class Legacy:
+        def chat_stream_with_tools(self, *args, **kwargs):
+            assert budget.snapshot().in_flight == 1
+            calls.append(kwargs)
+            return LlmTurn(text="ok")
+
+    client = LimitedLLMClient(Legacy(), budget)
+    assert not supports_send_permit(client.chat_stream_with_tools)
+    with pytest.raises(TypeError, match="send_permit"):
+        client.chat_stream_with_tools([], 12, [], lambda _: None, send_permit=lambda _: nullcontext())
+    assert calls == []
+    records = []
+    turn = client.chat_stream_with_tools([], 12, [], lambda _: None, usage_callback=records.append, purpose="routing")
+    assert turn.text == "ok"
+    assert calls == [{"usage_callback": records.append, "purpose": "routing"}]
+    assert budget.snapshot().in_flight == 0
+
+
+def test_legacy_client_accepting_only_usage_callback_still_reports_usage():
+    class Legacy:
+        def chat_stream_with_tools(self, *args, usage_callback):
+            usage = UsageAttempt("openai", "legacy", "execution", usage_callback).finish()
+            return LlmTurn(text="ok", usage=usage)
+
+    client = LimitedLLMClient(Legacy(), AiRequestBudget(1))
+    records = []
+    turn = client.chat_stream_with_tools([], 12, [], lambda _: None, usage_callback=records.append)
+    assert records == [turn.usage]
+
+
+def test_native_retry_requeues_while_paused_and_cancellation_invalidates_the_waiting_attempt():
+    budget = AiRequestBudget(1)
+    running = threading.Event()
+    running.set()
+    sends = []
+    permits = []
+
+    class RetryingClient:
+        def chat_stream_with_tools(self, *args, send_permit, **kwargs):
+            first = UsageAttempt("openai", "test", "execution")
+            with send_permit(first):
+                sends.append(first.attempt_id)
+                running.clear()
+            second = UsageAttempt("openai", "test", "execution", retry_of=first.attempt_id)
+            with send_permit(second):
+                sends.append(second.attempt_id)
+
+        def cancel(self):
+            pass
+
+    @contextmanager
+    def permit(attempt):
+        assert budget.snapshot().in_flight == 1
+        permits.append(attempt.attempt_id)
+        yield
+
+    client = LimitedLLMClient(RetryingClient(), budget, pause_event=running)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(client.chat_stream_with_tools, [], 12, [], lambda _: None, send_permit=permit)
+        try:
+            _wait_until(lambda: budget.snapshot().waiting == 1)
+            assert budget.snapshot().in_flight == 0
+        finally:
+            client.cancel()
+        with pytest.raises(AiRequestCancelledError):
+            future.result(timeout=1)
+    assert len(sends) == 1
+    assert sends == permits
+    assert budget.snapshot().in_flight == budget.snapshot().waiting == 0
 
 
 def test_pause_blocks_provider_start_and_cancel_invalidates_only_existing_waiters() -> None:

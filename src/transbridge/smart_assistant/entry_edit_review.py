@@ -7,6 +7,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from graphlib import TopologicalSorter
 
+from .agent_edit_review import AgentEditReview, prepare_agent_review
 from .tools._editor_edits import PreparedEntryEdits, prepare_entry_edits
 
 EDIT_TOOLS = frozenset({"edit_translation", "set_stage"})
@@ -26,6 +27,7 @@ class EntryEditReview:
     args: dict
     source: tuple
     prepared: PreparedEntryEdits
+    agent: AgentEditReview | None = None
 
     def resolve(self, tool, args, context) -> PreparedEntryEdits:
         if self.tool != tool or self.args != args:
@@ -62,10 +64,11 @@ def prepare_reviews(steps, context, collection):
         args = steps[index].get("args", {})
         try:
             prepared = prepare_entry_edits(tool, args, context, collection, projected=projected)
+            agent = prepare_agent_review(context, tool, args, prepared)
         except (ValueError, KeyError, TypeError, AttributeError) as error:
             reviews[index] = str(error)
             continue
-        reviews[index] = EntryEditReview(tool, deepcopy(args), deepcopy(_source(context)), prepared)
+        reviews[index] = EntryEditReview(tool, deepcopy(args), deepcopy(_source(context)), prepared, agent)
         updated = {edit.before.entry_key: edit.after for edit in prepared.edits}
         if graph:
             changes[index] = updated

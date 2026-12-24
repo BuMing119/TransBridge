@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests.application.terminology_sync.test_service import _Contexts, _plan
+from transbridge.application.assistant_requests.task_controls import AGENT_JOB_METADATA, AGENT_JOB_TYPE
 from transbridge.application.contracts import JobRef, RequestContext
 from transbridge.application.tasks import (
     JobEventType,
@@ -20,6 +21,8 @@ from transbridge.application.terminology_sync.models import TerminologySyncMode
 from transbridge.application.terminology_sync.service import TerminologySyncApplicationService, owner_from_context
 from transbridge.application.terminology_sync.task_adapter import TerminologySyncTaskEntrypoint
 from transbridge.application.terminology_sync.use_case import TerminologySyncPlanningUseCase
+from transbridge.smart_assistant.agents.agent_task_runtime import AgentTaskRuntime
+from transbridge.smart_assistant.graph_tasks import GraphTaskAwaiter
 from transbridge.smart_assistant.tools.base import ExecutionContext
 from transbridge.smart_assistant.tools.task_control import control_tasks, get_scoped_task_status
 from transbridge.smart_assistant.tools.task_manager import TaskManager
@@ -52,6 +55,46 @@ def test_ambiguous_stop_leaves_every_task_running(manager):
     assert not result.success
     assert set(result.data["candidate_task_ids"]) == {first, second}
     assert all(manager.get_status(tid)["status"] == "running" for tid in (first, second))
+
+
+@pytest.mark.parametrize("action", ["pause", "resume", "stop"])
+def test_ordinary_queries_exclude_delegated_native_and_bridge_jobs_before_selection(manager, action):
+    request = RequestContext("assistant", session_id="session-1")
+    caller = ExecutionContext(request_context=request)
+    runtime = manager.runtime
+    reservation = AgentTaskRuntime(runtime, request).reserve("A", 1, "dispatch", "private")
+    # Even broken ownership on one side of the bridge cannot downgrade an agent.
+    bridge = manager.register(metadata=task_metadata(caller, {"job_type": AGENT_JOB_TYPE}))
+    manager.get_handle(bridge).metadata.clear()
+    marked = runtime.submit(JobSpec("native", "i", "f", metadata=((AGENT_JOB_METADATA, ""),)), reservation.owner).ref
+    assert get_scoped_task_status({}, caller, manager).data == {"total_count": 0, "active_count": 0, "tasks": []}
+    for task_id in (bridge, marked.job_id, reservation.job_id):
+        hidden = get_scoped_task_status({"task_id": task_id}, caller, manager)
+        missing_status = get_scoped_task_status({"task_id": "missing"}, caller, manager)
+        assert not hidden.success and hidden.message == missing_status.message
+        control = control_tasks({"task_id": task_id, "action": action}, caller, manager)
+        missing = control_tasks({"task_id": "missing", "action": action}, caller, manager)
+        assert not control.success and control.message == missing.message
+    assert control_tasks({"action": action}, caller, manager).data["affected_task_ids"] == []
+    ordinary = register(manager)
+    if action == "resume":
+        manager.pause(ordinary)
+    assert control_tasks({"action": action, "all_tasks": True}, caller, manager).data["affected_task_ids"] == [ordinary]
+    assert manager.get_status(bridge)["status"] == "running"
+    assert runtime.get(reservation.ref, reservation.owner).state == JobState.QUEUED
+    assert runtime.get(marked, reservation.owner).state == JobState.QUEUED
+    runtime.cancel(marked, reservation.owner)
+    reservation.discard()
+
+
+def test_graph_parent_cannot_adopt_a_delegated_bridge_handle(manager):
+    task = manager.register(metadata={"job_type": AGENT_JOB_TYPE})
+    cancelled = threading.Event()
+    cancelled.set()
+    awaiter = GraphTaskAwaiter(manager, cancelled, threading.Event())
+    result = awaiter.resolve({"success": True, "data": {"task_id": task}})
+    assert not result["success"]
+    assert manager.get_status(task)["status"] == "running"
 
 
 def test_unique_stop_ignores_other_session_and_repeated_stop_is_idempotent(manager):

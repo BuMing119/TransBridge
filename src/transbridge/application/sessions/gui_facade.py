@@ -179,7 +179,11 @@ class GuiSessionCommandFacade:
                 if visible_messages == backend_history and all(m.get("message_id") for m in backend_history):
                     changes["messages"] = backend_history
                 return self.assistant_requests.with_transcript(snapshot, backend_history, **changes)
-            return replace(snapshot, backend_history=tuple(backend_history), **changes)
+            from transbridge.application.assistant_requests.history import published_history
+
+            state = snapshot.assistant_data()
+            changes["messages"] = tuple(published_history(visible_messages, state))
+            return replace(snapshot, backend_history=tuple(published_history(backend_history, state)), **changes)
 
         result = self._lifecycle.transact(
             ref,

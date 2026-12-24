@@ -38,6 +38,10 @@ def bind_entry_edit_review(step, context, review_for):
         return
     review = review_for(step)
     if review is None:
+        from .agent_edit_review import needs_edit_card
+
+        if needs_edit_card(getattr(context, "assistant_gate", None)):
+            raise ValueError("调查建议必须先在修改确认卡中核对。")
         (preview,) = build_operation_previews([step], context)
         if preview.edit_review is None:
             raise ValueError(preview.notice)
@@ -127,11 +131,13 @@ def build_operation_previews(steps, context) -> tuple[OperationChangePreview, ..
                 previews.append(OperationChangePreview(tool, rows, review))
                 continue
             rows = []
-            for edit in review.prepared.edits:
+            for index_in_review, edit in enumerate(review.prepared.edits):
                 before = edit.before
                 key = before.entry_key
                 identity = key.serialize() if key.original is not None else key.local_key
                 detail = f"词条状态：{STAGE_LABELS[before.stage]} → {STAGE_LABELS[edit.stage]}"
+                if review.agent is not None:
+                    detail += "\n调查依据：" + "、".join(review.agent.suggestions[index_in_review].reasons)
                 rows.append(ProposedEntry(identity, before.original, before.translation, edit.translation, detail))
             rows.extend(ProposedEntry(key, None, None, None, "未找到唯一词条") for key in review.prepared.missing)
             previews.append(OperationChangePreview(tool, tuple(rows), "执行前会再次核对此处的词条值。", True, review))

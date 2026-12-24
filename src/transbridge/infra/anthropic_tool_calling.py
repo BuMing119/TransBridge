@@ -4,9 +4,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import replace
 import json
-import logging
 from typing import Any
 
 from transbridge.application.security.diagnostic_logging import credential_diagnostics
@@ -18,11 +16,10 @@ from transbridge.infra.llm_tool_calling import (
     LlmToolProtocolError,
     LlmTurn,
     require_complete_tool_call,
+    run_tool_attempts,
 )
-from transbridge.infra.llm_usage import UsageAttempt, single_attempt_client
+from transbridge.infra.llm_usage import SendPermit, UsageAttempt, single_attempt_client
 from transbridge.infra.prompt_cache import build_anthropic_system_blocks, is_cache_parameter_rejection
-
-logger = logging.getLogger(__name__)
 
 
 @credential_diagnostics
@@ -35,6 +32,7 @@ def chat_stream_with_tools(
     *,
     usage_callback=None,
     purpose: str = "execution",
+    send_permit: SendPermit | None = None,
 ) -> LlmTurn:
     """Stream one Anthropic turn and return its complete native tool calls.
 
@@ -50,11 +48,6 @@ def chat_stream_with_tools(
         owner._active_requests += 1
 
     saw_event = False
-    attempt = UsageAttempt("anthropic", owner._model, purpose, usage_callback)
-
-    def emit_text(text: str) -> None:
-        if text:
-            chunk_callback(text)
 
     def mark_event() -> None:
         nonlocal saw_event
@@ -74,41 +67,37 @@ def chat_stream_with_tools(
             max_tokens,
         )
         kwargs.update(anthropic_assistant_cache_options(messages, model=owner._model, base_url=base_url))
-        try:
-            return _run_stream(client, kwargs, emit_text, mark_event, attempt)
-        except Exception as exc:
-            if (
-                not saw_event
-                and (_has_cache_control(system_blocks) or "cache_control" in kwargs)
-                and is_cache_parameter_rejection(exc, fields=("cache_control",))
+
+        def send(attempt: UsageAttempt) -> LlmTurn:
+            return _run_stream(client, kwargs, chunk_callback, mark_event, attempt)
+
+        def prepare_retry(exc: Exception) -> str | None:
+            if saw_event:
+                return None
+            if (_has_cache_control(system_blocks) or "cache_control" in kwargs) and is_cache_parameter_rejection(
+                exc, fields=("cache_control",)
             ):
-                attempt.finish(outcome="error", degradation="cache_parameter_unsupported")
-                attempt = UsageAttempt("anthropic", owner._model, purpose, usage_callback, retry_of=attempt.attempt_id)
-                retry_kwargs = {key: value for key, value in kwargs.items() if key != "cache_control"}
+                kwargs.pop("cache_control", None)
                 if _has_cache_control(system_blocks):
-                    retry_kwargs["system"] = [
+                    kwargs["system"] = [
                         {key: value for key, value in block.items() if key != "cache_control"}
                         for block in system_blocks
                     ]
-                logger.warning(
-                    "Anthropic tool stream cache parameter rejected; retrying without cache_control: model=%s",
-                    owner._model,
-                )
-                return _run_stream(client, retry_kwargs, emit_text, mark_event, attempt)
-            if not saw_event and system_blocks and _is_system_blocks_unsupported(exc):
-                attempt.finish(outcome="error", degradation="system_blocks_unsupported")
-                attempt = UsageAttempt("anthropic", owner._model, purpose, usage_callback, retry_of=attempt.attempt_id)
-                retry_kwargs = dict(kwargs)
-                retry_kwargs["system"] = _system_text(system_blocks)
-                logger.warning(
-                    "Anthropic tool stream does not support system content blocks; retrying with text: model=%s",
-                    owner._model,
-                )
-                return _run_stream(client, retry_kwargs, emit_text, mark_event, attempt)
-            raise
-    except BaseException as exc:
-        attempt.finish(outcome="error" if isinstance(exc, Exception) else "cancelled")
-        raise
+                return "cache_parameter_unsupported"
+            if system_blocks and _is_system_blocks_unsupported(exc):
+                kwargs["system"] = _system_text(system_blocks)
+                return "system_blocks_unsupported"
+            return None
+
+        return run_tool_attempts(
+            provider="anthropic",
+            model=owner._model,
+            purpose=purpose,
+            usage_callback=usage_callback,
+            send_permit=send_permit,
+            send=send,
+            prepare_retry=prepare_retry,
+        )
     finally:
         with owner._lock:
             owner._active_requests -= 1
@@ -247,8 +236,7 @@ def _run_stream(client: Any, kwargs: dict[str, Any], chunk_callback, event_callb
         message = stream.get_final_message()
         event_callback()
         attempt.observe(_field(message, "usage"), final=True)
-    turn = _turn_from_message(message)
-    return replace(turn, usage=attempt.finish())
+    return _turn_from_message(message)
 
 
 def _event_text_delta(event: Any) -> str:
@@ -325,7 +313,10 @@ def _has_cache_control(system_blocks: list[dict[str, Any]]) -> bool:
 
 
 def _is_system_blocks_unsupported(exc: Exception) -> bool:
-    return isinstance(exc, TypeError) and "system" in str(exc).lower()
+    if not isinstance(exc, TypeError) or getattr(exc, "status_code", None) is not None:
+        return False
+    message = str(exc).lower()
+    return "system" in message and ("must be a str" in message or "expected str" in message)
 
 
 def _system_text(system_blocks: list[dict[str, Any]]) -> str:

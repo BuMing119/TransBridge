@@ -13,19 +13,10 @@ AGENT_EDITOR = "editor"
 AGENT_PARATRANZ = "paratranz"
 AGENT_WRITER = "writer"
 
-# 如需新增 Agent，请添加常量并同步更新 init_presets()
-_ALL_AGENT_IDS = frozenset({
-    AGENT_TRANSLATOR,
-    AGENT_PROOFREADER,
-    AGENT_ORCHESTRATOR,
-    AGENT_PARSER,
-    AGENT_EDITOR,
-    AGENT_PARATRANZ,
-    AGENT_WRITER,
-})
-
 
 class AgentRegistry:
+    """Legacy role and namespace compatibility. User templates have a separate, local catalog."""
+
     _agents: dict[str, AgentSpec] = {}
     _finalized = False
 

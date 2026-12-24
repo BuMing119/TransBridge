@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import asdict, dataclass, field
 import inspect
 import logging
@@ -48,13 +49,40 @@ def _field(value: Any, name: str) -> Any:
     return value.get(name) if isinstance(value, dict) else getattr(value, name, None)
 
 
-def supports_usage_callback(method: Callable) -> bool:
-    """Inspect before dispatch: TypeError from an actual call must never cause replay."""
+def _usage_keywords(method: Callable) -> tuple[str, ...]:
+    names = ("usage_callback", "purpose")
     try:
         params = inspect.signature(method).parameters
     except (TypeError, ValueError):
+        return ()
+    if any(p.kind == p.VAR_KEYWORD for p in params.values()):
+        return names
+    return tuple(
+        name for name, p in params.items() if name in names and p.kind in (p.KEYWORD_ONLY, p.POSITIONAL_OR_KEYWORD)
+    )
+
+
+def supports_usage_callback(method: Callable) -> bool:
+    """Inspect before dispatch: TypeError from an actual call must never cause replay."""
+    return "usage_callback" in _usage_keywords(method)
+
+
+def usage_options(method: Callable, *, usage_callback: UsageCallback | None, purpose: str) -> dict[str, Any]:
+    """Forward only the accounting keywords supported by a legacy client."""
+    options = {"usage_callback": usage_callback, "purpose": purpose}
+    return {name: options[name] for name in _usage_keywords(method)}
+
+
+def supports_send_permit(method: Callable) -> bool:
+    """Require an explicit keyword and check the delegate behind a limiting wrapper."""
+    try:
+        param = inspect.signature(method).parameters.get("send_permit")
+    except (TypeError, ValueError):
         return False
-    return "usage_callback" in params or any(p.kind == p.VAR_KEYWORD for p in params.values())
+    if param is None or param.kind not in (param.KEYWORD_ONLY, param.POSITIONAL_OR_KEYWORD):
+        return False
+    owner = getattr(method, "__self__", None)
+    return getattr(owner, "supports_send_permit", True) is True
 
 
 def single_attempt_client(client: Any) -> Any:
@@ -77,6 +105,8 @@ class UsageAttempt:
         self.purpose = purpose
         self.retry_of = retry_of
         self.callback = callback
+        # A legacy producer cannot attest whether it entered the provider.
+        self.send_started: bool | None = None
         self.started = time.monotonic()
         self.raw: dict[str, int] = {}
         self.final_received = False
@@ -140,3 +170,6 @@ class UsageAttempt:
             except Exception:
                 logger.warning("Usage callback failed for attempt %s", self.attempt_id, exc_info=True)
         return self.result
+
+
+SendPermit = Callable[[UsageAttempt], AbstractContextManager[None]]

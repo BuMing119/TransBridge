@@ -5,6 +5,18 @@ from uuid import uuid4
 
 
 @dataclass(frozen=True)
+class AgentTemplate:
+    """Optional restrictions for an investigation, never a compatibility preset or a credential."""
+
+    name: str
+    version: str
+    skills: tuple[str, ...] = ()
+    allowed: tuple[str, ...] | None = None
+    service_id: str = ""
+    enabled: bool = True
+
+
+@dataclass(frozen=True)
 class AgentSpec:
     agent_id: str
     name: str

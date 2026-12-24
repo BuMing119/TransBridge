@@ -16,6 +16,7 @@ import threading
 import time
 from uuid import uuid4
 
+from transbridge.application.assistant_requests.task_controls import is_agent_job
 from transbridge.application.tasks import (
     JobCapabilities,
     JobSpec,
@@ -328,7 +329,7 @@ class TaskManager:
     def resume(self, task_id: str) -> bool:
         return self.control(task_id, "resume")
 
-    def get_status(self, task_id: str) -> dict:
+    def get_status(self, task_id: str, *, ordinary_only: bool = False) -> dict:
         """获取任务状态快照。
 
         m3: progress 是扁平 dict（键为 "current"/"total"/"error" 等），
@@ -343,6 +344,8 @@ class TaskManager:
             try:
                 snapshot = self._runtime.get(ref, owner)
             except TaskAccessError:
+                return {"error": "任务不存在", "task_id": task_id}
+            if ordinary_only and is_agent_job(snapshot.specification):
                 return {"error": "任务不存在", "task_id": task_id}
             handle.status = snapshot.state.value
             view = job_snapshot_to_view(snapshot)

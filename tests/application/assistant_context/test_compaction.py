@@ -63,6 +63,30 @@ def test_below_high_does_not_call(budget):
     assert fake.calls == []
 
 
+def test_compacted_decision_retains_investigation_grant_for_the_next_projection(budget):
+    from transbridge.application.assistant_context.projection import append_context
+    from transbridge.application.assistant_requests.models import RequestItem, UserRequest
+
+    previous = state_item({"agents": [{"run_id": "run"}]}, sequence=1)
+    latest = state_item({}, sequence=2)
+    old = epoch([item(str(index)) for index in range(8)])
+    current = replace(old, items=(previous, *old.items[1:], latest))
+
+    def revoked():
+        raise PreparationWait("CONTEXT_SCOPE_CHANGED", "Access changed")
+
+    blocked = Summarizer()
+    with pytest.raises(PreparationWait, match="CONTEXT_SCOPE_CHANGED"):
+        compact(current, budget, [], {}, blocked, before_summary=revoked)
+    assert not blocked.calls
+    compressed = compact(current, budget, [], {}, Summarizer())
+    assert "agent-run:run" in compressed.summaries[0].background_refs
+    restored = ContextEpoch.from_dict(compressed.to_dict())
+    request = UserRequest("r", "s", "Goal", (RequestItem("i", "Read"),))
+    with pytest.raises(PreparationWait, match="CONTEXT_SCOPE_CHANGED"):
+        append_context([], request, {}, config_digest="config", previous=restored)
+
+
 def test_three_cycles_preserve_every_old_segment_and_uncovered_item(budget):
     current = epoch()
     fake = Summarizer()

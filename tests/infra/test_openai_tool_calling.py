@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -277,6 +278,13 @@ def test_non_cache_request_error_is_not_retried() -> None:
     assert owner._active_requests == 0
 
 
+def test_usage_mentioned_in_an_unrelated_network_failure_is_not_retried():
+    owner = _owner(_Stream(enter_error=_CacheRejected("connection dropped while reading stream_options")))
+    with pytest.raises(_CacheRejected, match="connection dropped"):
+        chat_stream_with_tools(owner, [], 32, [], lambda _: None)
+    assert owner._client.chat.completions.create.call_count == 1
+
+
 def test_rejects_duplicate_tool_call_ids() -> None:
     owner = _owner(
         _Stream([
@@ -327,14 +335,40 @@ def test_usage_rejection_has_two_distinct_attempts_and_only_one_fallback():
         _Stream(enter_error=_CacheRejected("stream_options unsupported")),
         _Stream([_choice(content="ok", finish_reason="stop")]),
     )
-    records = []
-    chat_stream_with_tools(owner, [], 64, [], lambda _: None, usage_callback=records.append)
+    records, events = [], []
+
+    @contextmanager
+    def permit(attempt):
+        events.append(("enter", attempt.attempt_id))
+        try:
+            yield
+        finally:
+            events.append(("exit", attempt.attempt_id))
+
+    chat_stream_with_tools(owner, [], 64, [], lambda _: None, usage_callback=records.append, send_permit=permit)
     assert len(records) == 2
+    assert events == [(action, record.attempt_id) for record in records for action in ("enter", "exit")]
+    assert [call.kwargs["max_tokens"] for call in owner._client.chat.completions.create.call_args_list] == [64, 64]
     assert records[0].degradation == "usage_parameter_unsupported"
     assert records[1].retry_of == records[0].attempt_id
     assert records[1].attempt_id != records[0].attempt_id
     assert records[0].input_tokens is None
     assert "stream_options" not in owner._client.chat.completions.create.call_args.kwargs
+
+
+def test_rejected_permit_is_not_a_provider_error_and_has_no_usage():
+    owner = _owner()
+    attempts, records = [], []
+
+    def deny(attempt):
+        attempts.append(attempt)
+        raise _CacheRejected("stream_options unsupported")
+
+    with pytest.raises(_CacheRejected):
+        chat_stream_with_tools(owner, [], 32, [], lambda _: None, usage_callback=records.append, send_permit=deny)
+    assert len(attempts) == 1
+    assert records == []
+    assert owner._active_requests == owner._client.chat.completions.create.call_count == 0
 
 
 def test_usage_rejection_after_event_is_not_retried():

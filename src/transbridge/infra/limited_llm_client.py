@@ -3,7 +3,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Hashable, Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
 import threading
 import time
@@ -14,6 +15,7 @@ from transbridge.application.translation.ai_request_budget import (
     EventState,
 )
 from transbridge.infra.llm_client import LLMClient
+from transbridge.infra.llm_usage import SendPermit, UsageAttempt, supports_send_permit, usage_options
 from transbridge.infra.prepared_llm_request import PreparedLlmRequest
 
 
@@ -112,14 +114,49 @@ class LimitedLLMClient(LLMClient):
             self._raise_if_cancelled(generation)
             return self._delegate.chat_stream(messages, max_tokens, chunk_callback)
 
-    def chat_stream_with_tools(self, messages, max_tokens, tools, chunk_callback):
-        """Forward a native tool round while retaining shared admission control."""
+    @property
+    def supports_send_permit(self) -> bool:
+        return supports_send_permit(self._delegate.chat_stream_with_tools)
+
+    def chat_stream_with_tools(
+        self,
+        messages,
+        max_tokens,
+        tools,
+        chunk_callback,
+        *,
+        usage_callback=None,
+        purpose: str = "execution",
+        send_permit: SendPermit | None = None,
+    ):
+        """Queue each native attempt separately, retaining the legacy logical-call path."""
 
         self._call_state.metrics = None
         generation = self._generation()
+        method = self._delegate.chat_stream_with_tools
+        options = usage_options(method, usage_callback=usage_callback, purpose=purpose)
+        if self.supports_send_permit:
+            return method(
+                messages,
+                max_tokens,
+                tools,
+                chunk_callback,
+                send_permit=lambda attempt: self._admit_attempt(generation, attempt, send_permit),
+                **options,
+            )
+        if send_permit is not None:
+            raise TypeError("The wrapped LLM client cannot enforce a per-attempt send_permit")
         with self._acquire(generation):
             self._raise_if_cancelled(generation)
-            return self._delegate.chat_stream_with_tools(messages, max_tokens, tools, chunk_callback)
+            return method(messages, max_tokens, tools, chunk_callback, **options)
+
+    @contextmanager
+    def _admit_attempt(self, generation: int, attempt: UsageAttempt, permit: SendPermit | None) -> Iterator[None]:
+        with self._acquire(generation):
+            self._raise_if_cancelled(generation)
+            with permit(attempt) if permit is not None else nullcontext():
+                self._raise_if_cancelled(generation)
+                yield
 
     def cancel(self) -> None:
         # Advance first so waiting callers cannot start while provider

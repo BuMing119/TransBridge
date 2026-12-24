@@ -18,6 +18,7 @@ from ..models import (
     SchemaValidationError,
     SessionDto,
 )
+from ..session_archives import validated_request_material
 from ..session_write_lease import session_write_lease
 from .json_repository import JsonRepository
 
@@ -63,21 +64,27 @@ class SessionRepository(JsonRepository[SessionRef, SessionDto]):
 
     def save(self, ref: SessionRef, value: SessionDto) -> LoadedRecord:
         with self.write_transaction(ref):
-            self._validate_attachments(ref, value)
+            self._validate_attachments(ref, value, publishing=True)
             return super().save(ref, value)
 
     def delete(self, ref: SessionRef) -> None:
         with self.write_transaction(ref):
             super().delete(ref)
 
-    def _validate_attachments(self, ref: SessionRef, value: SessionDto) -> None:
+    def _validate_attachments(self, ref: SessionRef, value: SessionDto, *, publishing: bool = False) -> None:
         from transbridge.application.assistant_requests.transcript import TranscriptManifest
         from transbridge.persistence.assistant_transcript_store import AssistantTranscriptStore
 
         data = value.envelope.data
         try:
             manifest = TranscriptManifest.from_dict(data.get("transcript_manifest", {}))
-            AssistantTranscriptStore(self.root, self._filesystem).validate(ref.identity.value, manifest)
+            store = AssistantTranscriptStore(self.root, self._filesystem)
+            store.validate(ref.identity.value, manifest)
+            state = data.get("assistant_state", {})
+            # A preview must verify the owner before hydrating request details.
+            # Check archive compatibility here only on the authorized write path.
+            if publishing and isinstance(state, dict):
+                validated_request_material(ref.identity.value, value.envelope.schema_version, state, manifest, store)
         except (KeyError, TypeError, ValueError, OSError, PersistenceV2Error) as exc:
             raise SchemaValidationError(
                 "SESSION_ATTACHMENTS_INVALID",

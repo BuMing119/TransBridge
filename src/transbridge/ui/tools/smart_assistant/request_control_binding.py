@@ -7,6 +7,7 @@ from threading import Event
 
 from PyQt6.QtCore import QTimer
 
+from transbridge.application.assistant_agents.capabilities import AGENT_STARTS
 from transbridge.application.assistant_requests.control_operations import run_control_call
 from transbridge.application.assistant_requests.routing_results import ROUTING_TOOL, run_routing_call
 
@@ -86,9 +87,11 @@ class RequestControlBinding:
             if receipt.get("is_error"):
                 binding.fail(f"请求控制未接纳：{receipt['content']}")
                 return
-            if parsed["control"] in {"report_answer_coverage", ROUTING_TOOL}:
+            if parsed["control"] in {"report_answer_coverage", ROUTING_TOOL, *AGENT_STARTS}:
                 if parsed["control"] == ROUTING_TOOL:
                     batch = json.loads(receipt["content"])
+                    if any(row["status"] == "undelivered" for row in batch.get("investigation_messages", ())):
+                        binding.facade.add_system_message("有补充材料未送达，请核对调查状态和授权。")
                     binding.priority.replace(
                         result["request_id"] for result in batch.get("receipts", ()) if result["status"] == "applied"
                     )

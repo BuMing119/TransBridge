@@ -9,6 +9,20 @@ from .models import EffectStatus, ItemStatus, UserRequest
 from .step_execution import recover_steps
 
 
+def _recover_dispatch(request, dispatch, live_job_ids):
+    if dispatch.step_specs and not dispatch.job_id:
+        return recover_steps(request, dispatch, live_job_ids)
+    if dispatch.status != "running" or dispatch.job_id in live_job_ids:
+        return dispatch
+    if dispatch.delegation is None:
+        return replace(dispatch, status="outcome_unknown")
+    current = (
+        dispatch.execution.request_revision == request.revision
+        and dispatch.delegation.lease_epoch == request.lease_epoch
+    )
+    return replace(dispatch, status="interrupted" if current else "cancelled")
+
+
 def recover_request(
     request: UserRequest,
     *,
@@ -57,17 +71,26 @@ def recover_request(
         else i
         for i in updated.items
     )
-    dispatches = tuple(
-        recover_steps(updated, d, live_job_ids)
-        if d.step_specs and not d.job_id
-        else replace(d, status="outcome_unknown")
-        if d.status == "running" and d.job_id not in live_job_ids
-        else d
-        for d in updated.dispatches
+    dispatches = tuple(_recover_dispatch(updated, d, live_job_ids) for d in updated.dispatches)
+    lost_investigation = any(
+        old.delegation is not None and old.status == "running" and new.status == "interrupted"
+        for old, new in zip(updated.dispatches, dispatches)
     )
-    return reconcile_dispatches(
-        replace(updated, items=items, dispatches=dispatches, lease_epoch=updated.lease_epoch + 1)
+    if lost_investigation and not updated.terminal:
+        # Only the existing explicit resume command may allow another paid turn.
+        updated = replace(updated, pause_reasons=tuple(dict.fromkeys((*updated.pause_reasons, "user_interrupted"))))
+    # A verified live job still owns its original grant and outstanding usage
+    # reservations. Foreground admissions additionally require the live scheduler.
+    live_grant = any(
+        d.delegation is not None
+        and d.status == "running"
+        and d.job_id in live_job_ids
+        and d.execution.request_revision == updated.revision
+        and d.delegation.lease_epoch == updated.lease_epoch
+        for d in dispatches
     )
+    epoch = updated.lease_epoch if live_grant else updated.lease_epoch + 1
+    return reconcile_dispatches(replace(updated, items=items, dispatches=dispatches, lease_epoch=epoch))
 
 
 def request_recovery_preflight(service):

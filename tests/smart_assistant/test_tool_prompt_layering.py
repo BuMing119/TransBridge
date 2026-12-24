@@ -20,6 +20,14 @@ def _ensure_tools_registered():
 # ── Levenshtein distance ──────────────────────────────────────
 
 
+def test_default_prompt_describes_only_available_execution_paths():
+    from transbridge.smart_assistant.prompts import build_system_prompt
+
+    prompt = build_system_prompt()
+    assert "specialist agents" not in prompt and "delegate_agents" not in prompt
+    assert all(name in prompt for name in ("get_statistics", "propose_plan", "start_translation"))
+
+
 def test_levenshtein_identical():
     assert _levenshtein_distance("hello", "hello") == 0
 

@@ -10,6 +10,7 @@ from transbridge.smart_assistant.context_budget import ContextBudget
 from .budget_policy import EMPTY_SUMMARY, BudgetPolicy, current_state_item
 from .models import CompactionSummary, ContextEpoch, PreparationWait, encode, state_material, validate_successor
 from .ports import SummaryGenerator
+from .projection import agent_background_refs
 
 
 def validate_summary(text, items):
@@ -69,6 +70,7 @@ def compact(
     summarizer: SummaryGenerator,
     *,
     enabled=True,
+    before_summary=None,
 ) -> ContextEpoch:
     """Append immutable segments; a failed multi-block attempt exposes candidate_epoch for explicit resume.
 
@@ -109,17 +111,21 @@ def compact(
                 raise PreparationWait("COMPACTION_CALL_LIMIT", "本次摘要调用额度已用完，请显式继续或扩大窗口。")
             calls += 1
             selected = decision.selected
-            wrapper = CompactionSummary("0" * 32, "", tuple(i.item_id for i in selected))
+            wrapper = CompactionSummary(
+                "0" * 32, "", tuple(i.item_id for i in selected), agent_background_refs(selected)
+            )
             output_tokens = max(1, decision.segment_tokens - budget.count([wrapper.message]))
             # Background is optional and deliberately omitted to maximize source capacity; old segments are immutable.
             try:
+                if before_summary is not None:
+                    before_summary()
                 if feedback:
                     text = summarizer.repair(selected, max_tokens=output_tokens, background=(), error=feedback)
                     feedback = ""
                 else:
                     text = summarizer(selected, max_tokens=output_tokens, background=())
                 validate_summary(text, selected)
-                segment = CompactionSummary(uuid4().hex, text, tuple(i.item_id for i in selected))
+                segment = replace(wrapper, summary_id=uuid4().hex, text=text)
                 if budget.count([segment.message]) > decision.segment_tokens:
                     raise PreparationWait("COMPACTION_INVALID_OUTPUT", "摘要正文及来源包装超过新段预算。")
             except PreparationWait as exc:

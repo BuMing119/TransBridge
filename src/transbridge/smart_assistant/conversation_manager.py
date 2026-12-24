@@ -6,6 +6,8 @@ import json
 from typing import Any
 from uuid import uuid4
 
+from transbridge.application.assistant_requests.history import published_indexes
+
 
 class ConversationManager:
     """Own complete conversation evidence; model budgets belong to context preparation."""
@@ -223,13 +225,17 @@ class ConversationManager:
             return
         self._append({"role": "user", "content": f"{self._PLAN_RESULT_PREFIX}\n{summary}"})
 
+    def _published(self):
+        for index in published_indexes(self._messages):
+            yield self._messages[index], self._message_ids[index]
+
     def get_history(self) -> list[dict[str, Any]]:
-        """Return a detached copy of all original messages."""
-        return deepcopy(self._messages)
+        """Only publish a delegation parent together with its durable receipt."""
+        return [deepcopy(message) for message, _ in self._published()]
 
     def get_transcript(self) -> list[dict[str, Any]]:
         """Return complete messages with stable IDs for projections and lookup."""
-        return [dict(deepcopy(message), message_id=mid) for message, mid in zip(self._messages, self._message_ids)]
+        return [dict(deepcopy(message), message_id=mid) for message, mid in self._published()]
 
     def clear(self) -> None:
         self._messages.clear()
@@ -243,7 +249,7 @@ class ConversationManager:
         """导出消息列表为可序列化的字典。"""
         return {
             "messages": self.get_history(),
-            "message_ids": list(self._message_ids),
+            "message_ids": [mid for _, mid in self._published()],
             "loaded_tool_namespaces": list(self.get_loaded_tool_namespaces()),
         }
 

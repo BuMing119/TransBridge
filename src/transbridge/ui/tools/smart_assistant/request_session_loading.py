@@ -7,6 +7,7 @@ from dataclasses import replace
 from transbridge.application.assistant_requests.conversation_visibility import visible_history
 from transbridge.application.assistant_requests.routing_recovery import unresolved_directives
 
+from .desktop_investigations import capture_project, restore_projects
 from .session_execution_access import execution_allowed
 from .submission_scope import saved_scopes
 
@@ -49,6 +50,7 @@ class RequestSessionLoading:
         context = binding.context
         generation = binding.inputs.generation
         history = binding.facade._conversation.get_transcript()
+        project = capture_project(binding)
 
         def current_scope():
             return (
@@ -65,7 +67,8 @@ class RequestSessionLoading:
             if not current_scope():
                 return None
             binding.service.scheduler.activate(context.session_id, binding.view_id)
-            binding.service.ensure_recovered(context)
+            state = binding.service.ensure_recovered(context)
+            restore_projects(binding.service, context, state, project)
             recover_control_calls(binding.service, context)
             if not current_scope():
                 return None

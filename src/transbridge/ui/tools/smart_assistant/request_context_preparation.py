@@ -7,6 +7,7 @@ import logging
 import os
 from threading import Event, Thread
 
+from transbridge.application.assistant_agents.capabilities import DELEGATE
 from transbridge.application.assistant_requests.models import RequestError
 from transbridge.application.assistant_requests.scheduler import ready_item_ids
 from transbridge.application.assistant_requests.summary_service import RequestSummaryService
@@ -141,14 +142,25 @@ class RequestContextPreparation:
             assemble((history, None, ""))
             return
 
+        agents = getattr(binding.service, "agent_runtime", None)
+        refresh_catalog = getattr(agents, "desktop", False) and DELEGATE in admission.allowed_tools
+        config = binding.facade._orchestrator._cached_llm_config if refresh_catalog else None
+
         def generate():
+            if refresh_catalog and active(admission):
+                from transbridge.smart_assistant.agents.desktop import update_desktop_agents
+
+                update_desktop_agents(agents, config)
             with binding.service.serialized(context):
                 binding.service.scheduler.validate(admission)
                 state = binding.service.state(context)
                 request = next(r for r in binding.service.requests(state) if r.request_id == admission.request_id)
+                # The last confirmed edit can complete the request before the
+                # controller's automatic continuation reaches this worker.
+                if request.terminal:
+                    return None
                 if (
-                    request.terminal
-                    or request.revision != admission.request_revision
+                    request.revision != admission.request_revision
                     or request.lease_epoch != admission.request_lease_epoch
                 ):
                     raise RequestError("TURN_LEASE_STALE", "request changed before context evidence was saved")
@@ -165,6 +177,11 @@ class RequestContextPreparation:
             except Exception as exc:
                 on_error(exc)
             else:
+                if material is None:
+                    binding.release()
+                    binding.wake()
+                    on_ready(([], ()))
+                    return
                 assemble(material)
 
         self._submit(generate, completed)

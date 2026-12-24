@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -69,10 +70,11 @@ def test_cancelled_anthropic_stream_preserves_partial_usage():
     assert owner._active_requests == 0
 
 
-def test_network_error_mentioning_system_does_not_trigger_compatibility_retry():
-    owner = _owner([RuntimeError("system connection timed out")])
+@pytest.mark.parametrize("error", [RuntimeError, TypeError])
+def test_network_error_mentioning_system_does_not_trigger_compatibility_retry(error):
+    owner = _owner([error("system connection timed out")])
     records = []
-    with pytest.raises(RuntimeError):
+    with pytest.raises(error):
         adapter.chat_stream_with_tools(
             owner, [{"role": "system", "content": "rules"}], 128, [], lambda _: None, usage_callback=records.append
         )
@@ -293,16 +295,30 @@ def test_cache_rejection_retry_preserves_tools_and_uses_no_cache_messages():
         breakpoint="FINAL",
     )
 
+    attempts, records = [], []
+
+    @contextmanager
+    def permit(attempt):
+        assert len(attempts) == len(records)
+        attempts.append(attempt)
+        yield
+
     turn = adapter.chat_stream_with_tools(
         owner,
         [stable, {"role": "user", "content": "hello"}],
         128,
         [_tool()],
         lambda _text: None,
+        usage_callback=records.append,
+        send_permit=permit,
     )
 
     assert turn.text == "ok"
+    assert [attempt.attempt_id for attempt in attempts] == [usage.attempt_id for usage in records]
+    assert records[1].retry_of == records[0].attempt_id != records[1].attempt_id
+    assert turn.usage is records[1]
     first, second = owner._client.messages.stream.call_args_list
+    assert first.kwargs["max_tokens"] == second.kwargs["max_tokens"] == 128
     assert first.kwargs["system"][0]["cache_control"] == {"type": "ephemeral"}
     assert second.kwargs == {**first.kwargs, "system": [{"type": "text", "text": "stable"}]}
 
@@ -312,6 +328,23 @@ def _assistant_messages():
         [{"role": "system", "content": "stable"}, {"role": "user", "content": "hello"}],
         namespace="session",
     )
+
+
+def test_permit_denial_cannot_be_mistaken_for_old_sdk_validation():
+    owner = _owner([])
+    attempts, records = [], []
+
+    def deny(attempt):
+        attempts.append(attempt)
+        raise TypeError("system must be a string")
+
+    with pytest.raises(TypeError, match="system"):
+        adapter.chat_stream_with_tools(
+            owner, _assistant_messages(), 32, [], lambda _: None, usage_callback=records.append, send_permit=deny
+        )
+    assert len(attempts) == 1
+    assert records == []
+    assert owner._active_requests == owner._client.messages.stream.call_count == 0
 
 
 def test_unrelated_error_about_cache_does_not_trigger_compatibility_retry():

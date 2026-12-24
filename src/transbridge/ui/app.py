@@ -159,13 +159,10 @@ def _run_window(app, runtime, initial_project_path, initial_import_path):
             _logger.exception("UI Foundation startup failed; continuing with the Qt default appearance")
         app._transbridge_ui_foundation = ui_foundation  # type: ignore[attr-defined]
 
-        # Legacy registry setup remains an entrypoint adapter until S04 migrates it.
-        from transbridge.smart_assistant.agents import AgentRegistry
         from transbridge.smart_assistant.tools import register_all as register_all_tools
         from transbridge.smart_assistant.tools.task_manager import TaskManager
 
         TaskManager().bind_runtime(app_runtime.tasks, projection=app_runtime.task_projection)
-        AgentRegistry.init_presets()
         register_all_tools()
 
         projection = create_workbench_context(app_runtime, binding.context)

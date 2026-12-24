@@ -8,6 +8,7 @@ import json
 import logging
 from typing import Any
 
+from transbridge.application.assistant_agents.capabilities import INTERNAL_TOOLS
 from transbridge.application.contracts import (
     DomainError,
     ErrorCategory,
@@ -116,7 +117,7 @@ class MCPAdapter:
 
     def _call_legacy_tool(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         spec = self._registry.get(name, namespace=None)
-        if spec is None or not getattr(spec, "available", True):
+        if spec is None or spec.name != name or not getattr(spec, "available", True):
             raise MCPInvalidParams(f"unknown tool: {name}")
         if not self._is_exposed(spec):
             error = DomainError(
@@ -162,6 +163,8 @@ class MCPAdapter:
         }
 
     def _is_exposed(self, spec: Any) -> bool:
+        if spec.name in INTERNAL_TOOLS or getattr(spec, "deprecated", False):
+            return False
         permission = getattr(spec, "permission", "read")
         if permission == "admin" or getattr(spec, "require_confirmation", False):
             return False

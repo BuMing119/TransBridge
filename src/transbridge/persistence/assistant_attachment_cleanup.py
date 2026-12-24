@@ -10,7 +10,6 @@ import hashlib
 import os
 import re
 
-from transbridge.application.assistant_requests.archival import hydrate_request_state
 from transbridge.application.assistant_requests.transcript import AttachmentRef, TranscriptManifest
 
 from .assistant_transcript_store import AssistantTranscriptStore
@@ -20,6 +19,8 @@ from .v2.migration import migrate_to_current
 from .v2.models import SCHEMA_VERSION, BackupVerificationError, PathBoundaryError, SchemaValidationError
 from .v2.project_write_lock import project_write_lock_for
 from .v2.schema import parse_json_bytes, validate_v2, version_of
+from .v2.schema_versions import supported_versions
+from .v2.session_archives import validated_request_material
 from .v2.session_write_lease import session_write_lease
 
 
@@ -96,11 +97,8 @@ class AssistantAttachmentCleanup:
             manifest = self._manifest(data.get("transcript_manifest", {}))
             self._retain_manifest(sid, manifest, reached)
             state = data.get("assistant_state", {})
+            hydrated = validated_request_material(sid, document["schema_version"], state, manifest, self._store)
             if state.get("request_archives"):
-                hydrated = hydrate_request_state(state, sid, self._store)
-                committed = {ref.path for ref in manifest.artifacts}
-                if any(entry["artifact"]["path"] not in committed for entry in state["request_archives"]):
-                    raise BackupVerificationError("request archive lacks its committed manifest reference")
                 self._retain_values(sid, hydrated, reached)
             self._retain_values(sid, data, reached)
             original = parse_json_bytes(raw)
@@ -194,12 +192,12 @@ class AssistantAttachmentCleanup:
             raise BackupVerificationError("unknown Session retention layout")
         if expected_digest and hashlib.sha256(raw).hexdigest() != expected_digest:
             raise BackupVerificationError("Session backup/retained payload checksum does not match its identity")
-        if version_of(document) > SCHEMA_VERSION:
-            raise BackupVerificationError("future Session formats prevent proving attachment reachability")
         reference = SessionRef(SessionId(sid))
-        migrated = (
-            migrate_to_current(document, reference).document if version_of(document) < SCHEMA_VERSION else document
-        )
+        version = version_of(document)
+        supported = supported_versions(reference.kind)
+        if version > max(supported):
+            raise BackupVerificationError("future Session formats prevent proving attachment reachability")
+        migrated = document if version in supported else migrate_to_current(document, reference).document
         validate_v2(migrated, reference)
         return sid, migrated, raw
 
@@ -237,21 +235,30 @@ class AssistantAttachmentCleanup:
         except SchemaValidationError:
             return None  # Opaque, verified tool bytes have no structured retention edges.
         if str(document.get("kind", "")).startswith("assistant_"):
-            archive = document.get("kind") == "assistant_request_archive" and document.get("version") == 1
+            versioned = (
+                document["kind"] in {"assistant_request_archive", "assistant_agent_result"}
+                and type(document.get("version")) is int
+                and document["version"] == 1
+            )
             context = (
                 document.get("kind") == "assistant_context"
                 and type(document.get("schema_version")) is int
                 and document["schema_version"] == 1
                 and document.get("mode") in {"base", "append"}
             )
-            if not (archive or context):
+            if not (versioned or context):
                 raise BackupVerificationError("unknown internal assistant artifact format")
         return document
 
     def _retain_values(self, sid, value, reached):
         if isinstance(value, dict):
-            if isinstance(value.get("path"), str) and value["path"].startswith("assistant/"):
-                self._retain(sid, AttachmentRef.from_dict(value), reached)
+            attachment_path = isinstance(value.get("path"), str) and value["path"].startswith("assistant/")
+            if attachment_path or {"digest", "size_bytes", "count"} <= value.keys():
+                try:
+                    reference = AttachmentRef.from_dict(value)
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise BackupVerificationError("invalid retained assistant attachment reference") from exc
+                self._retain(sid, reference, reached)
             else:
                 for item in value.values():
                     self._retain_values(sid, item, reached)

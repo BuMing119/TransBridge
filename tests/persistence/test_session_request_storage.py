@@ -15,7 +15,14 @@ from transbridge.persistence.assistant_transcript_store import AssistantTranscri
 from transbridge.persistence.session_lifecycle import V2SessionSnapshotRepository
 from transbridge.persistence.v2 import QuarantineResult, SessionId, SessionRef, SessionRepository
 from transbridge.persistence.v2.filesystem import OsPersistenceFilesystem
-from transbridge.persistence.v2.models import AtomicWriteError, ReadOnlyWriteRefused, SchemaValidationError
+from transbridge.persistence.v2.models import (
+    AtomicWriteError,
+    FutureSchemaResult,
+    ReadOnlyWriteRefused,
+    SchemaValidationError,
+    SessionDto,
+)
+from transbridge.persistence.v2.schema import serialize_document
 
 
 def _snapshot() -> SessionSnapshot:
@@ -150,10 +157,61 @@ def test_manifest_publish_failure_keeps_previous_references_and_watermark(tmp_pa
     repository.save(original.ref, original.to_dto())
     store = AssistantTranscriptStore(str(tmp_path))
     manifest = store.append("session-a", TranscriptManifest(), (TranscriptMessage("input", 1, "user", "hi"),))
-    candidate = replace(original, revision=1, transcript_manifest=replace(manifest, input_watermark=1).to_dict())
+    candidate = replace(
+        original,
+        revision=1,
+        assistant_state={"delegation_format": 1},
+        transcript_manifest=replace(manifest, input_watermark=1).to_dict(),
+    )
+    assert candidate.to_dto().envelope.schema_version == 6
     filesystem.fail = True
     with pytest.raises(AtomicWriteError):
         repository.save(candidate.ref, candidate.to_dto())
-    restored = SessionSnapshot.from_dto(repository.load(original.ref).value)
+    persisted = repository.load(original.ref).value
+    assert persisted.envelope.schema_version == 5
+    restored = SessionSnapshot.from_dto(persisted)
     assert restored == original
     assert (tmp_path / manifest.segments[0].path).exists()
+
+
+@pytest.mark.parametrize(
+    ("version", "state"),
+    [
+        (5, {"delegation_format": 1}),
+        (5, {"agent_messages": {"run": {}}}),
+        (5, {"agent_choices": {"request": {}}}),
+        (6, {}),
+        (6, {"delegation_format": True}),
+        (6, {"delegation_format": 2}),
+        (5, {"requests": [{"dispatches": [{"delegation": None}]}]}),
+        (5, {"requests": [{"dispatches": [{"delegation": {"goal": "unprotected"}}]}]}),
+    ],
+)
+def test_session_schema_must_match_admission_marker(tmp_path, version, state):
+    repository = SessionRepository(str(tmp_path), OsPersistenceFilesystem())
+    snapshot = _snapshot()
+    original = snapshot.to_dto().envelope
+    candidate = replace(original, schema_version=version, data={**original.data, "assistant_state": state})
+    with pytest.raises(SchemaValidationError):
+        repository.save(snapshot.ref, SessionDto(candidate))
+    assert not (tmp_path / "sessions" / f"{snapshot.ref.identity.encoded}.json").exists()
+
+
+def test_unknown_session_version_remains_read_only_and_discoverable(tmp_path):
+    repository = SessionRepository(str(tmp_path), OsPersistenceFilesystem())
+    snapshot = _snapshot()
+    document = snapshot.to_dto().envelope.to_dict()
+    document["schema_version"] = 7
+    raw = serialize_document(document)
+    path = tmp_path / "sessions" / f"{snapshot.ref.identity.encoded}.json"
+    path.parent.mkdir()
+    path.write_bytes(raw)
+    assert repository.load(snapshot.ref) == FutureSchemaResult(snapshot.ref, found_version=7, supported_version=6)
+    with pytest.raises(SchemaValidationError):
+        repository.read_snapshot(snapshot.ref)
+    with pytest.raises(ReadOnlyWriteRefused):
+        repository.save(snapshot.ref, snapshot.to_dto())
+    with pytest.raises(ReadOnlyWriteRefused):
+        repository.delete(snapshot.ref)
+    assert path.read_bytes() == raw
+    assert not (tmp_path / "quarantine").exists()

@@ -3,11 +3,17 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from contextlib import nullcontext
+from dataclasses import dataclass, field, replace
 import json
+import logging
+import time
 from typing import Any
 
-from transbridge.infra.llm_usage import LlmUsage
+from transbridge.infra.llm_usage import LlmUsage, SendPermit, UsageAttempt, UsageCallback
+
+logger = logging.getLogger(__name__)
 
 
 class LlmToolProtocolError(ValueError):
@@ -65,6 +71,55 @@ class LlmTurn:
         if self.provider_content:
             message["provider_content"] = [dict(block) for block in self.provider_content]
         return message
+
+
+def run_tool_attempts(
+    *,
+    provider: str,
+    model: str,
+    purpose: str,
+    usage_callback: UsageCallback | None,
+    send_permit: SendPermit | None,
+    send: Callable[[UsageAttempt], LlmTurn],
+    prepare_retry: Callable[[Exception], str | None],
+) -> LlmTurn:
+    """Grant a fresh permit per send and settle after releasing its slot.
+
+    Only errors raised by the provider operation are eligible for a single
+    compatibility retry. A denied permit produces no wire usage record.
+    """
+    retry_of = None
+    while True:
+        attempt = UsageAttempt(provider, model, purpose, usage_callback, retry_of=retry_of)
+        attempt.send_started = False
+        provider_error = None
+        try:
+            with send_permit(attempt) if send_permit is not None else nullcontext():
+                attempt.send_started = True
+                attempt.started = time.monotonic()
+                try:
+                    turn = send(attempt)
+                except BaseException as exc:
+                    provider_error = exc
+                    raise
+            if provider_error is not None:
+                # A suppressing permit must not turn a failed send into a success.
+                raise provider_error
+        except BaseException as exc:
+            if not attempt.send_started:
+                raise
+            reason = None
+            try:
+                if retry_of is None and exc is provider_error and isinstance(exc, Exception):
+                    reason = prepare_retry(exc)
+            finally:
+                attempt.finish(outcome="error" if isinstance(exc, Exception) else "cancelled", degradation=reason)
+            if not reason:
+                raise
+            logger.warning("%s optional parameters rejected, retrying once: %s", provider, reason)
+            retry_of = attempt.attempt_id
+        else:
+            return replace(turn, usage=attempt.finish())
 
 
 def parse_tool_arguments(raw: str, *, call_id: str, tool_name: str) -> dict[str, Any]:

@@ -97,6 +97,26 @@ def executor(registry, manager, context=None) -> GraphExecutor:
     return GraphExecutor(registry, context or Context(), middlewares=[Guard()], checkpoint_manager=manager)
 
 
+def test_legacy_role_identity_and_result_survive_resume(tmp_path):
+    from transbridge.smart_assistant.graph_checkpoint_identity import graph_spec_fingerprint
+
+    graph = linear_graph()
+    graph.nodes[0].agent = "translator"
+    # Captured with 414c111c before removing the unused instance routing.
+    assert graph_spec_fingerprint(graph) == "sha256:8ecfba08e5a9b912ccbb44ef51eb648c8bdeb17b6bb36067b9a1c14f377ab7d9"
+    registry = Registry()
+    for _ in range(2):
+        value = executor(registry, CheckpointManager(tmp_path))
+        try:
+            results = value.execute_graph(graph)
+        finally:
+            value.shutdown()
+        assert [r.agent_instance_id for r in results] == ["", ""]
+        old = replace(results[0], agent_instance_id="legacy-instance")
+        assert type(old)(**CheckpointManager.serialize_step_result(old)) == old
+    assert registry.calls == ["tool-a", "tool-b"]
+
+
 def test_frontier_result_resume_and_repeated_resume_do_not_repeat_completed_nodes(tmp_path):
     armed = {"value": True}
 
