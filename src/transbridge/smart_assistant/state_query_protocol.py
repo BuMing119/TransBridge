@@ -5,7 +5,8 @@ from transbridge.application.assistant_context.state_queries import STATE_RETRIE
 from transbridge.infra.llm_tool_calling import LlmToolDefinition, LlmToolProtocolError
 
 
-def state_retrieval_definition():
+def state_retrieval_definition(*, agent_results=False):
+    sections = [section for section in STATE_SECTIONS if agent_results or section != "agents"]
     return LlmToolDefinition(
         STATE_RETRIEVAL_TOOL,
         "Read execution details of the currently admitted request only. Use when details omitted from the "
@@ -15,7 +16,7 @@ def state_retrieval_definition():
         {
             "type": "object",
             "properties": {
-                "section": {"type": "string", "enum": list(STATE_SECTIONS)},
+                "section": {"type": "string", "enum": sections},
                 "offset": {"type": "integer", "minimum": 0},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 8000},
                 "expected_digest": {"type": "string"},

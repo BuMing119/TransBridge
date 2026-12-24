@@ -27,20 +27,26 @@ class SkillRegistry:
         scored = []
         for spec in cls._skills.values():
             score = sum(1 for kw in spec.trigger_keywords if kw in user_input)
-            if score > 0:
+            if score > 0 and not spec.delegation_only:
                 scored.append((score, spec))
         scored.sort(key=lambda x: -x[0])
         return [s for _, s in scored]
 
     @classmethod
     def list_all(cls) -> list[SkillSpec]:
-        return list(cls._skills.values())
+        return [s for s in cls._skills.values() if not s.delegation_only]
+
+    @classmethod
+    def investigation_catalog(cls) -> tuple[dict, ...]:
+        return tuple(
+            {"name": s.name, "description": s.description, "required_tools": tuple(s.required_tools)}
+            for s in cls._skills.values()
+            if s.enabled and s.delegation_only
+        )
 
     @classmethod
     def reload(cls, directory) -> None:
         """重新扫描目录，热加载 Skill。"""
         from .skill_loader import SkillLoader
 
-        cls._skills.clear()
-        for spec in SkillLoader.load_all(directory):
-            cls.register(spec)
+        cls._skills = {s.name: s for s in SkillLoader.load_all(directory)}

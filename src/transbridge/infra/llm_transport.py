@@ -13,6 +13,7 @@ from transbridge.infra.llm_structured_outputs import extract_structured_output_d
 
 if TYPE_CHECKING:
     from transbridge.infra.llm_tool_calling import LlmToolDefinition, LlmTurn
+    from transbridge.infra.llm_usage import SendPermit
 
 # LLM API 调用通常需要 30-60+ 秒，httpx 默认 5s 超时会导致误报超时失败
 _DEFAULT_TIMEOUT = httpx.Timeout(60.0, connect=10.0)
@@ -49,6 +50,11 @@ class LLMClient(ABC):
             chunk_callback(result)
         return result
 
+    @property
+    def supports_send_permit(self) -> bool:
+        """The inherited text fallback cannot intercept SDK retries."""
+        return type(self).chat_stream_with_tools is not LLMClient.chat_stream_with_tools
+
     def chat_stream_with_tools(
         self,
         messages: list[dict],
@@ -58,10 +64,13 @@ class LLMClient(ABC):
         *,
         usage_callback=None,
         purpose: str = "execution",
+        send_permit: SendPermit | None = None,
     ) -> LlmTurn:
         """Stream a tool-aware turn, degrading to text for legacy clients."""
         from transbridge.infra.llm_tool_calling import LlmTurn
 
+        if send_permit is not None:
+            raise TypeError("Text fallback cannot enforce a per-attempt send_permit")
         return LlmTurn(text=self.chat_stream(messages, max_tokens, chunk_callback))
 
     def cancel(self) -> None:

@@ -24,10 +24,10 @@ from .models import (
     VariantDto,
 )
 from .schema_execution import local_schema_validator, schema_execution
+from .schema_versions import supported_versions, validate_session_version
 from .variant_validation import variant_validation_view
 
 _COMMON_PROPERTIES = {
-    "schema_version": {"const": SCHEMA_VERSION},
     "entity_type": {"type": "string"},
     "id": {"type": "string", "minLength": 1, "maxLength": 64},
     "revision": {"type": "integer", "minimum": 0},
@@ -251,12 +251,14 @@ _DATA_SCHEMAS: dict[EntityKind, dict[str, Any]] = {
 
 
 def schema_for(kind: EntityKind) -> dict[str, Any]:
+    versions = supported_versions(kind)
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "required": ["schema_version", "entity_type", "id", "revision", "data"],
         "properties": {
             **_COMMON_PROPERTIES,
+            "schema_version": {"const": SCHEMA_VERSION} if len(versions) == 1 else {"enum": list(versions)},
             "entity_type": {"const": kind.value},
             "data": _DATA_SCHEMAS[kind],
         },
@@ -343,8 +345,11 @@ def validate_v2(document: dict[str, Any], ref: EntityRef) -> PersistenceDto:
 
     data = document["data"]
     _validate_semantics(ref, data)
+    version = version_of(document)
+    if ref.kind is EntityKind.SESSION:
+        validate_session_version(version, data.get("assistant_state", {}))
     envelope = SchemaEnvelope(
-        schema_version=SCHEMA_VERSION,
+        schema_version=version,
         entity_type=ref.kind,
         identity=identity,
         revision=int(document["revision"]),

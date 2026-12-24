@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import threading
 
+from transbridge.application.assistant_requests.task_controls import is_agent_job
 from transbridge.application.tasks import TaskEventFilter
 
 
@@ -28,7 +29,11 @@ class GraphTaskAwaiter:
         if not result.get("success", True) or not isinstance(task_id, str) or not task_id:
             return result
         handle = self._manager.get_handle(task_id)
-        if handle is None or handle.execution is None:
+        if (
+            handle is None
+            or handle.execution is None
+            or is_agent_job(self._manager.runtime.get(handle.execution.ref, handle.execution.owner).specification)
+        ):
             return {"success": False, "message": f"无法等待后台任务: {task_id}", "data": data}
         changed = threading.Event()
         subscription = self._manager.runtime.subscribe(

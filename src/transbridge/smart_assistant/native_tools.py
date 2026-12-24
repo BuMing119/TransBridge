@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from copy import deepcopy
 
+from transbridge.application.assistant_agents.capabilities import AGENT_CONTROLS, CANCEL_AGENT, INTERNAL_TOOLS
 from transbridge.infra.llm_tool_calling import (
     LlmToolDefinition,
     LlmToolProtocolError,
@@ -94,13 +96,17 @@ def _normalize_namespaces(loaded_namespaces: Iterable[str] | str | None) -> tupl
 
 
 def _is_exposable(spec: ToolSpec | None) -> bool:
-    return spec is not None and spec.available and not spec.deprecated
+    return spec is not None and spec.available and not spec.deprecated and spec.name not in INTERNAL_TOOLS
 
 
 def build_native_tool_definitions(
     loaded_namespaces: Iterable[str] | str | None = (),
     *,
     request_stage: str | None = None,
+    delegation: bool = False,
+    agent_results: bool = False,
+    investigation_edit: bool = False,
+    agent_runtime=None,
 ) -> tuple[LlmToolDefinition, ...]:
     """Return core/control tools plus tools from namespaces loaded in this session.
 
@@ -113,6 +119,7 @@ def build_native_tool_definitions(
         from .request_protocol import routing_definition
 
         return (routing_definition(),)
+    delegation = delegation and getattr(agent_runtime, "enabled", True)
     definitions: list[LlmToolDefinition] = []
     seen: set[str] = set()
 
@@ -136,8 +143,32 @@ def build_native_tool_definitions(
         from .request_protocol import coverage_definition, history_retrieval_definition, retrieval_definition
         from .state_query_protocol import state_retrieval_definition
 
-        definitions.extend((coverage_definition(), retrieval_definition(), history_retrieval_definition()))
-        definitions.append(state_retrieval_definition())
+        coverage = coverage_definition()
+        definitions.extend((coverage, retrieval_definition(), history_retrieval_definition()))
+        definitions.append(state_retrieval_definition(agent_results=delegation or agent_results))
+        if delegation or agent_results:
+            from .agents.agent_protocol import FINDING_REFS, READ_DEFINITION
+
+            coverage.input_schema["properties"]["finding_refs"] = deepcopy(FINDING_REFS)
+            definitions.append(deepcopy(READ_DEFINITION))
+            definitions.append(
+                LlmToolDefinition(
+                    CANCEL_AGENT,
+                    "Cancel one investigation only on an explicit user stop request naming its run ID.",
+                    {
+                        "type": "object",
+                        "properties": {"run_id": {"type": "string", "minLength": 1}},
+                        "required": ["run_id"],
+                        "additionalProperties": False,
+                    },
+                )
+            )
+        if delegation:
+            from .agents.agent_protocol import start_definitions
+
+            definitions.extend(start_definitions(agent_runtime))
+            if investigation_edit and getattr(agent_runtime, "desktop", False) and agent_runtime.edits_enabled:
+                add_spec(ToolRegistry.get("edit_translation"))
     return tuple(definitions)
 
 
@@ -146,6 +177,8 @@ def turn_to_parsed_response(turn: LlmTurn, *, request_stage: str | None = None) 
 
     from .request_protocol import CONTROL_TOOLS, parse_control_turn
 
+    if any(call.name in INTERNAL_TOOLS - AGENT_CONTROLS for call in turn.tool_calls):
+        raise LlmToolProtocolError("Private tools are unavailable on the foreground turn")
     if request_stage is not None:
         control = parse_control_turn(turn, request_stage)
         if control is not None:
@@ -202,7 +235,7 @@ def turn_to_parsed_response(turn: LlmTurn, *, request_stage: str | None = None) 
             raise LlmToolProtocolError(f"propose_plan step {index + 1} has an invalid id")
         if not isinstance(tool_name, str) or not tool_name:
             raise LlmToolProtocolError(f"propose_plan step {index + 1} has an invalid tool name")
-        if tool_name in CONTROL_TOOLS:
+        if tool_name in CONTROL_TOOLS or tool_name in INTERNAL_TOOLS:
             raise LlmToolProtocolError("Request control cannot be embedded in a business plan")
         if not isinstance(args, dict):
             raise LlmToolProtocolError(f"propose_plan step {index + 1} args must be an object")

@@ -11,8 +11,10 @@ from PyQt6.QtCore import QTimer
 from transbridge.application.assistant_requests.journal import EventCause
 from transbridge.application.assistant_requests.models import ItemStatus, RequestError
 from transbridge.application.assistant_requests.reducer import RequestEvent, reduce_request
+from transbridge.smart_assistant.agent_edit_review import ApprovedEdits
 from transbridge.smart_assistant.native_tools import build_native_tool_definitions
 
+from .desktop_investigations import desktop_edit_tools
 from .session_execution_access import execution_allowed
 
 logger = logging.getLogger(__name__)
@@ -165,6 +167,7 @@ class RequestConfirmationBinding:
                 binding.admission = selected_admission
                 if accepted:
                     binding._set_gate()
+                    binding.gate.approved_edits = ApprovedEdits.from_card(confirmation_id, saved["parsed"]["steps"])
                     if saved["parsed"].get("mode") != "plan":
                         binding.gate.prepare_steps(saved["parsed"]["steps"])
                 else:
@@ -222,7 +225,12 @@ class RequestConfirmationBinding:
             request.session_id,
             self.binding.view_id,
             (candidate,),
-            allowed_tools=tuple(tool.name for tool in tools),
+            allowed_tools=desktop_edit_tools(
+                getattr(self.binding.service, "agent_runtime", None),
+                self.binding.context,
+                candidate,
+                tuple(tool.name for tool in tools),
+            ),
             automatic=False,
         )
         if selected and (

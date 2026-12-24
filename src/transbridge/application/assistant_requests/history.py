@@ -5,9 +5,40 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from transbridge.application.assistant_agents.capabilities import AGENT_STARTS
+
 from .conversation_visibility import visible_history
 from .models import RequestError, digest
 from .transcript import TranscriptManifest, TranscriptMessage
+
+
+def published_indexes(records, *, pending_call_id=None):
+    """Keep delegated parents and their receipts together, including during shutdown."""
+    receipts = {
+        message["tool_call_id"]: index
+        for index, message in enumerate(records)
+        if message.get("role") == "tool" and message.get("name") in AGENT_STARTS and message.get("tool_call_id")
+    }
+    paired = set()
+    for index, message in enumerate(records):
+        if message.get("role") == "tool":
+            identity = message.get("tool_call_id")
+            if pending_call_id and identity == pending_call_id:
+                continue
+            if message.get("name") in AGENT_STARTS and identity not in paired:
+                continue
+        if message.get("tool_calls"):
+            calls = [call.get("id") for call in message["tool_calls"] if call.get("name") in AGENT_STARTS]
+            if any(call == pending_call_id or receipts.get(call, -1) <= index for call in calls):
+                continue
+            paired.update(calls)
+        yield index
+
+
+def published_history(records, state):
+    staged = state.get("pending_delegation")
+    pending = staged["parent"]["tool_calls"][0]["id"] if staged else None
+    return [records[index] for index in published_indexes(records, pending_call_id=pending)]
 
 
 def _record(message: TranscriptMessage) -> dict:
@@ -42,10 +73,17 @@ def stage_transcript(snapshot, records, store, *, visible_messages=None):
     Current system instructions are a projection; older system prompt versions
     stay in the immutable ledger but are not reintroduced into the model input.
     """
+    state = snapshot.assistant_data()
+    same = visible_messages == records
+    records = published_history(records, state)
+    if same:
+        visible_messages = records
+    elif visible_messages is not None:
+        visible_messages = published_history(visible_messages, state)
     if store is None:
         changes = {"backend_history": tuple(records)}
         if visible_messages is not None:
-            changes["messages"] = tuple(visible_history(visible_messages, snapshot.assistant_data()))
+            changes["messages"] = tuple(visible_history(visible_messages, state))
         return replace(snapshot, **changes)
     normalized = [
         {**record, "message_id": record.get("message_id") or f"legacy-{index}-{digest(record)}"}
@@ -97,7 +135,7 @@ def stage_transcript(snapshot, records, store, *, visible_messages=None):
         "transcript_manifest": manifest.to_dict(),
     }
     if visible_messages is not None:
-        visible = merged if visible_messages == records else visible_messages
-        visible = visible_history(visible, snapshot.assistant_data())
+        visible = merged if same else visible_messages
+        visible = visible_history(visible, state)
         changes["messages"] = _reuse_frozen(visible, snapshot.visible_messages(), snapshot.messages)
     return replace(snapshot, **changes)

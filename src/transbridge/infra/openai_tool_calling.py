@@ -4,9 +4,8 @@
 from __future__ import annotations
 
 from copy import deepcopy
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 import json
-import logging
 from typing import Any
 
 from transbridge.application.security.diagnostic_logging import credential_diagnostics
@@ -17,15 +16,14 @@ from transbridge.infra.llm_tool_calling import (
     LlmTurn,
     parse_tool_arguments,
     require_complete_tool_call,
+    run_tool_attempts,
 )
-from transbridge.infra.llm_usage import UsageAttempt, single_attempt_client
+from transbridge.infra.llm_usage import SendPermit, UsageAttempt, single_attempt_client
 from transbridge.infra.prompt_cache import (
     extract_prompt_cache_directives,
     is_cache_parameter_rejection,
     prepare_openai_chat_cache_request,
 )
-
-logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -237,6 +235,7 @@ def chat_stream_with_tools(
     *,
     usage_callback=None,
     purpose: str = "execution",
+    send_permit: SendPermit | None = None,
 ) -> LlmTurn:
     """Run one native OpenAI-compatible streaming tool-call turn.
 
@@ -254,48 +253,40 @@ def chat_stream_with_tools(
         has_explicit_breakpoints = "prompt_cache_options" in cache_fields
         if has_explicit_breakpoints:
             cache_fields += ("prompt_cache_breakpoint",)
-        retry_of = None
-        for index in range(2):
-            accumulator = _StreamAccumulator()
-            attempt = UsageAttempt("openai", owner._model, purpose, usage_callback, retry_of=retry_of)
-            try:
-                with client.chat.completions.create(**kwargs) as stream:
-                    _consume_stream(stream, chunk_callback, accumulator, attempt)
-                turn = _finalize(accumulator)
-            except BaseException as exc:
-                usage_rejected = _is_usage_rejection(exc)
-                cache_rejected = isinstance(exc, Exception) and is_cache_parameter_rejection(exc, fields=cache_fields)
-                retry = index == 0 and not accumulator.saw_event and (usage_rejected or cache_rejected)
-                reason = "usage_parameter_unsupported" if usage_rejected else "cache_parameter_unsupported"
-                attempt.finish(
-                    outcome="error" if isinstance(exc, Exception) else "cancelled",
-                    degradation=reason if retry else None,
-                )
-                if not retry:
-                    raise
-                logger.warning("OpenAI optional parameters rejected; retrying once: %s", reason)
-                retry_of = attempt.attempt_id
-                kwargs = dict(kwargs)
-                if cache_rejected:
-                    kwargs.pop("extra_body")
-                    if has_explicit_breakpoints:
-                        kwargs["messages"], _ = extract_prompt_cache_directives(_convert_messages(messages))
-                if usage_rejected:
-                    kwargs.pop("stream_options", None)
-            else:
-                return replace(turn, usage=attempt.finish())
-        raise AssertionError("Unreachable attempt exhaustion")
+
+        accumulator = _StreamAccumulator()
+
+        def send(attempt: UsageAttempt) -> LlmTurn:
+            with client.chat.completions.create(**kwargs) as stream:
+                _consume_stream(stream, chunk_callback, accumulator, attempt)
+            return _finalize(accumulator)
+
+        def prepare_retry(exc: Exception) -> str | None:
+            if accumulator.saw_event:
+                return None
+            usage_rejected = is_cache_parameter_rejection(exc, fields=("stream_options", "include_usage"))
+            cache_rejected = is_cache_parameter_rejection(exc, fields=cache_fields)
+            if cache_rejected:
+                kwargs.pop("extra_body")
+                if has_explicit_breakpoints:
+                    kwargs["messages"], _ = extract_prompt_cache_directives(_convert_messages(messages))
+            if usage_rejected:
+                kwargs.pop("stream_options", None)
+                return "usage_parameter_unsupported"
+            return "cache_parameter_unsupported" if cache_rejected else None
+
+        return run_tool_attempts(
+            provider="openai",
+            model=owner._model,
+            purpose=purpose,
+            usage_callback=usage_callback,
+            send_permit=send_permit,
+            send=send,
+            prepare_retry=prepare_retry,
+        )
     finally:
         with owner._lock:
             owner._active_requests -= 1
-
-
-def _is_usage_rejection(exc: BaseException) -> bool:
-    status = getattr(exc, "status_code", None)
-    if status is None:
-        status = getattr(getattr(exc, "response", None), "status_code", None)
-    text = str(getattr(exc, "message", None) or exc).lower()
-    return status in (400, 422) and any(key in text for key in ("stream_options", "include_usage"))
 
 
 __all__ = ["chat_stream_with_tools"]

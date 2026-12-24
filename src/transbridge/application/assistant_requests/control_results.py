@@ -9,13 +9,18 @@ from copy import deepcopy
 import json
 from uuid import uuid4
 
+from transbridge.application.assistant_agents.capabilities import CANCEL_AGENT, READ_AGENT, SEND_MESSAGE
 from transbridge.persistence.v2.ids import SessionId, SessionRef
 
 from .admission import validate_turn
+from .agent_access import bind_page_sources, require_page_access
 from .models import RequestError
 from .summary_service import RequestSummaryService
 
 CONTROL_RESULT_TOOLS = frozenset({
+    SEND_MESSAGE,
+    READ_AGENT,
+    CANCEL_AGENT,
     "read_request_state",
     "read_request_history",
     "read_request_result",
@@ -23,7 +28,7 @@ CONTROL_RESULT_TOOLS = frozenset({
 })
 
 
-def _request(service, context, admission, state):
+def control_request(service, context, admission, state):
     request = next((r for r in service.requests(state) if r.request_id == admission.request_id), None)
     if (
         request is None
@@ -37,7 +42,7 @@ def _request(service, context, admission, state):
     return request
 
 
-def _call(service, context, state, request_id, call_id, tool_name):
+def _call(service, context, state, request_id, call_id, tool_name, *, arguments=None):
     if not call_id or tool_name not in CONTROL_RESULT_TOOLS:
         raise RequestError("REQUEST_PROTOCOL_INVALID", "unsupported control result identity")
     snapshot = service.lifecycle.read_session(SessionRef(SessionId(context.session_id)), context)
@@ -54,25 +59,32 @@ def _call(service, context, state, request_id, call_id, tool_name):
     parent, call = parents[0]
     if call.get("name") != tool_name:
         raise RequestError("COMMAND_PAYLOAD_CONFLICT", "control call has another tool name")
+    if arguments is not None and call.get("arguments") != arguments:
+        raise RequestError("COMMAND_PAYLOAD_CONFLICT", "control arguments differ from the persisted call")
     owner = state.get("message_owners", {}).get(parent["message_id"], parent.get("request_id"))
     if owner != request_id:
         raise RequestError("REQUEST_SCOPE_MISMATCH", "control parent belongs to another request")
     receipts = [m for m in history if m.get("role") == "tool" and m.get("tool_call_id") == call_id]
     if len(receipts) > 1:
         raise RequestError("CONTROL_RESULT_CONFLICT", "control call already has multiple terminal receipts")
-    receipt = (
-        {
-            key: receipts[0][key]
-            for key in ("role", "tool_call_id", "name", "content", "display_summary", "is_error", "message_id")
-            if key in receipts[0]
-        }
-        if receipts
-        else None
-    )
-    return parent, receipt
+    if receipts:
+        require_page_access(service, context, request_id, state, receipts[0])
+    keys = ("role", "tool_call_id", "name", "content", "display_summary", "is_error", "message_id", "agent_page")
+    receipt = {key: receipts[0][key] for key in keys if key in receipts[0]} if receipts else None
+    return parent, receipt, history
 
 
-def _receipt(call_id, tool_name, result, is_error):
+def cancellation_receipt(service, context, admission, identity, arguments):
+    """Verify the saved intent before touching TaskRuntime, including on replay."""
+    state = service.state(context)
+    request = control_request(service, context, admission, state)
+    parent, prior, _ = _call(service, context, state, request.request_id, identity, CANCEL_AGENT, arguments=arguments)
+    if prior is None and parent.get("control_turn_id") != admission.turn_id:
+        raise RequestError("TURN_LEASE_STALE", "cancellation belongs to another turn")
+    return prior
+
+
+def control_receipt(call_id, tool_name, result, is_error):
     return {
         "role": "tool",
         "tool_call_id": call_id,
@@ -84,7 +96,7 @@ def _receipt(call_id, tool_name, result, is_error):
     }
 
 
-def _record(state, receipt, request_id):
+def record_control_receipt(state, receipt, request_id):
     identity = receipt["message_id"]
     state.setdefault("message_owners", {})[identity] = request_id
     state.setdefault("result_owners", {})[identity] = request_id
@@ -92,12 +104,24 @@ def _record(state, receipt, request_id):
 
 
 def commit_control_result(
-    service, context, admission, tool_call_id, tool_name, result, *, is_error=False, change=None, cancelled=None
+    service,
+    context,
+    admission,
+    tool_call_id,
+    tool_name,
+    result,
+    *,
+    is_error=False,
+    change=None,
+    cancelled=None,
+    arguments=None,
+    state_result=None,
 ):
     """Save exactly one receipt, optionally with a request mutation.
 
     ``result`` may be a pure zero-argument local read, evaluated under the
-    admission fence. ``change(request, parent)`` returns the new request.
+    admission fence. ``state_result(state)`` commits a command and receipt
+    together. ``change(request, parent)`` returns the new request.
     A repeated identical result is idempotent; a conflicting result fails.
     """
     additions, published = [], []
@@ -105,11 +129,13 @@ def commit_control_result(
     def apply(state):
         additions.clear()
         published.clear()
-        request = _request(service, context, admission, state)
-        parent, existing = _call(service, context, state, request.request_id, tool_call_id, tool_name)
+        request = control_request(service, context, admission, state)
+        parent, existing, history = _call(
+            service, context, state, request.request_id, tool_call_id, tool_name, arguments=arguments
+        )
         # A read retry after completion returns its already-committed page; do
         # not read today's data and pretend the original call saw that data.
-        if existing is not None and callable(result):
+        if existing is not None and (callable(result) or state_result is not None):
             published.append(existing)
             return
         if existing is None:
@@ -118,8 +144,11 @@ def commit_control_result(
             validate_turn(request, admission, tool_name=tool_name, scheduler=service.scheduler)
             if cancelled is not None and cancelled():
                 raise RequestError("CONTROL_CANCELLED", "control call was interrupted before reading")
-        value = result() if callable(result) else result
-        receipt = _receipt(tool_call_id, tool_name, value, is_error)
+        if state_result is not None:
+            value = state_result(state)
+        else:
+            value = result() if callable(result) else result
+        receipt = control_receipt(tool_call_id, tool_name, value, is_error)
         if existing is not None:
             if (
                 json.loads(existing["content"]) != value
@@ -136,7 +165,8 @@ def commit_control_result(
             state["requests"] = [
                 updated.to_dict() if r["request_id"] == request.request_id else r for r in state["requests"]
             ]
-        _record(state, receipt, request.request_id)
+        bind_page_sources(service, context, request, state, receipt, value, history)
+        record_control_receipt(state, receipt, request.request_id)
         additions.append(receipt)
         published.append(receipt)
 
@@ -159,12 +189,12 @@ def finish_control_calls(service, context, admission, calls, *, reason="会话�
     def apply(state):
         additions.clear()
         published.clear()
-        request = _request(service, context, admission, state)
+        request = control_request(service, context, admission, state)
         for identity, name in calls:
-            _, existing = _call(service, context, state, request.request_id, identity, name)
-            receipt = existing or _receipt(identity, name, {"error": reason}, True)
+            _, existing, _ = _call(service, context, state, request.request_id, identity, name)
+            receipt = existing or control_receipt(identity, name, {"error": reason}, True)
             if existing is None:
-                _record(state, receipt, request.request_id)
+                record_control_receipt(state, receipt, request.request_id)
                 additions.append(receipt)
             published.append(receipt)
 

@@ -1,16 +1,11 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-from dataclasses import replace
 import logging
 import time
 
-from transbridge.infra.llm_usage import LlmUsage, UsageAttempt, supports_usage_callback
+from transbridge.smart_assistant.llm_turn_runner import TurnCancelled, run_turn
 from transbridge.smart_assistant.workers.async_worker import AsyncWorker
 
 logger = logging.getLogger(__name__)
-
-
-class _CancelledByStop(BaseException):
-    """穿透 except Exception 的取消信号。"""
 
 
 class ChatWorker(AsyncWorker):
@@ -32,22 +27,6 @@ class ChatWorker(AsyncWorker):
         self._purpose = purpose
 
     def run(self) -> None:
-        if self._cancelled.is_set():
-            return
-        model = getattr(self._client, "model", getattr(self._client, "_model", "unknown"))
-        fallback = UsageAttempt("unknown", model, self._purpose)
-        received: set[str] = set()
-        outcome = "completed"
-
-        def _usage_cb(usage: LlmUsage) -> None:
-            if usage.attempt_id in received:
-                return
-            received.add(usage.attempt_id)
-            if self._cancelled.is_set():
-                usage = replace(usage, outcome="cancelled")
-            if self.on_usage:
-                self.on_usage(usage)
-
         try:
             full_text = ""
             chunk_buffer: list[str] = []
@@ -55,8 +34,6 @@ class ChatWorker(AsyncWorker):
 
             def _chunk_cb(chunk: str) -> None:
                 nonlocal full_text, last_chunk_time
-                if self._cancelled.is_set():
-                    raise _CancelledByStop()
                 full_text += chunk
                 chunk_buffer.append(chunk)
                 now = time.monotonic()
@@ -67,23 +44,16 @@ class ChatWorker(AsyncWorker):
                     chunk_buffer.clear()
                     last_chunk_time = now
 
-            if self._tools is None:
-                result = self._client.chat_stream(self._messages, self._max_tokens, _chunk_cb)
-                finished_value = full_text if result is None else result
-            else:
-                method = self._client.chat_stream_with_tools
-                kwargs = (
-                    {"usage_callback": _usage_cb, "purpose": self._purpose} if supports_usage_callback(method) else {}
-                )
-                finished_value = method(
-                    self._messages,
-                    self._max_tokens,
-                    self._tools,
-                    _chunk_cb,
-                    **kwargs,
-                )
-                if getattr(finished_value, "usage", None) is not None:
-                    _usage_cb(finished_value.usage)
+            finished_value = run_turn(
+                self._client,
+                self._messages,
+                max_tokens=self._max_tokens,
+                tools=self._tools,
+                purpose=self._purpose,
+                cancelled=self.is_cancelled,
+                on_chunk=_chunk_cb,
+                on_usage=self.on_usage,
+            )
             # Flush remaining buffered chunks at end of stream
             if chunk_buffer and self.on_chunk:
                 self.on_chunk("".join(chunk_buffer))
@@ -101,17 +71,13 @@ class ChatWorker(AsyncWorker):
                     logger.debug("Token stats estimation failed", exc_info=True)
                 if self.on_finished:
                     self.on_finished(finished_value)
-        except (_CancelledByStop,):
-            outcome = "cancelled"
+        except TurnCancelled:
+            return
         except Exception as exc:
-            outcome = "error"
             if not self._cancelled.is_set() and self.on_error:
                 from transbridge.application.security import diagnostic_exception_text
 
                 self.on_error(diagnostic_exception_text(exc))
-        finally:
-            if not received:
-                _usage_cb(fallback.finish(outcome="cancelled" if self._cancelled.is_set() else outcome))
 
     def cancel(self) -> None:
         super().cancel()

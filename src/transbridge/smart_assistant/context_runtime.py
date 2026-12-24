@@ -3,6 +3,7 @@
 
 from dataclasses import replace
 
+from transbridge.application.assistant_agents.capabilities import DELEGATE
 from transbridge.application.assistant_context.admission import publish_context, require_admitted, save_wait
 from transbridge.application.assistant_context.models import PreparationWait, validate_successor
 from transbridge.application.assistant_context.projection import (
@@ -11,7 +12,9 @@ from transbridge.application.assistant_context.projection import (
     related_history,
     source_digest,
 )
-from transbridge.application.assistant_requests.models import digest
+from transbridge.application.assistant_context.state_projection import decision_context
+from transbridge.application.assistant_requests.agent_access import require_agent_access, require_page_access
+from transbridge.application.assistant_requests.models import RequestError, digest
 from transbridge.application.assistant_requests.summary_service import RequestSummaryService
 from transbridge.persistence.assistant_context_store import AssistantContextStore
 from transbridge.persistence.v2.ids import SessionId, SessionRef
@@ -44,6 +47,15 @@ class ContextRuntime:
         self.store = AssistantContextStore(service.transcript_store) if service.transcript_store else None
         self.sources = RequestSummaryService(service)
 
+    def _decision(self, request, state, workspace):
+        decision = decision_context(request, self.admission, state)
+        agents = getattr(self.service, "agent_runtime", None)
+        if DELEGATE in self.admission.allowed_tools and agents is not None:
+            from .agents.agent_protocol import investigation_context
+
+            decision.update(investigation_context(agents, request, state, self.admission, context=self.context))
+        return with_workspace_snapshot(decision, workspace)
+
     def prepare(self, prepared):
         from transbridge.application.assistant_context.compaction import compact
         from transbridge.smart_assistant.context_summary import SemanticSummaryGenerator
@@ -53,12 +65,14 @@ class ContextRuntime:
         snapshot = self.service.lifecycle.read_session(SessionRef(SessionId(self.context.session_id)), self.context)
         state = snapshot.assistant_data()
         request = require_admitted(self.service, self.admission, state)
-        from transbridge.application.assistant_context.state_projection import decision_context
-
         workspace = (prepared.request_state or {}).get("workspace_snapshot")
-        prepared = replace(
-            prepared, request_state=with_workspace_snapshot(decision_context(request, self.admission, state), workspace)
-        )
+        decision = self._decision(request, state, workspace)
+        tools = prepared.tools
+        if any(tool.name == DELEGATE for tool in tools):
+            from .agents.agent_protocol import scope_investigation_tools
+
+            tools = scope_investigation_tools(tools, decision)
+        prepared = replace(prepared, request_state=decision, tools=tools)
         history = self.sources._history(snapshot, state)
         owners = {**state.get("result_owners", {}), **state.get("message_owners", {})}
         old_head = state.get("context_heads", {}).get(request.request_id)
@@ -90,6 +104,25 @@ class ContextRuntime:
                 if base:
                     validate_successor(base, pending.epoch)
                 base = pending.epoch
+        pages, runs = (), ()
+
+        def recheck_agents(current_state=None):
+            if not pages and not runs:
+                return
+            current_state = self.service.state(self.context) if current_state is None else current_state
+            try:
+                for page in pages:
+                    require_page_access(self.service, self.context, request.request_id, current_state, page)
+                for run in runs:
+                    require_agent_access(self.service, self.context, request.request_id, run, state=current_state)
+            except RequestError as exc:
+                raise PreparationWait("CONTEXT_SCOPE_CHANGED", "调查材料的访问权限已变化，请核对请求及选区。") from exc
+
+        def verify_agents(protected_pages, protected_runs):
+            nonlocal pages, runs
+            pages, runs = protected_pages, protected_runs
+            recheck_agents()
+
         try:
             history = related_history(history, request, self.service.requests(state), owners, base)
             candidate = append_context(
@@ -101,6 +134,7 @@ class ContextRuntime:
                 owners=owners,
                 summaries=summaries,
                 verified_immutable=True,
+                verify_agents=verify_agents,
             )
             summarizer = SemanticSummaryGenerator(
                 self.client, prepared.budget, on_usage=self.on_usage, cancelled=lambda: not self.still_current()
@@ -112,6 +146,7 @@ class ContextRuntime:
                 dict(prepared.request_state),
                 summarizer,
                 enabled=getattr(self.config, "assistant_auto_compaction", True),
+                before_summary=recheck_agents,
             )
             # A background job may finish while semantic generation is in flight. Rebase only
             # appended evidence and the freshly read authoritative state; never rerun a model in CAS.
@@ -128,14 +163,18 @@ class ContextRuntime:
                 fresh_owners,
                 candidate,
             )
+            fresh_decision = self._decision(request, fresh_state, workspace)
+            if fresh_decision.get("investigation_queries") != decision.get("investigation_queries"):
+                raise PreparationWait("CONTEXT_SCOPE_CHANGED", "调查查询权限已变化，请重新核对选区。")
             candidate = append_context(
                 fresh_history,
                 request,
-                with_workspace_snapshot(decision_context(request, self.admission, fresh_state), workspace),
+                fresh_decision,
                 config_digest=fingerprint,
                 previous=candidate,
                 owners=fresh_owners,
                 verified_immutable=True,
+                verify_agents=verify_agents,
             )
             if not prepared.budget.measure(candidate.messages, prepared.tools).fits:
                 wait = PreparationWait("CONTEXT_SUMMARY_CAPACITY", "新增材料超出容量，已保留本次摘要进度。")
@@ -147,6 +186,7 @@ class ContextRuntime:
 
             def validate_sources(current, current_state):
                 current_request = require_admitted(self.service, self.admission, current_state)
+                recheck_agents(current_state)
                 canonical = self.sources._history(current, current_state)
                 current_owners = {**current_state.get("result_owners", {}), **current_state.get("message_owners", {})}
                 canonical = related_history(
@@ -177,6 +217,7 @@ class ContextRuntime:
                 validate_sources=validate_sources,
             )
             prepared.budget.require(candidate.messages, prepared.tools)
+            recheck_agents()
             from transbridge.infra.assistant_prompt_cache import decorate_assistant_messages
 
             namespace = digest({

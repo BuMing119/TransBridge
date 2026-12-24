@@ -25,13 +25,30 @@ class PreparedEntryEdits:
     missing: tuple[str, ...]
 
 
+def translation_rows(args):
+    additional = args.get("additional_edits", [])
+    if (
+        not isinstance(additional, list)
+        or ("additional_edits" in args and not additional)
+        or any(not isinstance(row, dict) or set(row) != {"entry_id", "new_translation"} for row in additional)
+    ):
+        raise ValueError("每条附加建议必须仅包含词条标识和建议译文。")
+    return (args, *additional)
+
+
 def prepare_entry_edits(tool, args, ctx, collection, *, projected=None) -> PreparedEntryEdits:
     captured = getattr(ctx, "_target_collection", None)
     source = captured if captured is not None else collection
     if source is None:
         raise ValueError("当前没有加载翻译集合")
     if tool == "edit_translation":
-        ids = (args["entry_id"],)
+        if "additional_edits" in args:
+            from ..agent_edit_review import needs_edit_card
+
+            if not needs_edit_card(getattr(ctx, "assistant_gate", None)):
+                raise ValueError("附加修改只能来自已确认的调查建议。")
+        rows = translation_rows(args)
+        ids = tuple(row["entry_id"] for row in rows)
     elif tool == "set_stage":
         validate_stage(args["stage"])
         ids = args["entry_ids"]
@@ -42,7 +59,7 @@ def prepare_entry_edits(tool, args, ctx, collection, *, projected=None) -> Prepa
     edits = {}
     missing = []
     selected = getattr(ctx, "selected_entry_ids", ())
-    for entry_id in ids:
+    for index, entry_id in enumerate(ids):
         if not isinstance(entry_id, str) or not entry_id:
             raise ValueError("条目标识必须为非空字符串。")
         entry = source.get(entry_id, reject_ambiguous=True)
@@ -55,23 +72,29 @@ def prepare_entry_edits(tool, args, ctx, collection, *, projected=None) -> Prepa
         if selected and ai_entry_key(entry) not in selected and entry.identity.serialize() not in selected:
             raise ValueError(f"词条不在已确认的选区内：{entry_id}")
         if entry.identity in edits:
+            if tool == "edit_translation":
+                raise ValueError("同一词条不能重复提交修改。")
             continue
         before = projected.get(entry.identity) if projected else None
         if before is None:
             before = entry.snapshot()
         edits[entry.identity] = (
-            translation_edit(before, args["new_translation"], args.get("new_stage"))
+            translation_edit(before, rows[index]["new_translation"], rows[index].get("new_stage"))
             if tool == "edit_translation"
             else stage_edit(before, args["stage"])
         )
     return PreparedEntryEdits(tuple(edits.values()), tuple(missing))
 
 
-def _commit_edits(tool, ctx, prepared, warnings):
+def _commit_edits(tool, ctx, prepared, warnings, *, agent=None):
     target = ProjectToolTarget.capture(ctx)
     app = target.app
 
     def commit():
+        if agent is not None:
+            if not getattr(ctx, "assistant_effect_id", "") or getattr(ctx, "assistant_gate", None) is None:
+                raise ValueError("调查建议没有有效的请求执行许可。")
+            agent.validate(ctx.assistant_gate, ctx, prepared.edits)
         expected = target.expected()
         current = current_workbench_source(ctx, app.collection)
         projection = app.entry_projection(edit.before.entry_key for edit in prepared.edits)
@@ -89,7 +112,7 @@ def _commit_edits(tool, ctx, prepared, warnings):
             raise ValueError("工程写入服务不可用，请重新打开工程后再试。")
 
         def command():
-            if tool == "edit_translation":
+            if tool == "edit_translation" and len(prepared.edits) == 1:
                 (edit,) = prepared.edits
                 return app.update_projected_entry(
                     edit.before.entry_key, translation=edit.translation, stage=edit.stage, **expected
@@ -106,19 +129,43 @@ def _commit_edits(tool, ctx, prepared, warnings):
 
 def execute_entry_edit(tool, args, ctx, collection):
     warnings = []
+    review = getattr(ctx, "entry_edit_review", None)
+    agent = getattr(review, "agent", None)
     try:
-        review = getattr(ctx, "entry_edit_review", None)
         prepared = (
             review.resolve(tool, args, ctx) if review is not None else prepare_entry_edits(tool, args, ctx, collection)
         )
-        _commit_edits(tool, ctx, prepared, warnings)
+        if agent is None:
+            from ..agent_edit_review import needs_edit_card
+
+            if "additional_edits" in args or needs_edit_card(getattr(ctx, "assistant_gate", None)):
+                raise ValueError("调查建议没有有效的请求确认卡。")
+        _commit_edits(tool, ctx, prepared, warnings, agent=agent)
     except (RuntimeError, TypeError, ValueError, OSError) as exc:
+        if agent is not None:
+            failed = [
+                {"entry_id": row["entry_id"], "reason": "未取得提交凭据"} for row in translation_rows(review.args)
+            ]
+            return ToolResult.fail(technical_error(exc), failed_items=failed)
         return ToolResult.fail(technical_error(exc))
     if tool == "edit_translation":
+        if len(prepared.edits) > 1:
+            return ToolResult.ok(
+                f"已一次提交 {len(prepared.edits)} 条调查建议",
+                data={
+                    "updated_count": len(prepared.edits),
+                    "committed": [
+                        {"entry_id": row["entry_id"], "finding_refs": list(proposal.refs)}
+                        for row, proposal in zip(translation_rows(review.args), agent.suggestions, strict=True)
+                    ],
+                },
+                warnings=warnings or None,
+            )
         (edit,) = prepared.edits
         return ToolResult.ok(
             f"已更新 {args['entry_id']}" if edit.changed else f"{args['entry_id']} 的译文和状态已一致",
             data={
+                **({"finding_refs": list(agent.suggestions[0].refs)} if agent is not None else {}),
                 "entry_id": args["entry_id"],
                 "old_translation": edit.before.translation[:100],
                 "new_translation": edit.translation[:100],

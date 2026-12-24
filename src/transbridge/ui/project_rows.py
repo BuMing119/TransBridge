@@ -109,6 +109,31 @@ class ProjectRowsCollection:
 
         return read
 
+    def freeze_agent_reader(self):
+        """Bind reads to the selected source's persisted and pending revisions."""
+        from transbridge.persistence.project_store.format import ProjectStoreError
+
+        revision, token, store = self.collection_revision, self.token, self.reader.store
+        read = self.freeze_entries()
+
+        def current():
+            try:
+                return (
+                    self.collection_revision == revision
+                    and self.token == token
+                    and store.read_token(token.variant_id) == token
+                )
+            except (OSError, ProjectStoreError) as exc:
+                raise ValueError("无法核对原工程版本，请重新确认调查范围") from exc
+
+        def read_selected(keys):
+            try:
+                return read(keys)
+            except (OSError, ProjectStoreError) as exc:
+                raise ValueError("无法读取调查时的工程版本") from exc
+
+        return read_selected, current
+
     def saved_entries(self, project_revision, variant_revision, keys=None):
         """Read committed dictionary input, retaining removed rows only as possible record locators."""
         token = replace(self.token, project_revision=project_revision, variant_revision=variant_revision)

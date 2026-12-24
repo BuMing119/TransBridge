@@ -176,6 +176,68 @@ class StepReceipt:
 
 
 @dataclass(frozen=True, slots=True)
+class Delegation:
+    batch_id: str
+    lease_epoch: int
+    scope_ref: str
+    goal: str
+    tools: tuple[str, ...]
+    skills: tuple[str, ...] = ()
+    result_ref: str = ""
+    template: str = ""
+    template_version: str = ""
+    service_id: str = ""
+    config_revision: int = 0
+    output: str = ""
+    resumed_from: str = ""
+    resume_source: str = ""
+
+    @classmethod
+    def from_dict(cls, data: dict) -> Delegation:
+        from transbridge.application.assistant_agents.capabilities import QUERY_NAMES
+
+        if not isinstance(data, dict):
+            raise RequestError("REQUEST_PROTOCOL_INVALID", "invalid delegation")
+        try:
+            values = dict(data)
+            for key in ("tools", "skills"):
+                names = values.get(key, ())
+                if not isinstance(names, (list, tuple)) or not all(isinstance(n, str) and n.strip() for n in names):
+                    raise ValueError(key)
+                if len(names) != len(set(names)):
+                    raise ValueError(key)
+                values[key] = tuple(names)
+            result = cls(**values)
+        except (ValueError, TypeError) as exc:
+            raise RequestError("REQUEST_PROTOCOL_INVALID", "invalid delegation fields") from exc
+        if (
+            not all(isinstance(s, str) and s.strip() for s in (result.batch_id, result.scope_ref, result.goal))
+            or not isinstance(result.result_ref, str)
+            or any(
+                not isinstance(value, str)
+                for value in (
+                    result.template,
+                    result.template_version,
+                    result.service_id,
+                    result.output,
+                    result.resumed_from,
+                    result.resume_source,
+                )
+            )
+            or type(result.config_revision) is not int
+            or result.config_revision < 0
+            or bool(result.template) != bool(result.template_version)
+            or bool(result.resumed_from) != bool(result.resume_source)
+            or type(result.lease_epoch) is not int
+            or result.lease_epoch < 0
+            or not result.tools
+            or not QUERY_NAMES.issuperset(result.tools)
+        ):
+            raise RequestError("REQUEST_PROTOCOL_INVALID", "invalid delegation identity or permissions")
+        return result
+
+
+@dataclass(frozen=True, slots=True)
 class ExecutionDispatch:
     dispatch_id: str
     execution: AssistantExecutionRef
@@ -190,6 +252,7 @@ class ExecutionDispatch:
     step_permissions: tuple[str, ...] = ()
     step_attempts: tuple[StepAttempt, ...] = ()
     step_receipts: tuple[StepReceipt, ...] = ()
+    delegation: Delegation | None = None
 
     @classmethod
     def from_dict(cls, data: dict) -> ExecutionDispatch:
@@ -199,6 +262,14 @@ class ExecutionDispatch:
             values[key] = tuple(data.get(key, ()))
         values["step_attempts"] = tuple(StepAttempt(**v) for v in data.get("step_attempts", ()))
         values["step_receipts"] = tuple(StepReceipt(**v) for v in data.get("step_receipts", ()))
+        if "delegation" in values:
+            values["delegation"] = Delegation.from_dict(values["delegation"])
+            if (
+                not values.get("job_id")
+                or not values.get("run_id")
+                or values["execution"].dispatch_id != values["dispatch_id"]
+            ):
+                raise RequestError("REQUEST_PROTOCOL_INVALID", "missing or conflicting delegated job identity")
         return cls(**values)
 
 
@@ -263,7 +334,25 @@ class UserRequest:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        # A null field breaks older readers and changes archived request checksums.
+        for dispatch in data["dispatches"]:
+            if dispatch["delegation"] is None:
+                del dispatch["delegation"]
+            else:
+                grant = dispatch["delegation"]
+                for optional in (
+                    "template",
+                    "template_version",
+                    "service_id",
+                    "config_revision",
+                    "output",
+                    "resumed_from",
+                    "resume_source",
+                ):
+                    if not grant[optional]:
+                        del grant[optional]
+        return data
 
     @classmethod
     def from_dict(cls, data: dict) -> UserRequest:

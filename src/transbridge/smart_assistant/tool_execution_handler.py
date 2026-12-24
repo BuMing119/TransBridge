@@ -135,13 +135,18 @@ class ToolExecutionHandler:
 
     # ── 权限检查 ──────────────────────────────────────────
 
-    @staticmethod
-    def _needs_confirm(step: dict) -> bool:
+    def _needs_confirm(self, step: dict) -> bool:
         """检查步骤是否需要用户确认（admin 级或显式标记）。"""
         from .tool_registry import ToolRegistry
 
         if step.get("tool") == "stop_task" and step.get("args", {}).get("all_tasks", False):
             return True
+        if step.get("tool") == "edit_translation":
+            from .agent_edit_review import needs_edit_card
+
+            provider = getattr(self, "assistant_gate_provider", None)
+            if provider is not None and needs_edit_card(provider()):
+                return True
         spec = ToolRegistry.get(step.get("tool", ""))
         if spec is None:
             return False

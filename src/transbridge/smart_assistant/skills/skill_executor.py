@@ -34,6 +34,8 @@ class SkillExecutor:
         - 本方法本身立即返回，不等待 LLM 响应完成
         调用方不应假设 Skill 执行在 execute() 返回时已完成。
         """
+        if spec.delegation_only:
+            return False
         request = spec.description if user_request is None else user_request.strip()
         if not request:
             return False

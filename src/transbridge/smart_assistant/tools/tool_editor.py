@@ -3,10 +3,12 @@
 
 from __future__ import annotations
 
+from transbridge.application.tools.schema import canonicalize_parameters
 from transbridge.application.translation.entry_alias import ai_entry_key
 from transbridge.application.workbench_filters import FilterState, updated_filter_state
 from transbridge.application.workbench_labels import label_catalog
 
+from ..agent_edit_review import has_agent_review, investigation_schema
 from ._editor_edits import execute_entry_edit
 from ._editor_labels import manage_entry_labels
 from .base import ToolResult, require_collection, require_runtime_context, validate_params
@@ -280,11 +282,16 @@ def _tool_select_entries(args: dict, ctx) -> ToolResult:
     return _editor_ctrl.select_entries(args, ctx)
 
 
+_edit_schema = canonicalize_parameters(_PARAM_SCHEMAS["edit_translation"])
+_edit_one = validate_params(_edit_schema)(_editor_ctrl.edit_translation)
+_edit_reviewed = validate_params(investigation_schema(_edit_schema))(_editor_ctrl.edit_translation)
+
+
 @require_runtime_context
 @require_collection
-@validate_params(_PARAM_SCHEMAS["edit_translation"])
 def _tool_edit_translation(args: dict, ctx, collection=None) -> ToolResult:
-    return _editor_ctrl.edit_translation(args, ctx, collection)
+    submit = _edit_reviewed if has_agent_review(ctx) else _edit_one
+    return submit(args, ctx, collection)
 
 
 @require_runtime_context

@@ -26,6 +26,7 @@ from transbridge.infra.llm_structured_outputs import (
 
 if TYPE_CHECKING:
     from transbridge.infra.llm_tool_calling import LlmToolDefinition, LlmTurn
+    from transbridge.infra.llm_usage import SendPermit
 
 from transbridge.infra.llm_transport import (
     DEFAULT_MAX_RETRIES,
@@ -271,10 +272,18 @@ class AnthropicClient(AnthropicReasoningProtocolMixin, LLMClient):
         *,
         usage_callback=None,
         purpose: str = "execution",
+        send_permit: SendPermit | None = None,
     ) -> LlmTurn:
         from transbridge.infra.anthropic_tool_calling import chat_stream_with_tools
 
         reject_structured_output_tool_request(messages)
         return chat_stream_with_tools(
-            self, messages, max_tokens, tools, chunk_callback, usage_callback=usage_callback, purpose=purpose
+            self,
+            messages,
+            max_tokens,
+            tools,
+            chunk_callback,
+            usage_callback=usage_callback,
+            purpose=purpose,
+            send_permit=send_permit,
         )

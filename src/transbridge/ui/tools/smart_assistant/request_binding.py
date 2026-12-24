@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
+from transbridge.application.assistant_agents.capabilities import AGENT_CONTROLS, DELEGATE, READ_AGENT
 from transbridge.application.assistant_requests.models import RequestError
 from transbridge.application.assistant_requests.turns import accept_turn, record_turn_failure
 from transbridge.smart_assistant.native_tools import build_native_tool_definitions
@@ -216,8 +217,14 @@ class RequestBinding(QObject):
                 self.release()
                 self.wake()
                 return [], ()
+        agents = getattr(self.service, "agent_runtime", None)
         tools = build_native_tool_definitions(
-            self.chat.conversation.get_loaded_tool_namespaces(), request_stage=self.stage
+            self.chat.conversation.get_loaded_tool_namespaces(),
+            request_stage=self.stage,
+            delegation=DELEGATE in self.admission.allowed_tools and bool(agents and agents.enabled),
+            agent_runtime=agents,
+            agent_results=READ_AGENT in self.admission.allowed_tools,
+            investigation_edit="edit_translation" in self.admission.allowed_tools,
         )
         tools = self.answers.tools(tools)
         if self.stage == "execution" and self._prepared_turn == self.admission.turn_id:
@@ -238,13 +245,30 @@ class RequestBinding(QObject):
         self._prepared_turn = self.admission.turn_id
         budget = self._model_budget(max_tokens, context_window=context_window)
         if self.stage == "routing":
-            messages = routing_messages(self.batch, self.service.requests(state), history=history)
+            messages = routing_messages(
+                self.batch,
+                self.service.requests(state),
+                history=history,
+                resume_enabled=bool(agents and agents.enabled and getattr(agents, "resume_enabled", False)),
+                messaging_enabled=bool(agents and agents.enabled and getattr(agents, "messaging_enabled", False)),
+            )
             prepared = RequestModelInput(tuple(messages), tools, budget)
             return prepared if defer_assembly else prepared.assemble()
         request = next(r for r in self.service.requests(state) if r.request_id == self.admission.request_id)
         from transbridge.application.assistant_context.state_projection import decision_context
 
         constraints = decision_context(request, self.admission, state)
+        if DELEGATE in self.admission.allowed_tools and agents and agents.enabled:
+            from transbridge.smart_assistant.agents.agent_protocol import (
+                investigation_context,
+                investigation_tools,
+                scope_investigation_tools,
+            )
+
+            if not defer_assembly:
+                constraints.update(investigation_context(agents, request, state, self.admission, context=self.context))
+                tools = scope_investigation_tools(tools, constraints)
+            tools = investigation_tools(tools, agents, request, self.admission)
         if workspace_snapshot is not None:
             constraints["workspace_snapshot"] = workspace_snapshot
         prepared = RequestModelInput(
@@ -280,7 +304,7 @@ class RequestBinding(QObject):
 
                 retrieve_state(self, parsed)
                 return True
-            if control == RETRIEVAL_TOOL:
+            if control in AGENT_CONTROLS or control == RETRIEVAL_TOOL:
                 self.control_results.start(parsed)
                 return True
             if not parsed.get("steps"):

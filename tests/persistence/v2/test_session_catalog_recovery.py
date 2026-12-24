@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 import hashlib
 import json
 
@@ -8,6 +9,7 @@ import pytest
 from tests.application.sessions.test_gui_session_management import build_session_services
 from tests.persistence.v2.fakes import MemoryFilesystem
 from transbridge.application.contracts import RequestContext
+from transbridge.application.sessions import SessionSnapshot
 from transbridge.persistence.v2.ids import SessionId, SessionRef
 
 
@@ -70,6 +72,19 @@ def test_bad_record_is_preserved_and_does_not_hide_healthy_sessions(saved_sessio
     assert rows[refs[1].identity.value]["available"] is True
     assert filesystem.read_bytes(bad_path) == b"{bad record"
     assert commands.create_and_activate("New", RequestContext("owner")).is_success
+
+
+def test_mixed_session_versions_survive_catalog_rebuild(saved_sessions):
+    root, filesystem, commands, _lifecycle, repository, refs = saved_sessions
+    snapshot = SessionSnapshot.from_dto(repository.read_snapshot(refs[0]))
+    protected = replace(snapshot, assistant_state={**snapshot.assistant_data(), "delegation_format": 1})
+    repository.save(refs[0], protected.to_dto())
+    originals = [filesystem.read_bytes(repository.path_for(ref)) for ref in refs]
+    assert [json.loads(raw)["schema_version"] for raw in originals] == [6, 5]
+    filesystem.remove(str(root / "session-catalog.json"))
+    assert {row["name"] for row in commands.list_sessions() if row["available"]} == {"First", "Second"}
+    assert [filesystem.read_bytes(repository.path_for(ref)) for ref in refs] == originals
+    assert SessionSnapshot.from_dto(repository.read_snapshot(refs[0])) == protected
 
 
 def test_missing_index_is_recovered_before_a_direct_create(saved_sessions):

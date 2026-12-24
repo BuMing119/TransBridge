@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from transbridge.application.assistant_agents.capabilities import AGENT_CONTROLS
 from transbridge.infra.llm_tool_calling import LlmToolDefinition, LlmToolProtocolError, LlmTurn
 from transbridge.smart_assistant.state_query_protocol import STATE_RETRIEVAL_TOOL, parse_state_retrieval
 
@@ -12,7 +13,14 @@ ROUTING_TOOL = "submit_request_routing"
 COVERAGE_TOOL = "report_answer_coverage"
 RETRIEVAL_TOOL = "read_request_result"
 HISTORY_RETRIEVAL_TOOL = "read_request_history"
-CONTROL_TOOLS = frozenset({ROUTING_TOOL, COVERAGE_TOOL, RETRIEVAL_TOOL, HISTORY_RETRIEVAL_TOOL, STATE_RETRIEVAL_TOOL})
+CONTROL_TOOLS = frozenset({
+    ROUTING_TOOL,
+    COVERAGE_TOOL,
+    RETRIEVAL_TOOL,
+    HISTORY_RETRIEVAL_TOOL,
+    STATE_RETRIEVAL_TOOL,
+    *AGENT_CONTROLS,
+})
 
 
 def routing_definition() -> LlmToolDefinition:
@@ -181,6 +189,8 @@ def parse_control_turn(turn: LlmTurn, stage: str) -> dict | None:
     if len(turn.tool_calls) != 1:
         raise LlmToolProtocolError("Request control cannot be mixed with business calls")
     call = controls[0]
+    if call.name in AGENT_CONTROLS and stage != "execution":
+        raise LlmToolProtocolError("Delegation requires an admitted execution turn")
     if stage != "routing" and call.name == ROUTING_TOOL:
         raise LlmToolProtocolError("Routing control is unavailable in an execution turn")
     if turn.stop_reason in {"length", "max_tokens", "error", "cancelled"}:

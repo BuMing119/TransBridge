@@ -107,6 +107,11 @@ def run_routing_call(service, context, admission, batch_id, parsed, parent, *, c
         if cancelled():
             raise RequestError("CONTROL_CANCELLED", "routing was interrupted before commit")
         batch = apply_routing_state(service, state, batch_id, parsed["arguments"])
+        if state.get("delegation_format"):
+            from .agent_routing import route_supplements
+
+            if deliveries := route_supplements(service, context, state, batch):
+                batch = {**batch, "investigation_messages": deliveries}
         if cancelled():
             raise RequestError("CONTROL_CANCELLED", "routing was interrupted before commit")
         receipt = _receipt(identity, batch)

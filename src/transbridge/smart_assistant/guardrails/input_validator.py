@@ -23,7 +23,10 @@ class InputValidationGuard(GuardMiddleware):
     Display escaping belongs to the renderer, and file access is authorized below.
     """
 
-    def __init__(self, max_input_size: int = _MAX_INPUT_SIZE, max_depth: int = _MAX_RECURSION_DEPTH):
+    def __init__(
+        self, max_input_size: int = _MAX_INPUT_SIZE, max_depth: int = _MAX_RECURSION_DEPTH, *, registry=ToolRegistry
+    ):
+        self._registry = registry
         self._max_size = max_input_size
         self._max_depth = max_depth  # M18: 递归深度上限
 
@@ -38,7 +41,7 @@ class InputValidationGuard(GuardMiddleware):
                 json_pointer=error.pointer,
                 validation_issues=[error.to_dict()],
             )
-        spec = ToolRegistry.get(step.get("tool", ""))
+        spec = self._registry.get(step.get("tool", ""))
         if spec is not None:
             if not spec.available:
                 return GuardResult(
@@ -46,7 +49,13 @@ class InputValidationGuard(GuardMiddleware):
                     f"工具能力不可用: {spec.unavailable_reason}",
                     code="CAPABILITY_UNAVAILABLE",
                 )
-            schema_errors = validate_arguments(spec.parameters, args)
+            parameters = spec.parameters
+            if step.get("tool") == "edit_translation":
+                from ..agent_edit_review import has_agent_review, investigation_schema
+
+                if has_agent_review(ctx):
+                    parameters = investigation_schema(parameters)
+            schema_errors = validate_arguments(parameters, args)
             if schema_errors:
                 error = schema_errors[0]
                 return GuardResult(

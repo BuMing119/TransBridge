@@ -66,8 +66,11 @@ class RequestDeletionCoordinator:
         self.runtime = runtime
 
     def prepare(self, context, *, command_id: str) -> DeletionReadiness:
+        from .agent_recovery import recover_agent_results
+
         def prepare(state):
             updated = prepare_session_deletion(state, context.session_id, command_id)
+            recover_agent_results(self.service, context, updated)
             state.clear()
             state.update(updated)
 

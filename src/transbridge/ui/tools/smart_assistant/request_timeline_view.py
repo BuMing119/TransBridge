@@ -50,6 +50,9 @@ _OPERATIONS = {
     "task.pause": "用户已暂停后台任务",
     "task.resume": "用户已恢复后台任务",
     "task.cancel": "用户已发送后台任务取消信号",
+    "agent.pause": "已请求暂停调查",
+    "agent.resume": "已请求继续调查",
+    "agent.cancel": "已请求停止调查",
     "answer.committed": "回答已保存",
     "task.result": "已记录后台任务结果",
     "recovery.checked": "已核对恢复状态",
@@ -70,6 +73,8 @@ _STATES = {
     "waiting": "等待处理",
     "satisfied": "已完成",
     "outcome_unknown": "执行结果待核对",
+    "partial": "部分完成",
+    "interrupted": "已中断",
 }
 _WAITING = {
     "approval": "等待批准",

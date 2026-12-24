@@ -26,6 +26,8 @@ class SkillSpec:
     prompt_template: str = ""
     allowed_tools: list[str] = field(default_factory=list)
     source_path: Path | None = None
+    allowed_declared: bool = False
+    delegation_only: bool = False
 
     @property
     def slug(self) -> str:
@@ -50,6 +52,12 @@ class SkillLoader:
             trigger = data.get("trigger", {})
             prompt = data.get("prompt", {})
             tools = data.get("tools", {})
+            for names in (tools.get("allowed", []), trigger.get("requires_tools", [])):
+                if not isinstance(names, list) or not all(isinstance(n, str) and n.strip() for n in names):
+                    raise ValueError("技能工具限制必须是非空名称组成的列表")
+            for flag in (meta.get("enabled", True), meta.get("delegation_only", False)):
+                if not isinstance(flag, bool):
+                    raise ValueError("技能开关必须是布尔值")
 
             # m39: 限制 prompt_template 长度，防止恶意 TOML 注入超长 prompt
             prompt_template = prompt.get("template", "")
@@ -72,6 +80,8 @@ class SkillLoader:
                 required_tools=trigger.get("requires_tools", []),
                 prompt_template=prompt_template,
                 allowed_tools=tools.get("allowed", []),
+                allowed_declared="allowed" in tools,
+                delegation_only=meta.get("delegation_only", False),
                 source_path=path,
             )
         except Exception as exc:

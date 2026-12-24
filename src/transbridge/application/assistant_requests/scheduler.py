@@ -1,6 +1,7 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Event-driven foreground turn leasing and evidence-backed answer completion."""
 
+from collections.abc import Mapping
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 from threading import RLock
@@ -62,6 +63,11 @@ def ready_item_ids(request: UserRequest) -> tuple[str, ...]:
         and set(i.dependencies) <= satisfied
         and i.item_id not in active_items
     )
+
+
+def next_execution_item(request: UserRequest, ready):
+    """The foreground lease and its tools must target the same single execution item."""
+    return next((i for i in request.items if i.kind == ItemKind.EXECUTION and i.item_id in ready), None)
 
 
 class RequestScheduler:
@@ -134,6 +140,7 @@ class RequestScheduler:
         *,
         priority_request_ids: tuple[str, ...] = (),
         allowed_tools: tuple[str, ...] = (),
+        tools_by_request: Mapping[str, tuple[str, ...]] | None = None,
         automatic: bool = True,
     ) -> TurnSelection | None:
         with self._lock:
@@ -155,11 +162,9 @@ class RequestScheduler:
                 return None
             request = candidates[0]
             ready = set(ready_item_ids(request))
-            execution_items = [i.item_id for i in request.items if i.item_id in ready and i.kind == ItemKind.EXECUTION]
+            execution = next_execution_item(request, ready)
             admitted_items = tuple(
-                i.item_id
-                for i in request.items
-                if i.item_id in ready and (i.kind == ItemKind.ANSWER or i.item_id == execution_items[0])
+                i.item_id for i in request.items if i.item_id in ready and (i.kind == ItemKind.ANSWER or i is execution)
             )
             lease = self._acquire(
                 session_id,
@@ -168,7 +173,9 @@ class RequestScheduler:
                 request_revision=request.revision,
                 ready_item_ids=admitted_items,
                 request_lease_epoch=request.lease_epoch,
-                allowed_tools=allowed_tools,
+                allowed_tools=allowed_tools
+                if tools_by_request is None
+                else tools_by_request.get(request.request_id, allowed_tools),
                 scope=request.scope,
             )
             if lease is None:

@@ -6,6 +6,7 @@ from dataclasses import replace
 import json
 from uuid import uuid4
 
+from transbridge.application.assistant_requests.agent_access import is_agent_page
 from transbridge.application.assistant_requests.models import digest
 from transbridge.application.assistant_requests.skill_context import skill_messages
 
@@ -13,6 +14,7 @@ from .models import ContextEpoch, FrozenContextItem, PreparationWait, encode, st
 from .protocol import normalize_records, protocol_groups
 
 _KEYS = ("role", "content", "tool_calls", "tool_call_id", "name", "provider_content")
+_AGENT_RUN = "agent-run:"
 _STATUS_KEYS = (
     "success",
     "status",
@@ -65,7 +67,7 @@ def related_history(history, request, requests, owners, previous=None):
     permitted = [
         r
         for r in authorized_records(history, parent, owners)
-        if r["role"] in {"user", "assistant"} and r.get("content")
+        if r["role"] in {"user", "assistant"} and r.get("content") and not is_agent_page(r)
     ]
     if previous:
         permitted = [r for r in permitted if prefix + r["message_id"] in known]
@@ -127,6 +129,38 @@ def project_result(record, *, threshold=6000):
     return message
 
 
+def _decision_runs(state):
+    yield from (agent["run_id"] for agent in state.get("agents", ()))
+    yield from (ref["run_id"] for ref in state.get("investigation_edits", {}).get("selected", ()))
+
+
+def agent_background_refs(items):
+    """Keep the original grants for decision snapshots after their text has been summarized."""
+    return tuple(
+        dict.fromkeys(
+            _AGENT_RUN + run_id
+            for item in items
+            if item.kind == "state"
+            for run_id in _decision_runs(state_material(item)[1])
+        )
+    )
+
+
+def _check_agent_material(records, states, summaries, verify):
+    pages = [record for record in records if is_agent_page(record)]
+    runs = {run_id for state in states for run_id in _decision_runs(state)}
+    runs.update(
+        ref.removeprefix(_AGENT_RUN)
+        for segment in summaries
+        for ref in segment.background_refs
+        if ref.startswith(_AGENT_RUN)
+    )
+    if pages or runs:
+        if verify is None:
+            raise PreparationWait("CONTEXT_SCOPE_CHANGED", "当前上下文无法核验调查材料权限。")
+        verify(pages, runs)
+
+
 def append_context(
     history,
     request,
@@ -137,9 +171,16 @@ def append_context(
     owners=None,
     summaries=(),
     verified_immutable=False,
+    verify_agents=None,
 ):
     records = authorized_records(history, request, owners)
     states = [state_material(i) for i in previous.items if i.kind == "state"] if previous else []
+    _check_agent_material(
+        records,
+        [required_state, *(state for _, state in states)],
+        previous.summaries if previous else summaries,
+        verify_agents,
+    )
     sequence = max((number for number, _ in states), default=0)
     # ConversationManager replaces its sole system message. Old revisions remain in the
     # factual transcript, but only the newest rule snapshot belongs to the active prompt.

@@ -6,9 +6,11 @@ import hashlib
 import json
 
 from transbridge.application.assistant_requests.admission import validate_turn
+from transbridge.application.assistant_requests.agent_access import require_agent_access
+from transbridge.application.assistant_requests.agent_results import agent_index
 from transbridge.application.assistant_requests.models import RequestError
 
-STATE_SECTIONS = ("items", "effects", "evidence", "dispatches", "selection")
+STATE_SECTIONS = ("items", "effects", "evidence", "dispatches", "selection", "agents")
 STATE_RETRIEVAL_TOOL = "read_request_state"
 
 
@@ -32,6 +34,12 @@ def state_section(service, context, admission, section):
             for entry in state.get("ingress", ())
             if entry["message_id"] in request.source_message_ids
         ]
+    elif section == "agents":
+        value = agent_index(request, state)
+        for row in value:
+            require_agent_access(service, context, request.request_id, row["run_id"], state=state)
+    elif section == "dispatches":
+        value = [entry for entry in request.to_dict()["dispatches"] if "delegation" not in entry]
     else:
         value = [asdict(record) for record in getattr(request, section)]
     text = json.dumps(value, ensure_ascii=False, sort_keys=True)

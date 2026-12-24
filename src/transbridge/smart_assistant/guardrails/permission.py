@@ -10,13 +10,16 @@ logger = logging.getLogger(__name__)
 
 
 class PermissionGuard(GuardMiddleware):
-    def __init__(self, enable_admin_confirm: bool = True, write_require_confirm: bool = False):
+    def __init__(
+        self, enable_admin_confirm: bool = True, write_require_confirm: bool = False, *, registry=ToolRegistry
+    ):
+        self._registry = registry
         self._enable_admin_confirm = enable_admin_confirm
         self._write_require_confirm = write_require_confirm
 
     def before_execute(self, step, ctx) -> GuardResult:
         tool_name = step.get("tool", "")
-        spec = ToolRegistry.get(tool_name)
+        spec = self._registry.get(tool_name)
         if spec is None:
             logger.warning("PermissionGuard: 未知工具 %s", tool_name)
             return GuardResult(False, f"未知工具: {tool_name}")

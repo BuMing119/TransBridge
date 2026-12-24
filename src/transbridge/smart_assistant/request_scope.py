@@ -5,10 +5,15 @@ from copy import deepcopy
 from dataclasses import replace
 import json
 
+from transbridge.application.assistant_agents.scope import AgentScope
 from transbridge.application.assistant_requests.models import RequestError
 from transbridge.application.assistant_requests.source_input_selection import repaired_selection
 from transbridge.application.io.identity import EntryKey
 from transbridge.application.translation.entry_alias import ai_entry_key
+from transbridge.application.translation.terminology_run_snapshot import (
+    FrozenTerminologyRunSnapshot,
+    TerminologyRunSnapshotFactory,
+)
 
 _IDENTITY_FIELDS = (("active_version_identity", "_target_version_identity"),)
 WORKBENCH_SCOPE_TOOLS = frozenset({
@@ -39,6 +44,66 @@ def execution_version(context, previous: str = "") -> str:
     if override is not None:
         version["source_input_selection"] = deepcopy(override)
     return json.dumps(version)
+
+
+def capture_agent_scope(context, *, terminology=None, plugin_id: str | None = None) -> AgentScope:
+    """Capture once after apply_captured_scope. Never resolve a later UI selection."""
+    from .tools.workbench_rows import check_workbench_source
+
+    check_workbench_source(context, context.app_context)
+    collection = getattr(context, "_source_input_full_collection", None)
+    if collection is None:
+        collection = context._target_collection
+    if collection is None or collection is not context.app_context.collection:
+        raise ValueError("原调查来源已被替换")
+    revision = collection.collection_revision
+    journal = getattr(collection, "change_journal", None)
+    stamp = journal.version if journal is not None else None
+    identity = context._target_workbench_source or {}
+    # ExecutionContext forwards missing attributes to the live workbench.
+    selected = vars(context).get("selected_entries")
+    keys = None if selected is None else tuple(entry.identity for entry in selected)
+    namespace = identity.get("namespace")
+    if not namespace and keys:
+        namespace = keys[0].namespace.value
+    if any(key.namespace.value != namespace for key in keys or ()):
+        raise ValueError("原选区包含其他来源的词条")
+    source_id = identity.get("source_id") or namespace or context._target_source_key
+    version = context._target_version_identity
+    if terminology is not None:
+        if not version:
+            raise ValueError("缺少术语所需的工程版本")
+        if not isinstance(terminology, FrozenTerminologyRunSnapshot):
+            terminology = TerminologyRunSnapshotFactory(terminology).freeze(*version)
+        if (terminology.ref.local_project_id, terminology.ref.local_variant_id) != version:
+            raise ValueError("术语快照与调查的工程版本不符")
+    if callable(freeze := getattr(collection, "freeze_agent_reader", None)):
+        read, current = freeze()
+    else:
+
+        def read(keys):
+            return (entry for key in keys if (entry := collection.get(key)) is not None)
+
+        def current():
+            return collection.collection_revision == revision and (journal is None or journal.version == stamp)
+
+    if collection.collection_revision != revision:
+        raise ValueError("调查范围捕获期间数据已变化")
+    return AgentScope(
+        source_id=source_id,
+        version=json.dumps([
+            version,
+            context._target_project_revision,
+            context._target_variant_revision,
+            revision.value,
+            stamp,
+        ]),
+        keys=keys,
+        read_batch=read,
+        current=current,
+        terminology=terminology,
+        plugin_id=plugin_id,
+    )
 
 
 def with_scope_change(request, context, field, state):

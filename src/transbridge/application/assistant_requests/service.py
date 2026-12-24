@@ -126,7 +126,10 @@ class RequestService:
         return stage_transcript(prepared, records, self.transcript_store, visible_messages=visible)
 
     def save_history(self, context: RequestContext, records: list[dict], *, request_id: str | None = None) -> None:
+        from .history import published_history
+
         def apply(state):
+            published = published_history(records, state)
             if request_id:
                 if not any(r.request_id == request_id for r in self.requests(state)):
                     raise RequestError("REQUEST_SCOPE_MISMATCH", "unknown request result owner")
@@ -136,7 +139,7 @@ class RequestService:
                 recorded = set(state.get("recorded_ids", ())) | {
                     record.get("message_id") for record in snapshot.backend_messages()
                 }
-                for record in records:
+                for record in published:
                     if record.get("role") in {"assistant", "tool"} and record.get("message_id") not in recorded:
                         message_owners.setdefault(record["message_id"], request_id)
                     is_result = record.get("role") == "tool" or (
@@ -153,7 +156,7 @@ class RequestService:
                         and record.get("message_id") not in owners
                     ):
                         owners[record["message_id"]] = request_id
-            state["recorded_ids"] = [r["message_id"] for r in records if r.get("message_id")]
+            state["recorded_ids"] = [r["message_id"] for r in published if r.get("message_id")]
 
         self.transact(context, apply, history=records)
 
@@ -166,6 +169,8 @@ class RequestService:
         state = snapshot.assistant_data()
         if state.get("result_owners", {}).get(message_id) != request_id:
             raise RequestError("REQUEST_SCOPE_MISMATCH", "result does not belong to this request")
+        from .agent_access import require_page_access
+
         records = snapshot.backend_messages()
         if self.transcript_store is not None:
             from .transcript import TranscriptManifest
@@ -176,6 +181,7 @@ class RequestService:
         message = next((m for m in records if m.get("message_id") == message_id), None)
         if message is None:
             raise RequestError("ARTIFACT_UNAVAILABLE", "the original result is unavailable")
+        require_page_access(self, context, request_id, state, {**message.get("metadata", {}), **message})
         content = str(message.get("content", ""))
         return {
             "message_id": message_id,
@@ -186,6 +192,7 @@ class RequestService:
 
     def ensure_recovered(self, context: RequestContext, *, live_job_ids=(), proven_outcomes=None) -> dict:
         """Revalidate persisted request authority once per service/Session lifetime."""
+        from .agent_recovery import recover_agent_results
         from .management import recover_session_requests
 
         with self._lock:
@@ -195,6 +202,8 @@ class RequestService:
             if current.get("requests"):
 
                 def apply(state):
+                    # A durably observed native outcome takes precedence over a missing worker.
+                    recover_agent_results(self, context, state)
                     recovered = recover_session_requests(state, live_job_ids, proven_outcomes)
                     state.clear()
                     state.update(recovered)

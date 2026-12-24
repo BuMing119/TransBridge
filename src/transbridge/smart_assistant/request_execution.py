@@ -35,6 +35,8 @@ from transbridge.application.assistant_requests.step_execution import (
 )
 from transbridge.application.io.publish import CommitDecision
 
+from .agent_edit_review import ApprovedEdits, edit_approval_id
+from .request_protocol import CONTROL_TOOLS
 from .request_scope import WORKBENCH_SCOPE_TOOLS, apply_captured_scope, execution_version, with_scope_change
 
 
@@ -55,6 +57,7 @@ class RequestExecutionGate:
         self.context = context
         self.admission = admission
         self.background = background
+        self.approved_edits: ApprovedEdits | None = None
         self.dispatch_id = dispatch_id or uuid4().hex
         self._handles: dict[str, EffectHandle] = {}
         self._contexts: dict[str, object] = {}
@@ -78,9 +81,11 @@ class RequestExecutionGate:
 
     def for_dispatch(self):
         self._validate(self.current_request(), "propose_plan", require_allowed=False)
-        return RequestExecutionGate(
+        gate = RequestExecutionGate(
             self.service, self.context, self.admission, background=True, dispatch_id=self.dispatch_id
         )
+        gate.approved_edits = self.approved_edits
+        return gate
 
     def _validate(self, request, tool_name: str, *, require_allowed: bool = True):
         if self.service.step_receipts.has_pending(self.context, request.request_id):
@@ -108,7 +113,7 @@ class RequestExecutionGate:
     def before(self, tool_name: str, args: dict, execution_context) -> EffectHandle:
         from .tool_registry import ToolRegistry
 
-        if tool_name in {"submit_request_routing", "report_answer_coverage"}:
+        if tool_name in CONTROL_TOOLS:
             raise RequestError("REQUEST_PROTOCOL_INVALID", "control calls cannot execute as business tools")
         if set(args) & {
             "assistant_execution_ref",
@@ -173,6 +178,7 @@ class RequestExecutionGate:
 
             def prepare(request):
                 self._validate(request, tool_name)
+                approval_id = edit_approval_id(request, items, tool_name, args, execution_context, self.approved_edits)
                 # Background work carries a previously admitted plan lease, not a new foreground slot.
                 scheduler = self.service.scheduler if not self.background else _DispatchLease(self)
                 prepared = prepare_effect(
@@ -183,6 +189,7 @@ class RequestExecutionGate:
                     operation={"tool": tool_name, "arguments": args},
                     tool_name=tool_name,
                     scheduler=scheduler,
+                    approval_id=approval_id,
                 )
                 return activate_effect(prepared, effect_id)
 
@@ -208,10 +215,8 @@ class RequestExecutionGate:
         if not steps:
             raise RequestError("REQUEST_PROTOCOL_INVALID", "business step batch must not be empty")
         for step in steps:
-            if step.get("tool") not in self.admission.allowed_tools or step.get("tool") in {
-                "submit_request_routing",
-                "report_answer_coverage",
-                "propose_plan",
+            if step.get("tool") not in self.admission.allowed_tools or step.get("tool") in CONTROL_TOOLS | {
+                "propose_plan"
             }:
                 raise RequestError("REQUEST_PROTOCOL_INVALID", "control or unadmitted tool in business batch")
         self._prepared_step_specs = tuple((str(step["tool"]), digest(step.get("args", {}))) for step in steps)

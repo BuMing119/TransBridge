@@ -1,11 +1,20 @@
+from contextlib import closing, contextmanager
 from dataclasses import replace
 import json
 from pathlib import Path
+from threading import Event
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
+from transbridge.application.translation.ai_request_budget import AiRequestBudget, AiRequestCancelledError
+from transbridge.infra.assistant_prompt_cache import decorate_assistant_messages
+from transbridge.infra.limited_llm_client import LimitedLLMClient
+from transbridge.infra.llm_client import AnthropicClient, OpenAICompatibleClient
 from transbridge.infra.llm_tool_calling import LlmTurn
-from transbridge.infra.llm_usage import LlmUsage, UsageAttempt, single_attempt_client
+from transbridge.infra.llm_transport import LLMClient
+from transbridge.infra.llm_usage import LlmUsage, UsageAttempt, single_attempt_client, supports_send_permit
 from transbridge.smart_assistant.observability.models import TokenStats
 
 
@@ -117,3 +126,118 @@ def test_sdk_retry_copy_retains_original_client_and_sets_zero_retries():
     assert copy.retries == 0
     assert original.retries == 4
     assert copy.http is original.http
+
+
+def test_admission_requires_explicit_keyword_support_and_cannot_fall_back_to_text():
+    class TextClient(LLMClient):
+        def chat(self, messages, max_tokens=0):
+            pytest.fail("the text fallback is not permission-aware")
+
+    def positional(send_permit, /, **kwargs):
+        pass
+
+    def aware(*, send_permit=None):
+        pass
+
+    client = TextClient()
+    assert supports_send_permit(aware)
+    assert not supports_send_permit(positional)
+    assert not supports_send_permit(lambda **kwargs: None)
+    assert not supports_send_permit(client.chat_stream_with_tools)
+    with pytest.raises(TypeError, match="send_permit"):
+        client.chat_stream_with_tools([], 12, [], lambda _: None, send_permit=aware)
+
+
+@pytest.mark.parametrize("provider", ["openai", "anthropic"])
+@pytest.mark.parametrize("blocked", ["paused", "cancelled", "revoked", "budget exhausted"])
+def test_compatibility_retry_is_reauthorized_after_releasing_the_first_slot(monkeypatch, provider, blocked):
+    class Rejected(RuntimeError):
+        status_code = 400
+
+    budget = AiRequestBudget(1)
+    attempts, records, settlements = [], [], []
+    reason = None
+
+    @contextmanager
+    def permit(attempt):
+        assert budget.snapshot().in_flight == 1
+        attempts.append(attempt)
+        if reason:
+            raise PermissionError(reason)
+        yield
+
+    def settle(usage):
+        nonlocal reason
+        settlements.append(budget.snapshot().in_flight)
+        records.append(usage)
+        reason = blocked
+
+    def send(**kwargs):
+        assert budget.snapshot().in_flight == 1
+        assert kwargs["max_tokens"] == 12
+        assert len(attempts) == 1
+        if provider == "openai":
+            assert "stream_options" in kwargs
+            raise Rejected("stream_options unsupported")
+        assert "cache_control" in kwargs
+        raise Rejected("cache_control unsupported")
+
+    wire = Mock(side_effect=send)
+    sdk = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=wire)),
+        messages=SimpleNamespace(stream=wire),
+        base_url="https://api.anthropic.com",
+    )
+    if provider == "openai":
+        monkeypatch.setattr("transbridge.infra.openai_client.create_http_client", Mock)
+        monkeypatch.setattr(OpenAICompatibleClient, "_make_client", lambda _: sdk)
+        delegate = OpenAICompatibleClient("test", "https://api.openai.com/v1", "gpt-4.1")
+    else:
+        monkeypatch.setattr("transbridge.infra.anthropic_client.create_http_client", Mock)
+        monkeypatch.setattr(AnthropicClient, "_make_client", lambda _: sdk)
+        delegate = AnthropicClient("test", "claude-sonnet-5-5")
+    messages = decorate_assistant_messages(
+        [{"role": "system", "content": "rules"}, {"role": "user", "content": "run"}], namespace="session"
+    )
+    with closing(delegate):
+        client = LimitedLLMClient(delegate, budget)
+        assert supports_send_permit(client.chat_stream_with_tools)
+        with pytest.raises(PermissionError, match=blocked):
+            client.chat_stream_with_tools(
+                messages, 12, [], lambda _: None, usage_callback=settle, purpose="agent", send_permit=permit
+            )
+    first, retry = attempts
+    assert retry.retry_of == first.attempt_id != retry.attempt_id
+    assert first.purpose == retry.purpose == "agent"
+    assert settlements == [0]
+    assert records == [first.result]
+    assert first.result.outcome == "error"
+    assert retry.result is None
+    assert wire.call_count == 1
+    assert budget.snapshot().in_flight == budget.snapshot().waiting == 0
+    assert delegate._active_requests == 0
+
+
+def test_cancellation_inside_permit_is_confirmed_unsent(monkeypatch):
+    cancel = Event()
+    monkeypatch.setattr("transbridge.infra.openai_client.create_http_client", Mock)
+    wire = Mock(side_effect=AssertionError("cancelled send reached SDK"))
+    sdk = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=wire)))
+    monkeypatch.setattr(OpenAICompatibleClient, "_make_client", lambda _: sdk)
+    attempts, records = [], []
+
+    @contextmanager
+    def permit(attempt):
+        cancel.set()
+        try:
+            yield
+        finally:
+            attempts.append(attempt)
+
+    with closing(OpenAICompatibleClient("test", "https://api.openai.com/v1", "gpt-4.1")) as delegate:
+        client = LimitedLLMClient(delegate, AiRequestBudget(1), cancel_event=cancel)
+        with pytest.raises(AiRequestCancelledError):
+            client.chat_stream_with_tools([], 12, [], lambda _: None, usage_callback=records.append, send_permit=permit)
+    assert attempts[0].send_started is False
+    assert not wire.called and not records
+    assert client.budget.snapshot().in_flight == 0

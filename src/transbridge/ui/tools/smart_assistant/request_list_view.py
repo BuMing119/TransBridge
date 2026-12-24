@@ -8,6 +8,7 @@ from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, 
 from transbridge.ui.foundation.components.review import style_review_list
 from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
 
+from .agent_progress_view import investigation_count
 from .request_progress_view import request_status
 from .submission_scope import SubmissionScopeView
 from .task_presentation import task_summary
@@ -27,6 +28,7 @@ class RequestListView(QWidget):
     undo_round = pyqtSignal()
     locate = pyqtSignal(object)
     review = pyqtSignal(str, bool)
+    investigations = pyqtSignal(str)
 
     def __init__(self, parent=None, *, theme=None):
         super().__init__(parent)
@@ -61,6 +63,9 @@ class RequestListView(QWidget):
         self.locate_button.clicked.connect(self._locate)
         actions.addWidget(self.locate_button)
         self._work_widgets.append(self.locate_button)
+        self.agent_button = QPushButton("调查进度与依据")
+        self.agent_button.clicked.connect(self._show_investigations)
+        actions.addWidget(self.agent_button)
         layout.addLayout(actions)
         history = QHBoxLayout()
         self.result_button = QPushButton("查看结果")
@@ -144,6 +149,8 @@ class RequestListView(QWidget):
             any(reason.startswith("dependency_failed:") for reason in task.waiting_reasons) for task in request.items
         )
         text = f"{request.goal}\n{task_summary(request, self._tasks)}"
+        if count := investigation_count(request):
+            text += f" · {count} 项调查"
         if dependency_failures:
             text += f" · {dependency_failures}项未执行：前置事项失败"
         if request.request_id in self.context_waits:
@@ -166,6 +173,12 @@ class RequestListView(QWidget):
         )
         self.controls["retry_context"].setVisible(bool(opened and request.request_id in self.context_waits))
         self.result_button.setVisible(request is not None and request.status not in {"open", "stopping"})
+        self.agent_button.setVisible(bool(request and investigation_count(request)))
+
+    def _show_investigations(self):
+        request = self._selected()
+        if request and investigation_count(request):
+            self.investigations.emit(request.request_id)
 
     def _locate(self):
         request = self._selected()

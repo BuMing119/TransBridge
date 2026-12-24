@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from transbridge.application.assistant_requests.task_controls import is_agent_job
 from transbridge.application.contracts import RequestContext
 from transbridge.application.tasks import JobState, OwnerRef, TaskAccessError, job_snapshot_to_view
 
@@ -46,6 +47,7 @@ class _ScopedTasks:
                 snapshot.ref.job_id: snapshot
                 for snapshot in self._projection.list(self._actor)
                 if BRIDGE_JOB_METADATA not in dict(snapshot.specification.metadata)
+                and not is_agent_job(snapshot.specification)
             }
             if self._actor is not None
             else {}
@@ -58,7 +60,7 @@ class _ScopedTasks:
                 return job_snapshot_to_view(self._projection.get(native.ref, self._actor))
             except TaskAccessError:
                 return {}
-        status = self._manager.get_status(task_id)
+        status = self._manager.get_status(task_id, ordinary_only=True)
         return status if not status.get("error") and task_scope_matches(status, self._bridge_scope) else {}
 
     def statuses(self) -> dict[str, dict]:
@@ -95,7 +97,7 @@ def control_tasks(args: dict, ctx, manager) -> ToolResult:
     if task_id:
         status = tasks.status(task_id)
         if not status:
-            return ToolResult.fail(f"任务不存在或已结束，或不属于当前会话: {task_id}")
+            return ToolResult.fail("任务不存在或已结束，或不属于当前会话")
         targets = [task_id]
         selected = {task_id: status}
     else:

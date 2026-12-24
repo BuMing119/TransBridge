@@ -239,7 +239,7 @@ class GraphExecutor:
     # ── 单步执行 ──────────────────────────────────────────────
 
     def _run_single(self, step: dict, *, node_id: str | None = None) -> StepResult:
-        """执行单个步骤。支持 Agent namespace 路由。"""
+        """执行单个步骤，旧图中的角色字段仅用于兼容。"""
         step_id = step["id"]
         tool_name = step.get("tool", "?")
         # C8: 虚拟起始节点 — 不触发回调也不查工具注册表
@@ -251,16 +251,12 @@ class GraphExecutor:
                 message="",
             )
         args = step.get("args", {})
-        agent_instance = step.get("_instance")
         agent_instance_id = step.get("agent_instance_id", "")
-        namespace = None
-        if agent_instance is not None and hasattr(agent_instance, "agent_spec"):
-            namespace = agent_instance.agent_spec.namespace
 
         self._emit(self._on_step_started, step_id, tool_name)
         start = time.monotonic()
 
-        spec = self._registry.get(tool_name, namespace=namespace)
+        spec = self._registry.get(tool_name, namespace=None)
         if spec is None:
             return StepResult(
                 step_id=step_id,
@@ -275,7 +271,7 @@ class GraphExecutor:
         from transbridge.smart_assistant.tools.base import ExecutionContext
         from transbridge.smart_assistant.tools.task_manager import TaskManager
 
-        raw_ctx = agent_instance.ctx if agent_instance is not None else self._ctx
+        raw_ctx = self._ctx
         if isinstance(raw_ctx, ExecutionContext):
             # Preserve the admitted owner/request and captured mutation target across graph steps.
             exec_ctx = copy(raw_ctx)
@@ -447,8 +443,6 @@ class GraphExecutor:
                 "args": node.args,
                 "retry": node.retry,
                 "agent": node.agent,
-                "agent_instance_id": "",
-                "_instance": None,
             }
             return self._run_single(step, node_id=node.node_id)
         elif isinstance(node, ConditionNode):
