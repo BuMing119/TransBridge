@@ -3,7 +3,7 @@
 **对应需求**: FR7.15 — Smart Assistant QA 审查修复
 **技术模块**: `smart_assistant/`、`ui/tools/smart_assistant/`、`infra/`
 **业务域**: AI 辅助翻译 — 安全/质量/性能修复
-**状态**: 部分已废除（2026-09-13）：Story-03 的旧记忆文件存储/检索方案、Story-05 的记忆线程/LRU/关闭逻辑及 Story-07 的旧记忆测试已废除；其他范围保持原状态。旧记忆及固定轮次裁剪（M10、max_turns/_trim 测试）已废除，相关设计仅保留为历史，不再实施或验收。
+**状态**: 部分已废除（2026-09-13）：Story-03 的旧记忆文件存储/检索方案、Story-05 的记忆线程/LRU/关闭逻辑及 Story-07 的旧记忆测试已废除；2026-12-24 Story-05 的 M7 由动态委派 S11 取代。其余范围保持原状态。旧记忆及固定轮次裁剪（M10、max_turns/_trim 测试）已废除，相关设计仅保留为历史，不再实施或验收。
 **创建日期**: 2026-05-12
 **更新日期**: 2026-05-13 (第四轮修复 + Phase 1 后端 QObject 解耦与栈溢出根治)
 **输入文档**: 
@@ -137,7 +137,7 @@
 
 **验收标准**:
 - **已废除（旧记忆）**：记忆持久化从 UI 线程移出：`MemoryStore.add()` 提交到后台队列，由专用 `QThread` 异步写入
-- [ ] `AgentWorker.cancel()` 可中断正在执行的工具调用（通过 `_cancelled` 标志在工具执行循环中检查）
+- **M7 已取代**。旧代理线程已撤下。子运行取消按[动态委派计划](../assistant-agent-delegation/plan.md) S11 验收。
 - [ ] `ExecutionEngine._paused` 改为实例级属性（非类级），不同会话独立暂停
 - **已废除（旧记忆）**：`MemoryStore` 添加 `max_entries`（默认 1000）+ LRU 淘汰策略
 - **已废除（固定轮次窗口）**：`ConversationManager._trim()` 裁剪时同步移除 observation/plan_result 消息
@@ -148,7 +148,7 @@
 
 **实现步骤**:
 1. `memory_store.py:54-64` — 添加 `_write_queue` + `MemoryWriterThread(QThread)`，`add()` 只入队立即返回，后台线程批量写入 → `memory_store.py`
-2. `agent_worker.py:20-53` — `run()` 中在工具执行前后检查 `_cancelled` 标志 → `agent_worker.py`
+2. M7 仅保留历史问题编号，独立运行的控制由任务运行时承接。
 3. `execution_engine.py:179` — `_paused` 从类属性改为 `__init__` 中的实例属性 → `execution_engine.py`
 4. `memory_store.py` — 添加 `max_entries` 限制 + `_evict_lru()` → `memory_store.py`
 5. `conversation_manager.py:40-54` — `_trim()` 扩展为裁剪所有角色消息（含 tool/observation/system） → `conversation_manager.py`

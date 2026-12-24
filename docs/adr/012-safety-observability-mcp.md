@@ -57,7 +57,7 @@ class GuardMiddleware(ABC):
 # src/transbridge/smart_assistant/guardrails/permission.py
 
 class PermissionGuard(GuardMiddleware):
-    """权限分级检查：read 放行，write 可选确认，admin 强制确认"""
+    """入口和实例许可核验通过后，read 免确认，write 可选确认，admin 强制确认。"""
 
     def __init__(self, registry):
         self._registry = registry
@@ -277,7 +277,7 @@ class ToolSpec:
 
 | 级别 | 行为 | 示例工具 |
 |------|------|---------|
-| `read` | 直接放行，无需确认 | get_statistics, get_quality_report |
+| `read` | 入口与实例许可通过后免确认 | get_statistics, get_quality_report |
 | `write` | 放行；若 `require_confirmation=True` 则弹出确认 | start_translation, upload_entries |
 | `admin` | 始终要求确认，UI 端弹出授权对话框 | write_back |
 
@@ -285,7 +285,7 @@ class ToolSpec:
 
 ### 2. 可观测性：pyqtSignal 遥测管道
 
-**决策**: 不新建独立遥测系统。所有观测数据通过现有 ExecutionEngine 信号管道收集，构建 `ObservabilityCollector` 作为数据聚合层。
+**决策**。ObservabilityCollector 汇集任务事件、工具调用和模型用量。主会话与子运行按归属分别记录，界面订阅投影。
 
 #### 2.1 数据模型
 
@@ -422,7 +422,7 @@ data/projects/{project}/{variant}/observability/
 
 ### 3. MCP Server：stdio + ToolSpec 映射
 
-**决策**: MCP Server 通过标准输入输出流（stdio）对外暴露 ToolRegistry 中的工具，将 ToolSpec 映射为 MCP 协议格式。
+**决策**。MCP Server 通过 stdio 提供明确允许外部访问的业务工具。枚举和按名调用都检查入口许可。[ADR-057](057-assistant-agent-delegation.md) 的委派、子代理专用查询、结果回查及结束控制始终排除，read 标记和管理员白名单均不能改变此边界。
 
 #### 3.1 子包结构
 
@@ -526,7 +526,7 @@ class MCPServer:
                 "id": req_id,
             }
         try:
-            result = spec.execute(arguments, self._ctx)
+            result = execute_with_guardrails(spec, arguments, self._ctx).to_dict()
             return {
                 "jsonrpc": "2.0",
                 "result": {
@@ -546,24 +546,18 @@ class MCPServer:
             }
 
     def _is_exposed(self, spec) -> bool:
-        """根据配置决定工具是否对外暴露。"""
+        """入口许可先于读写等级。以下为策略示意。"""
+        if not spec.available or not self._exposure_policy.allows_mcp(spec):
+            return False
+        if spec.require_confirmation:
+            return False
         if spec.permission == "read":
             return True
         if spec.permission == "admin":
-            if not self._config.get("expose_admin_tools", False):
-                return False
-            whitelist = self._config.get("admin_tool_whitelist", "")
-            if whitelist:
-                return spec.name in [n.strip() for n in whitelist.split(",")]
-            return True
+            return False  # 当前 stdio 通道无法提供管理操作所需的确认
         if spec.permission == "write":
-            policy = self._config.get("write_tool_policy", "allow")
-            if policy == "deny":
-                return False
-            if policy == "require_confirm":
-                # MCP 通道无 UI 确认机制，静默拒绝
-                return False
-        return True
+            return self._config.get("write_tool_policy", "deny") == "allow"
+        return False
 ```
 
 #### 3.3 ToolSpec ↔ MCP 映射适配器
@@ -598,9 +592,9 @@ class MCPAdapter:
 ```
 
 **协议映射**:
-- MCP `initialize` → 返回 `protocolVersion: "2024-11-05"`，`capabilities.tools`
-- MCP `tools/list` → `ToolRegistry.list_all()` → 经 `_is_exposed()` 过滤 → MCPAdapter 转换为 MCP Tool JSON Schema
-- MCP `tools/call` → `ToolRegistry.get(name).execute(args, ctx)` → 包装为 MCP content 数组
+- MCP `initialize` 依 ADR-016 协商协议版本与能力。
+- MCP `tools/list` 使用正式入口的公开能力清单。兼容适配器从 ToolRegistry 选取候选定义，按上述策略过滤后生成 Schema。
+- MCP `tools/call` 按名称重新验证同一入口许可、当前可用性和通道策略，经共用护栏执行。正式入口未命中的名称禁止回退到兼容注册表。
 
 #### 3.4 安全约束
 
@@ -608,9 +602,9 @@ class MCPAdapter:
 
 | 权限级别 | GUI 模式 | MCP 模式 |
 |---------|---------|---------|
-| `read` | 直接放行 | 直接暴露 |
-| `write` | 放行（可选确认弹窗） | 可配置 `allow`/`deny`/`require_confirm`；`require_confirm` 等价于 `deny`（无 UI 通道） |
-| `admin` | 弹窗确认后放行 | 默认不暴露；需 `expose_admin_tools=true` + `admin_tool_whitelist` 白名单 |
+| `read` | 核准范围内免确认 | 仅公开已获该入口许可的工具 |
+| `write` | 放行（可选确认弹窗） | 默认拒绝。仅已获入口许可、明确配置 `allow` 且无需确认的工具可用 |
+| `admin` | 弹窗确认后放行 | 当前 stdio 入口拒绝。白名单不能代替入口许可或必要确认 |
 
 #### 3.5 INI 配置
 
@@ -620,12 +614,12 @@ enabled = false
 transport = stdio
 expose_admin_tools = false
 admin_tool_whitelist =
-write_tool_policy = allow    # allow | deny | require_confirm (等效 deny)
+write_tool_policy = deny
 ```
 
 **理由**:
 - stdio 传输是最通用的 MCP 传输方式，无需网络端口绑定或进程间通信，外部 MCP Client（如 Claude Desktop、VS Code Copilot）通过子进程方式接入
-- 安全策略在 MCP 通道中更保守：admin 工具默认不暴露，write 工具可配置拒绝
+- MCP 的 admin 与 write 默认拒绝。旧配置中的管理开关和白名单不能授权内部工具，无法完成确认时拒绝调用。
 - ToolSpec 到 MCP Tool 的映射通过独立 adapter 实现，方便未来支持 MCP 协议升级或额外的传输方式（如 HTTP SSE）
 
 ### 4. 子包结构汇总

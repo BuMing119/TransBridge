@@ -1,6 +1,6 @@
 # ADR-008: SmartAssistant 代码分层 — UI 与业务逻辑分离
 
-- **状态**: 部分已废除（2026-09-13）：旧 memory 子包布局及 D5 MemoryWriterThread 外提已废除；其他分层决策保持原状态。
+- **状态**。旧 memory 子包布局及 D5 已于 2026-09-13 废除。2026-12-24 多 Agent 分派决策由 [ADR-057](057-assistant-agent-delegation.md) 取代，其余分层决策保持原状态。
 - **日期**: 2026-05-10
 - **决策者**: BuMing
 - **对应需求**: [FR7.12](../requirements.md)
@@ -144,114 +144,11 @@ src/transbridge/smart_assistant/
 
 **原因**: Phase 1 四项能力正交，各为独立子包。按能力拆分子包避免平铺文件过多（当前 7 个，Phase 1 后 18+），保持可维护性。遵循 ADR-008 既有的「业务逻辑与 UI 分离」原则——4 个子包均属业务逻辑层，不引入 UI 依赖。
 
-### 更新: 2026-05-10 - Phase 2 多 Agent 协作架构：新增 agents/ 子包
+### 多 Agent 分派的历史决策与替代范围
 
-**决策**: 在 `src/transbridge/smart_assistant/` 下新增 `agents/` 子包，实现 FR7.13 Phase 2 的多 Agent 协作能力，引入 Agent 定义模型、注册表、调度编排与并行执行四大组件。
+2026-05-10 的设计按角色分组业务工具，试图通过命名空间和多个工作线程隔离项目。工具发现与角色元数据仍有兼容价值。原调度器和工作线程已在 [agent-tool-expansion S16](../../plans/agent-tool-expansion/plan.md) 清理，图节点保留的角色字段没有独立模型循环。
 
-**子包结构**:
-
-```
-src/transbridge/smart_assistant/agents/
-├── __init__.py               # 公开导出
-├── agent_spec.py             # AgentSpec + AgentInstance 数据类
-├── agent_registry.py         # AgentRegistry 注册/查询/启禁
-├── orchestrator.py           # 任务分解 + 调度映射 + 结果汇总
-└── agent_worker.py           # AgentWorker(QThread) 单个 Agent 执行线程
-```
-
-**核心数据模型**:
-
-(1) `AgentSpec` — Agent 定义模型（dataclass）:
-- `agent_id: str` — 唯一标识，如 `"translator"`, `"proofreader"`, `"orchestrator"`
-- `name: str` — 显示名称
-- `role: str` — 角色描述（一段话，注入 system prompt）
-- `namespace: str` — 工具命名空间，控制 ToolRegistry 可见范围
-- `tools: list[str]` — 关联工具名称列表
-- `skills: list[str]` — 关联 Skill ID 列表
-- `system_prompt: str` — Agent 专属 system prompt
-- `enabled: bool = True` — 启用/禁用开关
-
-(2) `AgentRegistry` — Agent 运行时注册表:
-
-```python
-class AgentRegistry:
-    def register(self, spec: AgentSpec) -> None
-    def get(self, agent_id: str) -> AgentSpec | None
-    def list_all(self) -> list[AgentSpec]
-    def list_enabled(self) -> list[AgentSpec]
-    def enable(self, agent_id: str) -> None
-    def disable(self, agent_id: str) -> None
-```
-
-(3) `AgentInstance` — Agent 实例与项目绑定（dataclass）:
-- `instance_id: str` — UUID，运行实例唯一标识
-- `agent_spec: AgentSpec` — 引用注册表中的 Agent 定义
-- `project_path: Path` — 绑定的项目目录
-- `ctx: AppContext` — 执行上下文，创建时绑定，生命周期内不变
-
-设计意图：同一 `AgentSpec` 可创建多个 `AgentInstance`，每个绑定到不同项目，支持多项目并行翻译。
-
-**ToolRegistry namespace 扩展**:
-
-扩展现有 `ToolRegistry`（`smart_assistant/tool_registry.py`），增加 namespace 参数，实现工具按 Agent 隔离:
-
-```python
-class ToolRegistry:
-    def register(self, spec: ToolSpec, namespace: str = "default") -> None
-    def get(self, name: str, namespace: str | None = None) -> ToolSpec | None
-    def list_namespace(self, namespace: str) -> list[ToolSpec]
-    def list_all_namespaces(self) -> dict[str, list[ToolSpec]]
-```
-
-权限模型: `namespace=None` 表示全部可见（编排 Agent 特权）；指定 namespace 时仅返回该空间内的工具。
-
-**编排 Agent 调度模型**:
-
-Orchestrator Agent 负责多 Agent 协作的全流程调度:
-
-1. **任务分解**: 接收用户请求 → LLM 分解为子任务列表
-2. **子任务格式**: `{task_id, agent_type, action, input_data, depends_on}`
-3. **调度映射**: 将子任务映射为 `ExecutionEngine` 的 step dict（扩展 `agent` 字段，指向目标 `agent_type`）
-4. **结果汇总**: 所有子任务完成后，汇总各 Agent 输出为最终结果
-
-**预置 Agent 定义**:
-
-| agent_id | namespace | 工具 | 可见范围 |
-|---|---|---|---|
-| `translator` | `"translator"` | translate_text, lookup_term, search_memory | 仅 translation 命名空间 |
-| `proofreader` | `"proofreader"` | check_consistency, validate_format, search_memory | 仅 proofreading 命名空间 |
-| `orchestrator` | `None`(全部) | decompose_task, summarize_results, search_memory | 全部命名空间 |
-
-- `translator` 关联 skills: `["translate_with_terms"]`
-- `proofreader` 和 `orchestrator` 的 skills 初始为空列表
-
-**AgentWorker 接口契约**:
-
-- 继承 `QThread`，遵循 ADR-004 异步模式
-- 信号: `progress(str)` 进度报告、`finished(StepResult)` 执行完成、`error(str)` 错误通知
-- 多个 `AgentWorker` 实例通过 `ExecutionEngine` 内部的 `ThreadPoolExecutor` 并行调度
-- `AgentInstance.ctx` 在实例创建时绑定，整个生命周期不可变
-
-**子包间依赖关系**:
-
-```
-agents/
-├── agent_spec        →  (无内部依赖)
-├── agent_registry    →  agent_spec
-├── orchestrator      →  agent_registry, execution_engine (smart_assistant), tool_registry (smart_assistant)
-└── agent_worker      →  agent_spec, agent_registry, tool_registry (smart_assistant), skills/skill_executor
-```
-
-agents/ 子包依赖 smart_assistant/ 层级的 execution_engine 和 tool_registry，以及 skills/ 子包的 skill_executor，但不依赖 UI 层。
-
-**原因**: Phase 2 多 Agent 协作是 FR7.13 五项能力中唯一涉及"一组 Agent 并行/串行协作"的能力，天然需要独立的 Agent 定义与调度层。将 Agent 相关模型（AgentSpec/AgentInstance）、注册表（AgentRegistry）、编排器（Orchestrator）和工作者（AgentWorker）集中在 agents/ 子包中，与 Phase 1 的四个子包（skills/file_parser/memory/reflexion）平级，遵循单一职责原则。ToolRegistry 的 namespace 扩展以最小侵入方式实现工具隔离，无需新建独立的工具注册表。AgentInstance 的项目绑定机制复用现有 AppContext，避免引入新的上下文抽象。
-
-**影响**:
-- `smart_assistant/tool_registry.py` 的 `register`/`get` 方法签名变更，需新增 `namespace` 参数并增加 `list_namespace`/`list_all_namespaces` 方法。现有调用方（prompts.py、skills/skill_executor.py）需适配：无 namespace 需求的调用默认传 `"default"` 或保持 `namespace=None` 以获取全部工具
-- `smart_assistant/execution_engine.py` 的 step dict 扩展 `agent` 可选字段，StepResult 新增 `agent_instance_id` 字段用于追溯
-- `smart_assistant/__init__.py` 扩展导出列表，新增 `AgentSpec`, `AgentRegistry`, `AgentWorker`, `Orchestrator`
-- 预置 Agent 定义在 `AgentRegistry` 初始化时加载，不依赖外部配置文件
-- 与 Phase 1 子包的关系: `orchestrator` 依赖 `skills/skill_executor` 执行 skill；`agent_worker` 依赖 `reflexion/retry_handler` 实现失败重试；`agent_worker` 依赖 `memory/memory_retriever` 为 Agent 提供上下文召回
+2026-12-24 该节的固定编排角色、AgentWorker、共享 AppContext、图线程池调度及角色命名空间授权由 [ADR-057](057-assistant-agent-delegation.md) 取代。保留 AgentSpec、AgentInstance、AgentRegistry 的公开路径和已有检查点读取。业务工具仍按域组织，独立子运行通过应用层获得受限读能力。新行为按 [FR7.13.6](../requirements.md#fr7-13-6) 单独验收。
 
 ### 更新: 2026-05-22 - 超重文件拆分：模块与类粒度组织规范
 
@@ -595,5 +492,5 @@ UI/后端分离的历史方向继续有效，但仅移动目录不足以形成�
 - Smart Assistant 后端通过 application use case/ports 工作，不直接构造 AppContext、TaskManager 或具体业务客户端；
 - SessionManager/Controller 的权威状态进入 SessionAggregate，Panel 只在两阶段切换 commit 后更新 UI；
 - 状态转换使用显式 transition table/domain error，不使用可被 `python -O` 移除的 assert；
-- Agent、Graph 和工具任务共享 owner/run_id/互斥终态；Task Monitor 是只读 projection；
+- Agent、Graph 和工具任务遵循同一所有权校验与终态规则，每个子运行拥有独立 run_id。Task Monitor 只展示任务投影。
 - 现有 Controller、ToolRegistry 和 TaskManager 作为 compatibility facade 渐进迁移。

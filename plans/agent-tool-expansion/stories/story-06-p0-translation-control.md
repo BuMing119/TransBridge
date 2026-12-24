@@ -2,7 +2,7 @@
 
 **所属方案**: `plans/agent-tool-expansion/plan.md`
 **技术模块**: backend (smart_assistant/tools)
-**状态**: 已确认 (v2)
+**状态**。保留 v2 翻译启动设计。下文直接访问 TaskManager 的查询、暂停和停止设计仅供历史查阅。普通任务以 [FR9.3.8、FR9.3.9](../../../docs/requirements.md) 为准，委派按[动态委派计划](../../assistant-agent-delegation/plan.md) S08、S09、S11 验收。
 **创建日期**: 2026-05-11
 **更新日期**: 2026-05-11（v2: -pause_task(B5) +stop_all_tasks(E7)）
 

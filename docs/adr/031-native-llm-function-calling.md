@@ -33,21 +33,21 @@ Provider 适配器负责把统一历史转换为各自协议，并把流式事�
 
 ### 3. 原生调用接入现有执行管线
 
-ConversationOrchestrator 不再解析模型输出的 JSON 文本。普通 Provider tool calls 被归一化为现有 ReAct `steps`，其中保留 `tool_call_id`，再交给 SessionController、确认卡和 ToolExecutionHandler。
+先校验轮次和控制协议。路由、问答完成、受限回查和委派由独立控制分支处理。只有普通业务调用归一化为 ReAct `steps`，保留 `tool_call_id`，再交给 SessionController、确认卡和 ToolExecutionHandler。
 
-计划模式通过保留控制工具 `propose_plan` 表达。该工具的参数携带既有 `steps + depends_on`，Orchestrator 将其映射回 PlanCard 与 GraphExecutor。单轮不得混合 `propose_plan` 与普通业务工具；混合时关闭全部调用并作为协议错误处理。
+`propose_plan` 通过 `steps + depends_on` 提交既定工具图。一个控制调用独占该轮，计划步骤只接受已接纳的业务工具。混调、嵌入委派或阶段不符时关闭调用并返回协议错误。
 
 模型返回的普通文本即使看起来像旧 `steps` JSON，也只能作为文本显示，不得执行。
 
 ### 4. 每个调用 ID 必须闭环
 
-工具成功、工具失败、未知工具、权限拒绝、用户取消和会话恢复时，都必须为每个未完成调用写入恰好一个工具结果。OpenAI 使用 `tool_call_id`，Anthropic 转换为 `tool_use_id`。
+工具成功、工具失败、未知工具、权限拒绝、用户取消和会话恢复时，都必须为每个未完成调用写入恰好一个工具结果。OpenAI 使用 `tool_call_id`，Anthropic 转换为 `tool_use_id`。 按 [ADR-057](057-assistant-agent-delegation.md)，`delegate_agents` 以受理或拒绝回执关闭本次调用。后台终态由请求状态和结果引用传递，禁止给原 ID 追加第二条结果。
 
 工具结果写回 LLM 的内容使用限长、脱敏、合法 JSON；完整结构化结果仍由现有观察收集器保存。UI 只展示摘要。
 
 ### 5. 保留分层工具发现与运行时护栏
 
-首轮只暴露高频核心工具、`get_tool_help` 和 `propose_plan`。调用 `get_tool_help(namespace=...)` 后，会话记录已加载 namespace，后续轮次才向 Provider 暴露对应工具的完整 JSON Schema。这延续 FR11 的 token 优化，并规避 Anthropic strict 工具数量限制。
+路由阶段只提供 `submit_request_routing`。主执行阶段提供核心工具、`get_tool_help`、`propose_plan` 与当前可用的请求控制，按主会话已加载的命名空间补充 Schema。委派仅在能力可用且已授权时提供。子运行只接收核准的查询与 `finish_agent`，不继承主会话的全局发现能力。
 
 Provider Schema 是生成约束，不替代应用内 JSON Schema 校验、权限检查、确认授权和执行隔离。
 

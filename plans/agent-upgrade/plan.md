@@ -3,9 +3,9 @@
 **对应需求**: FR7.13
 **技术模块**: smart_assistant + infra
 **业务域**: AI 辅助翻译
-**状态**: 部分已废除（2026-09-13）：Story-04 长期记忆整体已废除；其他 Story 保持原状态。旧记忆相关设计仅保留为历史，不再实施或验收。
+**状态**　Story-04 旧记忆已废除。2026-12-24 Story-06 的角色分派与 Story-07 的运行方案由[动态委派计划](../assistant-agent-delegation/plan.md)取代。Story-12 的工具公开范围改按 [ADR-012](../../docs/adr/012-safety-observability-mcp.md) 验收，原按权限等级自动公开的条件废止。其他 Story 保持原状态。
 **创建日期**: 2026-05-10
-**更新日期**: 2026-05-10（追加 Phase 2）
+**更新日期** 2026-12-24
 
 ## 功能边界
 
@@ -16,10 +16,10 @@
 - 已废除：长期记忆（原 FAISS 向量存储 + JSON 元数据 + 两阶段召回，不再属于实施范围）
 - Reflexion 自纠错（工具失败→LLM分析→重试 max 3 次）
 
-### 范围内 (Phase 2 — 待实现，分三批)
+### 范围内（原 Phase 2，按下列子项维护）
 
 **第一批（P0 — 核心能力）**:
-- 多 Agent 协作（AgentSpec/AgentRegistry/Orchestrator/AgentWorker + ToolRegistry namespace + 多项目并行）
+- 保留工具命名空间与角色元数据的兼容。独立子运行转入新计划。
 - 安全护栏（GuardMiddleware 中间件链 + 权限三级 + 输入输出校验 + 确认信号）
 
 **第二批（P1 — 基础设施增强）**:
@@ -155,49 +155,13 @@
 
 ## Phase 2 Story 清单
 
-### Story-06: 多 Agent 基础设施
+### Story-06 多 Agent 基础设施（部分被取代）
 
-**Phase**: P0 第一批 | **预估**: 2.5h | **状态**: 📝
-**对应需求**: FR7.13.6 | **架构引用**: ADR-008（agents/ 子包更新）
-**详细文档**: `plans/agent-upgrade/stories/story-06-agent-infrastructure.md`
+保留 [S06](stories/story-06-agent-infrastructure.md) 的公开类型、命名空间查询与旧预设读取。角色与命名空间不授予运行权限。权限和模板迁移由[动态委派计划](../assistant-agent-delegation/plan.md)的 S04、S15、S18 覆盖。
 
-**验收标准**:
-- [ ] `AgentSpec` 数据类（agent_id/name/role/namespace/tools/skills/system_prompt/enabled）
-- [ ] `AgentInstance` 数据类（instance_id/agent_spec/project_path/ctx），支持同类型多实例
-- [ ] `AgentRegistry` 类（register/get/list_all/list_enabled/enable/disable）
-- [ ] `ToolRegistry` namespace 扩展：`register(name, spec, namespace)` / `get(name, namespace)` / `list_namespace(ns)` / `list_all_namespaces()`
-- [ ] `namespace=None` 时返回全部工具（编排 Agent 特权）
-- [ ] `agents/__init__.py` 导出 5 个公开符号
-- [ ] 3 个预置 Agent 在启动时自动注册：translator（namespace="translator"）、proofreader（namespace="proofreader"）、orchestrator（namespace=None，全工具可见）
-- [ ] 现有 ToolRegistry.register() 调用方保持兼容（namespace 默认 "default"）
+### Story-07 编排与并行执行（已被取代）
 
-**实现步骤**:
-1. 创建 `AgentSpec` + `AgentInstance` 数据类 → `smart_assistant/agents/agent_spec.py` (新建)
-2. 创建 `AgentRegistry` → `smart_assistant/agents/agent_registry.py` (新建)
-3. 创建子包 `__init__.py` → `smart_assistant/agents/__init__.py` (新建)
-4. ToolRegistry 添加 namespace 参数 → `smart_assistant/tool_registry.py` (改)
-5. 启动时注册 3 个预置 Agent → 应用启动入口或 ChatWidget 初始化 (改)
-6. 更新 smart_assistant/__init__.py 导出 → `smart_assistant/__init__.py` (改)
-
-### Story-07: Agent 编排与并行执行
-
-**Phase**: P0 第一批 | **预估**: 2h | **状态**: 📝
-**对应需求**: FR7.13.6.2~FR7.13.6.6 | **架构引用**: ADR-008（Orchestrator + AgentWorker）
-**详细文档**: `plans/agent-upgrade/stories/story-07-agent-orchestration.md`
-
-**验收标准**:
-- [ ] `Orchestrator` 类：decompose_task（LLM 分解用户请求→子任务列表）→ map_to_steps（子任务→ExecutionEngine step dict，含 agent 字段）→ summarize_results（汇总 StepResult 列表→用户可读摘要）
-- [ ] `AgentWorker(QThread)` 类：接收 step + AgentInstance，在独立线程中执行工具调用，信号 `progress(str)`, `finished(StepResult)`, `error(str)`
-- [ ] 同一类型 Agent 可创建多个 AgentWorker 实例（每个绑定不同项目）
-- [ ] 多个 AgentWorker 通过 ExecutionEngine 的 ThreadPoolExecutor 并行调度
-- [ ] 单个 Agent 失败不阻断其他 Agent（错误隔离）
-- [ ] ChatWidget UI：Agent 状态指示器（空闲/执行中/完成/失败）
-
-**实现步骤**:
-1. 创建 `Orchestrator` → `smart_assistant/agents/orchestrator.py` (新建)
-2. 创建 `AgentWorker(QThread)` → `smart_assistant/agents/agent_worker.py` (新建)
-3. ChatWidget 集成：Agent 选择 + 状态显示 → `chat_widget.py` (改)
-4. ExecutionEngine 适配：step dict 支持 `agent` 字段，按 agent 路由到对应 AgentWorker → `execution_engine.py` (改)
+[S07](stories/story-07-agent-orchestration.md) 归档。固定角色调度和专用线程已退出实施范围。独立模型循环、批量受理和任务运行见 [ADR-057](../../docs/adr/057-assistant-agent-delegation.md) 与[动态委派计划](../assistant-agent-delegation/plan.md)的 S03、S07～S12。
 
 ### Story-08: 安全护栏中间件
 
@@ -309,9 +273,10 @@
 **验收标准**:
 - [ ] `MCPServer` 类：`run_stdio()` 从 stdin 读取 JSON-RPC 请求，处理后写入 stdout
 - [ ] `MCPAdapter` 类：ToolSpec → MCP Tool 定义 JSON Schema 转换（name/description/inputSchema）
-- [ ] `tools/list` 方法：返回 ToolRegistry 中所有非 admin 工具的列表
-- [ ] `tools/call` 方法：接收 tool_name + arguments → ToolSpec.execute() → 包装返回 MCP 格式
-- [ ] admin 级工具默认不暴露；通过 `[mcp]` INI 白名单 (`admin_tool_whitelist`) 控制
+- [ ] `tools/list` 仅列出当前获准向 MCP 公开且符合通道策略的业务工具。
+- [ ] `tools/call` 按名称重新核验与枚举相同的入口许可及通道策略，通过共用护栏后执行。撤权后即便已知工具名也须拒绝。
+- [ ] [ADR-057](../../docs/adr/057-assistant-agent-delegation.md) 的委派、子代理专用查询、结果回查及结束控制均不可枚举或按名调用。标为 `read` 或列入管理白名单也不能开放。
+- [ ] admin 级工具默认不暴露。管理白名单仅能限制已有入口许可，无法在无确认通道时替代必要确认。
 - [ ] write 级工具在 MCP 通道中可配置策略：allow/deny（默认 deny，因 MCP 无 UI 确认机制）
 - [ ] `[mcp]` INI section：enabled/transport/admin_tool_whitelist/write_tool_policy
 - [ ] MCP Server 启用时在应用启动日志中输出监听信息
@@ -365,12 +330,10 @@ data/skills/                                 # Story-02
 ## Phase 2 新建文件清单
 
 ```
-src/transbridge/smart_assistant/agents/      # Story-06/07
+src/transbridge/smart_assistant/agents/      # Story-06 兼容契约
 ├── __init__.py
 ├── agent_spec.py                            (AgentSpec + AgentInstance)
-├── agent_registry.py                        (AgentRegistry)
-├── orchestrator.py                          (Orchestrator)
-└── agent_worker.py                          (AgentWorker QThread)
+└── agent_registry.py                        (AgentRegistry)
 
 src/transbridge/smart_assistant/guardrails/  # Story-08
 ├── __init__.py
@@ -418,10 +381,10 @@ src/transbridge/smart_assistant/mcp/         # Story-12
 |------|-------|---------|
 | `smart_assistant/tool_registry.py` | S06/S08 | S06: namespace 参数扩展（register/get/list_namespace）+ S08: ToolSpec 添加 permission/require_confirmation/max_output_size |
 | `smart_assistant/__init__.py` | S06 | 新增 agents 子包导出 |
-| `smart_assistant/execution_engine.py` | S07/S08/S09/S10/S11 | S07: step 支持 agent 字段 + AgentWorker 调度 / S08: 中间件链注入 + 确认信号 / S09: StatefulDAGExecutor 实现 / S10: Checkpoint + HITL / S11: ObservabilityCollector 集成 |
-| `smart_assistant/chat_widget.py` | S07/S08/S10/S11 | S07: Agent 选择+状态 / S08: 确认弹窗 / S10: HITL 交互 / S11: 观测面板 |
+| `smart_assistant/execution_engine.py` | S08/S09/S10/S11 | S08: 中间件链注入 + 确认信号 / S09: StatefulDAGExecutor 实现 / S10: Checkpoint + HITL / S11: ObservabilityCollector 集成 |
+| `smart_assistant/chat_widget.py` | S08/S10/S11 | S08: 确认弹窗 / S10: HITL 交互 / S11: 观测面板 |
 | `paratranz/config_manager.py` | S08/S12 | S08: [guardrails] INI section / S12: [mcp] INI section |
-| 应用启动入口 | S06/S12 | S06: 预置 Agent 注册 / S12: MCPServer 启动 |
+| 应用启动入口 | S06/S12 | S06: 兼容预设随工具统一注册 / S12: MCPServer 启动 |
 | `smart_assistant/graph_types.py` | S10 | S10: Checkpoint 数据类追加 |
 
 ## 架构依赖
@@ -433,7 +396,7 @@ src/transbridge/smart_assistant/mcp/         # Story-12
 - [ADR-010: 共享基础设施提取 — infra/ 包](../../docs/adr/010-infra-extraction.md)
 
 ### Phase 2
-- [ADR-008 更新: agents/ 子包 + ToolRegistry namespace](../../docs/adr/008-smart-assistant-code-layering.md)（2026-05-10 更新节）
+- [ADR-057 动态委派与旧预设兼容](../../docs/adr/057-assistant-agent-delegation.md)
 - [ADR-011: 自研有状态图编排引擎](../../docs/adr/011-graph-orchestration-engine.md)
 - [ADR-012: 安全护栏、可观测性与 MCP Server](../../docs/adr/012-safety-observability-mcp.md)
 

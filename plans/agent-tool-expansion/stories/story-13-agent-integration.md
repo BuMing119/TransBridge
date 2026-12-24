@@ -2,7 +2,7 @@
 
 **所属方案**: `plans/agent-tool-expansion/plan.md`
 **技术模块**: backend (smart_assistant)
-**状态**: 已确认 (v2)
+**状态**。原工具注册、执行适配和 MCP 护栏保留原状态。以下固定角色路由和元工具设计于 2026-12-24 被 [ADR-057](../../../docs/adr/057-assistant-agent-delegation.md) 取代，仅作历史记录。实施和验收见[动态委派计划](../../assistant-agent-delegation/plan.md)。
 **创建日期**: 2026-05-11
 **更新日期**: 2026-05-11（v2: -ExecutionContext定义(移至Story01) +MCP护栏接入(B6联动) +map_to_steps修复(E4) +namespace通配符(O3)）
 

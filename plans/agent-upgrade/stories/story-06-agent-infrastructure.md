@@ -2,7 +2,7 @@
 
 **所属方案**: `plans/agent-upgrade/plan.md`
 **技术模块**: smart_assistant/agents
-**状态**: 已确认
+**状态**。保留已公开的类型和命名空间查询兼容。旧角色授权和实例设计于 2026-12-24 被 [ADR-057](../../../docs/adr/057-assistant-agent-delegation.md) 取代。以下为历史设计，原步骤与勾选项不再执行。当前验收以[动态委派计划](../../assistant-agent-delegation/plan.md)为准。
 **创建日期**: 2026-05-10
 
 ## 前置依赖

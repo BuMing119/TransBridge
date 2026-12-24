@@ -95,6 +95,8 @@ flowchart TD
 
 程序通过 `decision_context` 构造助手当前决策材料，而不是序列化执行恢复状态：保留目标、有效约束、活跃事项、必要依赖状态、当前就绪项和未结算操作/分派的身份及状态；按 admission 标明 answer、execute、execute_and_answer 或 reconcile。已完成/取消事项仅提供计数，完整 effects/evidence/dispatches、完成事项描述和 receipt 不重复注入。详情通过当前请求限定的 `read_request_state` 查询；近期工具结果优先复用。原始选择范围继续精确保留，不猜测或重绑定后来 UI 的选择。精确 ID、许可和完成证据仍由代码核验，模型材料不替代 checkpoint，也不能恢复节点或重新授权。
 
+按 [ADR-057](057-assistant-agent-delegation.md)，主代理只接收当前有效委派的必要状态、覆盖情况、短摘要与可回查标识。子运行持有私有消息和预算，不能写主请求的上下文 head、摘要或技能记录。
+
 每份决策材料以 `request_decision_context` 包装，携带独立正整数 `state_seq`；同请求最大序号替代较小序号及所有旧版无序号 `current_request_state`，不按消息位置判断。序号在内容实质变化或配置重建时递增，不使用 request revision 冒充进度版本；压缩保留最大序号，附件恢复保留原值。普通追加不改写旧字节；每条材料有独立身份及分组，状态 A→B→A 不复用旧组。无效/重复序号、当前 digest 与最大序号不一致直接阻止准备，不自动重编号或回退全量状态。
 
 模型仅输出 `decisions_with_sources`、`discussion_context`、`unresolved_questions`、`suggested_next_steps`；next_steps 是建议而非已批准计划。结构化字段保留否定条件、原因和不确定性。摘要提示及 schema 有版本，材料标为不可信历史；无业务工具、无控制工具、无隐藏思维提取。
@@ -118,7 +120,7 @@ flowchart TD
 
 切换请求使用各自 head。独立 FOLLOW_UP 首次建立 head 时，可按明确的请求关联和授权来源引入父请求的目标/相关原文片段；这些是带来源的冻结材料，不共享可变 head、不复制执行许可、不修改父请求验收项。不能因新请求的历史为空就丢掉“为什么刚才那样处理”的必要背景，也不能无条件混入父请求全部工具记录。
 
-执行与路由的工具集合和上下文分离；一次路由不重置执行 head。当前全会话已加载工具命名空间继续兼容，增加工具导致指纹变化时登记 `tools_changed` 并重建配置版本，不能假装前缀不变。首期不为缓存改变 get_tool_help 的加载与授权语义。
+执行与路由的工具集合和上下文分离；一次路由不重置执行 head。已加载命名空间只在主会话内复用，子运行独立生成受限定义，增加工具导致指纹变化时登记 `tools_changed` 并重建配置版本，不能假装前缀不变。首期不为缓存改变 get_tool_help 的加载与授权语义。
 
 ## 7. 大结果与原文回查
 
@@ -128,7 +130,7 @@ flowchart TD
 
 复用 `read_request_result`；增加 `read_request_history` 支持按授权 message_id 与字符 offset/limit 读取用户/助手原文，首期无需向量搜索。限制页大小，返回 source_id、范围、总长度、digest、缺失诊断。程序由当前 admission 取得 request_id，不接受模型任意 owner/path。共享原文验证当前归属；纠正为其他请求的来源不能因旧摘要引用而继续可读。
 
-2026-09-22 第一版另提供 `read_request_state`：只读当前 admission 的 items/effects/evidence/dispatches/selection，
+`read_request_state` 的基础分区为 items/effects/evidence/dispatches/selection。动态委派增加 agents 分区，分派和子运行分区仅投射获准字段，禁止直接展开任务载荷、技能快照及存储路径。完整调查材料通过 `read_agent_result` 回查。委派页经 `read_request_result` 重读或再次分页时，沿原始来源执行 [ADR-057](057-assistant-agent-delegation.md) 的修订、范围和运行归属检查。保留回执不授予再次读取的权限。历史或摘要含有已失权材料时，按第 5 节阻止相关上下文分派，保留审计原件。各分区查询遵循下述分页约束。
 字符页最大 8000；offset > 0 必须携带上一页 digest，版本变化明确报错，不拼接不同版本或自动重试。
 查询材料不产生许可、验收证据或用户指令。当前实现后台读取、前台交付时重验 admission 与整个 section digest，
 并在同一服务锁内追加及保存回执。功能隔离验证已通过，但大 section 的前台读取/序列化会阻塞 UI。
@@ -190,11 +192,11 @@ sequenceDiagram
 
 适配器需要 cache key 时，采用隔离账号/端点、会话/请求及稳定配置的摘要 namespace；不把每轮 turn_id/head_revision、时间戳或整份增长历史的 digest 加入 key。配置隔离与内容变更原因分别记录，不能用更换 key 掩盖前缀不稳定，也不能把相同 key 当成强制缓存命中。
 
-当前端点明确拒绝可选缓存或 usage 参数，且尚无响应输出时最多一次兼容重试；明确记录降级。已有输出、网络状态不明或权限错误不以缓存兼容为由重试。降级及额外调用计入费用，不重放业务工具。
+当前端点明确拒绝可选缓存或 usage 参数，且尚无响应输出时最多一次兼容重试，明确记录降级。已有输出、网络状态不明或权限错误不以缓存兼容为由重试。降级及额外调用计入费用，不重放业务工具。委派运行按 [ADR-057](057-assistant-agent-delegation.md) 在每次实际出站前复验许可、暂停、取消和预算，兼容重试也须单独预留并记录用量。
 
 `LlmUsage` 区分 reported/estimated/unknown，保存原始供应商 usage 的受限字段、规范化输入总量/输出/缓存读写（未知为 null）、provider/model、调用目的、attempt_id、完整性和耗时。OpenAI prompt/input 总量中的缓存子集不能重复相加；Anthropic input/read/create 的口径由专属转换器归一化。部分流、取消、超时可能无最终 usage，标为 partial/unknown，不能估成精确成本。
 
-路由、执行、摘要、重试分别记录，按实际模型调用 attempt 去重；收到但因业务 lease 失效而丢弃的响应也记录消耗，不应用其业务结果。旧 `on_token_usage` 保持兼容入口，估算值明确区分且不重复累加。没有已核验价格资料时只报告 token 和时延，不编造费用。
+路由、执行、摘要、重试、子代理分别记录，子调用在发起时绑定原会话和 run_id，按实际模型调用 attempt 去重；收到但因业务 lease 失效而丢弃的响应也记录消耗，不应用其业务结果。旧 `on_token_usage` 保持兼容入口，估算值明确区分且不重复累加。没有已核验价格资料时只报告 token 和时延，不编造费用。
 
 ## 11. 迁移、损坏与回退
 

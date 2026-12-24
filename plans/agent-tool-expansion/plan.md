@@ -1,9 +1,9 @@
 # Agent 工具系统全面扩展 (agent-tool-expansion)
 
-**对应需求**: [FR9](../docs/requirements.md) — Agent 工具系统全面扩展
+**对应需求**: [FR9](../../docs/requirements.md) — Agent 工具系统全面扩展
 **技术模块**: backend (smart_assistant)
 **业务域**: Agent 工具系统
-**状态**: ✔️ 已实现（26 Story 全部完成）
+**状态**。26 个 Story 的交付记录保留。2026-12-24 起 S13 的固定角色路由仅作历史记录，动态委派按 [ADR-057](../../docs/adr/057-assistant-agent-delegation.md) 单独验收。
 **创建日期**: 2026-05-10
 **更新日期**: 2026-05-21（追加 Story 26: 断点续传与暂停/恢复）
 
@@ -22,7 +22,7 @@
 - P0: 表格筛选/搜索/编辑/选择/批量stage标记 + 翻译执行控制 + 状态查询（~20 工具）
 - P1: 标签管理 + 翻译配置（profile 预设方案切换）+ 后处理（含费用确认）+ ParaTranz（~20 工具）
 - P2: 文件解析（权限 read）+ 文件写回 + 项目管理查询（~12 工具）
-- Agent 注册更新 + orchestrator 可见性优化 + ExecutionEngine 适配 + MCP 护栏接入
+- 工具注册、ExecutionEngine 适配与 MCP 护栏。角色元数据保留兼容。
 - Story 14: 跨 Story 集成测试（筛选→选择→翻译→标记完整链路）
 - 独立 PR: ParaTranz API 令牌桶限流、护栏审计日志、ToolSpec 移入 tools/
 
@@ -181,9 +181,7 @@
 **验收标准**:
 - [ ] `start_translation` 工具 — 参数 `mode: str("translate"/"polish"/"mixed"), entry_ids: list[str] | None`，调用现有 AutoTranslator，通过 TaskManager 注册任务，返回 task_id
 - [ ] `start_polish` 工具 — 参数 `entry_ids: list[str], intensity: str`，调用 LLMPolisher
-- [ ] `stop_task` 工具 — 参数 `task_id: str`（**必传**），通过 TaskManager 获取 stop_event 并 set()，需用户确认（require_confirmation: true）（E7: 去掉不传参全部停止的隐式语义）
-- [ ] `stop_all_tasks` 工具 — 无参数，停止所有运行中任务（E7: 显式独立工具，替代 stop_task 隐式全停）
-- [ ] `get_task_status` 工具 — 参数 `task_id: str | None`，调用 TaskManager.get_status()
+- [ ] 普通任务查询和控制按 [FR9.3.8、FR9.3.9](../../docs/requirements.md) 验收。委派运行由专用入口管理，见[动态委派计划](../assistant-agent-delegation/plan.md) S08、S09、S11。
 - [ ] ~~`pause_task` 工具~~ — **已移除**（B5: 假暂停，status 和实际行为不同步，API 费用持续消耗）
 - [ ] 所有工具注册到 `translator` namespace
 - [ ] 保留现有 `lookup_terms` / `translate_entries` 工具行为不变
@@ -192,10 +190,8 @@
 1. 创建 `tools/tool_translator.py`
 2. 实现 `_tool_start_translation` — 创建 threading.Event → TaskManager.register() → 在后台线程启动 AutoTranslator.translate() → 进度回调更新 TaskManager 状态
 3. 实现 `_tool_start_polish` — 同上但使用 LLMPolisher
-4. 实现 `_tool_stop_task` — 必传 task_id，require_confirmation=true
-5. 实现 `_tool_stop_all_tasks` — 遍历所有活跃任务并 cancel
-6. 实现 `_tool_get_task_status` — 代理到 TaskManager
-7. 注册工具到 `translator` namespace
+4. `stop_task` 与 `get_task_status` 通过 `tools/task_control.py` 在普通任务范围内选择目标。
+5. 注册工具到 `translator` namespace
 
 **涉及文件**: 新建 `tools/tool_translator.py`
 **详细文档**: `plans/agent-tool-expansion/stories/story-06-p0-translation-control.md`
@@ -356,30 +352,27 @@
 
 ---
 
-### Story 13: Agent 注册更新 + ExecutionEngine 适配 + MCP 护栏 + orchestrator 优化
+### Story 13 工具注册、ExecutionEngine 适配与 MCP 护栏
 
 **范围调整**: ExecutionContext 定义已移至 Story 01（B4）；本 Story 负责 ExecutionEngine 消费 ExecutionContext + MCP 护栏接入。
 
 **验收标准**:
-- [ ] AgentRegistry 新增 4 个 Agent（parser/editor/paratranz/writer），扩展 3 个（translator/proofreader/orchestrator）的工具列表
+- 保留七个历史角色 ID 的查询兼容。新运行的权限和模板迁移见[动态委派计划](../assistant-agent-delegation/plan.md)。
 - [ ] AgentSpec 工具列表支持 `namespace:*` 通配符（O3: 如 `tools: ["filter:*", "editor:set_stage"]` 自动展开为 namespace 下所有工具）
 - [ ] ExecutionEngine 工具执行上下文升级：组装 `ExecutionContext(app_context=ctx, task_manager=TaskManager())` 传入 `spec.execute()`（B4 联动）
 - [ ] MCP 通道接入 GuardChain 中间件（B6 联动：`adapter.py` 的 `call_tool()` 改为调用 `execute_with_guardrails()`，不再直接 `spec.execute()`）
 - [ ] MCP 模式下 admin/write 确认自动拒绝（无 UI 通道降级策略）
-- [ ] orchestrator Agent 不直接暴露 50+ 工具 schema，改为 7 个元工具描述（parse/manage_entries/translate/check_quality/sync_paratranz/write/query_state）
-- [ ] `Orchestrator.map_to_steps()` 修复：从 LLM action 字段映射到具体 tool_name，而非始终取 `tools[0]`（E4）
+- 工具选择沿用主会话分层发现。原固定元工具和角色路由已由 [ADR-057](../../docs/adr/057-assistant-agent-delegation.md) 取代。
 - [ ] 现有 ReAct 循环 / PlanCard / Skill 调用不受影响
 
 **实现步骤**:
-1. 更新 `agent_registry.py` 的 `init_presets()` 方法 — 新增 4 个 Agent 定义 + 更新 3 个现有 Agent 的 tools 列表
+1. 保持现有公开角色与注册表的读取兼容。
 2. 实现 `namespace:*` 通配符展开逻辑（在 ToolRegistry 或 AgentSpec 解析时展开）
 3. 更新 `execution_engine.py` 的 `_run_single()` — 组装 ExecutionContext 传给 `spec.execute()`（而非直接传裸 AppContext）
 4. 更新 `mcp/adapter.py` 的 `call_tool()` — 改为调用 `execute_with_guardrails()` 统一入口；MCP 模式下 admin/write 确认自动拒绝
-5. 修复 `orchestrator.py` 的 `map_to_steps()` — 从 LLM action 字段映射到具体 tool_name
-6. 在 orchestration prompts 中实现 7 个元工具描述
-7. 验证：对话测试确保 orchestrator 能正确路由到子 Agent
+5. 验证主代理直调和已加载命名空间不依赖固定角色。
 
-**涉及文件**: 修改 `agents/agent_registry.py`, `execution_engine.py`, `mcp/adapter.py`；可能修改 `agents/orchestrator.py`
+**涉及文件**: 修改 `agents/agent_registry.py`, `execution_engine.py`, `mcp/adapter.py`。
 **详细文档**: `plans/agent-tool-expansion/stories/story-13-agent-integration.md`
 
 ---
@@ -437,7 +430,7 @@
 
 ### Story 18: stop_task 合并 (2→1)
 
-`stop_task` + `stop_all_tasks` → `stop_task`（`task_id` 改为可选，`None`/`""`=停止全部）。保留 `require_confirmation=True`。**净减 1 工具**。
+保留合并为 `stop_task` 的交付记录。省略 ID 仅在有唯一活跃顶层普通任务时自动选择，多项时返回候选。批量操作须显式指定 `all_tasks=true` 并确认。选择目标前先排除委派任务。**净减 1 工具**。
 
 **详细文档**: `plans/agent-tool-expansion/stories/story-18-stop-task-merge.md`
 
@@ -545,7 +538,7 @@ QA审计发现 5 个后处理工具全部运行时崩溃（调用不存在的 AP
 ## 架构依赖
 
 - **ADR-008**: smart_assistant 分层原则（UI→后端单向依赖，后端不依赖 UI）
-- **ADR-008 更新 Phase 2**: agents/ 子包 + ToolRegistry namespace + AgentRegistry 预置定义
+- **ADR-008、ADR-057**。保留工具命名空间与公开预设兼容，委派按运行授权。
 - **ADR-012**: 安全护栏 read/write/admin 权限分级 + MCP 适配 + 中间件链（GuardChain）
 - **ADR-005**: TOML 格式 Skill 定义（新工具可能被 Skill 引用）
 - **ADR-011**: StatefulDAGExecutor（工具执行结果需兼容 Checkpoint 序列化——ToolResult 通过 to_dict() 保证 JSON 兼容）
@@ -559,8 +552,8 @@ QA审计发现 5 个后处理工具全部运行时崩溃（调用不存在的 AP
 | AppContext ViewModel 扩展改变现有行为 | 低 | 高 | filter_state/label 为新增属性，不改现有 API；Step2 重构时保留信号订阅兼容 |
 | editor 工具纯数据操作与 UI 实际行为不一致 | 中 | 中 | Story 04 完成后 Step2 表格信号订阅验证（B1 联动） |
 | TaskManager 线程安全问题 | 低 | 高 | threading.Lock + 深拷贝 + 双重检查锁 + 单元测试覆盖并发场景 |
-| 50+ 工具注入 orchestrator prompt 导致 LLM 质量下降 | 中 | 中 | Story 13 的元工具描述 + namespace 通配符方案缓解，必要时降级为完整 schema |
-| MCP headless 模式下部分工具不可用 | 低 | 低 | parser/writer 工具通过 HITL 降级（path 可选），纯数据工具全部可用；admin/write 确认自动拒绝 |
+| 一次注入过多工具定义挤占上下文，影响工具选择 | 中 | 中 | 按 [ADR-031](../../docs/adr/031-native-llm-function-calling.md) 分层发现工具。主执行阶段按需加载命名空间，子代理只接收获准的查询与 `finish_agent`。 |
+| MCP 无界面时部分工具不可用 | 低 | 低 | 枚举与按名调用均核验 MCP 入口许可。缺少业务前提时返回明确错误，无法完成必要确认时拒绝执行。 |
 | profile 预设方案切换限制 Agent 灵活性 | 低 | 低 | 用户在 INI 中可配置任意数量预设方案（含本地代理），覆盖主流 LLM 提供商 |
 | 合并后工具描述过长导致 LLM 困惑 | 中 | 中 | 遵循描述三原则（区分信号/参数前置/组合示例），S21 做 LLM 选择回归测试 |
 | write_back target 参数 LLM 误选 | 中 | 高 | 描述中明确推断规则（"有 ESP → esp，有 EET → eet"）+ 回显确认写入类型 |

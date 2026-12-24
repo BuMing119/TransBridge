@@ -12,15 +12,17 @@
 - Story-08（同 plan）：必须已完成 → ToolSpec.permission 字段就绪（MCP 安全约束依赖权限分级）
 
 ### 引用的架构决策
-- ADR-012: MCP Server（stdio JSON-RPC + ToolSpec 映射 + 安全约束）
+- [ADR-012](../../../docs/adr/012-safety-observability-mcp.md) 规定 MCP 的入口许可和通道策略。
+- [ADR-057](../../../docs/adr/057-assistant-agent-delegation.md) 将主代理委派、子代理专用查询、结果回查和结束控制限定在助手内部。
 
 ## 验收标准
 
 - [ ] `MCPServer` 类：`run_stdio()` 从 stdin 读取 JSON-RPC 请求，处理后写入 stdout
 - [ ] `MCPAdapter` 类：ToolSpec → MCP Tool 定义 JSON Schema 转换
-- [ ] `tools/list` 方法：返回 ToolRegistry 中所有非 admin 工具的列表
-- [ ] `tools/call` 方法：接收 tool_name + arguments → ToolSpec.execute() → 返回 MCP 格式
-- [ ] admin 级工具默认不暴露；通过 `[mcp]` INI 白名单控制
+- [ ] `tools/list` 仅返回当前可用、获准向 MCP 公开且符合通道策略的工具。
+- [ ] `tools/call` 按名称再次检查相同的入口许可、可用性和通道策略，核准后经共用护栏执行。
+- [ ] admin 级工具默认不暴露。管理白名单不能扩大入口许可，也不能替代必要确认。
+- [ ] 分别验证正式入口和兼容适配器。内部能力即使标为 `read`、列入管理白名单或被猜出名称，仍须在列表中不可见、按名调用被拒且执行次数为零。已公开工具在列出后撤权也须拒绝调用。
 - [ ] write 级工具 MCP 通道中可配置策略（allow/deny，默认 deny）
 - [ ] `[mcp]` INI section：enabled/transport/admin_tool_whitelist/write_tool_policy
 - [ ] MCP Server 启用时在应用启动日志中输出监听信息
@@ -38,15 +40,13 @@ MCPServer.run_stdio()
   │
   ├─→ 路由:
   │     "tools/list" → MCPAdapter.list_tools()
-  │       ├─ ToolRegistry.list_all()
-  │       ├─ 过滤: admin 工具不在白名单 → 跳过
-  │       ├─ write 工具 + write_tool_policy=deny → 跳过
+  │       ├─ 正式入口使用其公开能力清单，兼容适配器从 ToolRegistry 取候选
+  │       ├─ 依据入口许可、当前可用性和通道策略筛选
   │       └─ 转换为 MCP Tool 格式 → JSON Schema
   │
   │     "tools/call" → MCPAdapter.call_tool(name, arguments)
-  │       ├─ ToolRegistry.get(name, namespace=None)
-  │       ├─ 权限检查（同 tools/list 过滤规则）
-  │       ├─ spec.execute(arguments, ctx)
+  │       ├─ 在当前入口按名解析，重新应用 tools/list 的筛选规则
+  │       ├─ 正式入口调用对应应用操作，兼容工具通过 execute_with_guardrails 执行
   │       └─ 包装为 MCP CallToolResult 格式
   │
   └─→ stdout: JSON-RPC response
@@ -105,65 +105,9 @@ class MCPServer:
         self._running = False
 ```
 
-### adapter.py（新建）
+### adapter.py
 
-```python
-class MCPAdapter:
-    """ToolSpec → MCP 协议映射适配器。"""
-
-    def __init__(self, registry, config: dict):
-        self._registry = registry
-        self._admin_whitelist: list[str] = config.get("admin_tool_whitelist", [])
-        self._write_policy: str = config.get("write_tool_policy", "deny")
-
-    def list_tools(self) -> list[dict]:
-        """返回 MCP 格式的工具列表。过滤 admin/write 受限工具。"""
-        tools = []
-        for spec in self._registry.list_all():
-            if not self._is_exposed(spec):
-                continue
-            tools.append({
-                "name": spec.name,
-                "description": spec.description,
-                "inputSchema": self._build_json_schema(spec.parameters),
-            })
-        return tools
-
-    def call_tool(self, name: str, arguments: dict) -> dict:
-        """执行工具并返回 MCP CallToolResult 格式。"""
-        spec = self._registry.get(name, namespace=None)
-        if spec is None:
-            return {"content": [{"type": "text", "text": f"工具不存在: {name}"}], "isError": True}
-        if not self._is_exposed(spec):
-            return {"content": [{"type": "text", "text": f"工具未暴露: {name}"}], "isError": True}
-        try:
-            result = spec.execute(arguments, self._ctx)
-            return {"content": [{"type": "text", "text": result.get("message", "")}]}
-        except Exception as exc:
-            return {"content": [{"type": "text", "text": f"执行异常: {exc}"}], "isError": True}
-
-    def _is_exposed(self, spec) -> bool:
-        perm = getattr(spec, 'permission', 'read')
-        if perm == "admin" and spec.name not in self._admin_whitelist:
-            return False
-        if perm == "write" and self._write_policy == "deny":
-            return False
-        return True
-
-    def _build_json_schema(self, parameters: dict) -> dict:
-        """从 ToolSpec.parameters 构造 JSON Schema。"""
-        properties = {}
-        for key, info in parameters.items():
-            properties[key] = {
-                "type": info.get("type", "string"),
-                "description": info.get("description", ""),
-            }
-        return {
-            "type": "object",
-            "properties": properties,
-            "required": list(parameters.keys()),
-        }
-```
+[MCPAdapter](../../../src/transbridge/smart_assistant/mcp/adapter.py) 的正式入口按公开能力清单处理 `list_tools()` 和 `call_tool(name, arguments)`，未知名称不能回退至兼容注册表。兼容适配器在枚举和调用时共用入口判定。ToolSpec 仅提供候选定义与参数 Schema，命名空间和权限等级都不授予 MCP 访问权。
 
 ## 实现步骤
 
@@ -173,8 +117,8 @@ class MCPAdapter:
 
 **实现要点**:
 - ToolSpec → MCP Tool JSON Schema 转换
-- 安全过滤：admin 需白名单 / write 按策略 deny/allow
-- call_tool 包装 ToolSpec.execute() → MCP CallToolResult 格式
+- 先检查入口许可和工具可用性，再执行通道策略。需要确认且无法取得确认时拒绝调用。
+- 兼容适配器将共用护栏的执行结果包装为 MCP CallToolResult。
 
 **边界条件**:
 - ToolSpec.parameters 为空 → inputSchema.properties 为空对象
@@ -233,6 +177,6 @@ class MCPAdapter:
 ## 风险与注意事项
 
 - **风险**: MCPServer 运行在独立线程中占用 stdin/stdout，可能与 PyInstaller 打包后的标准 I/O 冲突 → 缓解：MCP 默认 disabled，用户显式启用
-- **注意**: MCP 通道中无 UI 确认机制，write 工具默认 deny。admin 工具需显式白名单才能暴露——这是安全底线
+- MCP 通道没有 UI 确认机制。write 工具默认拒绝，即使配置为允许也须满足入口许可和确认要求。
 - **注意**: MCPServer 的 ctx 在创建时绑定，整个生命周期不变。如需切换项目，需重启 MCP Server
 - **注意**: JSON-RPC 的 id 字段由 Client 提供，Server 原样返回——不生成新的 id

@@ -18,6 +18,8 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 
 ## 需求文档
 
+- [FR7.13.6 主代理与动态子代理协作](requirements.md#fr7-13-6)（2026-12-24 已确认，实施中）。[架构决策](adr/057-assistant-agent-delegation.md)与[七阶段实施计划](../plans/assistant-agent-delegation/plan.md)。
+
 - [FR34 热点模块职责复审](requirements/hotspot-modularity-governance.md)（原清单已复核）。以规则归属、写入入口和模块公开操作核对维护成本，同时验收结构与行为。
 
 - [翻译词典用户体验（UX）模式重构需求](requirements/dictionary-ux-overhaul.md)：词典套用分级阶段（路线 A）、排除有疑问入库（SQLite Schema v4，废除旧库）、手动弹窗反馈、通用设置「术语库 / 翻译词典」拆分与主库外部导入、统一双视图搜索窗口及 FOMOD 对齐 Schema v4 精确匹配；S14–S18 已实现（2026-12-07），见[实施计划](../plans/translation-memory/plan.md#词典-ux-模式重构计划s14s18已实现)与[交付记录](changelogs/translation-memory/story-14-to-18/2026-12-07-001-dictionary-ux-overhaul.md)。另见[主库配对导入、工程编码与 FOMOD 词典快照修复](changelogs/translation-memory/story-14-to-18/2026-12-11-006-main-import-and-fomod-snapshot.md)。
@@ -49,6 +51,7 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 
 | 编号 | 标题 | 状态 |
 |------|------|------|
+| [ADR-057](adr/057-assistant-agent-delegation.md) | 主代理动态委派与子代理运行边界 | 已接受，桌面默认启用（2026-12-25） |
 | [ADR-056](adr/056-codebase-hotspot-governance-and-modularity-ratchet.md) | 热点模块的职责边界与复审决策 | 已实施（2026-12-10） |
 | [ADR-054](adr/054-project-storage-and-independent-tasks.md) | 翻译数据项目库与独立任务存储 | 已采用；FR32 本地实现与相关验证完成 |
 | [ADR-053](adr/053-eet-binary-io-integration.md) | 二进制 EET 完整来源身份、缓存同步与原格式发布 | 提议；本地实现与相关验证完成，实验性 |
@@ -65,7 +68,7 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 | [ADR-005](adr/005-toml-prompt-no-langchain.md) | TOML Prompt 模板 + Skill 定义格式 | ✅ 已接受（更新: 2026-05-10） |
 | [ADR-006](adr/006-project-persistence-variant-management.md) | 项目持久化与翻译版本管理 | ✅ 历史已接受；被 ADR-018 部分取代 |
 | [ADR-007](adr/007-mixed-translation-polish-mode.md) | AI翻译混合模式（三模式制+规则映射表+MixedWorker） | ✅ 已接受 |
-| [ADR-008](adr/008-smart-assistant-code-layering.md) | SmartAssistant 代码分层（UI与业务逻辑分离 + Agent框架4子包） | 部分已废除：旧记忆布局与 D5；其他决策保持原状态 |
+| [ADR-008](adr/008-smart-assistant-code-layering.md) | SmartAssistant 代码分层 | 旧记忆布局与 D5 已废除，固定角色分派由 ADR-057 取代 |
 | [ADR-009](adr/009-agent-file-memory-reflexion.md) | Agent 文件解析、长期记忆与 Reflexion 自纠错（三模式降级） | 部分已废除：长期记忆及三模式降级；其他决策保持原状态 |
 | [ADR-010](adr/010-infra-extraction.md) | 共享基础设施提取 — infra/ 包（Embedding三模式可选） | 部分已废除：旧记忆消费方接线；共享 infra 保留 |
 | [ADR-011](adr/011-graph-orchestration-engine.md) | 自研有状态图编排引擎（StatefulDAGExecutor，零新依赖） | ✅ 历史与 Task workload 增量已接受 |
@@ -123,7 +126,7 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 | 数据与 I/O | core-data-model、file-parsing、file-writing、stage-unification |
 | 项目与会话 | project-persistence、ui-workbench、session-controller、session-manager |
 | 任务与翻译 | task-monitor、ai-translation、ai-post-process、fr5.12-embedding-optimization |
-| Agent/入口 | agent-upgrade、agent-tool-expansion、smart-assistant-refactor、tool-prompt-layering |
+| Agent/入口 | assistant-agent-delegation、agent-upgrade、agent-tool-expansion、smart-assistant-refactor、tool-prompt-layering |
 | 外部流水线 | paratranz-integration、translation-memory、fomod-translation、agent-infra-tools |
 
 | Epic / Feature | 状态 | Story 数 |
@@ -137,10 +140,11 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 | [ui-workbench](../plans/ui-workbench/plan.md) | ✔️ 已实现 | 22 |
 | [batch-operations](../plans/batch-operations/plan.md) | ✔️ 已实现 | 7 |
 | [vector-term-retrieval](../plans/vector-term-retrieval/plan.md) | ✔️ 已实现 | — |
-| [agent-tool-expansion](../plans/agent-tool-expansion/plan.md) | ✔️ S01-21+S23-26已实现 + ✔️ S22已实现 (描述+代码修复) | 26 |
-| [agent-upgrade](../plans/agent-upgrade/plan.md) | 部分已废除：S04；其他 Story 保持原状态 | 12（S04 已废除） |
+| [assistant-agent-delegation](../plans/assistant-agent-delegation/plan.md) | 计划草稿，[桌面助手默认启用](dev/assistant-agent-templates.md)，发布验收中 | 18 |
+| [agent-tool-expansion](../plans/agent-tool-expansion/plan.md) | ✔️ S01-21+S23-26已实现 + ✔️ S22已实现，S13 固定角色路由已取代 | 26 |
+| [agent-upgrade](../plans/agent-upgrade/plan.md) | S04 已废除，S06 授权设计及 S07 已由 ADR-057 取代 | 12（历史） |
 | [llm-chat](../plans/llm-chat/plan.md) | 部分已废除：S02 固定轮次窗口；其他范围保持原状态 | 10 |
-| [smart-assistant-qa-fix](../plans/smart-assistant-qa-fix/plan.md) | 部分已废除：S03/S05/S07 的旧记忆项；其他范围保持原状态 | 7 |
+| [smart-assistant-qa-fix](../plans/smart-assistant-qa-fix/plan.md) | S03/S05/S07 旧记忆项已废除，S05 的 M7 由动态委派 S11 取代 | 7 |
 | [smart-assistant-refactor](../plans/smart-assistant-refactor/plan.md) | 部分已废除：S04 子任务 B；其他范围保持原状态 | 4 |
 | [tool-prompt-layering](../plans/tool-prompt-layering/plan.md) | ✅ 全部完成 (S01-S05) | 5 |
 | [session-controller](../plans/session-controller/plan.md) | ✅ 全部完成（2/2） | 2 |
@@ -185,6 +189,7 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 
 | Epic | 最新增量 | 日期 |
 |------|---------|------|
+| assistant-agent-delegation | [桌面助手默认启用多 Agent 调查](changelogs/assistant-agent-delegation/desktop/2026-12-25-001-desktop-defaults.md) | 2026-12-25 |
 | ai-translation | [S15: 翻译提示词分层与Provider Prompt Cache编码](changelogs/ai-translation/story-15-prompt-cache-structure/2026-08-19-001-翻译提示词分层与Provider缓存编码.md) | 2026-08-19 |
 | ai-post-process | [S14: 后处理提示词契约修复与阶段级缓存 QA](changelogs/ai-post-process/story-14-prompt-contract-stage-cache/2026-08-19-002-QA审查通过.md) · [编码](changelogs/ai-post-process/story-14-prompt-contract-stage-cache/2026-08-19-001-后处理提示词契约修复与阶段级缓存编码.md) | 2026-08-19 |
 | ai-post-process | [S09: 编码实现与Story文档](changelogs/ai-post-process/story-09-standalone-polish/2026-05-07-002-编码实现与Story文档.md) | 2026-05-07 |

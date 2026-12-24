@@ -1,8 +1,8 @@
 # Story 05: 线程与资源生命周期管理
 
 **所属方案**: `plans/smart-assistant-qa-fix/plan.md`
-**技术模块**: `smart_assistant/` (memory_store, agent_worker, execution_engine, conversation_manager, tool_registry)、`ui/tools/smart_assistant/` (chat_widget, panel)
-**状态**: 部分已废除（2026-09-13）：C9/M9 旧记忆异步写入、LRU 及 M13 中旧记忆关闭部分已废除；其他线程与资源要求保持原状态。旧记忆及固定轮次裁剪（M10、max_turns/_trim 测试）已废除，相关设计仅保留为历史，不再实施或验收。
+**技术模块**: `smart_assistant/` (memory_store, execution_engine, conversation_manager, tool_registry)、`ui/tools/smart_assistant/` (chat_widget, panel)
+**状态**: 部分已废除（2026-09-13）：C9/M9 旧记忆异步写入、LRU 及 M13 中旧记忆关闭部分已废除；M7 于 2026-12-24 被动态委派计划取代。其余线程与资源要求保持原状态。旧记忆及固定轮次裁剪（M10、max_turns/_trim 测试）已废除，相关设计仅保留为历史，不再实施或验收。
 **创建日期**: 2026-05-12
 **覆盖问题**: C9（UI线程IO）、M7（cancel空操作）、M8（_paused共享）、M9（MemoryStore无限制）、M10（_trim不裁剪观察）、M11（无Token预算）、M12（观察消息无限增长）、M13（面板关闭线程未终止）、M14（_clear不清除worker）
 
@@ -20,7 +20,7 @@
 ## 验收标准
 
 - **已废除（旧记忆）**：记忆持久化从 UI 线程移出：`MemoryStore.add()` 提交到后台队列，由专用线程异步写入
-- [ ] `AgentWorker.cancel()` 可中断正在执行的工具调用
+- M7 原线程已移除，子运行取消改按[动态委派计划](../../assistant-agent-delegation/plan.md) S11 验收。
 - [ ] `ExecutionEngine._paused` 改为实例级属性，不同会话独立暂停
 - **已废除（旧记忆）**：`MemoryStore` 添加 `max_entries`（默认 1000）+ LRU 淘汰策略
 - **已废除（固定轮次窗口）**：`ConversationManager._trim()` 裁剪时同步移除 observation/plan_result 消息
@@ -46,21 +46,9 @@ MemoryStore.add(entry)
         └── 循环
 ```
 
-### M7: AgentWorker 中断
+### M7 中断处理（已取代）
 
-```
-AgentWorker.run()
-  → for step in steps:
-      if self._cancelled:              ← NEW: 中断检查
-          emit error("已取消")
-          return
-      result = execution_engine._run_single(step)
-      ...
-
-AgentWorker.cancel()
-  → self._cancelled = True             ← FIX: 之前是空操作
-  → self._stop_event.set()            （已有）
-```
+按 [ADR-057](../../../docs/adr/057-assistant-agent-delegation.md) 使用独立运行身份与取消信号。
 
 ### M10: _trim 裁剪观察消息（已废除，历史设计）
 
@@ -161,27 +149,9 @@ class MemoryStore:
 
 ---
 
-### 步骤 2: M7 — AgentWorker.cancel() 实现
+### 步骤 2（已取代）
 
-**涉及文件**: `src/transbridge/smart_assistant/agents/agent_worker.py`（修改）
-
-**实现要点**:
-- `run()` 方法中在每个 step 执行前后检查 `self._cancelled`
-- `cancel()` 设置 `_cancelled` 标志（已有）+ `_stop_event.set()`
-
-**伪代码**:
-```python
-def run(self):
-    for step in self._steps:
-        if self._cancelled:
-            self.error.emit("任务已取消")
-            return
-        result = self._engine._run_single(step)
-        self.progress.emit(f"完成: {step.get('tool')}")
-    self.finished.emit(results)
-```
-
----
+不再恢复旧线程或为其编写取消逻辑。
 
 ### 步骤 3: M8 — ExecutionEngine._paused 实例化
 
@@ -269,7 +239,6 @@ def closeEvent(self, event):
 | 文件 | 操作 | 说明 |
 |------|------|------|
 | `src/transbridge/smart_assistant/memory/memory_store.py` | 修改 | MemoryWriterThread + LRU 淘汰 + async write |
-| `src/transbridge/smart_assistant/agents/agent_worker.py` | 修改 | cancel() 实现 + 中断检查 |
 | `src/transbridge/smart_assistant/execution_engine.py` | 修改 | _paused 实例化 |
 | `src/transbridge/smart_assistant/conversation_manager.py` | 修改 | _trim 扩展裁剪观察消息 |
 | `src/transbridge/smart_assistant/tool_registry.py` | 修改 | build_tool_schema_for_prompt 按 namespace 过滤 |

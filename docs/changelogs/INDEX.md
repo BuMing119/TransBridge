@@ -1,5 +1,15 @@
 # 变更日志索引
 
+- 2026-12-25 [桌面助手默认启用多 Agent 调查](assistant-agent-delegation/desktop/2026-12-25-001-desktop-defaults.md)。
+
+- 2026-12-24 [调查审查、确认修改与多工程隔离](assistant-agent-delegation/extensions/2026-12-24-001-investigation-review.md)。
+
+- 2026-12-24 [智能助手只读调查开发与联验](assistant-agent-delegation/read-only/2026-12-24-001-controlled-delegation.md)。
+
+- 2026-12-24 [智能助手动态委派首版发布条件与旧设计修订](assistant-agent-delegation/architecture/2026-12-24-002-release-criteria.md)。
+
+- 2026-12-24 [智能助手动态委派需求、ADR-057 与七阶段实施计划](assistant-agent-delegation/architecture/2026-12-24-001-delegation-design.md)。
+
 - 2026-12-12 [H2 至 H7、M1 至 M11 共 17 项排查修复与联合验证](maintenance/regression-suite/2026-12-12-004-audit-fixes.md)。
 - 2026-12-12 [Strings 目录导入按表区分重号并保留缺项](paratranz-categorized-upload/story-24/2026-12-12-002-strings-directory-import.md)。
 - 2026-12-12 [T2 至 T4 界面回归、会话保存和主题性能诊断](maintenance/regression-suite/2026-12-12-003-ui-session-regressions.md)。

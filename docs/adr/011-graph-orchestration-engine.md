@@ -88,7 +88,7 @@ class ActionNode(NodeSpec):
     """工具执行节点：调用 ToolRegistry 中的工具，与现有 step 语义一致"""
     tool: str                    # 工具名称
     args: dict                   # 工具参数
-    agent: str | None = None     # 执行 Agent（None 表示编排 Agent 默认）
+    agent: str | None = None     # 保留旧图定义和检查点身份，不触发委派或授权
     retry: bool = True           # 是否启用 Reflexion 重试
 
 @dataclass
@@ -296,7 +296,7 @@ ExecutionEngine = StatefulDAGExecutor  # 向后兼容别名，deprecated
   - 与现有 ExecutionEngine 完全向后兼容——`ChatWidget` / `PlanCard` 无需修改
   - GraphExecutor ABC 解耦了执行策略与调用方，未来可平滑切换到 LangGraph 或其他后端
   - JSON checkpoint 与项目 `current.json` / `memory_metadata.json` 风格一致，可被外部工具直接读取
-  - 条件分支 + 循环为 Agent 自主决策提供基础能力（如：自动质量检查 → 不通过 → 重试循环）
+  - 条件和循环按图中预设规则执行，例如质量检查失败后的有界重试。动态调查通过 [ADR-057](057-assistant-agent-delegation.md) 的主轮控制协议发起，不能作为普通图步骤嵌入。
   - 人机协同节点实现非阻塞式 UI 交互，用户可在长时间 Agent 任务中进行关键决策
   - 断点恢复能力避免长时间执行任务因意外中断而丢失进度
 
