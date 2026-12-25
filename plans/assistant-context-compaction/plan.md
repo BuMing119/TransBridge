@@ -1,8 +1,8 @@
 # 助手稳定上下文与按预算压缩实施计划
 
 - Epic：`assistant-context-compaction`。
-- 状态：S01～S08、S10～S11、S13 本地实现与离线验证完成；2026-09-22 第一版相关回归 1,263 项通过；S12 已纳入[综合实施计划](../assistant-task-context-consistency/plan.md)的应用层结果提交和后台接线；S09 真实模型收益与重复性能样本仍未完成。
-- 用户授权：按当前计划开始实现并验证；未授权本轮调用付费模型。
+- 状态　S01～S08、S10～S11、S13 已完成本地实现与离线验证。S12 已通过[综合计划](../assistant-task-context-consistency/plan.md)的后台提交和界面回归。2026-09-22 第一版相关回归 1,263 项通过。S09 真实模型收益与重复性能样本待评估。
+- 首发调整　[首发实施计划 S01](../assistant-conversation-interaction/plan.md#session-format)负责移除旧摘录导入，并复验当前会话恢复。这部分尚未实施。
 - 需求：[FR30.16～FR30.22](../../docs/requirements.md#fr30-stable-context)。
 - 架构：[ADR-041](../../docs/adr/041-assistant-context-compaction.md)。
 - 证据：[实施验证报告](../../docs/test-reports/assistant-context-compaction.md)。
@@ -28,9 +28,7 @@
 查询不接收任意请求 ID/路径，取消或迟到结果不能交付；无静默修复损坏版本；服务端缓存收益单独标为未测。
 保留原始选择范围，避免猜测用户输入时的筛选/选择语义；超大活跃工作集和全部摘要链仍可能明确容量等待。
 
-迁移：新状态消息自描述版本（`request_decision_context`/`state_seq`）；旧 `current_request_state` 只读识别。
-普通追加不改旧字节，首次新材料明确替代旧格式；工具 schema 变化允许一次配置重建。旧程序不能解读新状态，
-回退使用升级前完整备份；不承诺降级兼容。摘要链继续原样发送，不在本版引入递归摘要或通用增量重放。
+状态消息使用 `request_decision_context` 和单调递增的 `state_seq`。普通追加保留已有消息，工具定义变化时可重建配置。开发版仍能识别无序号的 `current_request_state`，该记录只能作为历史材料。首发按当前格式恢复完整摘要链，不依赖旧格式转换。
 
 S12 完成范围：原 `request_state_binding.display` 的前台全 section 复验与同步保存已移除；
 8000 字分页之外的核验/保存由后台应用用例统一裁决，前台仅投影持久回执。
@@ -167,17 +165,15 @@ ContextHead 是 assistant_state 中带 schema、epoch、revision 和 artifact �
 
 验证：`test_assistant_prompt_cache.py`、两供应商测试及全部既有翻译缓存测试。
 
-### S08：旧会话迁移、恢复和用户反馈
+### S08　上下文恢复和用户反馈
 
-状态：已实现、离线验证通过。
+原实现已通过离线验证。首发调整待实施。
 
-落点：`migration.py`、context store/runtime、原 attachment cleanup/archival、LLMConfig、AI service settings、`request_context_status.py`。
-
-旧摘录校验格式、来源和当前权限后原样导入 legacy-excerpt，覆盖集合为空；历史 revision 不需要与当前相同，不再通过重新运行旧滚动算法判断有效性。未知/失去权限/丢失来源保持原文并报告。归档不再删除旧摘要。损坏的摘要不会重新生成不同正文冒充原段。
+从 `smart_assistant/context_runtime.py` 移除对 `application/assistant_context/migration.py` 中 `import_legacy_summary` 的调用，清理专用导入逻辑。首次使用从完整历史建立上下文，重启后按原身份、内容及顺序恢复全部已提交的摘要段。失去权限或来源缺失时停止注入，不能重新生成不同正文冒充原段。
 
 助手已移除逐轮 refresh 接线。关闭缓存和暂停自动整理的配置可读写、默认开启；失败/容量不足通过现有请求继续入口重试。
 
-验证：migration、context_review、Session migration、attachment cleanup/CLI、归档恢复、设置与请求生命周期测试。
+验收覆盖 `test_long_sessions.py`、`test_compaction.py`、归档恢复、附件清理、设置和请求生命周期。将 `test_migration.py` 中仍适用于当前格式的原文及引用校验迁入恢复用例，保留压缩前后对照样本。
 
 ### S09：长任务正确性、性能与真实收益验收
 
@@ -191,11 +187,9 @@ ContextHead 是 assistant_state 中带 schema、epoch、revision 和 artifact �
 
 ## 4. 实际接口与迁移边界
 
-没有新增数据库或修改外层 Session schema；新增上下文子文档为 schema_version=1，未知版本拒绝读取/清理。旧程序与旧清理器不认识新 artifact，回退应使用升级前的独立完整备份。
+上下文子文档使用 `schema_version=1`，不引入独立数据库。未知版本拒绝加载和清理。按 ADR-041 从同版本完整备份恢复，核验摘要链与原始证据。
 
 已超过责任阈值的 llm_client 和 conversation_orchestrator 仅增加参数转发、回调接线和分派检查；新策略在独立模块。RequestBinding 仅增加查询/等待委托并提取状态构造、回答接纳及列表刷新，不新增第二套控制器。
-
-旧确定性摘要生成和 RequestContextAssembler 仍供兼容调用与旧基线测试使用，不再决定生产请求的历史窗口。迁移依靠单独 import_legacy_summary，未长期双写两套策略。
 
 ## 5. 验证命令与记录
 

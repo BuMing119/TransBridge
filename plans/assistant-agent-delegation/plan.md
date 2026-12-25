@@ -1,6 +1,6 @@
 # 智能助手动态多 Agent 分阶段实施计划
 
-**状态**　2026-12-25，架构方向已确认，实施计划草稿。S01～S18 已接入[桌面程序](../../docs/changelogs/assistant-agent-delegation/desktop/2026-12-25-001-desktop-defaults.md)，默认启用调查、审查、确认修改和高级功能。见[使用方法](../../docs/dev/assistant-agent-templates.md)。[发布验收](#s12-release)尚未完成，真实模型效果和成本仍待实测。
+**状态**　2026-12-25 桌面开发版已默认启用动态委派，原 S01～S18 的接入情况见[开发版记录](../../docs/changelogs/assistant-agent-delegation/desktop/2026-12-25-001-desktop-defaults.md)。[首发实施计划](../assistant-conversation-interaction/plan.md)另行跟踪会话格式统一、对话控制和共享模型预设。修订后的 [S12 发布检查](#s12-release)尚未完成。
 
 **依据**　[FR7.13.6 主代理与动态子代理协作](../../docs/requirements.md#fr7-13-6)、FR7.13.1／7／8／9、FR9.9、FR11、FR30 与 [ADR-057](../../docs/adr/057-assistant-agent-delegation.md)。本计划接替 [agent-upgrade](../agent-upgrade/plan.md) S06 的授权设计和 S07，保留其余已交付能力。
 
@@ -14,21 +14,21 @@
 
 | 阶段 | Story | 可验证交付 | 需求 |
 |---|---|---|---|
-| 1 基础解耦 | S01–S02 | 关闭委派时基线不变，旧计划可读，每次模型请求可单独阻止 | FR7.13.6.1、.8、.13，FR9.9、FR11 |
+| 1 基础解耦 | S01–S02 | 关闭委派时基线不变，普通业务可用，每次模型请求可单独阻止 | FR7.13.6.1、.8、.13，FR9.9、FR11 |
 | 2 独立循环 | S03–S04 | 无 Qt 的单实例自主调查，越权零执行 | FR7.13.6.3、.4、.6 |
 | 3 业务读取与技能 | S05–S06 | 固定范围内的读取可追溯，技能缺省与空授权可区分 | FR7.13.6.4、.5、.9，FR7.13.1 |
 | 4 主请求集成 | S07–S09 | 单实例受理、版本保护、任务隔离、证据核验、唤醒与回答 | FR7.13.6.2、.7、.9、.13，FR30 |
 | 5 并行与恢复 | S10–S12 | 桌面提供只读并行审查，按[首版发布条件](#s12-release)验收 | FR7.13.6.2、.4～.9、.12、.13 |
 | 6 审查与修改 | S13–S14 | 可审查、可拒绝、可追溯的本地修改 | FR7.13.6.10、.12 |
-| 7 高级能力与兼容迁移 | S15–S18 | 可选模板、模型、继续调查和多项目隔离 | FR7.13.6.1、.5、.11 |
+| 7 模型与任务边界 | S15–S18 | 共享模型预设、对话控制、多工程隔离、首发回归 | FR7.13.6.1、.5、.11、FR7.18、FR7.19 |
 
-关键顺序为 S01 → S02 → S03 → S04 → S05/S06 → S07 → S08 → S09 → S10 → S11 → S12。S05 与 S06 按 S04 的工具约束并行。S07 首次写入前验证格式保护，S08 注册任务时即隔离。S11 的重启恢复依赖 S10 的持久化预算，控制用例可提前准备。阶段 4 仅在受控开发环境开放。
+关键顺序为 S01 → S02 → S03 → S04 → S05/S06 → S07 → S08 → S09 → S10 → S11 → S12。S05 与 S06 按 S04 的工具约束并行。S07 验证当前会话原子保存，S08 注册任务时即隔离。S11 的重启恢复依赖 S10 的持久化预算，控制用例可提前准备。阶段 4 为开发验证阶段，正式发布须通过 S12。
 
-S12 是只读委派首个发布检查点。S13 与 S15 可从 S12 分别推进，集中修改和高级能力独立启用。S18 复跑兼容矩阵并检查后续扩展。
+S12 验证只读委派。集中修改与模型选择分别验收，S18 复跑当前格式下的恢复和隔离用例。
 
 ## 代码基线与改造边界
 
-文中生产路径相对 `src/transbridge/`，测试路径相对 `tests/`。下文称“助手”指 `smart_assistant/`，“请求层”指 `application/assistant_requests/`，“界面”指 `ui/tools/smart_assistant/`。写明“新增”的文件、类型和工具均为计划项。测试名未给完整目录时按文末测试组定位。
+文中生产路径相对 `src/transbridge/`，测试路径相对 `tests/`。下文称“助手”指 `smart_assistant/`，“请求层”指 `application/assistant_requests/`，“界面”指 `ui/tools/smart_assistant/`。各阶段的新增与移除均相对该阶段实施前的代码描述。测试名未给完整目录时按文末测试组定位。
 
 | 处置 | 现有位置与依据 | 约束 |
 |---|---|---|
@@ -36,7 +36,7 @@ S12 是只读委派首个发布检查点。S13 与 S15 可从 S12 分别推进�
 | 复用协议与存储 | [原生工具](../../src/transbridge/smart_assistant/native_tools.py)、[控制回执](../../src/transbridge/application/assistant_requests/control_results.py)、[会话事务](../../src/transbridge/application/assistant_requests/transactions.py)、[附件存储](../../src/transbridge/persistence/assistant_transcript_store.py) | 保留调用配对、原归属与提交顺序，调查材料可回查 |
 | 拆分和扩展 | [单轮调用](../../src/transbridge/smart_assistant/chat_worker.py)、[执行准入](../../src/transbridge/smart_assistant/request_execution.py)、[任务事件](../../src/transbridge/application/assistant_requests/task_events.py) | 前台、计划、委派共用身份校验，各自处理准入与结果。当前无 effect 的任务绑定写死 propose_plan，不能直接套用 |
 | 新增完整能力 | `application/assistant_agents/` 的数据、范围、授权、预算、候选规则与读取端口，助手 `agents/` 的循环和适配器 | 应用层不导入 UI、模型 SDK 或具体运行器。每个可独立维护的行为有独立模块，装配层注入依赖 |
-| 清理或迁移 | [角色注册](../../src/transbridge/smart_assistant/agents/agent_registry.py)、[图动作](../../src/transbridge/smart_assistant/graph_executor.py#L443)、[启动入口](../../src/transbridge/ui/app.py#L163) | 清理空注入与重复初始化。公开类型、预设 ID、旧图字段先兼容。不要恢复已删除的旧调度器与线程 |
+| 清理或迁移 | [角色注册](../../src/transbridge/smart_assistant/agents/agent_registry.py)、[图动作](../../src/transbridge/smart_assistant/graph_executor.py#L443)、[启动入口](../../src/transbridge/ui/app.py#L163) | 清理空注入与重复初始化。核对独立图检查点与公开接口消费者后清除冗余角色，保留独立图恢复所需的身份字段 |
 
 ConversationOrchestrator、GraphExecutor、RequestExecutionGate、ToolExecutionHandler 与 ChatWidget 所在文件已超过 500 行。按 [ADR-056](../../docs/adr/056-codebase-hotspot-governance-and-modularity-ratchet.md) 先复核职责，新增行为抽成可独立测试的模块，原文件最多做窄接线或移除旧职责。
 
@@ -46,12 +46,12 @@ ConversationOrchestrator、GraphExecutor、RequestExecutionGate、ToolExecutionH
 
 **依赖**　无。先保存自动化基线和失败清单。
 
-- 固定本次改造前的版本标识、读写实现和合成样本。覆盖普通分派、已归档请求、旧图、手动 Skill、原生及桥接任务，包含同会话双请求。保留可独立运行的旧版读写环境供 S07、S12 交叉验证，避免用新版读写器模拟两端。
+- 使用当前格式的合成样本，覆盖普通分派、归档请求、独立图检查点、手动 Skill、原生及桥接任务和同会话双请求。
 - 在助手 `agents/agent_registry.py` 核对并删除未消费的 `_ALL_AGENT_IDS`。移除 `ui/app.py` 重复预初始化，保留 `tools/__init__.py` 在全部工具注册后解析并冻结。
 - 从 `graph_executor.py` 移除恒空的私有实例注入和上下文切换分支。保持 `graph_types.py`、`graph_checkpoint_identity.py`、`checkpoint_manager.py` 中旧图身份、字段和结果往返。核对包级公开导出。
 - 调整 `prompts.py`，仅按实际能力声明委派。关闭功能时仍按已有规则选择直调、Plan 和业务任务。
 
-**验收与测试**　扩展 `test_agent_tool_integration.py`、`test_graph_checkpoint_runtime.py`、`test_tool_prompt_layering.py` 和工具 Schema 合同测试。重复初始化结果一致，历史带角色字段的图按原身份恢复，简单统计请求无新增模型调用。 用 `test_archival.py`、`test_request_repository.py`、`test_skill_launch_design.py`、`test_task_control_scope.py` 记录旧归档还原、手动启动和普通任务跨轮次管理行为。
+**验收与测试**　扩展 `test_agent_tool_integration.py`、`test_graph_checkpoint_runtime.py`、`test_tool_prompt_layering.py` 和工具 Schema 合同测试。重复初始化结果一致，历史带角色字段的图按原身份恢复，简单统计请求无新增模型调用。用 `test_archival.py`、`test_request_repository.py`、`test_skill_launch_design.py`、`test_task_control_scope.py` 记录当前归档还原、手动启动和普通任务跨轮次管理行为。
 
 ### S02　抽取不依赖 Qt 的模型单轮调用
 
@@ -119,23 +119,21 @@ ConversationOrchestrator、GraphExecutor、RequestExecutionGate、ToolExecutionH
 
 ## 阶段 4　贯通主代理、任务和结果
 
-### S07　原生委派协议、会话兼容与原子受理
+### S07　原生委派协议与原子受理
 
-**依赖**　S05、S06。先接模拟任务端口，用 S01 冻结的旧版完成存储验证，再允许保存真实委派。
+**依赖**　S05、S06。使用当前会话格式验证任务受理及恢复。
 
 - 统一 `request_protocol.py`、`native_tools.py`、`request_execution.py` 和请求层 `control_results.py`、`control_operations.py` 使用的控制名称、阶段和禁止混调规则。按主执行阶段暴露 `delegate_agents`。其他阶段、普通计划或业务步骤含有委派时整轮拒绝。
-- 请求层新增 `agent_delegation.py`，在 `models.py` 扩展 ExecutionDispatch 与旧记录反序列化。校验非空就绪项、请求版本、作用域、材料引用、能力和整批预算。既支持 answer 也支持 execution。拒绝模型提供运行身份、权限、路径或确认字段。
-- 先改 [UserRequest.to_dict 与 ExecutionDispatch.from_dict](../../src/transbridge/application/assistant_requests/models.py#L195)。普通分派即使在混合会话中也省略 `delegation`，不得让递归 `asdict` 写出 null。旧记录缺键沿用原语义，损坏的新载荷明确拒绝。保持 `archival.py` 的旧请求校验值。
-- 在 [SessionSnapshot.to_dto](../../src/transbridge/application/sessions/models.py#L286)、`persistence/v2/schema.py`、`repository/session_repository.py` 与 `repository/json_repository.py` 实现按会话选择的外层格式。沿用旧版对未来格式的拒绝与写保护，兼顾快照读取和目录恢复。不可仅设内部标志或全局升版。
-- 让 [附件清理器](../../src/transbridge/persistence/assistant_attachment_cleanup.py#L197) 与仓储共用按实体判定版本的规则。扫描当前会话、备份和保留副本时识别两种受支持格式，核对归档和材料引用后再判断哪些附件可以回收。
+- 请求层新增 `agent_delegation.py`，在 `models.py` 扩展 ExecutionDispatch 与当前格式校验。校验非空就绪项、请求版本、作用域、材料引用、能力和整批预算。既支持 answer 也支持 execution。拒绝模型提供运行身份、权限、路径或确认字段。
+- 在请求模型、会话快照和仓储中统一当前格式，明确区分普通分派和委派，拒绝损坏载荷。保留归档校验、备份恢复和附件引用核对。取消仅为旧二进制互读建立的首批格式切换及双格式清理。
 - 在 `control_operations.py` 为 `delegate_agents` 单独暂存父调用，沿用 Session 的 `assistant_state`。调整 `conversation_manager.py` 和会话保存入口，防止普通保存、切换或关闭把待处理的父调用单独写入消息历史或 transcript。
-- 扩展 [控制回执事务](../../src/transbridge/application/assistant_requests/control_results.py#L94)。预留前先查已提交回执，再核对暂存的调用 ID、参数、原请求修订和轮次。受理时将父消息、唯一回执、整批分派和格式保护一起发布并清除暂存。拒绝或恢复未受理调用时只补齐父消息和拒绝回执，清除暂存，不启动任务、不升级格式。
+- 扩展 [控制回执事务](../../src/transbridge/application/assistant_requests/control_results.py#L94)。预留前先查已提交回执，再核对暂存的调用 ID、参数、原请求修订和轮次。受理时将父消息、唯一回执、整批分派和实际模型选择一起发布并清除暂存。拒绝或恢复未受理调用时只补齐父消息和拒绝回执，清除暂存，不启动任务。
 
 **验收与测试**
 
 - 新增 `application/assistant_requests/test_agent_delegation.py`。与 `test_native_tools.py`、`test_request_protocol.py`、`test_control_results.py` 联验。覆盖重复/冲突调用、伪造身份、部分非法、落盘失败和受理后中断。断言每次调用恰好一条回执，整批要么全部受理，要么零启动。
-- 扩展 `test_request_repository.py`、`test_archival.py`、`persistence/test_session_request_storage.py`、`persistence/v2/test_session_catalog_recovery.py`。按 ADR-057 第 6 节用新旧实现交叉读写。普通记录往返无新增键，旧归档校验不变。混合会话受保护，旧版无法覆盖、删除或隔离原件，重建目录后仍能定位，新版仍可完整恢复。首次事务失败不升级，后续归档和关闭功能不降级。
-- 在 `test_control_results.py`、`test_conversation_manager.py` 和 `test_request_control_binding.py` 中模拟父调用暂存后、首次受理提交前中断。分别验证新版直接恢复，以及旧版继续原请求并保存后再切回新版。旧版能直接续办，新版重复恢复也只有一条拒绝回执，历史配对完整，旧版后续修订和结果不被覆盖，零子任务、零子模型调用。
+- 用 `test_request_repository.py`、`test_archival.py`、`persistence/test_session_request_storage.py`、`persistence/v2/test_session_catalog_recovery.py` 验证当前格式的普通会话与含委派会话保存、重开、完整归档及目录恢复。
+- 在 `test_control_results.py`、`test_conversation_manager.py` 和 `test_request_control_binding.py` 中模拟父调用暂存后、首次受理提交前中断。重复恢复只有一条拒绝回执，历史配对完整，零子任务、零子模型调用。
 - 扩展 `persistence/test_assistant_attachment_cleanup.py`。同一目录下放入普通会话、委派会话、仅由归档或备份引用的材料及无引用附件。预览和执行均只选中无引用附件，清理后仍能回查证据。另放入不支持的未来格式或损坏引用，验证整次清理明确中止且零删除。
 
 ### S08　隔离后台任务、核验证据与保存终态
@@ -207,17 +205,17 @@ ConversationOrchestrator、GraphExecutor、RequestExecutionGate、ToolExecutionH
 
 **依赖**　S10、S11。首个只读版本的发布检查点。
 
-- 在界面新增 `agent_binding.py` 和 `agent_progress_view.py`，复用 `request_progress_view.py`、`request_timeline_view.py`、`task_monitor.py`。按 run_id 绑定行，展示目标、状态、覆盖量、模型、技能、工具摘要、耗时、用量、错误及可用控制。未知进度不虚构百分比。
+- 请求卡原位更新进度，任务中心按真实运行身份控制，结果页展示建议和依据。移除独立窗口及入口。技术详情、用量按需查阅。未知进度不虚构百分比。详见[首发计划 S03～S05](../assistant-conversation-interaction/plan.md)。
 - 结果只读，展开不发起推理。界面线程更新控件，后台处理大数据和存储。会话切换、行重排、关闭及重开时释放旧订阅并验证视图代次，防止取消错行或旧回调污染新视图。窄窗口允许换行，保留键盘焦点和停止入口。
 - 运行文末首版场景矩阵与成本对照。功能关闭时恢复原工具和提示，保留已受理任务的控制和历史回查。开启后主代理无需用户指定子代理名称即可完成双维度审查。
 
-**验收与测试**　新增 `ui/tools/smart_assistant/test_agent_binding.py`、`test_agent_progress.py`。覆盖窗口缩放、不同 DPI、键盘操作、快速切换、重复关闭和大量进度事件。对照请求列表、任务中心、最终报告和重开后的证据。通过模拟测试后单列真实模型结果与未验证限制。
+**验收与测试**　把有效断言迁至对话、任务中心和结果页。覆盖缩放、不同 DPI、键盘操作、快速切换、关闭和大量进度事件。对照最终报告和重开后的证据。通过模拟测试后单列真实模型结果与未验证限制。
 
-**首版发布条件**　以下五项均须有通过记录。桌面开发版本默认启用，正式发布仍需记录测试版本、样本、断言和结果，按文末场景复测。缺失或失败的检查不得标为已验收。
+**首版发布条件（待验收）**　以下五项均须有通过记录。桌面开发版本默认启用，正式发布仍需记录测试版本、样本、断言和结果，按文末场景复测。缺失或失败的检查不得标为已验收。
 
 | 检查项 | 必须观察到的结果 |
 |---|---|
-| 会话兼容（S01、S07） | 新版可读旧会话及归档，旧版可读写新版普通会话。首次受理前中断，旧版仍能续办，新版重开不重放。已受理的会话在旧版安全拒绝或只读，禁止覆写和删除。目录重建、归档、混合格式附件清理及关闭功能后，新版仍能回查原件。 |
+| 当前会话恢复（S01、S07） | 普通任务与委派共用当前会话格式，保存、重开、目录重建、归档与附件清理后仍可回查证据。受理前后中断均不重放，关闭委派仍可查看结果。 |
 | 报告证据（S05、S08、S09） | 只读报告每条发现和建议均可回到实际交付的授权内容。列表命中 1000 条、仅读完 20 条时只报完整读取 20 条。虚构、借用、过期及越界引用无效，重开后范围一致。 |
 | Skill 授权（S04、S06） | 缺省、显式空和非空限制分别验收。拒绝的批次零启动、零子模型请求，旧手动技能仍可用。 |
 | 出站与恢复（S02、S03、S10、S11） | 两家适配器在暂停、取消、撤权或额度耗尽后均不能重发。重启不重置预算，未结算额度不重复释放，估算和迟到实报不重复累计。 |
@@ -243,43 +241,25 @@ ConversationOrchestrator、GraphExecutor、RequestExecutionGate、ToolExecutionH
 
 **验收与测试**　扩展 `test_confirmed_entry_edits.py`、`test_request_execution.py`、`test_round_undo.py`、`test_request_undo_binding.py`。分别在调查后和确认后手动改同一词条，均不得覆盖。执行成功有真实凭据，本轮撤销只恢复适用操作。重复投递不重复修改。
 
-## 阶段 7　高级能力与兼容迁移
+## 阶段 7　模型、对话控制与工程隔离
 
-### S15　可选模板与模型选择
+[首发实施计划](../assistant-conversation-interaction/plan.md)按以下对应关系实施和验证本阶段的修订范围。
 
-**依赖**　S12。可与 S13 并行。
+### S15　共享模型预设
 
-- 在助手 `agents/agent_spec.py`、`agent_registry.py` 分离兼容预设和可选任务模板。复用 Skill 元数据与现有模型配置解析，只引用已配置的服务标识。区分缺省与明确空的工具限制，禁止模板扩大范围或携带凭据。
-- 按实际模型重新计算窗口和出站额度，记录所用配置版本。模型不可用时说明原因，不静默切换或发起额外付费调用。
+清除自定义子代理、模板目录和独立模型别名加载路径。主对话与子任务共用设置中的模型预设。主助手读取公开候选，用户手动切换主模型，主助手按用户要求为各项任务选择模型。对应首发计划 S02、S06～S08。
 
-**验收与测试**　扩展 `test_agent_tool_integration.py` 与 S06、S10 测试。验证禁用、重载、不同窗口、同模板多实例、不可用服务和旧公开导入。自定义模板不影响主会话直调。
+### S16　补充、暂停和后续检查
 
-### S16　补充指令和显式继续调查
+补充语境来自明确用户输入且只投递一次。任务控制不需要编号命令。恢复暂停沿用原运行，用户明确要求追加才创建关联执行。优先复用普通委派，保留独立协议须证明必要性。对应首发计划 S04。
 
-**依赖**　S11、S15。
+### S17　多工程并行隔离
 
-- 扩展助手 `agents/agent_protocol.py` 和请求层 `agent_delegation.py`。主代理通过 `send_message` 给指定运行提交带来源的补充材料，在下一安全点按序接收。涉及范围、授权、目标变化的内容仍走请求修订。
-- `resume_agent` 仅在用户明确继续时根据有效材料创建关联的新尝试。与暂停 job 的原地恢复分开。禁止直接恢复旧确认、跨修订复用许可或重复消费补充消息。
+保留原工程、版本、请求及选区绑定和失效处理，取消跨工程结果汇总及临时分享授权。用相同键和相反术语验证两工程的读取、取消、结果分页、费用归属及重开互不串用。对应首发计划 S02。
 
-**验收与测试**　扩展 S07、S11 测试。覆盖消息重复、取消与补充竞态、终态之后发送、来源不明、上一次结果缺失和预算不足。不能向其他实例投递。
+### S18　首发回归
 
-### S17　多项目并行隔离
-
-**依赖**　S15、S16。首版单请求范围规则持续生效。
-
-- 由应用层分别取得每个工程及版本的授权、读取器、有效术语和请求归属。按独立项目请求安排同模板实例。不得让一个普通请求凭模型提供的项目路径扩大范围。跨项目汇总只能使用明确授权的结果引用。
-- 在 `bootstrap/composition.py` 和入口适配层组装各自资源，共用总并发限制。关闭一个项目、撤权或版本变更只影响相应运行。
-
-**验收与测试**　扩展 S05、S10、S11 与 `test_request_session_isolation.py`。两工程使用相同键和相反术语，验证各自读取、取消、结果分页、费用归属及重开互不串用。
-
-### S18　兼容收尾与发布回归
-
-**依赖**　S14～S17。高级能力延期时保持对应入口关闭，不能勾选其验收。
-
-- 核对包级公开导出、旧技能、七个预设 ID、保存的工具计划和 Graph 检查点。只有消费者完成迁移、兼容样本通过且公开 API 的废弃条件明确后，才移除冗余硬编码预设。仍有消费者时保留最小读取兼容，记录剩余依赖及下一次移除条件。
-- 对集中修改和高级能力重跑 S07、S12 已建立的兼容矩阵。新增持久化内容沿用首次写入前的版本检查。验证关闭入口、禁用新增能力、运行中取消、重开与旧数据读取。保留仍需的版本保护，记录可用、关闭和未验证功能。
-
-**验收与测试**　复跑 S01 基线、下方各组和旧 Session 样本。比较旧图身份、旧工具调用结果和用户可见行为。确认无重复调度器、无专用旧线程路径、无内部工具向 MCP 泄漏。
+核对公开导入、固定角色清理、手动技能、图检查点及普通业务工具。复跑当前会话恢复、权限、用量、撤销及 MCP 隔离。对应首发计划 S01、S09。
 
 ## 验证安排
 
@@ -308,9 +288,9 @@ uv run ruff format --check src tests
 | 普通提问、统计、既定计划、正式翻译 | 无额外委派，原确认、暂停、结果合入和检查点保持可用 |
 | 双维度选区审校 | 子循环走不同查询路径，证据可定位，长文本和同键异原文均正确。主会话无私有历史，未改工程 |
 | 一个代理失败或预算用尽 | 其余完成，清楚标记缺口，主代理不将抽样结果写成全面通过 |
-| 原子受理与故障恢复 | 在父调用暂存、预留、事务、启动、材料暂存和终态发布各点注入失败。受理前中断后由旧版续办，再由新版核对回执。零重复计费重放，零永久等待 |
+| 原子受理与故障恢复 | 在父调用暂存、预留、事务、启动、材料暂存和终态发布各点注入失败。重启后核对回执。零重复计费重放，零永久等待 |
 | 修订、取消、会话切换与删除 | 旧运行结清但不推进新请求。用同一请求的旧页 ID、派生页 ID 和其他请求分别回查，均不得返回失效或越权内容。暂停不串作用域 |
-| 重开与回退 | 禁用委派后仍可回查报告和证据。分别用旧版和新版重开普通及含委派的会话，按 S07 验证保护范围和混合格式下的附件清理 |
+| 重开与回退 | 禁用委派后仍可回查报告和证据。重开当前格式的普通及含委派会话，按 S07 验证恢复和附件清理 |
 
 阶段 6 另验收冲突建议和授权修改。调查后、确认后两次冲突均能阻断提交，可撤销结果有真实凭据。
 
@@ -320,6 +300,6 @@ uv run ruff format --check src tests
 
 - **并发成本和遗漏**。先串行证明闭环，再启用并行。额度为 1、模型拒绝工具和能力关闭均有明确降级行为。无法完成时报告缺口，不扩大数据范围。
 - **跨存储故障**。任务注册和 Session 提交之间采用可撤销的预留。关停新委派后继续接收已受理运行的终态，保留结果和控制入口。材料与终态不一致只核对，不自动重新调用模型。
-- **迁移**。桌面默认启用，宿主仍可分开控制只读委派、集中修改与高级功能。旧 Session 无需批量改写。回退优先关闭同版本功能，禁止为降级删除历史、修改检查点或丢弃结果引用。
-- **配置与授权**。S15 由宿主指定本地模板目录，模板只能引用已有服务。S17 在“跨工程汇总”页逐项勾选并确认，离开页面即撤销授权。见[受控装配说明](../../docs/dev/assistant-agent-templates.md)。
+- **回退**。同版本关闭新委派，保留在途控制、回查及结算。不得删除会话、修改检查点或丢弃结果引用。
+- **配置与授权**。预设仅选择模型，不授予跨工程数据访问。见[桌面说明](../../docs/dev/assistant-agent-templates.md)。
 - **待实测**。S12 的并发与成本默认值、可接受的时延和报告覆盖目标仍需真实模型与样本对照。

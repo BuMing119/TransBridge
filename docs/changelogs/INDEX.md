@@ -1,5 +1,13 @@
 # 变更日志索引
 
+- 2026-12-25 [智能助手首发确认策略、凭据隔离与消息路由](assistant-conversation-interaction/design/2026-12-25-004-confirmation-credentials-and-routing.md)。
+
+- 2026-12-25 [智能助手首发范围与实施状态整理](assistant-conversation-interaction/design/2026-12-25-003-release-documentation.md)。
+
+- 2026-12-25 [智能助手首发删减与共享模型预设交接](assistant-conversation-interaction/design/2026-12-25-002-release-scope-model-presets.md)。
+
+- 2026-12-25 [智能助手对话交互需求与实施计划](assistant-conversation-interaction/design/2026-12-25-001-conversation-interaction.md)。
+
 - 2026-12-25 [桌面助手默认启用多 Agent 调查](assistant-agent-delegation/desktop/2026-12-25-001-desktop-defaults.md)。
 
 - 2026-12-24 [调查审查、确认修改与多工程隔离](assistant-agent-delegation/extensions/2026-12-24-001-investigation-review.md)。

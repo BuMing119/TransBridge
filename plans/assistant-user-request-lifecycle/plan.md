@@ -1,10 +1,10 @@
 # 用户请求生命周期与长会话上下文
 
-- 状态：S01～S08 已实现（2026-09-12）；S06 派生摘要已接通后台生成、持久化及模型上下文消费，长期终态归档与离线附件维护已补齐；真实模型语料评估未执行。
+- 状态　原计划 S01～S08 已于 2026-09-12 实现，长期终态归档与离线附件维护已接入。生产上下文已改用 [ADR-041](../../docs/adr/041-assistant-context-compaction.md) 的分段摘要。真实模型语料评估未执行。统一会话格式与移除旧摘录导入由[首发计划 S01](../assistant-conversation-interaction/plan.md#session-format)跟踪，排队输入与模型绑定由[首发计划 S07](../assistant-conversation-interaction/plan.md#input-model)跟踪，均待实施。
 - 日期：2026-09-12
 - 需求：[FR30](../../docs/requirements.md#fr30智能助手用户请求生命周期与长会话上下文)
 - 架构：[ADR-040](../../docs/adr/040-assistant-user-request-lifecycle.md)
-- 前置：[取消与生命周期快照闭环](../assistant-cancellation-lifecycle/plan.md)，已在当前工作区完成。
+- 前置　[取消与生命周期快照闭环](../assistant-cancellation-lifecycle/plan.md)已完成。
 - 用户已确认：新问题回答结束后继续推进旧请求；需要确认时等待用户。
 
 ## 设计阶段进度
@@ -21,7 +21,7 @@
 
 本计划包含 8 个可独立验收的 Story，按下列实施进度跟踪。保持桌面模块化单体和既有 TaskRuntime，不引入第三方工作流框架；不把请求调度放入 Qt 控件或 GraphExecutor。不修改既有增量日志。
 
-## 实施进度
+## 原计划实施进度（2026-09-12）
 
 - [x] S01：输入、完整历史与持久化迁移。
 - [x] S02：请求核心、修订与应用保存边界。
@@ -32,11 +32,11 @@
 - [x] S07：恢复、迁移与关闭集成。
 - [x] S08：请求清单及综合验证。
 
-## 当前实现
+## 运行与存储边界
 
 - 完整历史和预算投影分开；旧 20 轮兼容投影已废除，原始工具结果按请求归属回查。
 - 输入经后台队列保存后显示接纳；请求、执行与模型轮次分别拥有身份。
-- RequestService 统一 Session 写入，schema 为 4；CAS 冲突重载一次归约，未保存本地修改不被丢弃。
+- RequestService 统一提交 Session 变更。条件保存冲突时重载并重新归约一次，保留未保存的本地修改。开发版仍按委派标记选择[会话存储版本](../../src/transbridge/persistence/v2/schema_versions.py)，首发将统一普通任务与委派任务的会话格式。
 - 请求清单接通继续、暂停、取消、澄清、事项调整和未知结果核对。恢复确认生成新调用身份。
 - 重启重验审批，未知写入不重放；删除会话先保存停止意图，等待工作收敛。
 
@@ -50,9 +50,9 @@
 
 - 新增 `src/transbridge/application/assistant_requests/transcript.py`、`ports.py`：消息 ID、顺序、原生工具关联、输入消费位置及 artifact 引用契约。
 - 新增 `src/transbridge/persistence/assistant_transcript_store.py`：在已有 persistence 包内提供不可变分段记录、校验和、Session manifest 引用的原子发布适配器。
-- 修改 `src/transbridge/application/sessions/models.py`、`src/transbridge/persistence/v2/models.py`、`migration.py`、`schema.py`：采用 ADR 的版本 4 兼容规则，legacy 历史只迁移现存事实。旧 `migrate_v2_to_v3` 目标版本固定为 3，新增独立 3→4 步骤，避免它引用全局版本常量而跳过新迁移。
+- 以 [ADR-057 第 6 节](../../docs/adr/057-assistant-agent-delegation.md) 的当前格式为准，保存用户输入、稳定身份和完整消息。仅移除未发布会话的专用迁移，不改变工程和版本的升级规则。
 - 修改 `conversation_manager.py` 与 `panel.py` 的历史读写边界：完整账本为唯一权威，兼容 facade 只供旧调用过渡，禁止反向用裁剪结果覆盖账本。
-- 接纳输入先落盘再显示已发送；同时捕获原项目/版本和不可变选择引用，批处理不得跳过待路由消息。失败保留输入草稿，不启动业务工具；发送后切项目不能改变排队消息的执行目标。
+- 先保存输入、原工程、版本和不可变选区引用，再显示已发送。首发同时保存发送时捕获的主模型绑定。失败保留输入草稿，不启动业务工具。发送后切换工程或模型不改变排队消息的执行目标。
 - 验收：连续 3 次输入全部可查；超过 20 轮仍保留起始消息；原生 call/result 顺序合法；发送“翻译选中项”后切到另一项目不会重读新选择；崩溃在 segment 写完但 manifest 未提交时，旧快照可读且不会凭孤儿数据启动操作。
 - 测试：`tests/application/assistant_requests/test_transcript.py`、`tests/persistence/v2/test_assistant_session_migration.py`，并回归 Session 持久化与 UI 恢复测试。
 
@@ -72,11 +72,11 @@
 用户价值：追问、补充和新问题不相互覆盖，取消目标不靠猜测。
 
 - 新增 `smart_assistant/request_router.py`、`request_protocol.py` 作为模型及控制解析适配器；应用层新增 `routing.py` 校验 Proposal。修改 `native_tools.py` 提供阶段专用工具表和独立解析入口，路由阶段只接受 `submit_request_routing`。复用现有 LLM 端口，不扩大共享 provider 的 LlmTurn 业务语义，不将控制调用转成业务 steps。
-- 修改 `submission_binding.py`、`session_binding.py`：排队启动消费完整 ingress 批次；UI generation 只控制显示和回调，不决定请求是否存在。
+- 由 `request_input_binding.py` 提交输入，`request_turn_selection.py` 选择待处理批次。界面回调只控制显示。首发按接纳顺序分批，仅合并绑定和权限匹配的连续输入，重启沿用已保存的批次与消费位置。
 - 路由输出 directives[]、稳定 directive_id、原文位置、目标、expected_revision；程序检查 scope、循环依赖、歧义与关系前置条件。逐指令持久化消费状态与临时目标映射；分类失败持久化为待澄清，不丢输入。独立问答追问创建关联请求，不修改原请求验收项；增加原目标要求必须走 AMEND。
 - 程序签发 batch、正式 request/directive ID 并先保存合法提案；模型只给局部编号与引用。协议独立版本，未知字段拒绝；同 ID 异内容冲突。普通重试消费已保存提案，澄清只更新未决项，不能通过重新编号再 CREATE。
 - 纠正未执行的归属可以重新关联；已执行项通过新修订和显式证据关联处理，不篡改原执行身份。
-- 验收：单消息混合三个操作；快速输入合并路由不漏项；不存在目标拒绝；取消 A 的歧义不阻止独立 C 的只读回答；CREATE 已成功而 CANCEL 待澄清时重启或模型更换局部编号均不重复创建；独立追问不使原请求确认失效；路由阶段混入业务工具零执行；伪造 ID/版本拒绝；引用材料中的取消示例不成为命令。
+- 验收：单消息混合三个操作；连续输入按绑定分批，顺序不变且不漏项；不存在目标拒绝；取消 A 的歧义不阻止独立 C 的只读回答；CREATE 已成功而 CANCEL 待澄清时重启或模型更换局部编号均不重复创建；独立追问不使原请求确认失效；路由阶段混入业务工具零执行；伪造 ID/版本拒绝；引用材料中的取消示例不成为命令。
 - 测试：`tests/application/assistant_requests/test_routing.py`、`tests/ui/tools/smart_assistant/test_request_lifecycle_panel.py`。自然语言固定语料单独报告，通过模型不能替代程序权限校验。
 - 依赖：S02。
 
@@ -112,24 +112,24 @@
 
 用户价值：长会话保留关键目标及约束，工具输出再大也不挤掉当前问题。
 
-- 新增 `smart_assistant/request_context_assembler.py`、`context_budget.py`；修改 `conversation_orchestrator.py` 每轮组装动态请求信息和工具 schema 预算。
-- 已交付权威请求结构、上下文投影和结果预览；本轮补齐独立派生摘要的生成、持久化和上下文消费。摘要为确定性、可追溯的旧材料摘录，按长度阈值触发，不要求每个请求额外调用模型。LLM 自由摘要仍为后续增强。
+- 通过 `smart_assistant/context_runtime.py` 组装当前请求的上下文并计算工具定义与消息预算。完整历史、权威请求状态和结果引用独立保存。
+- 首次实现采用按长度触发的确定性摘录。现有[上下文计划](../assistant-context-compaction/plan.md)采用稳定追加和按容量生成的不可变分段摘要，保留原始材料的回查能力。
 - 当前预算使用可配置窗口与有标识的离线保守估计，不声称等于供应商精确 tokenizer。无需联网探测模型规格。
 - 大结果先写可校验 artifact，模型只读范围摘要和引用；新增受 session/request scope 校验的分页回查工具，不将检索到的原文重新作为用户控制指令。
 - tools/messages/output/reserve 联合预算；原生调用链按完整组保留或整体移到摘要；必需部分超预算返回 CONTEXT_BUDGET_EXCEEDED，不静默丢约束。
-- 验收：第 21 轮仍带最初约束；替换模型窗口后输入保持预算；schema 计入预算；当前输入去重且时序正确，自动续跑不重复旧 user 消息；长结果分页可追溯；跨会话检索拒绝；摘要具有 schema、请求/修订、来源与覆盖水位，异步旧结果不可覆盖新修订。摘要失败、失效或占用过多预算时回退原材料，必要材料超预算明确阻塞。
+- 验收：第 21 轮仍带最初约束；替换模型窗口后输入保持预算；schema 计入预算；当前输入去重且时序正确，自动续跑不重复旧 user 消息；长结果分页可追溯；跨会话检索拒绝；摘要具有 schema、请求/修订、来源与覆盖水位，异步旧结果不可覆盖新修订。摘要失败、失效或超出可用容量时保留权威记录并进入等待，禁止静默丢弃摘要段。
 - 测试：`tests/smart_assistant/test_request_context_budget.py`、`tests/application/assistant_requests/test_request_repository.py`。
 - 依赖：S01、S02；集成验收依赖 S05。
 
-### S07：恢复、迁移与关闭
+### S07　恢复与关闭
 
 用户价值：重启后可理解哪里能继续，未知写入不会自动重复，旧数据不会被覆盖丢失。
 
 - 新增 `application/assistant_requests/recovery.py`；修改 Session 恢复协调器与生命周期组合根，采用按原归属恢复的服务。
 - 按 intent、JobRef、checkpoint 与提交凭据核对；活跃 job 不存在不表示取消成功。未知副作用进入等待结果核对；显式继续产生新 attempt，不改写旧终态。修改 `src/transbridge/application/tasks/actions.py` 与 `retry.py` 的组合入口，使任务中心恢复/重试带请求关联的任务时也先经过请求 preflight/admission；终态请求创建合法后继，legacy 不自动归入当前请求。
-- 补齐版本 4 manifest、历史 segment、artifact 的备份和引用验证；全局 envelope 升级时 Project/Variant 数据仅保留原结构，测试无意外重写。旧程序拒写未来版本，不要求旧版本继续编辑。
+- 补齐当前格式 manifest、历史 segment、artifact 的备份和引用验证。未知或损坏数据拒绝写入，验证 Project/Variant 不被意外重写。
 - 关闭前停止新接纳，保存输入和请求，按既有 shutdown 策略收敛 jobs；删除请求/会话先停工作并保留 tombstone，防止迟到事件复活记录。
-- 验收：每个提交窗口的故障注入；旧格式迁移只保留真实历史，不猜出旧目标；损坏 segment 只读诊断；保存失败无新副作用；重开不会自动运行未知写入或沿用旧确认令牌；任务中心恢复已取消/已修订请求时不能绕过请求检查。
+- 验收：每个提交窗口的故障注入；恢复只保留真实历史，不推断执行目标；损坏 segment 只读诊断；保存失败无新副作用；重开不会自动运行未知写入或沿用旧确认令牌；任务中心恢复已取消/已修订请求时不能绕过请求检查。
 - 测试：`tests/application/assistant_requests/test_reconciliation_deletion.py`、`tests/ui/tools/smart_assistant/test_request_lifecycle_panel.py`，扩大 Session/TaskRuntime/持久化回归。
 - 依赖：S04～S06。
 
@@ -181,4 +181,4 @@
 
 SessionLifecycleService 约 500 行，新增内容只扩展现有命令和删除前置边界，CAS 保存逻辑已抽到 `application/sessions/commands.py`；后续请求业务仍放在 assistant_requests 包。
 
-Schema 4 保留已有历史，不推断旧请求，不改变翻译项目快照语义；旧程序拒写新版数据。保留先前取消修复、术语界面及已有增量记录，没有提交或推送。设计历史见已有设计增量记录，本文描述当前实现。
+首发恢复仅接受当前会话格式，保留完整历史、请求归属和附件引用。损坏或不支持的记录只提供诊断，不推断执行目标，不覆盖原件。翻译项目快照继续遵循独立的存储契约。

@@ -1,6 +1,6 @@
 # ADR-018：Project/Variant/Session 状态所有权与持久化 V2
 
-- **状态**：历史已接受（2026-08-18）；Project/Variant 存储边界由已确认 FR32 调整，替代设计见 [ADR-054](054-project-storage-and-independent-tasks.md)（提议）；Session 与独立会话合同保留。下文保存原决策与交付背景。
+- **状态**　2026-08-18 已接受。[ADR-054](054-project-storage-and-independent-tasks.md) 已取代 Project/Variant 的 JSON 全量持久化方案。Session 的归属与隔离规则继续有效，2026-12-25 修订的[首发会话格式](057-assistant-agent-delegation.md)待实施。
 - **日期**：2026-08-18
 - **对应需求**：FR13.1～FR13.7、FR19、FR20.3、NFR2.1、NFR4.1
 - **实施契约补录**：2026-10-19～20，第 1、5、6 节明确桌面会话固定绑定、只读浏览、后台目录与执行前精确切换；用户已确认产品行为，本次补录现有实现的跨模块合同，不新增独立技术选型，也不改变原接受日期
@@ -139,19 +139,19 @@ SessionController 非法状态转换 SHALL 返回有类型的 domain error；不
 
 `SessionDirectory` 在后台读取目录和工程标签，Qt 线程只安装完整的最新代际快照；连续刷新合并，过期结果与关闭后的结果丢弃，失败保留已有列表并反馈诊断。启动恢复须等到有效目录结果，不能因读取失败自动创建新会话。展示缓存不能替代会话读取、激活和精确工程打开时的权威校验。
 
-`session_project_labels()` 只读取 Project 元数据、版本目录和版本文件存在性，供分组、名称及失效原因展示，不加载翻译条目，也不是最终打开校验。工程或版本失效不妨碍读取仍完整的会话历史，但执行门必须阻止操作。缺少完整绑定的旧记录保留“未归属”状态，不从目录名称、当前工程或历史文本推断；工程已打开时仅供浏览并提示新建对话。无工程工作台上的无工程会话保留既有行为，不能跨入工程上下文。
+`session_project_labels()` 只读取 Project 元数据、版本目录和版本文件存在性，供分组、名称及失效原因展示，不加载翻译条目，也不是最终打开校验。工程或版本失效不妨碍读取仍完整的会话历史，但执行门必须阻止操作。无工程会话只能使用通用能力，不能借当前工作台获得工程权限。
 
-真正缺少 owner 的合法旧格式记录沿用现有兼容规则，在内存中关联当前请求 owner 并标记降级恢复；共享 `session_snapshot_for_context()` 供只读预览和生命周期适配使用。显式保存的 owner 始终有效，即使记录还带有过时的 `owner_scope_missing` 诊断也不得改归属。兼容处理保留原 Project/Variant，预览不迁移或写回文件。
+首发会话必须具有可信的 owner。缺失或冲突时，系统禁止执行，不从工作台、目录项或聊天内容推断归属。只读预览不迁移或写回文件。无工程会话仍须核验 owner。
 
 这些合同落实 [FR13.1～FR13.7](../requirements.md)；实现及验收落点见 [assistant-ui-remediation 第五阶段 S24～S26](../../plans/assistant-ui-remediation/plan.md) 与 [专项 QA](../test-reports/assistant-project-conversations-qa-2026-10-19.md)。系统默认外框、侧栏层次和主题表现遵守 FR13.8 及现有 UI Foundation，不改变本 ADR 的持久化所有权。
 
 ### 7. 模式验证、迁移、备份与隔离
 
-Workspace、Project、Variant、Session、checkpoint 和 report 文件 SHALL 包含 `schema_version`。加载顺序为：解析 → schema/type 校验 → 语义引用校验 → 必要迁移 → 聚合构造。
+Workspace、Project、Variant、Session、checkpoint 和 report 文件均须声明 `schema_version`。加载时校验格式、类型与引用，再按各自的存储契约构造聚合。首发 Session 仅接受当前格式，普通任务与委派任务采用相同的读写规则，详见 [ADR-057 第 6 节](057-assistant-agent-delegation.md)。
 
-- 可迁移旧数据：先备份原文件，再在 staging 中迁移并记录 migration report。
+- 仅对允许迁移的数据，先备份原文件，再在 staging 中迁移并记录 migration report。
 - 损坏或不可迁移数据：移入 quarantine 或保持原地只读，生成可定位诊断；不得当作空数据继续并覆盖原文件。
-- V1→V2 Variant 迁移：非空译文可转换；缺失 Stage/provenance 的字段标记为 inferred/unknown，不能伪造历史；首次 V2 保存后使用完整快照。
+- 历史 V1→V2 Variant 迁移曾允许转换非空译文，并将缺失的 Stage/provenance 标记为 inferred/unknown。现行项目存储按 [ADR-054](054-project-storage-and-independent-tasks.md) 处理，不自动转换旧项目。
 - Session 文件名和内部 session_id 必须一致且通过 ID 校验，禁止由文件内容注入路径。
 
 ### 8. Projection 与 dirty 语义
@@ -190,6 +190,6 @@ Dirty 由聚合 revision 与已持久化 revision 比较得出，不由零散 UI
 2. 先修复 Variant replace/clear 语义并补 characterization tests。
 3. 引入 Project/Variant use case，将 MainWindow 切换流程改为两阶段提交。
 4. 引入 Session V2 聚合和 owner 隔离，再迁移 Panel/ChatWidget。
-5. V2 写入始终保留 V1 备份；若迁移失败，回退到 V1 只读模式并阻止覆盖。
+5. 允许 V1 迁移的存储在写入 V2 前保留原始备份。迁移失败时只读打开原件，禁止覆盖。
 6. AppContext facade 只有在所有入口与 projection 完成迁移后才可缩减或删除字段。
-7. 2026-10-19 桌面接入不批量改绑旧会话，不升级 Session schema，不对只读浏览执行迁移；新增目录字段兼容旧目录缺失值。回退这次 UI 接线时保留原会话记录与稳定绑定，不将目录字段降级或删除作为回退步骤。即使暂时退回仅当前工程的界面，也必须保留底层 owner/工程/版本校验；没有重绑或推断旧归属的自动回退路径。
+7. 会话目录与记录分离，读取目录不得改绑或迁移会话。切换与恢复保留当前格式的稳定归属，不因回退界面而降低 owner、工程或版本校验。

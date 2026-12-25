@@ -1,6 +1,6 @@
 # 智能助手使用体验修复
 
-状态：S01～S26 本地实现、验证与增量记录完成。S24～S26 对齐用户确认的会话绑定、只读浏览、执行前切换、侧栏分组及最终系统默认外框。完整 UI 组合保留一次未稳定复现的 6 秒终态等待超时，详见本阶段 QA；不宣称整组全绿。第五阶段为实际实施的补录，不追溯声称开发前已有该计划。
+**状态**　S01～S26 已在本地实现。S24～S26 覆盖工程与版本绑定、只读浏览、执行前切换、侧栏分组及系统默认外框。完整 UI 组合仍有一次 6 秒终态等待超时，见第五阶段交付证据。首发会话格式调整待实施，由[首发计划 S01](../assistant-conversation-interaction/plan.md#session-format)跟踪。
 
 关联：[对话式界面](../assistant-conversation-ui/plan.md)、[ADR-040](../../docs/adr/040-assistant-user-request-lifecycle.md)、[ADR-041](../../docs/adr/041-assistant-context-compaction.md)、[ADR-043](../../docs/adr/043-assistant-turn-results-and-undo.md)。
 
@@ -39,10 +39,10 @@
 ### S03 提交范围与可读文案
 
 - 请求显示提交时项目/版本/选择数量，能查看具体范围；工作台随后变更选择不改变已有任务展示。
-- 旧存档没有展示信息时诚实显示已保存的标识或未知，不用当前选区猜测。
+- 当前格式的记录缺少展示信息时，显示可核实的业务名称或说明信息缺失，不用当前选区猜测，不向用户展示内部标识。
 - 将用户操作文案改为直接可理解的“补充要求属于哪个任务”等措辞，保持实际控制命令不变。
 - 文件：request_binding、request_view_refresh、request_progress_view、request_list_view、conversation_presentation；新增冻结范围展示模块与测试。
-- 验证：换选区、恢复会话、来源消息消失/恢复、无选择及旧数据兼容。
+- 验证：换选区、恢复会话、来源消息消失/恢复、无选择及当前记录缺少展示信息。
 
 ### S04 长对话阅读与回看
 
@@ -157,7 +157,7 @@
 
 ### S19 持久清空边界
 
-清空结束当前对话轮次并设置持久的可见历史边界；后台任务、结果与撤销证据仍能从任务详情查看。切换、重开、旧投影保存和迟到接纳不能恢复被清空气泡；失败不能伪报清空成功。文件：chat_widget 最小接线、独立清空协调器、session facade/service 及历史投影；覆盖正式 Session 存储的清空/恢复/并发保存。新增可选状态字段兼容旧会话，不删除执行证据或用户文件。
+清空结束当前对话轮次并设置持久的可见历史边界；后台任务、结果与撤销证据仍能从任务详情查看。切换、重开、旧投影保存和迟到接纳不能恢复被清空气泡；失败不能伪报清空成功。文件：chat_widget 最小接线、独立清空协调器、session facade/service 及历史投影；覆盖正式 Session 存储的清空/恢复/并发保存。不删除执行证据或用户文件。
 
 ### S20 确认启动与失败诊断
 
@@ -165,7 +165,7 @@ runtime 注册、执行器构造及启动失败均在原卡反馈并退出执行
 
 ### S21 恢复与输入澄清
 
-终态失败/取消提供明确的“重新处理”入口，创建关联新请求并说明重做范围；上下文等待能看见原因及重试操作。仅目标歧义进入选择任务；结构错误进入可重试/放弃的重新规划路径，不重放已接纳事项。文件：request_list_view、request_progress_view、request_management_binding、request_view_refresh、routing/management/turns 和必要独立模块。覆盖旧存档、部分接纳、重复点击、状态变化、未知执行结果。
+终态失败/取消提供明确的“重新处理”入口，创建关联新请求并说明重做范围；上下文等待能看见原因及重试操作。仅目标歧义进入选择任务；结构错误进入可重试/放弃的重新规划路径，不重放已接纳事项。文件：request_list_view、request_progress_view、request_management_binding、request_view_refresh、routing/management/turns 和必要独立模块。覆盖同版本重开、部分接纳、重复点击、状态变化、未知执行结果。
 
 ### S22 请求级技能与动态上下文
 
@@ -196,7 +196,7 @@ runtime 注册、执行器构造及启动失败均在原卡反馈并退出执行
 - 验收：发送、技能/快捷输入、继续、重试、重新处理、澄清、确认和撤销均受同一工程/版本边界约束。跨范围暂停自动调度；用户显式操作通过校验后才恢复。即使工作台已手工切到匹配范围，也不能由预览刷新自动恢复任务。
 - 实施：将桌面 RequestContext 接到实际工作台身份；通过 Session 应用门面提供带 owner 校验的只读读取；由 `SessionWorkspace`、`session_execution_access` 与独立请求加载模块承接预览/执行边界，保留应用层已有 scope 校验。
 - 文件：`application/sessions/gui_facade.py`、`scope_cache.py`、`legacy_owner.py`，`persistence/session_lifecycle.py`、`persistence/v2/session_catalog.py`，助手目录的 `panel_sessions.py`、`session_workspace.py`、`session_execution_access.py`、`request_session_loading.py` 及 request/session/confirmation 入口最小接线。
-- 验证：`test_gui_session_scope.py`、`test_scope_cache.py`、`test_request_session_scope.py`、`test_execution_entrypoint_scope.py`、`test_session_workspace_navigation.py`；覆盖 owner 不匹配、旧存档、归档、会话切换代际、迟到回调、执行中换工程、失败保存和未绑定状态。
+- 验证：`test_gui_session_scope.py`、`test_scope_cache.py`、`test_request_session_scope.py`、`test_execution_entrypoint_scope.py`、`test_session_workspace_navigation.py`；覆盖 owner 不匹配、同版本恢复、归档、会话切换代际、迟到回调、执行中换工程、失败保存和未绑定状态。
 
 ### S25 按工程浏览与精确切换
 
@@ -213,21 +213,21 @@ runtime 注册、执行器构造及启动失败均在原卡反馈并退出执行
 - 实施：助手保持独立可复用窗口，系统负责移动、缩放和窗口按钮，内部页首只承担会话信息职责；`theme_support.py` 负责主题取色，行/分组保持可测试边界。视觉测试使用实际像素和几何；Windows 原生自动测试独立核验系统外框、命中区、尺寸和窗口生命周期。
 - 文件：`panel.py`、`panel_header.py`、`theme_support.py`、导航与状态提示模块，`test_window_frame.py`、`test_session_sidebar_layout.py`、`test_visual_hierarchy.py` 及原生窗口回归；撤销此前新增的自绘外框模块。
 
-实施依赖：S24 的身份和只读读取先行，S25 再接精确切换，S26 在同一行为合同上做视觉与原生交互验收。已实现代码不为补录流程重复开发；验收中的实证缺陷按最小根因修复。完整命令与结果记录在 [本阶段 QA 报告](../../docs/test-reports/assistant-project-conversations-qa-2026-10-19.md)。
+实施依赖：S24 的身份和只读读取先行，S25 再接精确切换，S26 在同一行为合同上做视觉与原生交互验收。完整命令与结果记录在 [本阶段 QA 报告](../../docs/test-reports/assistant-project-conversations-qa-2026-10-19.md)。
 
-兼容与回退：复用已有 `project_id`/`variant_id`，不改 Session schema，不根据历史聊天推断归属。旧未绑定会话在打开工程后只读保留；无工作台时的普通交流保留既有能力。工程/版本删除或损坏时保留历史和真实诊断，禁止回落到另一个版本。元数据展示和会话目录是派生信息，不成为执行授权依据。新版可读取旧目录；旧版目录解码器不能识别新增可选字段，降级前须备份并单独兼容转换目录，不改会话原始记录，本次不执行降级。视觉模块可独立回退；回退整个绑定功能会恢复跨工程误用风险，不能只撤掉 UI 确认而保留旧的执行旁路。
+当前会话复用项目与版本绑定，不从聊天推断归属。无工程会话不取得工程能力。工程或版本失效时保留仍可验证的历史，不回落到其他工程。目录信息不能授予执行权限。
 
-未决产品问题：无；真实模型效果、远端 ParaTranz、安装包发布及人工屏幕阅读器验收不属本阶段。Windows 原生自动化结果与人工验收分别记录。
+真实模型效果、远端 ParaTranz、安装包发布及人工屏幕阅读器验收不属本阶段。Windows 原生自动化结果与人工验收分别记录。
 
 ### 第五阶段交付证据（2026-10-20）
 
 后端与工程打开 170 passed；Windows 原生及窗口契约 15 passed。完整助手 UI/关闭组合最后一轮 505 passed、1 failed、12 skipped，唯一失败是快速追加输入后等待第三请求终态的 6 秒超时，前两轮同例通过。两轮定向复验均为 2 passed；有界诊断的保存状态全部完成，但未完全解释原延迟来源，不以重跑替代原失败记录。12 项原生测试在 offscreen 跳过，已在 Windows 单独验证。
 
-目录后台读取、真正缺 owner 的旧历史、系统默认窗口与键盘测试控制器状态均完成根因修正。全库 Ruff 和 1948 文件格式检查通过。无需 Session schema 迁移；目录降级限制见上文。文件级证据见[本阶段增量](../../docs/changelogs/assistant-ui-remediation/story-24-to-26/2026-10-20-001-project-bound-conversations.md)及[专项 QA](../../docs/test-reports/assistant-project-conversations-qa-2026-10-19.md)。没有提交、推送或发布。
+目录后台读取、缺少 owner 的历史记录、系统默认窗口与键盘测试控制器状态均完成根因修正。全库 Ruff 和 1948 文件格式检查通过。该阶段未迁移 Session schema。文件级证据见[本阶段增量](../../docs/changelogs/assistant-ui-remediation/story-24-to-26/2026-10-20-001-project-bound-conversations.md)及[专项 QA](../../docs/test-reports/assistant-project-conversations-qa-2026-10-19.md)。
 
 ## 兼容与验证约束
 
-S01、S02、S05 可按独占文件并行；主会话实现 S03/S04 并统一集成接线。新增展示字段采用向后兼容的可选投影，不改变存储 schema 或模型控制协议；旧数据降级显示而不猜测事实。附件、历史只在其明确拥有的会话内消费，读写仍走现有应用层。文档与共享索引只增加本任务条目，保留已有未提交内容。
+新增展示字段采用可选投影，不改变存储 schema 或模型控制协议；缺少数据时显示未知而不猜测事实。附件、历史只在其明确拥有的会话内消费，读写仍走现有应用层。
 
 最终验证以新增回归、智能助手 UI、相关 smart_assistant/application/persistence 测试和 `uv run ruff check src tests`、`uv run ruff format --check src tests` 为准；测试失败先判断归属，不混入无关修复。任务结束清理自建临时目录，不提交 Git。
 
@@ -238,7 +238,7 @@ S01、S02、S05 可按独占文件并行；主会话实现 S03/S04 并统一集�
 - 九类流程闭环完成：输入回调与停止按会话隔离；清空持久生效；启动失败正确收尾；失败/取消任务与上下文等待有恢复入口；歧义选择与结构重规划分开；失败诊断可恢复查看；技能按请求绑定；工作区上下文每轮刷新；服务配置缺项统一提示。
 - 相关联合回归最终 1715 passed；交叉复核补上“已落盘但交付失败 → 切走切回 → 重试”的消息身份去重后，全部助手 UI 与关闭契约 315 passed。修正截图字体加载时机后，中文布局 12 passed。全库 Ruff check、1786 文件 format --check 及差异检查通过；重叠测试未相加。
 - 已复核真实 Qt 的桌面、480×620 窄屏、完成、详情、失败与搜索六种截图。异常操作按状态显示，默认布局保持精简。未运行真实 LLM、远端账户、安装包及无关全库业务测试；offscreen 验证不等于原生 Windows 人工验收。
-- 无数据库 schema 迁移。新增可选清空边界和技能元数据兼容旧会话；清空保留规范执行证据，旧版本不识别该边界时可能重新显示旧历史。失败输入恢复与普通未发送草稿一样仅在当前进程保留。
+- 清空保留当前格式的可见边界、技能元数据和执行证据。失败输入恢复与普通未发送草稿一样仅在当前进程保留。
 - 职责复核：输入接纳、清空边界、重规划、诊断、技能及服务就绪均独立模块化；RequestBinding 466 行、请求服务 419 行。ChatWidget 546 行/36 方法、ConversationOrchestrator 639 行/25 方法、TaskManager 所在文件 631 行仍仅作既有职责内接线与修复；后续新增职责前须沿输入、轮次与任务注册边界提取完整切片。
 - 本轮临时基线已清理，没有提交或推送；文件级证据见[流程闭环增量记录](../../docs/changelogs/assistant-ui-remediation/story-18-to-23/2026-10-16-001-assistant-workflow-closure.md)。
 
