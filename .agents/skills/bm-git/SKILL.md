@@ -1,6 +1,6 @@
 ---
 name: bm-git
-description: 检查 Git 工作区、按逻辑拆分提交、生成符合仓库历史的提交信息，并在用户明确要求时安全执行 commit 或 push。用户提到 git 状态、提交规划、分组提交、commit message、提交代码、从 dev 同步代码到 main 或推送时使用。
+description: 检查 Git 工作区、按逻辑拆分提交、生成符合仓库历史的提交信息，并在用户明确要求时安全执行 commit 或 push。用户提到 git 状态、提交规划、分组提交、commit message、提交代码、从 dev 同步代码到 main、推送或管理待开发需求的 pending 标签时使用。
 ---
 
 # BM Git 管家
@@ -27,6 +27,21 @@ description: 检查 Git 工作区、按逻辑拆分提交、生成符合仓库�
 7. 获得提交授权后，逐组使用显式路径暂存；用 git diff --cached 检查边界后提交。hook 失败时报告并只修复当前任务范围内的问题。
 8. 提交后读取 status 和新提交摘要，报告仍未提交的内容。
 9. 获得 push 授权后，先检查 upstream 和 ahead/behind；存在分叉或需历史改写时停止并说明，不自行 pull --rebase。
+
+## 待开发需求标签（可选）
+
+普通提交不自动打标签。以下操作只管理本地轻量标签，推送分支不授权推送或删除远程标签。
+
+- **列出需求**　`--pending` 或“看看有哪些待开发需求”直接运行 `git tag --list 'pending/*' --format='%(refname:short) %(objectname:short) %(subject)'`，无结果时说明本地暂无标记。只读查询无需规划提交。
+- **接续开发**　用 `git show --stat refs/tags/pending/<主题>` 定位交接时的计划、需求与决策，再核对当前分支上的最新文档和实施状态。标签本身不能证明需求仍未完成。
+- **清理标记**　仅在用户明确要求删除指定标记时，核对目标后执行 `git tag -d pending/<主题>` 并复查列表。开发或提交代码不自动删标签。
+
+### 标记提前提交的文档
+
+1. 用户要求“给这次文档打 pending 标签”或指定 `--pending <主题>` 时，使用 `pending/<主题>`。主题默认取计划目录名，目标不唯一时先澄清。标记请求本身不授权提交，仅规划时列出拟用标签和目标组。
+2. 先用 `git check-ref-format refs/tags/pending/<主题>` 校验名称并检查本地列表。同名同目标直接复用，指向不同则报告冲突，禁止强制覆盖。
+3. 按正常流程单独提交获授权的需求文档，或使用用户指定的已有提交。核对文件范围并记录该组的完整提交号。提交失败不打标签。
+4. 执行 `git tag --no-sign pending/<主题> <提交号>`，用 `git rev-parse --verify refs/tags/pending/<主题>` 与记录的提交号比对。报告标签和提交号，标记失败时保留提交并说明原因。
 
 ## 从 dev 同步到 main
 
