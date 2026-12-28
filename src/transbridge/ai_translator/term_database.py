@@ -150,7 +150,7 @@ class TermDatabaseManager:
         return self._dynamic_db
 
     @invalidate_lookup_load
-    def load_all(self) -> dict[str, str]:
+    def load_all(self, *, stop_event=None) -> dict[str, str]:
         """按 term_priority 顺序加载并合并，优先级从低到高（后者覆盖前者）。返回 {term: translation}。"""
         if not self._retrieval_enabled:
             self._legacy_terms = []
@@ -182,7 +182,13 @@ class TermDatabaseManager:
         embedding_mode = getattr(getattr(self._config, "embedding", None), "mode", "disabled")
         if getattr(self._config, "enable_semantic_match", False) and embedding_mode != "disabled":
             self._load_log.append(
-                self._semantic_index.initialize(self._config, self._esp_path, self._merged_terms, vector_identity)
+                self._semantic_index.initialize(
+                    self._config,
+                    self._esp_path,
+                    self._merged_terms,
+                    vector_identity,
+                    stop_event=stop_event,
+                )
             )
 
         return {e.term: e.translation for e in self._merged_terms}
