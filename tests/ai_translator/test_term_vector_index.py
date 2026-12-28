@@ -288,3 +288,128 @@ def test_index_metadata_persists_only_embedding_fingerprint(tmp_path):
     assert metadata["schema_version"] == 2
     assert len(metadata["embedding_fingerprint"]) == 64
     assert "secret-free-model" not in json.dumps(metadata)
+
+
+def test_build_index_returns_false_without_encoding_when_already_cancelled(index):
+    import threading
+
+    stop_event = threading.Event()
+    stop_event.set()
+
+    assert not index.build_index(_make_terms(), stop_event=stop_event)
+    assert not index.available
+    assert index._embedding_client.encode_calls == []
+
+
+def test_build_index_cancels_in_flight_encode_and_stops_immediately():
+    import threading
+
+    from transbridge.infra.embedding_client.client import EmbeddingCancelledError
+
+    class _BlockingClient(_FakeEmbeddingClient):
+        def __init__(self):
+            super().__init__()
+            self.started = threading.Event()
+            self.unblocked = threading.Event()
+            self.cancel_called = threading.Event()
+
+        def cancel(self):
+            self.cancel_called.set()
+            self.unblocked.set()
+
+        def encode(self, texts: list[str]) -> np.ndarray:
+            self.encode_calls.append(list(texts))
+            self.started.set()
+            self.unblocked.wait(timeout=5.0)
+            if self.cancel_called.is_set():
+                raise EmbeddingCancelledError("cancelled")
+            return super().encode(texts)
+
+    client = _BlockingClient()
+    stop_event = threading.Event()
+    saved = []
+    with (
+        patch.object(TermVectorIndex, "_save_index", side_effect=lambda: saved.append(True)),
+        patch.object(TermVectorIndex, "_try_load_index", return_value=False),
+    ):
+        idx = TermVectorIndex("CancelTest.esp", client, similarity_threshold=0.5)
+        result = []
+        worker = threading.Thread(target=lambda: result.append(idx.build_index(_make_terms(), stop_event=stop_event)))
+        worker.start()
+        assert client.started.wait(timeout=2.0)
+        stop_event.set()
+        worker.join(timeout=2.0)
+
+    assert not worker.is_alive()
+    assert client.cancel_called.is_set()
+    assert result == [False]
+    assert not idx.available
+    assert saved == []
+    assert len(client.encode_calls) == 1
+
+
+def test_incremental_update_cancel_does_not_fall_back_to_full_rebuild():
+    import threading
+
+    from transbridge.infra.embedding_client.client import EmbeddingCancelledError
+
+    class _CancelOnSecondEncode(_FakeEmbeddingClient):
+        def __init__(self):
+            super().__init__()
+            self.attempts = 0
+            self.started = threading.Event()
+            self.unblocked = threading.Event()
+            self.cancel_called = threading.Event()
+
+        def cancel(self):
+            self.cancel_called.set()
+            self.unblocked.set()
+
+        def encode(self, texts: list[str]) -> np.ndarray:
+            self.attempts += 1
+            if self.attempts == 2:
+                self.encode_calls.append(list(texts))
+                self.started.set()
+                self.unblocked.wait(timeout=5.0)
+                raise EmbeddingCancelledError("cancelled")
+            return super().encode(texts)
+
+    client = _CancelOnSecondEncode()
+    stop_event = threading.Event()
+    with (
+        patch.object(TermVectorIndex, "_save_index"),
+        patch.object(TermVectorIndex, "_try_load_index", return_value=False),
+    ):
+        idx = TermVectorIndex("IncrementalCancel.esp", client, similarity_threshold=0.5)
+        assert idx.build_index(_make_terms())
+        extended = [*_make_terms(), TermEntry(term="Solitude", translation="独孤城", source="test", variants=[])]
+        result = []
+        worker = threading.Thread(target=lambda: result.append(idx.build_index(extended, stop_event=stop_event)))
+        worker.start()
+        assert client.started.wait(timeout=2.0)
+        stop_event.set()
+        worker.join(timeout=2.0)
+
+    assert not worker.is_alive()
+    assert client.cancel_called.is_set()
+    assert result == [False]
+    assert not idx.available
+    assert client.attempts == 2
+
+
+def test_semantic_retriever_forwards_stop_event_and_reports_cancel(tmp_path):
+    import threading
+
+    from transbridge.ai_translator.term_semantic_retriever import TermSemanticRetriever
+
+    stop_event = threading.Event()
+    stop_event.set()
+    retriever = TermSemanticRetriever(lambda _ctx: "legacy-global", lambda _ctx: _make_terms())
+
+    with patch("transbridge.infra.embedding_client.create_embedding_client") as mock_factory:
+        outcome = retriever.initialize(
+            LLMConfig(), str(tmp_path / "Mod.esp"), _make_terms(), "legacy-global", stop_event=stop_event
+        )
+
+    assert outcome == ("vector_index", 0, "已取消")
+    mock_factory.assert_not_called()

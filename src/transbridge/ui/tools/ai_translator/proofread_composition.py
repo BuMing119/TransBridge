@@ -49,7 +49,7 @@ def build_proofread_pipeline(
             **(terminology_binding.term_database_kwargs() if terminology_binding is not None else {}),
         )
         with (terminology_access or nullcontext)():
-            term_manager.load_all()
+            term_manager.load_all(stop_event=stop_event)
             if term_snapshot_observer is not None:
                 term_snapshot_observer(term_manager)
     llm_client = arbitration = None
