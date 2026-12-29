@@ -19,11 +19,13 @@ import hashlib
 import json
 import logging
 import os
+import threading
 from typing import TYPE_CHECKING
 
 import numpy as np
 
 from ..infra.embedding_client import EmbeddingClient
+from ..infra.embedding_client.client import EmbeddingCancelledError
 from .term_vector_storage import load_index, save_index
 
 if TYPE_CHECKING:
@@ -198,6 +200,7 @@ class TermVectorIndex:
         force: bool = False,
         *,
         snapshot_identity: str | None = None,
+        stop_event: threading.Event | None = None,
     ) -> bool:
         """
         构建或更新向量索引。
@@ -205,12 +208,19 @@ class TermVectorIndex:
         Args:
             terms: 术语列表
             force: 是否强制重建
+            stop_event: 可选取消事件，触发时中断当前编码请求
 
         Returns:
             是否成功构建
         """
         if not terms:
             self._available = False
+            return False
+
+        if stop_event is not None and stop_event.is_set():
+            self._init_error = "Embedding encoding cancelled"
+            self._available = False
+            logger.info("Vector index build cancelled before start")
             return False
 
         # 检查 embedding client 是否可用
@@ -235,10 +245,50 @@ class TermVectorIndex:
 
         # 增量路径：已有索引且非 force
         if not force and self._index is not None and self._term_meta:
-            return self._incremental_update(unique_entries, new_hash)
+            return self._incremental_update(unique_entries, new_hash, stop_event=stop_event)
 
         # 全量重建
-        return self._full_rebuild(unique_entries, new_hash, faiss)
+        return self._full_rebuild(unique_entries, new_hash, faiss, stop_event=stop_event)
+
+    def _encode_texts(self, texts: list[str], *, stop_event: threading.Event | None = None) -> np.ndarray:
+        """Run embedding encoding on the caller thread while forwarding stop_event to client.cancel()."""
+        if stop_event is None:
+            return self._embedding_client.encode(texts)
+        if stop_event.is_set():
+            raise EmbeddingCancelledError("Embedding encoding cancelled")
+
+        done = threading.Event()
+        cancelled = threading.Event()
+
+        def _watch_stop() -> None:
+            while not done.wait(0.05):
+                if stop_event.is_set():
+                    cancelled.set()
+                    cancel = getattr(self._embedding_client, "cancel", None)
+                    if callable(cancel):
+                        try:
+                            cancel()
+                        except Exception:
+                            logger.warning("Embedding client cancel failed", exc_info=True)
+                    return
+
+        monitor = threading.Thread(target=_watch_stop, name="embedding-cancel-watch", daemon=True)
+        monitor.start()
+        try:
+            embeddings = self._embedding_client.encode(texts)
+        except EmbeddingCancelledError:
+            raise
+        except Exception as exc:
+            if cancelled.is_set() or stop_event.is_set():
+                raise EmbeddingCancelledError("Embedding encoding cancelled") from exc
+            raise
+        finally:
+            done.set()
+            monitor.join()
+
+        if cancelled.is_set() or stop_event.is_set():
+            raise EmbeddingCancelledError("Embedding encoding cancelled")
+        return embeddings
 
     def _build_unique_entries(self, terms: list[TermEntry]) -> list[tuple[str, str, str]]:
         """构建去重后的索引条目列表 (文本, 主术语, 译文)。"""
@@ -256,12 +306,21 @@ class TermVectorIndex:
                 unique_entries.append((text, main_term, trans))
         return unique_entries
 
-    def _full_rebuild(self, unique_entries, new_hash, faiss) -> bool:
+    def _full_rebuild(
+        self,
+        unique_entries,
+        new_hash,
+        faiss,
+        *,
+        stop_event: threading.Event | None = None,
+    ) -> bool:
         """全量编码并重建 FAISS 索引。"""
         try:
             texts_to_encode = [e[0] for e in unique_entries]
             logger.info(f"Encoding {len(texts_to_encode)} terms (including variants) for vector index...")
-            embeddings = self._embedding_client.encode(texts_to_encode)
+            embeddings = self._encode_texts(texts_to_encode, stop_event=stop_event)
+            if stop_event is not None and stop_event.is_set():
+                raise EmbeddingCancelledError("Embedding encoding cancelled")
             dimension = embeddings.shape[1]
             self._index = faiss.IndexFlatIP(dimension)
             self._index.add(embeddings)
@@ -278,13 +337,24 @@ class TermVectorIndex:
             self._available = True
             logger.info(f"Built vector index with {len(self._term_meta)} entries (dim={dimension})")
             return True
+        except EmbeddingCancelledError:
+            self._init_error = "Embedding encoding cancelled"
+            logger.info("Vector index build cancelled")
+            self._available = False
+            return False
         except Exception as e:
             self._init_error = f"Failed to build index: {e}"
             logger.error(self._init_error)
             self._available = False
             return False
 
-    def _incremental_update(self, unique_entries, new_hash) -> bool:
+    def _incremental_update(
+        self,
+        unique_entries,
+        new_hash,
+        *,
+        stop_event: threading.Event | None = None,
+    ) -> bool:
         """增量更新：只编码新增/修改的文本，标记删除的旧向量失效。"""
         old_map = {
             text: (self._term_meta[row]["term"], self._term_meta[row]["translation"])
@@ -311,7 +381,7 @@ class TermVectorIndex:
 
         try:
             if to_add:
-                embeddings = self._embedding_client.encode([t[0] for t in to_add])
+                embeddings = self._encode_texts([t[0] for t in to_add], stop_event=stop_event)
                 start_row = len(self._term_meta)
                 self._index.add(embeddings)
                 for i, (text, main_term, trans) in enumerate(to_add):
@@ -321,19 +391,24 @@ class TermVectorIndex:
             self._term_hash = new_hash
 
             if self._term_meta and len(self._inactive_rows) / len(self._term_meta) > self._rebuild_threshold:
-                self._compact_index()
+                self._compact_index(stop_event=stop_event)
 
             self._build_bm25()
             self._save_index()
             self._available = True
             logger.info(f"Incremental updated index: +{len(to_add)}, inactive={len(self._inactive_rows)}")
             return True
+        except EmbeddingCancelledError:
+            self._init_error = "Embedding encoding cancelled"
+            logger.info("Vector index incremental update cancelled")
+            self._available = False
+            return False
         except Exception as e:
             self._init_error = f"Failed to incrementally update index: {e}"
             logger.error(self._init_error)
-            return self._full_rebuild(unique_entries, new_hash, _get_faiss())
+            return self._full_rebuild(unique_entries, new_hash, _get_faiss(), stop_event=stop_event)
 
-    def _compact_index(self) -> None:
+    def _compact_index(self, *, stop_event: threading.Event | None = None) -> None:
         """剔除失效行，全量重建压缩索引。"""
         if self._index is None or not self._term_meta:
             return
@@ -348,7 +423,7 @@ class TermVectorIndex:
         if faiss is None:
             return
         try:
-            embeddings = self._embedding_client.encode([m["text"] for m in active_meta])
+            embeddings = self._encode_texts([m["text"] for m in active_meta], stop_event=stop_event)
             dimension = embeddings.shape[1]
             new_index = faiss.IndexFlatIP(dimension)
             new_index.add(embeddings)
@@ -357,6 +432,8 @@ class TermVectorIndex:
             self._row_map = {m["text"]: i for i, m in enumerate(active_meta)}
             self._inactive_rows = set()
             logger.info(f"Compacted vector index to {len(active_meta)} active entries")
+        except EmbeddingCancelledError:
+            raise
         except Exception as e:
             logger.warning(f"Compaction failed: {e}")
 

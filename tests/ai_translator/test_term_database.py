@@ -315,3 +315,40 @@ def test_disabled_retrieval_returns_source_only_scope_without_scanning_terms():
 
     assert scoped.flat_terms == {}
     assert scoped.terms_by_entry == {"a": {}}
+
+
+def test_load_all_forwards_stop_event_to_semantic_index_initialize(monkeypatch):
+    import threading
+
+    from transbridge.ai_translator.term_lookup_cache import TermLookupCache
+
+    manager = object.__new__(TermDatabaseManager)
+    manager._retrieval_enabled = True
+    manager._config = SimpleNamespace(
+        enable_semantic_match=True,
+        embedding=SimpleNamespace(mode="api"),
+    )
+    manager._esp_path = "Mod.esp"
+    manager._shared_term_pool = None
+    manager._load_log = []
+    manager._load_completed = False
+    manager._lookup_cache = TermLookupCache()
+    manager._effective_loader = None
+    manager._terminology_context = None
+    captured = {}
+
+    def fake_initialize(config, esp_path, entries, identity, *, stop_event=None):
+        captured["stop_event"] = stop_event
+        return ("vector_index", 0, "已取消")
+
+    manager._semantic_index = SimpleNamespace(initialize=fake_initialize)
+    monkeypatch.setattr(
+        "transbridge.ai_translator.task_reference_snapshot.load_manager_references",
+        lambda _mgr: [_term("Dragon", "龙")],
+    )
+    stop_event = threading.Event()
+    stop_event.set()
+
+    manager.load_all(stop_event=stop_event)
+
+    assert captured["stop_event"] is stop_event
