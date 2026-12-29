@@ -7,6 +7,10 @@ from abc import ABC, abstractmethod
 import numpy as np
 
 
+class EmbeddingCancelledError(RuntimeError):
+    """Raised when an in-flight embedding operation is cancelled."""
+
+
 class EmbeddingClient(ABC):
     """Embedding 客户端抽象基类。"""
 
@@ -21,6 +25,12 @@ class EmbeddingClient(ABC):
         Returns:
             np.ndarray: shape=(len(texts), dimension), dtype=float32, 已归一化
         """
+
+    def cancel(self) -> None:
+        """Interrupt any in-flight embedding request when supported by the backend."""
+
+    def close(self) -> None:
+        """Release resources held by the embedding client."""
 
     @property
     @abstractmethod

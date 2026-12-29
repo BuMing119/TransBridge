@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from contextlib import nullcontext
+from inspect import Parameter, signature
 from pathlib import Path
 import secrets
 import threading
@@ -41,6 +42,20 @@ if TYPE_CHECKING:
     from transbridge.application.translation.draft_reuse import CommittedDraftTranslations
     from transbridge.converter.translation_entry_collection import TranslationEntryCollection
     from transbridge.infra.llm_client import LLMClient
+
+
+def _load_terms(manager, stop_event: threading.Event) -> None:
+    """Pass stop_event to TermDatabaseManager without breaking legacy load_all() doubles."""
+    load_all = manager.load_all
+    params = signature(load_all).parameters
+    param = params.get("stop_event")
+    accepts_stop = (param is not None and param.kind is not Parameter.POSITIONAL_ONLY) or any(
+        item.kind is Parameter.VAR_KEYWORD for item in params.values()
+    )
+    if accepts_stop:
+        load_all(stop_event=stop_event)
+    else:
+        load_all()
 
 
 class AutoTranslator:
@@ -247,9 +262,11 @@ class AutoTranslator:
 
         # 主动加载术语库并记录各来源情况
         with self._terminology_access():
-            self._term_mgr.load_all()
+            _load_terms(self._term_mgr, stop_event)
             if self._term_snapshot_observer is not None:
                 self._term_snapshot_observer(self._term_mgr)
+        if stop_event.is_set():
+            return result
         for source, count, err in self._term_mgr.get_load_log():
             if err:
                 _log(f"⚠ 术语来源 [{source}] 加载失败: {err}")

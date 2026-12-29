@@ -20,8 +20,11 @@ class TermSemanticRetriever:
         self._index = index
         self._identity = identity
 
-    def initialize(self, config, esp_path, entries, identity) -> tuple[str, int, str | None]:
+    def initialize(self, config, esp_path, entries, identity, *, stop_event=None) -> tuple[str, int, str | None]:
         with self._lock:
+            if stop_event is not None and stop_event.is_set():
+                self._identity = None
+                return "vector_index", 0, "已取消"
             try:
                 from transbridge.infra.embedding_client import create_embedding_client
 
@@ -37,7 +40,9 @@ class TermSemanticRetriever:
                         bm25_weight=getattr(config, "bm25_weight", 0.5),
                     )
                     if candidate.build_index(
-                        entries, snapshot_identity=None if identity == "legacy-global" else identity
+                        entries,
+                        snapshot_identity=None if identity == "legacy-global" else identity,
+                        stop_event=stop_event,
                     ):
                         self._index, self._identity = candidate, identity
                         return "vector_index", len(entries), None
@@ -51,6 +56,9 @@ class TermSemanticRetriever:
                 error = f"Missing dependency: {exc}"
                 self._index = None
             self._identity = None
+            if stop_event is not None and stop_event.is_set():
+                logger.info("Vector index initialization cancelled")
+                return "vector_index", 0, "已取消"
             logger.warning("Vector index unavailable: %s", error)
             return "vector_index", 0, error
 
