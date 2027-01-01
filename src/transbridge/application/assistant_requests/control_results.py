@@ -10,6 +10,7 @@ import json
 from uuid import uuid4
 
 from transbridge.application.assistant_agents.capabilities import CANCEL_AGENT, READ_AGENT, SEND_MESSAGE
+from transbridge.application.assistant_feedback import Failure
 from transbridge.persistence.v2.ids import SessionId, SessionRef
 
 from .admission import validate_turn
@@ -69,7 +70,17 @@ def _call(service, context, state, request_id, call_id, tool_name, *, arguments=
         raise RequestError("CONTROL_RESULT_CONFLICT", "control call already has multiple terminal receipts")
     if receipts:
         require_page_access(service, context, request_id, state, receipts[0])
-    keys = ("role", "tool_call_id", "name", "content", "display_summary", "is_error", "message_id", "agent_page")
+    keys = (
+        "role",
+        "tool_call_id",
+        "name",
+        "content",
+        "display_summary",
+        "is_error",
+        "message_id",
+        "agent_page",
+        "failure",
+    )
     receipt = {key: receipts[0][key] for key in keys if key in receipts[0]} if receipts else None
     return parent, receipt, history
 
@@ -84,7 +95,7 @@ def cancellation_receipt(service, context, admission, identity, arguments):
     return prior
 
 
-def control_receipt(call_id, tool_name, result, is_error):
+def control_receipt(call_id, tool_name, result, is_error, *, failure=Failure.UNKNOWN):
     return {
         "role": "tool",
         "tool_call_id": call_id,
@@ -92,6 +103,7 @@ def control_receipt(call_id, tool_name, result, is_error):
         "content": json.dumps(result, ensure_ascii=False, sort_keys=True),
         "display_summary": "",
         "is_error": is_error,
+        **({"failure": failure.value} if is_error else {}),
         "message_id": uuid4().hex,
     }
 
@@ -175,7 +187,9 @@ def commit_control_result(
     return deepcopy(published[0])
 
 
-def finish_control_calls(service, context, admission, calls, *, reason="会话中断，工具调用已取消。"):
+def finish_control_calls(
+    service, context, admission, calls, *, reason="会话中断，工具调用已取消。", failure=Failure.CANCELLED
+):
     """Finish only explicitly owned control calls, retaining any prior success.
 
     Admission may already have been revoked. This operation grants no execution
@@ -192,7 +206,7 @@ def finish_control_calls(service, context, admission, calls, *, reason="会话�
         request = control_request(service, context, admission, state)
         for identity, name in calls:
             _, existing, _ = _call(service, context, state, request.request_id, identity, name)
-            receipt = existing or control_receipt(identity, name, {"error": reason}, True)
+            receipt = existing or control_receipt(identity, name, {"error": reason}, True, failure=failure)
             if existing is None:
                 record_control_receipt(state, receipt, request.request_id)
                 additions.append(receipt)

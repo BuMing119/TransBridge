@@ -52,6 +52,27 @@ def test_configuration_failure_has_recoverable_public_message(monkeypatch):
     assert "设置" in status.message
 
 
+def test_missing_turn_reference_cannot_fall_back_to_global_client(monkeypatch):
+    from transbridge.config.model_presets import ModelPresetError
+    from transbridge.smart_assistant.conversation_orchestrator import ConversationOrchestrator
+
+    monkeypatch.setattr(LLMConfig, "load_from_file", lambda: pytest.fail("unbound configuration read"))
+    with pytest.raises(ModelPresetError):
+        ConversationOrchestrator._get_llm_client(SimpleNamespace(request_binding=object()))
+
+
+def test_default_preset_readiness_does_not_fall_back_to_global_key_or_another_account(tmp_path):
+    from tests.config.preset_support import investigation_presets
+
+    store = investigation_presets(tmp_path)
+    assert read_service_availability(store).model_name == "精校"
+    directory = store.load()
+    store.delete(directory.default_id, replacement_id="", expected_revision=directory.revision)
+    status = read_service_availability(store)
+    assert not status.ready and status.model_name == ""
+    assert "选择" in status.message
+
+
 def test_execution_resolves_changed_credentials_with_unchanged_ini_timestamp(monkeypatch):
     from transbridge.smart_assistant.conversation_client import ConversationClientCache
     from transbridge.smart_assistant.conversation_orchestrator import ConversationOrchestrator

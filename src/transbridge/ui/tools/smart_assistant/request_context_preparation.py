@@ -12,6 +12,7 @@ from transbridge.application.assistant_requests.models import RequestError
 from transbridge.application.assistant_requests.scheduler import ready_item_ids
 from transbridge.application.assistant_requests.summary_service import RequestSummaryService
 from transbridge.smart_assistant.request_model_input import RequestModelInput
+from transbridge.smart_assistant.turn_logging import for_binding
 
 from .session_execution_access import execution_allowed
 
@@ -37,6 +38,52 @@ class RequestContextPreparation:
         self.cancel()
         self._queue.shutdown(wait=False, cancel_futures=True)
 
+    def prepare_client(self, on_ready, on_error):
+        """Resolve only the admitted reference. Avoid credential I/O on the GUI thread."""
+        from transbridge.smart_assistant.agents.desktop import update_desktop_agents
+        from transbridge.smart_assistant.main_model import MainModel, resolve_model
+
+        binding = self.binding
+        admission, context = binding.admission, binding.context
+        reference = admission.model_binding
+        store = binding.models.store
+        agents = getattr(binding.service, "agent_runtime", None)
+        generation = binding._turn_generation
+
+        def require_scope():
+            # A continuation can replace its lease on this same request during assembly.
+            active = binding.admission
+            if (
+                binding.closed
+                or not binding.active
+                or binding.context != context
+                or binding._turn_generation != generation
+                or active is None
+                or active.request_id != admission.request_id
+                or active.model_binding != reference
+                or not self._still_admitted(active, context)
+            ):
+                raise RequestError("TURN_LEASE_STALE", "会话或检查权限已更改，已停止发送。")
+
+        def prepare():
+            config = resolve_model(store, reference)
+            if getattr(agents, "desktop", False):
+                update_desktop_agents(agents, config, store=store)
+            model = MainModel(reference, config, store, require_scope, getattr(agents, "outbound", None))
+            return model, model.client(config)
+
+        def completed(result):
+            if binding.closed or binding.context != context or binding.admission != admission:
+                return
+            try:
+                prepared = result.result()
+            except Exception as exc:
+                on_error(exc)
+            else:
+                on_ready(*prepared)
+
+        self._submit(prepare, completed)
+
     def prepare(self, history, max_tokens, *, context_window, on_ready, on_error, workspace_snapshot=None):
         binding = self.binding
         admission, context = binding.admission, binding.context
@@ -52,16 +99,14 @@ class RequestContextPreparation:
                 and execution_allowed(binding.facade)
             )
 
-        def assemble(material):
+        def assemble(canonical):
             if not active(admission):
                 return
             try:
-                canonical, summary, request_digest = material
                 prepared = binding.prepare_model_input(
                     canonical,
                     max_tokens,
                     context_window=context_window,
-                    prepared_summary=(summary, request_digest),
                     defer_assembly=True,
                     workspace_snapshot=workspace_snapshot,
                 )
@@ -98,7 +143,10 @@ class RequestContextPreparation:
                         if hasattr(orchestrator._cached_llm_config, "copy_for_execution")
                         else deepcopy(orchestrator._cached_llm_config)
                     )
-                    client = IsolatedSummaryClient(config, orchestrator.get_llm_client())
+                    model = getattr(orchestrator, "main_model", None)
+                    client = IsolatedSummaryClient(
+                        config, orchestrator.get_llm_client(), factory=model.client if model else None
+                    )
                     self._summary_client = client
                     collector = getattr(orchestrator, "_obs_collector", None)
                     from transbridge.config.paths import get_config_file_path
@@ -127,6 +175,8 @@ class RequestContextPreparation:
                         ),
                         still_current=still_current,
                     )
+                    if model:
+                        model.verify_material = runtime.verify_material
 
                     def work():
                         try:
@@ -134,16 +184,31 @@ class RequestContextPreparation:
                         finally:
                             client.cancel()
 
-                self._submit(work, assembled)
+                trace = for_binding(binding)
+                if trace.group is not None:
+                    key = getattr(binding.facade._orchestrator._cached_llm_config, "api_key", "")
+                    if isinstance(key, str) and key:
+                        trace.group.protect_credentials(key)
+
+                def prepare_logged():
+                    trace.conversation(history)
+                    with trace.bind(phase="context"):
+                        return work()
+
+                self._submit(prepare_logged, assembled)
             except Exception as exc:
                 on_error(exc)
 
         if admission is None or admission.stage != "execution":
-            assemble((history, None, ""))
+            assemble(history)
             return
 
         agents = getattr(binding.service, "agent_runtime", None)
-        refresh_catalog = getattr(agents, "desktop", False) and DELEGATE in admission.allowed_tools
+        refresh_catalog = (
+            getattr(agents, "desktop", False)
+            and DELEGATE in admission.allowed_tools
+            and admission.model_binding is None
+        )
         config = binding.facade._orchestrator._cached_llm_config if refresh_catalog else None
 
         def generate():
@@ -212,10 +277,16 @@ class RequestContextPreparation:
         if state.get("session_tombstone"):
             return False
         if admission.stage != "execution":
-            return True
+            from transbridge.application.assistant_requests.routing import RoutingBatch
+
+            return binding.batch is not None and any(
+                item["status"] == "routing" and RoutingBatch.from_dict(item["batch"]) == binding.batch
+                for item in state.get("batches", ())
+            )
         request = next((r for r in binding.service.requests(state) if r.request_id == admission.request_id), None)
         return (
             request is not None
+            and request.model_binding == admission.model_binding
             and not request.terminal
             and not request.pause_reasons
             and request.session_id == admission.session_id

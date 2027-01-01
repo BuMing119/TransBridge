@@ -123,9 +123,27 @@ def test_storage_failure_is_exposed_without_synthetic_success_or_retry(composed,
     case.binding.control_results.start(case.parsed)
     complete_work(case)
     case.deliveries.pop(0)()
-    assert len(case.failures) == 1 and "disk unavailable" in case.failures[0]
+    assert case.failures == ["操作结果未能保存，请先核对操作记录。"]
     assert not case.jobs and not case.resumes
     assert case.binding.facade._conversation.close_pending_tool_calls() == 0
+
+
+@pytest.mark.parametrize(
+    "reason,expected", [("denied", "权限"), ("limit", "用量上限"), ("material", "检查材料"), ("corrupt", "操作记录")]
+)
+def test_control_rejection_uses_only_classified_failure(composed, monkeypatch, reason, expected):
+    from transbridge.application.assistant_requests.control_results import control_receipt
+
+    case = make_binding(composed, monkeypatch)
+    receipt = control_receipt("query", case.parsed["control"], {"error": "RuntimeError run-private sk-fake"}, True)
+    receipt["failure"] = reason
+    monkeypatch.setattr(request_control_binding, "run_control_call", lambda *a, **k: receipt)
+    case.binding.control_results.start(case.parsed)
+    complete_work(case)
+    case.deliveries.pop(0)()
+    assert len(case.failures) == 1 and expected in case.failures[0]
+    assert not any(text in case.failures[0] for text in ("{", "RuntimeError", "run-private", "sk-fake"))
+    assert not case.resumes
 
 
 def test_changed_state_before_worker_read_is_returned_as_current_page(composed, monkeypatch):

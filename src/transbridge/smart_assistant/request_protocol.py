@@ -57,6 +57,19 @@ def routing_definition() -> LlmToolDefinition:
                             },
                             "target_id": {"type": "string"},
                             "expected_revision": {"type": "integer", "minimum": 1},
+                            "investigation": {
+                                "type": "object",
+                                "properties": {
+                                    "action": {
+                                        "type": "string",
+                                        "enum": ["pause", "resume", "cancel", "supplement", "recheck"],
+                                    },
+                                    "run_id": {"type": "string", "minLength": 1},
+                                    "version": {"type": "integer", "minimum": -1},
+                                },
+                                "required": ["action", "run_id", "version"],
+                                "additionalProperties": False,
+                            },
                             "related_to": {"type": "string"},
                             "response": {
                                 "type": "string",

@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Review reads and user choices against protected v6 sessions and real artifacts."""
+"""Review reads and user choices against saved sessions and real artifacts."""
 
 from dataclasses import replace
 import json
@@ -93,7 +93,6 @@ def seed_findings(composed, *, execution=True, proposals=("剑", "刀")):
         context,
         lambda state: state.update(
             requests=[request.to_dict()],
-            delegation_format=1,
             agent_results=results,
         ),
         artifact_refs=tuple(artifacts),

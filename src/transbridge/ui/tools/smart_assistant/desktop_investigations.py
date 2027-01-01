@@ -2,11 +2,12 @@
 """Authorize the selection saved with each request before advertising desktop tools."""
 
 from transbridge.application.assistant_agents.capabilities import AGENT_CONTROLS, CANCEL_AGENT, READ_AGENT
+from transbridge.application.assistant_requests.agent_edit_sources import bound_edit_item
 from transbridge.application.assistant_requests.scheduler import next_execution_item, ready_item_ids
 
 
 def capture_project(binding):
-    """Capture GUI-owned references on the GUI thread. Readers and templates are prepared on the worker."""
+    """Capture GUI-owned references on the GUI thread. Readers are prepared on the worker."""
     runtime = getattr(binding.service, "agent_runtime", None)
     if not getattr(runtime, "desktop", False):
         return None
@@ -28,25 +29,28 @@ def desktop_edit_tools(runtime, context, request, tools):
     if not runtime.projects.has_binding(context, request):
         return tools
     item = next_execution_item(request, ready_item_ids(request))
-    if item is not None and any(
-        d.delegation
-        and d.delegation.result_ref
-        and d.status in {"completed", "partial"}
-        and d.execution.request_revision == request.revision
-        and item.item_id in d.execution.item_ids
-        for d in request.dispatches
+    if item is not None and (
+        bound_edit_item(request) == item.item_id
+        or any(
+            d.delegation
+            and d.delegation.result_ref
+            and d.status in {"completed", "partial"}
+            and d.execution.request_revision == request.revision
+            and item.item_id in d.execution.item_ids
+            for d in request.dispatches
+        )
     ):
         return (*tools, "edit_translation")
     return tools
 
 
 def restore_projects(service, context, state, project):
-    if project is None or not state.get("delegation_format"):
+    if project is None:
         return
     from transbridge.smart_assistant.desktop_agent_projects import prepare_desktop_project
 
     for request in service.requests(state):
-        if _investigated(request):
+        if _investigated(request) or request.agent_edit_sources:
             prepare_desktop_project(service.agent_runtime, context, request, project, state=state)
 
 

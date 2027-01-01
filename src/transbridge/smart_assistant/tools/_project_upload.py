@@ -107,6 +107,9 @@ def project_files(args, ctx, *, compare):
         actual = getattr(session, "last_receipt", None)
         files = actual.files if actual is not None else ()
         data["files"] = [asdict(file) for file in files]
+        uncertain = any(file.status == "uncertain" for file in files)
+        if uncertain:
+            ok = False
         committed = any(file.source_applied or file.translation_applied for file in files)
         return ToolResult(
             success=ok,
@@ -116,7 +119,7 @@ def project_files(args, ctx, *, compare):
                 f"取消 {receipt.cancelled_count} 个，待处理 {receipt.pending_count} 个。"
             ),
             data=data,
-            error_code=None if ok else "UPLOAD_INCOMPLETE",
+            error_code=None if ok else "OUTCOME_UNKNOWN" if uncertain else "UPLOAD_INCOMPLETE",
         )
     except TaskCancelled:
         raise

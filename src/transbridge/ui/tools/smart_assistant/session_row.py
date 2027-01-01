@@ -78,14 +78,13 @@ class SessionRow(QFrame):
         layout.setSpacing(4)
         text_layout = QVBoxLayout()
         text_layout.setSpacing(3)
-        name = self.name
         self._name_label = ElidedLabel(display_name)
-        self._name_label.setToolTip(name)
+        self._name_label.setToolTip(display_name)
         self._name_label.setStyleSheet(TRANSPARENT_STRUCTURE_STYLE)
         count = session_meta.get("message_count", 0)
         timestamp = self._format_time(session_meta.get("last_active_at", ""))
         text_layout.addWidget(self._name_label)
-        variant = session_meta.get("variant_name") or session_meta.get("variant_id")
+        variant = session_meta.get("variant_name") or ("名称不可用" if self._bound else "")
         self._variant_label = ElidedLabel(f"版本：{variant}" if variant else "")
         self._variant_label.setProperty("tbAssistantMeta", True)
         self._details = " · ".join(
@@ -109,7 +108,7 @@ class SessionRow(QFrame):
         if not variant:
             self._variant_label.set_full_text(timestamp or "未绑定工程")
         self._menu_btn = _RowMenuButton(self)
-        self._menu_btn.setAccessibleName(f"会话 {name} 的更多操作")
+        self._menu_btn.setAccessibleName(f"会话 {display_name} 的更多操作")
         self._menu_btn.setFixedSize(26, 26)
         self._menu_btn.setStyleSheet(SIDEBAR_BUTTON_STYLE)
         self._menu_btn.setToolTip("会话操作（F2 重命名，Delete 删除）")
@@ -147,7 +146,7 @@ class SessionRow(QFrame):
                 if self._bound
                 else "仅浏览；未绑定工程与版本，请在目标工程中新建对话"
             )
-        self.setToolTip("\n".join(filter(None, (self.name, self._details, scope_hint))))
+        self.setToolTip("\n".join(filter(None, (session_display_name(self.name), self._details, scope_hint))))
         self.setAccessibleDescription("；".join(filter(None, (self._details, scope_hint))))
 
     def enterEvent(self, event: QEnterEvent | None) -> None:

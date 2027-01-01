@@ -10,6 +10,13 @@ from .models import AgentTask
 
 _TEXT = {"type": "string", "minLength": 1, "maxLength": 2048, "pattern": r"\S"}
 _NAMES = {"type": "array", "items": _TEXT, "uniqueItems": True, "maxItems": 64}
+MODEL_KEY = {
+    "type": "string",
+    "minLength": 1,
+    "maxLength": 128,
+    "pattern": r"^\S+$",
+    "description": "Use only the key of a model listed for this turn in investigation_services.",
+}
 _TASK = {
     "type": "object",
     "properties": {
@@ -31,17 +38,16 @@ BATCH_SCHEMA = {
 }
 
 
-def batch_schema(*, templates=False, models=False):
+def batch_schema(*, models=False):
     schema = deepcopy(BATCH_SCHEMA)
     fields = schema["properties"]["tasks"]["items"]["properties"]
-    for key, enabled in (("template", templates), ("service_id", models)):
-        if enabled:
-            fields[key] = {"type": "string", "minLength": 1, "maxLength": 128, "pattern": r"^\S+$"}
+    if models:
+        fields["service_id"] = deepcopy(MODEL_KEY)
     return schema
 
 
-def parse_tasks(arguments: dict, *, templates=False, models=False) -> tuple[AgentTask, ...]:
-    if validate_arguments(batch_schema(templates=templates, models=models), arguments):
+def parse_tasks(arguments: dict, *, models=False) -> tuple[AgentTask, ...]:
+    if validate_arguments(batch_schema(models=models), arguments):
         raise ValueError("委派任务参数无效")
     return tuple(
         AgentTask(
@@ -51,7 +57,6 @@ def parse_tasks(arguments: dict, *, templates=False, models=False) -> tuple[Agen
             tuple(task.get("skills", ())),
             tuple(task.get("material_refs", ())),
             task.get("output", ""),
-            task.get("template", ""),
             task.get("service_id", ""),
         )
         for task in arguments["tasks"]

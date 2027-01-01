@@ -10,6 +10,25 @@ from unittest.mock import MagicMock
 import pytest
 
 from transbridge.smart_assistant.session_controller import SessionController, SessionTransitionError
+from transbridge.smart_assistant.tool_registry import ToolRegistry, ToolSpec
+
+
+@pytest.fixture(autouse=True)
+def controller_tools(monkeypatch):
+    specs = {
+        name: ToolSpec(name, name, name, {}, permission=permission, require_confirmation=required)
+        for name, permission, required in (
+            ("get_statistics", "read", False),
+            ("get_app_state", "read", False),
+            ("select_entries", "write", False),
+            ("parse_file", "write", False),
+            ("stop_task", "write", False),
+            ("start_translation", "write", True),
+            ("write_to_file", "admin", True),
+            ("edit_translation", "write", False),
+        )
+    }
+    monkeypatch.setattr(ToolRegistry, "_namespaced_tools", {"default": specs})
 
 
 class TestSessionControllerInit:
@@ -77,7 +96,7 @@ class TestStateTransitions:
     def test_llm_response_with_steps_thinking_to_awaiting(self):
         controller = SessionController()
         controller.handle_user_message("translate this")
-        steps = [{"id": 1, "tool": "get_statistics", "args": {}}]
+        steps = [{"id": 1, "tool": "select_entries", "args": {}}]
         controller.handle_llm_response({"mode": "react", "steps": steps, "thought": "checking"})
         assert controller.state == SessionController.State.AWAITING_CONFIRM
 
@@ -85,7 +104,7 @@ class TestStateTransitions:
         cards = []
         controller = SessionController(on_present_tool_card=lambda s: cards.append(s))
         controller.handle_user_message("hi")
-        step = {"id": 1, "tool": "get_statistics", "args": {}}
+        step = {"id": 1, "tool": "select_entries", "args": {}}
         controller.handle_llm_response({"mode": "react", "steps": [step], "thought": ""})
         assert len(cards) == 1
         assert cards[0] == step
@@ -108,7 +127,7 @@ class TestStateTransitions:
         controller.handle_user_message("do multiple things")
         steps = [
             {"id": 1, "tool": "get_statistics", "args": {}},
-            {"id": 2, "tool": "get_app_state", "args": {}},
+            {"id": 2, "tool": "select_entries", "args": {}},
         ]
         controller.handle_llm_response({"mode": "react", "steps": steps, "thought": ""})
         assert len(cards) == 1
@@ -125,7 +144,6 @@ class TestStateTransitions:
 
     def test_auto_mode_keeps_executing_while_react_worker_is_pending(self):
         handler = MagicMock()
-        handler._needs_confirm = lambda _step: False
         submitted = []
         controller = SessionController(
             tool_handler=handler,
@@ -153,7 +171,7 @@ class TestStateTransitions:
     def test_user_confirmed_awaiting_to_executing(self):
         controller = SessionController()
         controller.handle_user_message("hi")
-        step = {"id": 1, "tool": "get_statistics", "args": {}}
+        step = {"id": 1, "tool": "select_entries", "args": {}}
         controller.handle_llm_response({"mode": "react", "steps": [step], "thought": ""})
         # Now AWAITING_CONFIRM
         controller.handle_user_confirmed([step], "react")
@@ -162,7 +180,7 @@ class TestStateTransitions:
     def test_user_confirmed_reports_pending_async_execution(self):
         controller = SessionController(on_execute_react_async=lambda _steps: True)
         controller.handle_user_message("hi")
-        step = {"id": 1, "tool": "get_statistics", "args": {}}
+        step = {"id": 1, "tool": "select_entries", "args": {}}
         controller.handle_llm_response({"mode": "react", "steps": [step], "thought": ""})
 
         pending = controller.handle_user_confirmed([step], "react")
@@ -180,7 +198,7 @@ class TestStateTransitions:
     def test_user_cancelled_awaiting_to_idle(self):
         controller = SessionController()
         controller.handle_user_message("hi")
-        controller.handle_llm_response({"mode": "react", "steps": [{"id": 1, "tool": "x", "args": {}}], "thought": ""})
+        controller.handle_llm_response({"steps": [{"id": 1, "tool": "select_entries", "args": {}}]})
         controller.handle_user_cancelled()
         assert controller.state == SessionController.State.IDLE
 
@@ -188,7 +206,7 @@ class TestStateTransitions:
         msgs = []
         controller = SessionController(on_system_message=lambda m: msgs.append(m))
         controller.handle_user_message("hi")
-        controller.handle_llm_response({"mode": "react", "steps": [{"id": 1, "tool": "x", "args": {}}], "thought": ""})
+        controller.handle_llm_response({"steps": [{"id": 1, "tool": "edit_translation", "args": {}}]})
         controller.handle_user_cancelled()
         assert len(msgs) == 1
 
@@ -202,7 +220,7 @@ class TestStateTransitions:
     def test_execution_complete_executing_to_thinking(self):
         controller = SessionController()
         controller.handle_user_message("hi")
-        step = {"id": 1, "tool": "get_statistics", "args": {}}
+        step = {"id": 1, "tool": "select_entries", "args": {}}
         controller.handle_llm_response({"mode": "react", "steps": [step], "thought": ""})
         controller.handle_user_confirmed([step], "react")
         # Now EXECUTING, react_depth = 0
@@ -322,7 +340,7 @@ class TestStateChangeCallback:
         transitions = []
         controller = SessionController(on_state_changed=lambda old, new, ctx: transitions.append((old, new)))
         controller.handle_user_message("hi")
-        step = {"id": 1, "tool": "get_statistics", "args": {}}
+        step = {"id": 1, "tool": "select_entries", "args": {}}
         controller.handle_llm_response({"mode": "react", "steps": [step], "thought": ""})
         controller.handle_user_confirmed([step], "react")
         controller.handle_execution_complete([])
@@ -336,19 +354,27 @@ class TestStateChangeCallback:
         assert transitions == expected
 
 
-class TestNeedsConfirmDelegation:
-    """_any_needs_confirm 委托测试。"""
-
-    def test_any_needs_confirm_without_tool_handler(self):
-        controller = SessionController()
-        assert controller._any_needs_confirm([{"tool": "write", "args": {}}]) is False
-
-    def test_any_needs_confirm_delegates_to_tool_handler(self):
-        handler = MagicMock()
-        handler._needs_confirm = lambda s: s.get("tool") == "write_to_file"
-        controller = SessionController(tool_handler=handler)
-        assert controller._any_needs_confirm([{"tool": "get_statistics", "args": {}}]) is False
-        assert controller._any_needs_confirm([{"tool": "write_to_file", "args": {}}]) is True
+@pytest.mark.parametrize("automatic", [False, True])
+@pytest.mark.parametrize("mode", ["react", "plan"])
+@pytest.mark.parametrize("tool", ["get_app_state", "select_entries", "edit_translation", "start_translation"])
+def test_mixed_batch_decides_confirmation_before_first_operation(automatic, mode, tool):
+    executions, cards = [], []
+    controller = SessionController(
+        on_execute_plan=executions.append,
+        on_execute_react_async=lambda steps: executions.append(steps) or True,
+        on_present_batch_tool_card=cards.append,
+        on_present_plan_card=cards.append,
+    )
+    controller.auto_mode = automatic
+    controller.handle_user_message("inspect")
+    steps = [{"id": 1, "tool": "get_statistics"}, {"id": 2, "tool": tool}]
+    controller.handle_llm_response({"mode": mode, "steps": steps})
+    if tool == "get_app_state" or (tool == "select_entries" and automatic):
+        assert executions == [steps] and not cards
+    else:
+        assert cards == [steps] and not executions
+        controller.handle_user_cancelled()
+        assert not executions
 
 
 def test_detached_completion_does_not_advance_new_round_or_replace_new_task():

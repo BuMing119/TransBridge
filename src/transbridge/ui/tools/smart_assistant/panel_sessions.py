@@ -15,6 +15,25 @@ from .session_directory import SessionDirectory
 logger = logging.getLogger(__name__)
 
 
+def session_failure_message(codes):
+    """Keep local session errors separate from model and connection failures."""
+    if "SESSION_DELETE_RESTORE_FAILED" in codes:
+        return "未能恢复原会话，请从会话列表重新打开。"
+    if "SESSION_DELETE_FAILED" in codes:
+        return "请先在会话列表中核对删除结果，并检查本地文件是否可写。"
+    if "SESSION_WRITER_BUSY" in codes:
+        return "会话文件正在使用中，请稍后再试。"
+    if "SESSION_OWNER_MISMATCH" in codes:
+        return "当前用户无法访问此会话。"
+    if "SESSION_CONTEXT_SCOPE_MISMATCH" in codes:
+        return "请先打开此会话所属的工程和翻译版本。"
+    if "SESSION_NOT_LISTED" in codes:
+        return "此会话已不存在，请选择其他会话。"
+    if "SESSION_SAVE_REVISION_CHANGED" in codes or "SESSION_SAVE_ACK_INVALID" in codes:
+        return "尚未确认最新内容是否已保存，请保留当前窗口并核对会话。"
+    return "请检查本地会话文件是否可访问。"
+
+
 class PanelSessions(QObject):
     delivered = pyqtSignal(object)
 
@@ -36,7 +55,6 @@ class PanelSessions(QObject):
         self._accept_projection = False
         self._drafts = {}
         self._restore_generation = None
-        self._directory_error = None
         self._has_displayed_session = False
         self.directory = SessionDirectory(self)
         self.directory.updated.connect(self._install_directory)
@@ -53,20 +71,9 @@ class PanelSessions(QObject):
     def restore(self):
         if self.closed:
             return
-        if self.commands is not None:
-            if self.active_id is None:
-                self._restore_generation = self.generation
-                self.refresh()
-            return
-        manager = self.manager
-        if manager.count() == 0:
-            self.active_id = manager.create_session(project_name=self._project_name())
-        else:
-            self.active_id = manager.get_last_active()
-            data = manager.get_session(self.active_id) if self.active_id else None
-            if data and data.get("messages"):
-                self.chat.load_history(data["messages"])
-        self.refresh()
+        if self.active_id is None:
+            self._restore_generation = self.generation
+            self.refresh()
 
     def create(self, name):
         if self.commands is None:
@@ -94,22 +101,19 @@ class PanelSessions(QObject):
         if self.commands is None:
             if self.active_id:
                 self.chat.save_current_session(self.active_id)
-            self.active_id = session_id
-            data = self.manager.get_session(session_id)
-            if data:
-                self.chat.load_session(data)
-            self.refresh()
-            return
-        if not self.persist():
+        elif not self.persist():
             return
         self._remember_draft()
         self.generation += 1
         generation = self.generation
         self.loading = True
         self.workspace.refresh_banner()
-        future = self._reader.submit(
-            self.commands.read_conversation, SessionRef(SessionId(session_id)), self.runtime_context
-        )
+        if self.commands is None:
+            future = self._reader.submit(self.manager.get_session, session_id)
+        else:
+            future = self._reader.submit(
+                self.commands.read_conversation, SessionRef(SessionId(session_id)), self.runtime_context
+            )
 
         def display():
             if self.closed or generation != self.generation:
@@ -121,6 +125,13 @@ class PanelSessions(QObject):
                 logger.exception("Could not read conversation preview %s", session_id)
                 self.chat.add_system_message("读取对话失败，请检查本地会话文件后重试。")
                 self.workspace.refresh_banner()
+                return
+            if self.commands is None:
+                if result is None:
+                    self.chat.add_system_message("读取对话失败，请检查本地会话文件后重试。")
+                    self.workspace.refresh_banner()
+                else:
+                    self._display(result, preview=False)
                 return
             if self._show_result(result, "读取会话失败"):
                 # Directory metadata is display-only. Scope comes from this
@@ -255,12 +266,16 @@ class PanelSessions(QObject):
 
     def delete(self, session_id):
         if self.commands is None:
-            self.manager.delete_session(session_id)
+            if not self.manager.delete_session(session_id):
+                self.chat.add_system_message("删除会话失败，请检查本地会话文件后重试。")
+                return
+            self._drafts.pop(session_id, None)
             if self.active_id == session_id:
                 self.active_id = None
-                last = self.manager.get_last_active()
-                self.switch(last) if last else self.create("")
-            self.refresh()
+                self.values = {}
+                self.restore()
+            else:
+                self.refresh()
             return
         selected = self.active_id == session_id
         if selected and not self.persist():
@@ -306,7 +321,6 @@ class PanelSessions(QObject):
     def _install_directory(self, sessions):
         if self.closed:
             return
-        self._directory_error = None
         self._session_list.set_workbench(*self.workspace.identity())
         self._session_list.set_sessions(sessions)
         current = self.active_id
@@ -316,6 +330,13 @@ class PanelSessions(QObject):
         restoring = self._restore_generation
         if restoring is None or restoring != self.generation or current is not None:
             self._restore_generation = None
+            return
+        if self.commands is None:
+            self._restore_generation = None
+            if sessions:
+                self.switch(sessions[0]["session_id"])
+            else:
+                self.create("")
             return
         if self.workspace.workbench_issue():
             return
@@ -333,10 +354,8 @@ class PanelSessions(QObject):
         logger.error(
             "Could not refresh the assistant session directory", exc_info=(type(error), error, error.__traceback__)
         )
-        message = f"读取会话列表失败，已保留当前列表。请检查本地会话或工程文件后重试。\n{error}"
-        if message != self._directory_error:
-            self.chat.add_system_message(message)
-        self._directory_error = message
+        # SessionDirectory only delivers the latest read once, including failures.
+        self.chat.add_system_message("无法更新会话列表，请检查本地会话或工程文件。")
         self.workspace.refresh_banner()
 
     def close(self):

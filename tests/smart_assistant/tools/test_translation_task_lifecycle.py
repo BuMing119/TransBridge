@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from tests.application.projects.test_categorized_upload import project as project_fixture
+from tests.entry_mutations import update_entry
 from transbridge.ai_translator.project_terminology_runtime import ProjectTerminologyBinding
 from transbridge.ai_translator.translation_entry_outcomes import TranslationEntryOutcome
 from transbridge.ai_translator.translator import TranslationResult
@@ -376,7 +377,7 @@ def test_cancelled_translation_keeps_only_explicit_valid_partial_outcomes(enviro
         def translate(self, *, collection, stop_event, **_kwargs):
             first, second = tuple(collection)
             assert not first.translation and not second.translation
-            collection.add(replace(first, translation="finished", stage=3), overwrite=True)
+            update_entry(collection, first, translation="finished", stage=3)
             stop_event.set()
             return TranslationResult(
                 entry_outcomes={
@@ -482,9 +483,9 @@ def test_assistant_manifest_uses_shared_config_signature_and_gui_never_reexecute
     restored.model = "changed-model"
     assert execution_signature(restored) != task.record["config_digest"]
     assert not task.record["supported"] and task.record["results_only"]
-    with pytest.raises(ValueError, match="merge_task_result"):
+    with pytest.raises(ValueError, match="^助手任务只能查看和合并已保存的结果。$"):
         configure_recovery(SimpleNamespace(), task.record)
-    with pytest.raises(ValueError, match="merge_task_result"):
+    with pytest.raises(ValueError, match="^助手任务只能查看和合并已保存的结果。$"):
         recover_task_sources((task.record, False), task.identity, mode, task.config, {})
 
 

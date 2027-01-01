@@ -188,7 +188,7 @@ class GraphExecutor:
                     self._emit(
                         self._on_step_requires_confirmation,
                         node_id,
-                        f"工具 '{tool_name}' 需要{perm_label}权限确认。是否继续？",
+                        f"确认执行“{self._registry.get(tool_name, namespace=None).display_name}”？",
                         ["继续", "跳过"],
                     )
                     decision = self._await_decision(node_id, default="跳过")
@@ -211,6 +211,7 @@ class GraphExecutor:
                                 tool=tool_name,
                                 success=False,
                                 message=f"用户拒绝{perm_label}操作: {tool_name}",
+                                data={"status": "declined"},
                                 duration_ms=int((time.monotonic() - start_time) * 1000),
                                 agent_instance_id=agent_instance_id,
                             ),
@@ -275,6 +276,8 @@ class GraphExecutor:
         if isinstance(raw_ctx, ExecutionContext):
             # Preserve the admitted owner/request and captured mutation target across graph steps.
             exec_ctx = copy(raw_ctx)
+            if exec_ctx.card_approval is not None:
+                exec_ctx.card_approval.bind(exec_ctx, step, node_id=node_id)
             reviews = getattr(raw_ctx, "plan_edit_reviews", None)
             if reviews is not None:
                 from .entry_edit_review import EDIT_TOOLS
@@ -310,12 +313,18 @@ class GraphExecutor:
             if isinstance(terminal_data, dict) and terminal_data.get("status") == "cancelled":
                 self.cancel()
 
+        data = raw_result.get("data")
+        if raw_result.get("error_code") == "EDIT_REVIEW_STALE":
+            data = {"status": "edit_stale", "failed_items": raw_result.get("failed_items")}
+        elif raw_result.get("error_code") == "OUTCOME_UNKNOWN":
+            self._cancelled.set()
+            data = {**(data if isinstance(data, dict) else {}), "status": "outcome_unknown"}
         final_result = StepResult(
             step_id=step_id,
             tool=tool_name,
             success=raw_result.get("success", True),
             message=raw_result.get("message", ""),
-            data=raw_result.get("data"),
+            data=data,
             duration_ms=int((time.monotonic() - start) * 1000),
             agent_instance_id=agent_instance_id,
         )
@@ -514,6 +523,10 @@ class GraphExecutor:
 
     @staticmethod
     def _stable_step_id(node_id: str) -> int:
+        # Plans compiled from numbered steps must report back to those same card rows.
+        suffix = node_id.removeprefix("step_")
+        if suffix != node_id and suffix.isascii() and suffix.isdigit() and not suffix.startswith("0"):
+            return int(suffix)
         return int.from_bytes(hashlib.sha256(node_id.encode("utf-8")).digest()[:4], "big") % 1_000_000
 
     # ── BFS 层级迭代 ──────────────────────────────────────────

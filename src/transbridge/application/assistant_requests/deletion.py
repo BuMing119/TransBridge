@@ -124,4 +124,15 @@ def deletion_preflight(service, runtime=None):
         if not result.ready:
             raise DomainError(ErrorCategory.PREREQUISITE, "SESSION_DELETE_PENDING", result.diagnostic)
 
+        def rollback():
+            # The delete was ready but storage refused it. Resume admission
+            # without replaying cancelled tasks or discarding their receipts.
+            def restore(state):
+                state.pop("session_tombstone", None)
+
+            service.transact(context, restore, cause=EventCause("session.deletion", "recovery"))
+            service.notify(context.session_id)
+
+        return rollback
+
     return check

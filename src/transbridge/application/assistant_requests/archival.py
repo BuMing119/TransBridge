@@ -10,20 +10,27 @@ from .models import RequestError, UserRequest, digest
 from .transcript import AttachmentRef, TranscriptManifest
 
 _ARCHIVE_KIND = "assistant_request_archive"
+REQUEST_ARCHIVE_VERSION = 2
 
 
 def _error(message):
     return RequestError("REQUEST_ARCHIVE_INVALID", message)
 
 
-def _archives(state):
+def _archives(state, session_id):
     records = state.get("request_archives", [])
     if not isinstance(records, list):
         raise _error("请求归档索引必须是列表。")
     identities, positions = set(), set()
     for entry in records:
-        if not isinstance(entry, dict) or type(entry.get("version")) is not int or entry["version"] != 1:
+        if (
+            not isinstance(entry, dict)
+            or type(entry.get("version")) is not int
+            or entry["version"] != REQUEST_ARCHIVE_VERSION
+        ):
             raise _error("请求归档索引版本不受支持。")
+        if entry.get("session_id") != session_id:
+            raise _error("请求归档索引不属于当前会话。")
         identity, position = entry.get("request_id"), entry.get("position")
         if (
             not isinstance(identity, str)
@@ -37,6 +44,15 @@ def _archives(state):
         identities.add(identity)
         positions.add(position)
     return records
+
+
+def archive_references(state, session_id):
+    """Check archive ownership and shape without reading a preview caller's private details."""
+    for entry in _archives(state, session_id):
+        try:
+            yield AttachmentRef.from_dict(entry["artifact"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise _error("请求归档附件引用无效。") from exc
 
 
 def _request(raw, session_id):
@@ -65,7 +81,7 @@ def hydrate_request_state(state, session_id, store):
         if identity in known:
             raise _error("会话请求身份重复。")
         known.add(identity)
-    entries = sorted(_archives(restored), key=lambda entry: entry["position"])
+    entries = sorted(_archives(restored, session_id), key=lambda entry: entry["position"])
     full_count = len(requests) + sum(entry["request_id"] not in known for entry in entries)
     if any(entry["position"] >= full_count for entry in entries):
         raise _error("请求归档位置超出了会话请求范围。")
@@ -74,15 +90,13 @@ def hydrate_request_state(state, session_id, store):
     if entries and store is None:
         raise _error("读取归档请求需要附件存储。")
     for entry in entries:
-        if entry.get("session_id") != session_id:
-            raise _error("请求归档索引不属于当前会话。")
         try:
             reference = AttachmentRef.from_dict(entry["artifact"])
             document = parse_json_bytes(store.read_artifact(session_id, reference))
             if (
                 document.get("kind") != _ARCHIVE_KIND
                 or type(document.get("version")) is not int
-                or document["version"] != 1
+                or document["version"] != REQUEST_ARCHIVE_VERSION
             ):
                 raise _error("请求归档详情格式不受支持。")
             request = _request(document["request"], session_id)
@@ -129,7 +143,7 @@ def compact_request_state(state, manifest, session_id, store, *, keep_recent_ter
     restored = hydrate_request_state(state, session_id, store)
     if "requests" not in restored:
         return restored, manifest
-    previous = {entry["request_id"]: entry for entry in _archives(restored)}
+    previous = {entry["request_id"]: entry for entry in _archives(restored, session_id)}
     sequences = _terminal_sequences(restored, previous)
     requests = [_request(value, session_id) for value in restored["requests"]]
     terminal = [
@@ -154,14 +168,14 @@ def compact_request_state(state, manifest, session_id, store, *, keep_recent_ter
                 session_id,
                 serialize_document({
                     "kind": _ARCHIVE_KIND,
-                    "version": 1,
+                    "version": REQUEST_ARCHIVE_VERSION,
                     "session_id": session_id,
                     "request_id": request.request_id,
                     "request": request.to_dict(),
                 }),
             )
         indexes.append({
-            "version": 1,
+            "version": REQUEST_ARCHIVE_VERSION,
             "request_id": request.request_id,
             "session_id": session_id,
             "revision": request.revision,

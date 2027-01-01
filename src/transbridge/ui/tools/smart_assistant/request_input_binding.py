@@ -8,7 +8,9 @@ from uuid import uuid4
 
 from PyQt6.QtWidgets import QPushButton
 
+from transbridge.application.assistant_feedback import Failure, classify_failure, failure_text
 from transbridge.application.assistant_requests.attachments import display_user_content
+from transbridge.application.security import diagnostic_exception_text
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
 
 from .message_bubble import MessageBubble
@@ -27,6 +29,8 @@ class FailedInput:
     selection: dict
     attachments: object = None
     skill_context: object = None
+    model_capture: object = None
+    reselect: bool = False
 
 
 class RequestInputBinding:
@@ -43,7 +47,7 @@ class RequestInputBinding:
         self.clearing = False
         self._presented.clear()
 
-    def submit(self, text, *, attachments=None, skill_context=None, _recovery=None):
+    def submit(self, text, *, attachments=None, skill_context=None, _recovery=None, _capture=None):
         binding, facade = self.binding, self.binding.facade
         if self.clearing:
             facade.add_system_message("正在清空会话，完成后可继续发送。")
@@ -52,9 +56,16 @@ class RequestInputBinding:
             return False
         material = deepcopy(attachments)
         skill = deepcopy(skill_context)
+        capture = _recovery.model_capture if _recovery else _capture
+        models = getattr(binding, "models", None)
+        if capture is None and models is not None:
+            capture = models.capture()
+            if capture is None:
+                facade.add_system_message("请先选择会话和主模型。")
+                return False
 
         def resume():
-            if self.submit(text, attachments=material, skill_context=skill, _recovery=_recovery):
+            if self.submit(text, attachments=material, skill_context=skill, _recovery=_recovery, _capture=capture):
                 editor = getattr(facade, "_input", None)
                 if editor is not None and editor.toPlainText().strip() == text.strip():
                     editor.clear()
@@ -88,6 +99,13 @@ class RequestInputBinding:
                 raise ValueError("工程或会话已改变，输入尚未发送；请返回原会话后重试。")
             binding.service.scheduler.activate(context.session_id, binding.view_id)
             kwargs = {"selection": selection, "attachments": material, "command_id": command_id}
+            if capture is not None:
+                captured_model = capture.result().capture()
+                if captured_model is not None:
+                    from transbridge.smart_assistant.main_model import resolve_model
+
+                    resolve_model(models.store, captured_model)
+                    kwargs["model_binding"] = captured_model
             if skill is not None:
                 kwargs["skill_context"] = skill
             return binding.service.accept_input(context, text.strip(), **kwargs)
@@ -103,11 +121,20 @@ class RequestInputBinding:
             try:
                 accepted = future.result()
             except Exception as exc:
-                logger.warning("Input admission failed for session %s", context.session_id, exc_info=True)
+                logger.warning("Input admission failed: %s", diagnostic_exception_text(exc))
                 if not binding._closed:
-                    failure = FailedInput(text, str(exc), context, command_id, selection, material, skill)
+                    reason = classify_failure(exc)
+                    error = failure_text(reason, fallback="未能保存这条消息，请重试。")
+                    reselect = reason == Failure.MODEL or (
+                        capture is not None and capture.done() and capture.exception() is not None
+                    )
+                    failure = FailedInput(
+                        text, error, context, command_id, selection, material, skill, capture, reselect
+                    )
                     failures.append(failure)
                     if current:
+                        if reselect and models:
+                            models.refresh()
                         self.present_failures()
                 return
             if not current:
@@ -134,6 +161,22 @@ class RequestInputBinding:
         future.add_done_callback(ready)
         return True
 
+    def _retry_button(self, failure):
+        retry = QPushButton("重试提交")
+        ComponentStyle.apply_static(retry, ComponentKind.BUTTON)
+        ComponentStyle.apply_state(retry, SemanticState.PRIMARY)
+        retry.setToolTip("使用原来的主模型、材料、技能和提交范围重试。")
+        generation = self.generation
+
+        def resubmit():
+            if self.generation != generation or self.binding.closed:
+                return
+            if self.submit(failure.text, _recovery=failure):
+                retry.setEnabled(False)
+
+        retry.clicked.connect(resubmit)
+        return retry
+
     def present_failures(self):
         binding, facade = self.binding, self.binding.facade
         session_id = binding.context.session_id
@@ -141,21 +184,9 @@ class RequestInputBinding:
             if id(failure) in self._presented:
                 continue
             self._presented.add(id(failure))
-            facade.add_system_message(f"输入未能接纳：{failure.error}。原文仍可恢复到输入框。")
-            retry = QPushButton("重试提交")
-            ComponentStyle.apply_static(retry, ComponentKind.BUTTON)
-            ComponentStyle.apply_state(retry, SemanticState.PRIMARY)
-            retry.setToolTip("使用原来的材料、技能和提交范围重试，不重复接纳同一条输入。")
-            retry_generation = self.generation
-
-            def resubmit(_checked=False, value=failure, epoch=retry_generation, action=retry):
-                if self.generation != epoch or binding._closed:
-                    return
-                if self.submit(value.text, _recovery=value):
-                    action.setEnabled(False)
-
-            retry.clicked.connect(resubmit)
-            facade._message_list.add_widget(retry)
+            facade.add_system_message(f"{failure.error}原文仍可恢复到输入框。")
+            if not failure.reselect:
+                facade._message_list.add_widget(self._retry_button(failure))
             button = QPushButton("恢复未发送内容")
             ComponentStyle.apply_static(button, ComponentKind.BUTTON)
             button.setToolTip(failure.text)

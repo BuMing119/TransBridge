@@ -9,7 +9,7 @@ import sqlite3
 
 from transbridge.application.contracts import DomainError, ErrorCategory
 from transbridge.application.projects.models import LifecycleSnapshot
-from transbridge.application.projects.snapshots import ProjectSnapshotInfo
+from transbridge.application.projects.snapshots import ProjectSnapshotInfo, SnapshotAdvice, SnapshotPrerequisite
 from transbridge.config.text_encoding import TEXT_INPUT_ENCODING, TEXT_OUTPUT_ENCODING
 from transbridge.persistence.v2.ids import VariantRef
 from transbridge.persistence.v2.variant import SourceFingerprint, VariantSnapshot
@@ -19,6 +19,10 @@ from .entry_codec import STATE_FIELDS, decode_entry, encode_json, pack_text, sta
 from .format import ProjectStoreError
 from .reads import entry_lookup
 from .records import WorkspaceProjects
+
+
+class _IncompleteSnapshot(SnapshotPrerequisite, ProjectStoreError):
+    """Keep the storage error contract for direct page readers."""
 
 
 class ProjectHistory:
@@ -164,7 +168,7 @@ def snapshot_entry_rows(connection: sqlite3.Connection, identity: str, limit: in
     for row in rows:
         # A named snapshot always has a state even for an explicitly empty translation.
         if row["entry_id"] is None:
-            raise ProjectStoreError("快照中的来源条目状态不完整，请选择其他快照。")
+            raise _IncompleteSnapshot(SnapshotAdvice.INCOMPLETE_STATES)
         yield row
 
 
@@ -175,7 +179,7 @@ def load_snapshot(connection: sqlite3.Connection, identity: str, ref: VariantRef
         "SELECT COUNT(*) FROM snapshot_entry_state WHERE snapshot_id = ?", (identity,)
     ).fetchone()[0]
     if len(entries) != state_count:
-        raise ProjectStoreError("快照中的来源引用不完整，请选择其他快照。")
+        raise _IncompleteSnapshot(SnapshotAdvice.INCOMPLETE_REFERENCES)
     sources = connection.execute(
         """
         SELECT s.namespace, s.fingerprint FROM snapshot_source AS ss JOIN source AS s ON s.id = ss.source_id

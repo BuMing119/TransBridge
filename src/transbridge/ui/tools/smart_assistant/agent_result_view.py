@@ -29,12 +29,8 @@ def _coverage(findings):
                 f"共 {total} 条，完整读取 {row['complete']} 条，部分读取 {row['partial']} 条，未读 {row['unread']} 条"
             )
         lines.append(f"{row['goal']} · {summary}")
-        if row.get("reason"):
-            lines.append(row["reason"])
-    if findings.gaps:
-        lines.append("调查缺口")
-        lines.extend(findings.gaps)
-    return "\n".join(lines) or "尚无可核验的调查范围。"
+    lines.extend(findings.gaps)
+    return "\n".join(lines) or "未能确认检查范围。"
 
 
 def _identity(original):
@@ -43,26 +39,26 @@ def _identity(original):
     return original or "原文为空"
 
 
-def _details(row):
-    references = "、".join(f"{r['run_id']} · 版本 {r['version']} · 第 {r['index'] + 1} 项" for r in row.refs)
-    key_text = "不含原文标识" if row.entry_key.original is None else "含原文标识"
-    if row.entry_key.original == "":
-        key_text = "原文标识为空"
-    return "\n".join((
+def _details(row, goals):
+    lines = [
+        f"词条 · {row.entry_key.local_key}",
         f"原文 · {_identity(row.original)}",
-        f"调查时译文 · {row.translation}",
+        f"检查时译文 · {row.translation}",
         f"建议译文 · {row.suggestion}",
-        f"语境 · {row.context}" if row.context else "未提供语境",
-        "判断依据 · " + "；".join(row.reasons),
-        "",
-        f"来源 · {row.source_id} · 版本 {row.version}",
-        f"词条 · {row.entry_key.local_key} · {key_text}",
-        "调查引用 · " + references,
-    ))
+        "修改理由 · " + "；".join(row.reasons),
+    ]
+    if row.context:
+        lines.append(f"语境 · {row.context}")
+    sources = dict.fromkeys(goals[ref["run_id"]] for ref in row.refs if ref["run_id"] in goals)
+    if sources:
+        lines.append("来源 · " + "、".join(sources))
+    if row.stale:
+        lines.append("词条或版本已变化，请重新核对。")
+    return "\n".join(lines)
 
 
 class _Suggestions(QAbstractTableModel):
-    headers = ("状态", "原文", "建议译文", "调查时译文", "词条")
+    headers = ("状态", "原文", "建议译文", "检查时译文", "词条")
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -122,10 +118,10 @@ class AgentResultView(QWidget):
         layout.addWidget(self.notice)
         self.coverage = QPlainTextEdit()
         style_readonly_field(self.coverage)
-        self.coverage.setAccessibleName("各项调查的覆盖和缺口")
+        self.coverage.setAccessibleName("各项检查的读取范围和遗漏")
         layout.addWidget(self.coverage, 1)
         self.table = QTableView()
-        self.table.setAccessibleName("调查建议与分歧")
+        self.table.setAccessibleName("修改建议与分歧")
         self.model = _Suggestions(self)
         self.table.setModel(self.model)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
@@ -133,13 +129,13 @@ class AgentResultView(QWidget):
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.table.setWordWrap(False)
         header = self.table.horizontalHeader()
-        header.setMinimumSectionSize(self.fontMetrics().horizontalAdvance("调查时译文") + 16)
+        header.setMinimumSectionSize(self.fontMetrics().horizontalAdvance("检查时译文") + 16)
         header.setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.surface = wrap_review_table(self.table, self)
         layout.addWidget(self.surface, 2)
         self.detail = QPlainTextEdit()
         style_readonly_field(self.detail)
-        self.detail.setAccessibleName("建议全文与调查依据")
+        self.detail.setAccessibleName("建议全文与修改理由")
         layout.addWidget(self.detail, 2)
         self.select = QPushButton("选定此建议")
         self.select.setAutoDefault(False)
@@ -149,8 +145,17 @@ class AgentResultView(QWidget):
         self.table.selectionModel().selectionChanged.connect(self._show_selection)
         self.display(findings)
 
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # The detail below always retains the full key and original translation.
+        header = self.table.horizontalHeader()
+        narrow = event.size().width() < max(72, header.minimumSectionSize()) * self.model.columnCount()
+        for column in (3, 4):
+            self.table.setColumnHidden(column, narrow)
+
     def display(self, findings, *, chosen=()):
         self._allow_choice = self._edits_enabled and findings.executable
+        self._goals = {row["run_id"]: row["goal"] for row in findings.coverage if "run_id" in row}
         self.model.display(findings)
         self.coverage.setPlainText(_coverage(findings))
         rows = self.model.rows
@@ -159,14 +164,25 @@ class AgentResultView(QWidget):
         self.table.setEnabled(True)
         self._show_selection()
         if not rows:
-            text = "没有可核验的修改建议。"
+            complete = (
+                findings.coverage
+                and not findings.gaps
+                and all(
+                    row.get("status") == "completed" and row.get("finding_count", 0) > 0 for row in findings.coverage
+                )
+            )
+            text = "检查已结束，没有修改建议。" if complete else "没有可用的修改建议。"
         elif chosen and any(ref in findings.selected_refs for ref in chosen):
-            text = "已记录选择。词条尚未修改，请在助手的确认卡中核对操作。"
+            selected = next((row for row in rows if row.refs == chosen), None)
+            text = "已选定建议。"
+            if selected and len(selected.suggestion) <= 40 and "\n" not in selected.suggestion:
+                text = f"已选“{selected.suggestion}”"
         elif self._allow_choice and any(row.conflict and row.execution_eligible and not row.stale for row in rows):
-            text = "请选择有分歧的建议。选择只记录偏好，实际修改仍需确认。"
+            text = "同一词条有不同建议，请选择要采用的译文。"
         else:
-            text = "建议仅供审查，请在“操作凭据”中核对实际修改。"
+            text = ""
         self.notice.setText(text)
+        self.notice.setVisible(bool(text))
         if rows:
             index = next((i for i, row in enumerate(rows) if chosen and row.refs == chosen), 0)
             self.table.selectRow(index)
@@ -178,7 +194,10 @@ class AgentResultView(QWidget):
         self.model.display(None)
         self.coverage.clear()
         self._show_selection()
-        self.notice.setText("无法核验建议或保存选择。请核对权限、版本和原任务，再重新打开。")
+        self.surface.hide()
+        self.detail.hide()
+        self.notice.setText("无法读取建议或保存选择，请核对权限和词条是否有变动。")
+        self.notice.show()
 
     def _selected(self):
         indices = self.table.selectionModel().selectedRows()
@@ -186,7 +205,7 @@ class AgentResultView(QWidget):
 
     def _show_selection(self):
         row = self._selected()
-        self.detail.setPlainText(_details(row) if row else "")
+        self.detail.setPlainText(_details(row, self._goals) if row else "")
         self.select.setVisible(
             bool(row and self._allow_choice and row.execution_eligible and row.conflict and not row.stale)
         )
@@ -198,5 +217,5 @@ class AgentResultView(QWidget):
             return
         self.select.setEnabled(False)
         self.table.setEnabled(False)
-        self.notice.setText("正在核验调查依据和请求权限……")
+        self.notice.setText("正在保存选择……")
         self.choose.emit(row.refs)

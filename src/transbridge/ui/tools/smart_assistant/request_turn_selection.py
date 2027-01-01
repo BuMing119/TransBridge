@@ -46,14 +46,20 @@ def select_next(binding):
             agents.retry_pending(context.session_id)
         batch = binding.service.prepare_batch(context)
         if batch is not None:
-            return batch, binding.service.scheduler.acquire_routing(context.session_id, binding.view_id)
+            return batch, binding.service.scheduler.acquire_routing(
+                context.session_id, binding.view_id, model_binding=getattr(batch, "model_binding", None)
+            )
         state = binding.service.state(context)
         requests = available_requests(state, binding.service.requests(state), cfg)
         allowed = tuple(tool.name for tool in tools)
         tools_by_request = None
         if getattr(agents, "desktop", False):
             allowed, tools_by_request = desktop_tools(agents, context, state, requests, project, allowed)
-        elif agents is not None and not agents.enabled and state.get("delegation_format"):
+        elif (
+            agents is not None
+            and not agents.enabled
+            and any(dispatch.delegation for request in requests for dispatch in request.dispatches)
+        ):
             from transbridge.application.assistant_agents.capabilities import CANCEL_AGENT, READ_AGENT
 
             allowed = (*allowed, READ_AGENT, CANCEL_AGENT)

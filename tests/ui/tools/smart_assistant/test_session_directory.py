@@ -9,6 +9,8 @@ from PyQt6.QtWidgets import QApplication
 import pytest
 
 from tests.ui.tools.smart_assistant.test_session_workspace_navigation import _until, workspace
+from transbridge.smart_assistant.session_manager import SessionManager
+from transbridge.ui.tools.smart_assistant.panel_sessions import PanelSessions
 from transbridge.ui.tools.smart_assistant.session_directory import SessionDirectory
 
 workspace = workspace
@@ -26,6 +28,49 @@ def directory():
 
 def _row(name="A", project="project-a", variant="variant-a"):
     return {"session_id": name, "name": name, "project_id": project, "variant_id": variant}
+
+
+def test_standalone_session_reopens_on_worker_with_complete_history(tmp_path, monkeypatch):
+    manager = SessionManager(tmp_path)
+    sid = manager.create_session("Saved")
+    messages = [{"role": "user", "content": "Question"}, {"role": "assistant", "content": "Answer"}]
+    assert manager.save_session(sid, messages)
+    threads, restored = [], []
+    read = manager.get_session
+
+    def observe(identity):
+        threads.append(QThread.currentThread())
+        return read(identity)
+
+    monkeypatch.setattr(manager, "get_session", observe)
+    sessions = PanelSessions(
+        None,
+        commands=None,
+        manager=manager,
+        runtime_context=None,
+        navigation={},
+        project_name=lambda: "",
+        show_result=None,
+    )
+    sessions.bind_views(
+        workspace=SimpleNamespace(
+            identity=lambda: (None, None), refresh_banner=lambda: None, resume_execution=lambda: None
+        ),
+        chat=SimpleNamespace(load_session=restored.append),
+        session_list=SimpleNamespace(
+            set_workbench=lambda *_: None, set_active=lambda *_: None, set_sessions=lambda *_: None
+        ),
+        show_name=lambda _: None,
+    )
+    try:
+        sessions.restore()
+        _until(lambda: restored and not sessions.directory.pending)
+        assert restored[0]["messages"] == restored[0]["backend_history"] == messages
+        assert sessions.active_id == sid
+        assert threads and all(thread is not _APP.thread() for thread in threads)
+    finally:
+        sessions.close()
+        sessions.deleteLater()
 
 
 @pytest.mark.parametrize("block_labels", [False, True])
@@ -198,7 +243,10 @@ def test_restore_failure_never_creates_a_replacement_conversation(workspace, mon
     panel._sessions.restore()
     _until(lambda: bool(panel.chat.notices))
     assert not creations and panel._current_session_id() is None
-    assert "cannot read catalog" in panel.chat.notices[-1]
+    assert "无法更新会话列表" in panel.chat.notices[-1] and "cannot read catalog" not in panel.chat.notices[-1]
+    panel._sessions.restore()
+    _until(lambda: len(panel.chat.notices) == 2)
+    assert panel.chat.notices[0] == panel.chat.notices[1]
 
 
 def test_unavailable_record_does_not_prevent_starting_a_new_conversation(workspace, monkeypatch):
@@ -335,7 +383,7 @@ def test_directory_delivery_cannot_replace_explicitly_created_session(workspace,
 def test_uncached_labels_explain_loading_and_preserve_invalid_record_reason(directory):
     value = _row()
     pending = directory.labels(value, lookup_available=True)
-    assert pending["project_name"] == "project-a" and not pending["available"]
+    assert "project-a" not in pending["project_name"] and not pending["available"]
     assert "仍在加载" in pending["reason"]
     installed = []
     directory.updated.connect(installed.append)

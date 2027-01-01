@@ -14,12 +14,15 @@ from typing import Any
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
+from transbridge.application.assistant_feedback import Failure, classify_failure, failure_text
+from transbridge.application.security import diagnostic_exception_text
 from transbridge.infra.llm_request_config import (
     ASSISTANT_OUTPUT_TOKENS,
     resolve_output_tokens,
 )
 from transbridge.smart_assistant.context_budget import budget_for_config
 from transbridge.smart_assistant.conversation_client import ConversationClientCache
+from transbridge.smart_assistant.turn_logging import for_binding, record_reply
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +92,8 @@ class ConversationOrchestrator(QObject):
         self._client_cache = ConversationClientCache()
         self._llm_config_mtime = None
         self._cached_llm_config = None
+        self._bound_client = None
+        self.main_model = None
 
         # Worker
         self._worker = None
@@ -134,7 +139,7 @@ class ConversationOrchestrator(QObject):
         self._on_batch_tool_card = on_batch_tool_card or (lambda _: None)
         self._on_end_conversation = on_end_conversation or (lambda: None)
         self._on_remove_widget = on_remove_widget or (lambda _: None)
-        self._on_retry_offer = on_retry_offer or (lambda _: None)
+        self._on_retry_offer = on_retry_offer or self._on_system_message
         self._on_react_depth_check = on_react_depth_check or (lambda: True)
         self._on_response_parsed = on_response_parsed or (lambda _: None)  # FR12
 
@@ -148,9 +153,14 @@ class ConversationOrchestrator(QObject):
         return self._prompt_builder
 
     def _get_llm_client(self):
+        from transbridge.config.model_presets import ModelPresetError
         from transbridge.config.paths import get_config_file_path
         from transbridge.paratranz.config_manager import LLMConfig
 
+        if getattr(self, "request_binding", None) is not None:
+            # Saved turns must never borrow the global configuration while an
+            # admitted client is unavailable or still being prepared.
+            raise ModelPresetError("当前对话缺少可用的主模型，请选择模型后重新发送。")
         config_path = get_config_file_path()
 
         # The stamp also fences in-flight context preparation against configuration edits.
@@ -169,6 +179,8 @@ class ConversationOrchestrator(QObject):
 
     def get_llm_client(self):
         """Return the current cached Provider-neutral client through a public port."""
+        if self._bound_client is not None:
+            return self._bound_client
         return self._get_llm_client()
 
     # ── Worker 访问（供 panel.closeEvent 使用）──
@@ -189,7 +201,54 @@ class ConversationOrchestrator(QObject):
         # Invalidate scheduled stages and callbacks from the previous round.
         self.cancel_current_round()
 
-        client = self._get_llm_client()
+        self._generation += 1
+        generation = self._generation
+        self._active_generation = generation
+        self._bound_client = self.main_model = None
+        binding = getattr(self, "request_binding", None)
+        if getattr(getattr(binding, "admission", None), "model_binding", None) is not None:
+
+            def ready(model, client):
+                if self._is_current(generation):
+                    self._bound_client = client
+                    self._cached_llm_config = model.config
+                    self._llm_config_mtime = None
+                    self.main_model = model
+                    self._start_stage(generation, self._prepare_round)
+
+            def unavailable(exc):
+                if self._is_current(generation):
+                    for_binding(binding).event("preparation_failed", error=type(exc).__name__)
+                    logger.warning("Cannot prepare the admitted main model (%s)", type(exc).__name__)
+                    self._on_thinking_indicator_hide()
+                    binding.preparation_failed(exc)
+
+            self._on_thinking_indicator_show("准备主模型…")
+            self._start_stage(generation, lambda _: binding.context_preparation.prepare_client(ready, unavailable))
+            return
+        self._start_stage(generation, self._prepare_round)
+
+    def _start_stage(self, generation, stage):
+        if not self._is_current(generation):
+            return
+        try:
+            stage(generation)
+        except Exception as exc:
+            if not self._is_current(generation):
+                return
+            logger.warning("Cannot start conversation: %s", diagnostic_exception_text(exc))
+            self.cancel_current_round()
+            self._on_thinking_indicator_hide()
+            reason = classify_failure(exc)
+            message = failure_text(reason, fallback="无法开始这次对话，请检查模型设置。")
+            binding = getattr(self, "request_binding", None)
+            if binding is not None:
+                binding.fail(message, reason=reason, retry=reason == Failure.NETWORK)
+            else:
+                self._on_system_message(message)
+
+    def _prepare_round(self, generation):
+        client = self.get_llm_client()
         if client is None:
             from transbridge.smart_assistant.service_readiness import service_availability
 
@@ -200,10 +259,6 @@ class ConversationOrchestrator(QObject):
             else:
                 self._on_system_message(reason)
             return
-
-        self._generation += 1
-        generation = self._generation
-        self._active_generation = generation
 
         from transbridge.smart_assistant.round_context import refresh_round_context
 
@@ -233,10 +288,11 @@ class ConversationOrchestrator(QObject):
                     self._on_thinking_indicator_hide()
                     self._round_messages, self._round_tools = result
                     if self._round_messages:
-                        QTimer.singleShot(0, lambda g=generation: self._stage_b(g))
+                        QTimer.singleShot(0, lambda g=generation: self._start_stage(g, self._stage_b))
 
                 def preparation_failed(exc):
                     if self._is_current(generation):
+                        for_binding(binding).event("preparation_failed", error=type(exc).__name__)
                         self._on_thinking_indicator_hide()
                         binding.preparation_failed(exc)
 
@@ -260,7 +316,7 @@ class ConversationOrchestrator(QObject):
                 if not self._round_messages:
                     return
             except Exception as exc:
-                binding.fail(str(exc))
+                binding.preparation_failed(exc)
                 return
         else:
             from transbridge.smart_assistant.round_context import legacy_workspace_messages
@@ -269,9 +325,13 @@ class ConversationOrchestrator(QObject):
         try:
             budget_for_config(cfg, self._round_max_tokens).require(self._round_messages, self._round_tools)
         except ValueError as exc:
-            self._on_system_message(str(exc))
+            message = failure_text(classify_failure(exc), fallback="无法准备本次对话，请检查模型设置。")
+            if binding is not None:
+                binding.fail(message)
+            else:
+                self._on_system_message(message)
             return
-        QTimer.singleShot(0, lambda g=generation: self._stage_b(g))
+        QTimer.singleShot(0, lambda g=generation: self._start_stage(g, self._stage_b))
 
     def _stage_b(self, generation: int) -> None:
         """Stage B: 创建流式气泡。"""
@@ -283,7 +343,7 @@ class ConversationOrchestrator(QObject):
         if bubble is not None:
             self._streaming_bubble = bubble
             self._on_add_bubble(bubble)
-        QTimer.singleShot(0, lambda g=generation: self._stage_c(g))
+        QTimer.singleShot(0, lambda g=generation: self._start_stage(g, self._stage_c))
 
     def _stage_c(self, generation: int) -> None:
         """Stage C: 创建 ChatWorker，绑定回调，启动后台线程。"""
@@ -291,7 +351,7 @@ class ConversationOrchestrator(QObject):
             return
         from transbridge.smart_assistant.chat_worker import ChatWorker
 
-        client = self._get_llm_client()
+        client = self.get_llm_client()
         from transbridge.smart_assistant.context_runtime import configuration_digest
 
         expected_config = getattr(self, "_round_config_digest", None)
@@ -311,6 +371,7 @@ class ConversationOrchestrator(QObject):
         worker = ChatWorker(
             client, messages, max_tokens=_max, tools=tools, purpose=getattr(binding, "stage", None) or "execution"
         )
+        worker.trace = for_binding(binding)
         self._worker = worker
         self._workers.add(worker)
         worker.on_chunk = lambda chunk, g=generation, w=worker: _bridge._dispatch.emit(
@@ -381,7 +442,9 @@ class ConversationOrchestrator(QObject):
             message = {**turn.to_assistant_message(), "display_duplicate_of": duplicate_of} if duplicate_of else turn
             message_id = self._conversation.add_assistant_turn(message)
             parsed = turn_to_parsed_response(turn, request_stage=None if binding is None else binding.stage)
+            record_reply(worker, turn, parsed, message_id, duplicate_of)
         except LlmToolProtocolError as exc:
+            for_binding(getattr(self, "request_binding", None)).event("invalid_tool_call", executed=False)
             self._conversation.close_pending_tool_calls("模型返回了无效的工具调用组合。")
             if _finished_bubble is not None:
                 self._on_remove_widget(_finished_bubble)
@@ -392,7 +455,6 @@ class ConversationOrchestrator(QObject):
         if isinstance(message_id, str) and message_id and callable(set_property):
             set_property("message_id", message_id)
 
-        thought = parsed.get("summary", "")
         steps = parsed.get("steps", [])
         if duplicate_of and _finished_bubble is not None:
             self._on_remove_widget(_finished_bubble)
@@ -404,15 +466,15 @@ class ConversationOrchestrator(QObject):
         if steps:
             if _finished_bubble is not None:
                 self._on_remove_widget(_finished_bubble)
-            if thought:
-                self._on_thinking_indicator_show(thought)
-        elif binding is not None and binding.stage == "routing":
+        elif binding is not None and (
+            binding.stage == "routing" or parsed.get("control") not in {None, "report_answer_coverage"}
+        ):
             # Routing prose is not an accepted reply; RESPOND is displayed after its durable commit.
             if _finished_bubble is not None:
                 self._on_remove_widget(_finished_bubble)
         elif not turn.text and _finished_bubble is not None:
             self._on_remove_widget(_finished_bubble)
-            if not turn.tool_calls:
+            if not turn.tool_calls and binding is None:
                 self._on_system_message("模型未返回可显示内容，请重试。")
 
         # FR12 Story 02: 分发逻辑移交给 SessionController
@@ -439,37 +501,34 @@ class ConversationOrchestrator(QObject):
         self._react_depth = 0
         self._consecutive_errors += 1
 
-        # M68: 脱敏错误消息，移除文件路径和 API 密钥
-        safe_msg = self._sanitize_error_message(msg)
+        reason = getattr(worker, "failure", Failure.UNKNOWN)
+        logger.warning("Assistant model call failed (%s): %s", reason, self._sanitize_error_message(msg))
+        self._on_thinking_indicator_hide()
 
         # 清理流式气泡
         if self._streaming_bubble:
             self._on_remove_widget(self._streaming_bubble)
             self._streaming_bubble = None
 
-        is_network = any(
-            kw in msg.lower() for kw in ("timeout", "connection", "refused", "network", "reset", "unreachable")
-        )
-        is_auth = "401" in msg or "403" in msg or "unauthorized" in msg.lower()
-
-        if is_auth:
-            self._on_system_message("API 认证失败，请检查 LLM API Key 配置是否正确。")
-            self._consecutive_errors = 0
-        elif is_network:
-            if self._consecutive_errors >= 3:
-                self._on_system_message(
-                    f"连续 {self._consecutive_errors} 次网络错误，请检查网络连接或 VPN 状态后重试。"
-                )
-            else:
-                self._on_system_message(f"网络请求失败: {safe_msg}")
-                self._on_retry_offer(safe_msg)
-        else:
-            self._on_system_message(f"请求失败: {safe_msg}")
-
         self._cleanup_worker(worker)
         binding = getattr(self, "request_binding", None)
-        if binding is not None:
-            binding.fail(f"请求执行暂停，请从请求清单继续：{safe_msg}")
+        # A worker belongs to a single generation. Cleanup invalidates all queued duplicates.
+        retry = reason == Failure.NETWORK and self._consecutive_errors < 3
+        message = failure_text(reason, fallback="未能完成这次回复，请稍后再试。")
+        if reason == Failure.NETWORK and not retry:
+            message += "请检查网络连接后再继续。"
+        elif reason != Failure.NETWORK:
+            self._consecutive_errors = 0
+        if binding is not None and reason == Failure.MODEL and self.main_model is not None:
+            from transbridge.config.model_presets import ModelPresetError
+
+            binding.preparation_failed(ModelPresetError(message))
+        elif binding is not None:
+            binding.fail(message, retry=retry, reason=reason)
+        elif retry:
+            self._on_retry_offer(message)
+        else:
+            self._on_system_message(message)
 
     # ── 重试 ──────────────────────────────────────────────
 
@@ -482,7 +541,6 @@ class ConversationOrchestrator(QObject):
             binding.management.retry_failed_turn()
             return
         self.cancel_current_round()
-        self._on_system_message("正在重试…")
         self.start_round()
 
     # ── 内部工具 ──────────────────────────────────────────
@@ -520,7 +578,7 @@ class ConversationOrchestrator(QObject):
 
     @staticmethod
     def _sanitize_error_message(msg: str) -> str:
-        """Project a caught provider error for the UI, never business tool content."""
+        """Redact provider diagnostics. Keep these out of the conversation."""
         from transbridge.application.security import SecretRedactor
 
         return SecretRedactor(redact_paths=True).redact_text(msg)

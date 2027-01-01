@@ -55,11 +55,12 @@ def test_mode_is_always_visible_and_reflects_restore_without_emitting_change(qap
         assert view.mode_button.isVisible()
         assert view.mode_button.text() == "自动执行"
         assert "自动执行常规操作" in view.mode_button.accessibleDescription()
-        assert "高权限" in view.mode_button.toolTip() and "执行计划" in view.mode_button.toolTip()
+        assert "修改译文" in view.mode_button.toolTip() and "管理操作仍需确认" in view.mode_button.toolTip()
         view.mode_button.confirm_action.trigger()
         assert modes == [False]
         assert view.mode_button.text() == "先确认"
         assert "执行前确认" in view.mode_button.toolTip()
+        assert "查询和已授权的检查直接执行" in view.mode_button.toolTip()
         view.auto_checkbox.blockSignals(True)
         view.auto_checkbox.setChecked(True)
         view.auto_checkbox.blockSignals(False)

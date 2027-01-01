@@ -28,6 +28,8 @@ def capture_project_scope(context, request, ingress, workbench, *, terminology, 
 
 def bind_agent_runtime(use_cases, requests, tasks) -> AgentProjects | None:
     options = dict(use_cases.resolve("assistant_agent_resources"))
+    if options.get("desktop_catalog") is not None and options.get("models") is not None:
+        raise ValueError("桌面子任务仅使用共享模型预设，不能另设模型目录。")
     projects = None
     if options.pop("projects_enabled", False) is True:
         if {"scope_for", "grants_for"}.intersection(options) or "assistant_agent_projects" in use_cases.names():

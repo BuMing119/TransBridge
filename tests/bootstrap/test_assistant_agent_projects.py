@@ -18,7 +18,9 @@ from transbridge.application.assistant_agents.capabilities import DELEGATE
 from transbridge.application.assistant_requests.agent_delegation import admit_delegation
 from transbridge.application.assistant_requests.agent_results import read_agent_result
 from transbridge.application.assistant_requests.models import RequestError
-from transbridge.application.contracts import RequestContext
+from transbridge.application.assistant_requests.task_controls import request_task_control
+from transbridge.application.contracts import DomainError, RequestContext
+from transbridge.application.tasks import JobState, OwnerRef
 from transbridge.application.terminology.identity import term_id
 from transbridge.application.translation.ai_request_budget import AiRequestBudget
 from transbridge.application.translation.entry_alias import ai_entry_key
@@ -26,7 +28,6 @@ from transbridge.application.translation.terminology_run_snapshot import Termino
 from transbridge.bootstrap.composition import build_runtime
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 from transbridge.persistence.v2.ids import SessionId, SessionRef
-from transbridge.smart_assistant.agents.agent_templates import AgentTemplates
 from transbridge.smart_assistant.context_budget import ContextBudget
 
 TOOLS = ("query_scoped_entries", "read_entries", "lookup_terminology")
@@ -59,7 +60,7 @@ class Project:
         admission = service.scheduler.select_next_turn(
             session, "view", (self.request(service),), allowed_tools=(DELEGATE,)
         ).admission
-        task = {"goal": "Check named terms", "item_ids": ["answer"], "tools": list(TOOLS), "template": "terms"}
+        task = {"goal": "Check named terms", "item_ids": ["answer"], "tools": list(TOOLS)}
         parent = {
             "role": "assistant",
             "content": "",
@@ -134,11 +135,6 @@ def _respond(messages):
 
 
 def _runtime(tmp_path, factory, budget, *, enabled=True):
-    directory = tmp_path / "templates"
-    directory.mkdir(exist_ok=True)
-    (directory / "terms.toml").write_text(
-        '[meta]\nversion = "1"\n[tools]\nallowed = ' + json.dumps(TOOLS), encoding="utf-8"
-    )
     return build_runtime(
         settings={
             "persistence_v2_root": tmp_path / "v2",
@@ -148,7 +144,6 @@ def _runtime(tmp_path, factory, budget, *, enabled=True):
         use_cases={
             "assistant_agent_resources": {
                 "projects_enabled": True,
-                "templates": AgentTemplates(directory),
                 "enabled": enabled,
                 "client_factory": factory,
                 "window": ContextBudget(output_reserve=200),
@@ -172,7 +167,7 @@ def _completion(service, project):
 
 
 @pytest.mark.parametrize("capacity", [1, 2])
-def test_shared_budget_separate_readers_and_directional_approval_survive_session_switch(tmp_path, capacity):
+def test_shared_budget_separate_readers_and_result_isolation_survive_session_switch(tmp_path, capacity):
     release = Event()
     full = Event()
     clients = []
@@ -196,11 +191,8 @@ def test_shared_budget_separate_readers_and_directional_approval_survive_session
         first = _project(runtime, 1, "正")
         second = _project(runtime, 2, "反")
         assert service.agent_runtime.projects is projects
-        events = []
-        unsubscribe = projects.subscribe(lambda: events.append(True))
         first.authorize(projects)
         second.authorize(projects)
-        assert not projects.result_candidates(second.context, second.request_id)
         finished = [_completion(service, p) for p in (first, second)]
         assert not first.start(service)["is_error"]
         assert not second.start(service)["is_error"]
@@ -209,8 +201,6 @@ def test_shared_budget_separate_readers_and_directional_approval_survive_session
         assert all(done.wait(12) for done in finished)
         assert len(clients) == 2 and outbound.snapshot().peak_in_flight == capacity
         one, two = (p.request(service).dispatches[0] for p in (first, second))
-        assert one.delegation.template == two.delegation.template == "terms"
-        assert one.delegation.template_version == two.delegation.template_version == "1"
         assert one.status == two.status == "completed", (one, two, service.state(first.context)["agent_results"])
         for project, dispatch, included, excluded in ((first, one, "正", "反"), (second, two, "反", "正")):
             page = project.page(service, dispatch)
@@ -219,50 +209,20 @@ def test_shared_budget_separate_readers_and_directional_approval_survive_session
             assert len(usage) == 4 and {r["run_id"] for r in usage.values()} == {dispatch.run_id}
         with pytest.raises(RequestError):
             second.page(service, one)
-        (candidate,) = projects.result_candidates(second.context, second.request_id)
-        assert candidate["context"] == first.context and candidate["index"] == 0 and "正" not in str(candidate)
-
-        def grant(index=0, version=one.last_sequence):
-            return projects.authorize_result(
-                first.context,
-                first.request_id,
-                run_id=one.run_id,
-                version=version,
-                index=index,
-                target=second.context,
-                target_request_id=second.request_id,
-            )
-
-        with pytest.raises(ValueError):
-            grant(1)
         with pytest.raises(RequestError):
-            grant(version=one.last_sequence + 1)
-        token = grant()
-        with pytest.raises(PermissionError):
-            projects.revoke_result(second.context, token)
-        with pytest.raises(PermissionError):
-            projects.summary_material(first.context, first.request_id, [token])
-        (shared,) = projects.summary_material(second.context, second.request_id, [token])
-        assert shared["finding"]["reason"] == "正" and shared["material_only"]
-        projects.revoke_result(first.context, token)
-        with pytest.raises(PermissionError):
-            projects.summary_material(second.context, second.request_id, [token])
-        token = grant()
-        assert len(events) == 2
+            first.page(service, two)
         old = projects.scope_for(first.context, first.request(service))
         projects.revoke(first.context, first.request_id)
-        assert len(events) == 3
-        unsubscribe()
+        with pytest.raises(RequestError):
+            first.page(service, one)
+        assert "反" in second.page(service, two)
         first.authorize(projects)
         with pytest.raises(ValueError):
             old.require_current()
-        with pytest.raises(PermissionError):
-            projects.summary_material(second.context, second.request_id, [token])
-        token = grant()
+        assert "正" in first.page(service, one)
         first.current.clear()
-        with pytest.raises(ValueError):
-            projects.summary_material(second.context, second.request_id, [token])
-        assert not projects.result_candidates(second.context, second.request_id)
+        with pytest.raises(RequestError):
+            first.page(service, one)
         assert "反" in second.page(service, two)
     finally:
         release.set()
@@ -280,18 +240,18 @@ def test_shared_budget_separate_readers_and_directional_approval_survive_session
         first.authorize(projects)
         second.authorize(projects)
         assert "正" in first.page(service, one) and "反" in second.page(service, two)
-        with pytest.raises(PermissionError):
-            projects.summary_material(second.context, second.request_id, [token])
         lifecycle = reopened.use_cases.resolve("session_lifecycle")
         deletion = lifecycle.delete(SessionRef(SessionId(first.context.session_id)), first.context)
         assert deletion.is_success, deletion.diagnostics
-        assert not projects.result_candidates(second.context, second.request_id)
+        with pytest.raises((DomainError, FileNotFoundError)):
+            first.page(service, one)
         assert "反" in second.page(service, two)
     finally:
         reopened.close()
 
 
-def test_close_one_project_during_send_cancels_only_its_client(tmp_path):
+@pytest.mark.parametrize("action", ["pause", "close"])
+def test_controlling_one_project_during_send_does_not_interrupt_the_other(tmp_path, action):
     class Client(Script):
         def __init__(self):
             super().__init__(self.send)
@@ -320,14 +280,33 @@ def test_close_one_project_during_send_cancels_only_its_client(tmp_path):
             project.authorize(projects)
             assert not project.start(service)["is_error"]
             assert client.started.wait(6)
-        projects.close_project(first.context)
-        assert clients[0].cancelled and not clients[1].cancelled
+        context = first.context
+        actor = OwnerRef(
+            context.owner_id, "smart-assistant", context.project_id, context.variant_id, context.session_id
+        )
+        (job,) = runtime.tasks.list(actor)
+        control = request_task_control(service, runtime.tasks)
+        if action == "pause":
+            control(job.ref, actor, "pause")
+            clients[0].release.set()
+        else:
+            projects.close_project(context)
+            assert clients[0].cancelled
         clients[1].release.set()
-        assert all(done.wait(8) for done in finished)
-        assert first.request(service).dispatches[0].status == "cancelled"
+        assert finished[1].wait(8) and not clients[1].cancelled
         assert second.request(service).dispatches[0].status == "completed"
+        assert "反" in second.page(service, second.request(service).dispatches[0])
         assert len(clients[0].sent) == 1 and len(clients[1].sent) == 4
-        assert not projects.result_candidates(second.context, second.request_id)
+        if action == "pause":
+            assert runtime.tasks.get(job.ref, actor).state == JobState.PAUSED
+            assert not finished[0].is_set()
+            control(job.ref, actor, "resume")
+            assert finished[0].wait(8)
+            assert "正" in first.page(service, first.request(service).dispatches[0])
+        else:
+            assert finished[0].wait(8)
+            assert first.request(service).dispatches[0].status == "cancelled"
+            assert not projects.has_binding(context, first.request(service))
     finally:
         for client in clients:
             client.release.set()

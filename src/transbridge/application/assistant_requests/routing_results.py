@@ -8,7 +8,7 @@ from uuid import uuid4
 from transbridge.persistence.v2.ids import SessionId, SessionRef
 
 from .journal import EventCause
-from .models import RequestError, digest
+from .models import ModelBinding, RequestError, digest
 from .routing_commit import apply_routing_state, direct_replies
 from .summary_service import RequestSummaryService
 
@@ -85,9 +85,10 @@ def run_routing_call(service, context, admission, batch_id, parsed, parent, *, c
     """Publish decision, direct answers and tool receipt as one durable result."""
     identity = parsed["tool_call_id"]
     service.save_history(context, [parent] if history is None else history)
-    additions, output = [], []
+    additions, output, controls = [], [], []
 
     def apply(state):
+        controls.clear()
         additions.clear()
         output.clear()
         call, existing = _parent_result(service, context, state, parent, identity)
@@ -106,15 +107,19 @@ def run_routing_call(service, context, admission, batch_id, parsed, parent, *, c
             raise RequestError("TURN_LEASE_STALE", "routing belongs to another turn or batch")
         if cancelled():
             raise RequestError("CONTROL_CANCELLED", "routing was interrupted before commit")
-        batch = apply_routing_state(service, state, batch_id, parsed["arguments"])
-        if state.get("delegation_format"):
-            from .agent_routing import route_supplements
+        from .agent_routing import route_investigations
 
-            if deliveries := route_supplements(service, context, state, batch):
-                batch = {**batch, "investigation_messages": deliveries}
+        replay = any(
+            row["batch"]["batch_id"] == batch_id and row["status"] == "applied" for row in state.get("batches", ())
+        )
+        batch = apply_routing_state(service, state, batch_id, parsed["arguments"])
+        if ModelBinding.from_dict(batch["model_binding"]) != admission.model_binding:
+            raise RequestError("TURN_LEASE_STALE", "路由模型与已接纳的输入不一致。")
+        if not replay and (deliveries := route_investigations(service, context, state, batch, controls)):
+            batch = {**batch, "investigation_messages": deliveries}
         if cancelled():
             raise RequestError("CONTROL_CANCELLED", "routing was interrupted before commit")
-        receipt = _receipt(identity, batch)
+        receipt = _receipt(identity, {key: value for key, value in batch.items() if key != "model_binding"})
         additions.extend((receipt, *direct_replies(batch)))
         output.append(receipt)
 
@@ -137,5 +142,9 @@ def run_routing_call(service, context, admission, batch_id, parsed, parent, *, c
         }:
             raise
         return finish_routing_call(service, context, parent, identity, reason=str(exc))
+    if controls:
+        from .agent_routing import dispatch_controls
+
+        dispatch_controls(service, context, controls)
     service.notify(context.session_id)
     return deepcopy(output[0])

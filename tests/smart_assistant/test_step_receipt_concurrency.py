@@ -10,11 +10,14 @@ from transbridge.application.assistant_requests.models import ItemKind, RequestE
 from transbridge.application.contracts import RequestContext
 from transbridge.bootstrap.persistence import build_persistence_v2_services
 from transbridge.smart_assistant.request_execution import RequestExecutionGate
+from transbridge.smart_assistant.tool_registry import ToolRegistry, ToolSpec
 from transbridge.smart_assistant.tools.types import ToolResult
 
 
 @pytest.fixture
 def pending_gates(tmp_path, monkeypatch, request):
+    read = ToolSpec("receipt_read", "读取", "读取", {}, execute=lambda *_: pytest.fail("unexpected invocation"))
+    monkeypatch.setattr(ToolRegistry, "_namespaced_tools", {"default": {read.name: read}})
     services = build_persistence_v2_services(
         tmp_path / "storage", id_factory=lambda: uuid4().hex, timestamp_factory=lambda: "2026-10-07T00:00:00Z"
     )

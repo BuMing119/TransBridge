@@ -27,7 +27,7 @@ def _until(predicate):
 
 
 @pytest.fixture
-def chat_environment(tmp_path, monkeypatch):
+def chat_environment(tmp_path, monkeypatch, own_window):
     commands, lifecycle, repository, projection = build_session_services(tmp_path / "sessions")
     monkeypatch.setattr("transbridge.config.paths.get_data_dir", lambda: tmp_path / "assistant")
     monkeypatch.setattr(
@@ -51,17 +51,19 @@ def chat_environment(tmp_path, monkeypatch):
             session_projection=projection,
             runtime_context=RequestContext("owner"),
         )
+        own_window(value)
         panels.append(value)
         return value
 
-    yield SimpleNamespace(
-        commands=commands, lifecycle=lifecycle, repository=repository, projection=projection, panel=panel
-    )
-    for value in panels:
-        value.dispose()
-        value.deleteLater()
-    projection.close()
-    _APP.processEvents()
+    try:
+        yield SimpleNamespace(
+            commands=commands, lifecycle=lifecycle, repository=repository, projection=projection, panel=panel
+        )
+    finally:
+        for value in panels:
+            value.dispose()
+        projection.close()
+        _APP.processEvents()
 
 
 def _seed(environment, *, controller=ControllerSnapshot()):

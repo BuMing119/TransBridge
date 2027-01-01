@@ -37,5 +37,7 @@ def fit_turn(instructions, history, tools, window: ContextBudget, remaining: int
         if output > 0:
             return messages, inputs, output
         if len(groups) < 2:
+            if inputs >= usage.context_window:
+                raise LimitReached("材料超出模型容量。", code="CONTEXT_BUDGET_EXCEEDED")
             raise LimitReached("上下文或剩余额度不足，无法交付最近一次观察")
         groups.pop(0)

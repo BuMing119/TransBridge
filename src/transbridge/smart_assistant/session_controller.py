@@ -19,6 +19,7 @@ import logging
 from typing import Any
 from uuid import uuid4
 
+from transbridge.application.assistant_requests.operation_confirmation import operation_confirmation
 from transbridge.application.contracts import DomainError, ErrorCategory
 from transbridge.application.sessions.models import ControllerSnapshot, ControllerState
 
@@ -90,6 +91,7 @@ class SessionController:
         # 权限检查
         on_check_permission: Callable | None = None,
         on_execute_react_async: Callable[[list], bool] | None = None,
+        on_execute_plan: Callable[[list], None] | None = None,
     ):
         self._orchestrator = orchestrator
         self._tool_handler = tool_handler
@@ -108,6 +110,7 @@ class SessionController:
         self._on_thinking_indicator_hide = on_thinking_indicator_hide or (lambda: None)
         self._on_check_permission = on_check_permission
         self._on_execute_react_async = on_execute_react_async
+        self._on_execute_plan = on_execute_plan
 
         # 内部状态
         self._state: SessionController.State = self.State.IDLE
@@ -152,6 +155,8 @@ class SessionController:
         self._require("handle_llm_response", self.State.THINKING)
 
         self._on_thinking_indicator_hide()
+        if self._tool_handler is not None:
+            self._tool_handler.clear_card()
 
         steps = parsed.get("steps", [])
         mode = parsed.get("mode", "react")
@@ -167,31 +172,38 @@ class SessionController:
         for notice in undo_notices(steps):
             self.on_system_message(notice)
 
-        narrow_stop = mode != "plan" and all(
-            step.get("tool") == "stop_task"
-            and step.get("args", {}).get("action", "stop") == "stop"
-            and not step.get("args", {}).get("all_tasks", False)
-            for step in steps
-        )
-        if narrow_stop or (self._auto_mode and mode != "plan" and not self._any_needs_confirm(steps)):
-            # 自动模式 + ReAct + 无需确认 → 直接执行
-            # 注意: plan 模式始终走确认流程，因为 _execute_plan 是 no-op，
-            # 实际执行依赖 ChatWidget._on_plan_confirmed 创建 ExecutionEngine
+        from .tool_registry import ToolRegistry
+
+        # Resolve the entire batch before the first card or invocation.
+        policies = [
+            operation_confirmation(step["tool"], step.get("args", {}), ToolRegistry.get(step["tool"])) for step in steps
+        ]
+        if any(policy.needs_card(automatic=self._auto_mode, plan=mode == "plan") for policy in policies):
+            self._present_confirmation(steps, mode)
+        else:
             self._transition_to(self.State.EXECUTING)
-            pending = self._dispatch_steps(steps, mode)
-            # 执行完成后自动触发下一轮（ReAct 继续）
+            if mode == "plan":
+                if self._on_execute_plan is None:
+                    self.handle_abort()
+                    self.on_system_message("无法启动计划，请重新打开对话。")
+                    return
+                self._on_execute_plan(steps)
+                return
+            pending = self._execute_react(steps)
             if not pending and self._state is self.State.EXECUTING:
                 self.handle_execution_complete([])
+
+    def _present_confirmation(self, steps, mode):
+        if self._tool_handler is not None:
+            self._tool_handler.prepare_card(steps, mode)
+        self._pending_confirmation = (uuid4().hex, deepcopy(steps), mode)
+        self._transition_to(self.State.AWAITING_CONFIRM)
+        if mode == "plan":
+            self.on_present_plan_card(steps)
+        elif len(steps) == 1:
+            self.on_present_tool_card(steps[0])
         else:
-            # 需要用户确认 → 展示确认卡片
-            self._pending_confirmation = (uuid4().hex, deepcopy(steps), mode)
-            self._transition_to(self.State.AWAITING_CONFIRM)
-            if mode == "plan":
-                self.on_present_plan_card(steps)
-            elif len(steps) == 1:
-                self.on_present_tool_card(steps[0])
-            else:
-                self.on_present_batch_tool_card(steps)
+            self.on_present_batch_tool_card(steps)
 
     @property
     def pending_confirmation_id(self) -> str | None:
@@ -201,12 +213,11 @@ class SessionController:
         """Present a request-owned decision after its current revision was validated."""
         self._require("restore_confirmation", self.State.IDLE)
         self._transition_to(self.State.THINKING)
-        previous_auto = self._auto_mode
-        self._auto_mode = False
-        try:
-            self.handle_llm_response(parsed)
-        finally:
-            self._auto_mode = previous_auto
+        from .undo_notices import undo_notices
+
+        for notice in undo_notices(parsed["steps"]):
+            self.on_system_message(notice)
+        self._present_confirmation(parsed["steps"], parsed.get("mode", "react"))
 
     def accepts_confirmation(self, confirmation_id: str | None) -> bool:
         return (
@@ -228,9 +239,12 @@ class SessionController:
             raise DomainError(
                 ErrorCategory.CONFLICT, "SESSION_CONFIRMATION_STALE", "The confirmation is no longer current."
             )
+        if self._tool_handler is not None:
+            self._tool_handler.approve_card(steps)
         self._pending_confirmation = None
         self._transition_to(self.State.EXECUTING)
-        return self._dispatch_steps(steps, mode)
+        # PlanExecutionBinding.confirm owns creation of the accepted plan engine.
+        return mode == "plan" or self._execute_react(steps)
 
     def handle_user_cancelled(self, *, confirmation_id: str | None = None) -> None:
         """AWAITING_CONFIRM → IDLE: 用户取消操作。"""
@@ -240,6 +254,8 @@ class SessionController:
                 ErrorCategory.CONFLICT, "SESSION_CONFIRMATION_STALE", "The confirmation is no longer current."
             )
         self._pending_confirmation = None
+        if self._tool_handler is not None:
+            self._tool_handler.clear_card()
         close_pending = getattr(self._conversation, "close_pending_tool_calls", None)
         if callable(close_pending):
             close_pending("用户取消了工具调用。")
@@ -338,6 +354,8 @@ class SessionController:
             self._detached_tasks.clear()
             self._recovery_reason = None
         self._pending_confirmation = None
+        if self._tool_handler is not None:
+            self._tool_handler.clear_card()
         self._transition_to(self.State.IDLE)
 
     # ── 内部方法 ─────────────────────────────────────────────
@@ -420,34 +438,6 @@ class SessionController:
                 self._state.value,
                 tuple(item.value for item in expected),
             )
-
-    def _any_needs_confirm(self, steps: list) -> bool:
-        """检查步骤列表中是否有需要用户确认的工具。"""
-        if self._tool_handler is None:
-            return False
-        return any(self._tool_handler._needs_confirm(s) for s in steps)
-
-    def _dispatch_steps(self, steps: list, mode: str) -> bool:
-        """根据模式分发步骤执行。
-
-        plan 模式 → 通过 ExecutionEngine 执行。
-        react 模式 → 通过 ToolExecutionHandler 逐个执行。
-        """
-        if mode == "plan":
-            self._execute_plan(steps)
-            return True
-        else:
-            return self._execute_react(steps)
-
-    def _execute_plan(self, steps: list) -> None:
-        """计划模式：委托给 ExecutionEngine DAG 执行。
-
-        调用方（ChatWidget._on_plan_confirmed）负责创建引擎并提交。
-        Controller 只标记状态已转换到 EXECUTING。
-        """
-        logger.debug("SessionController: 进入 plan 执行模式 (%d 步骤)", len(steps))
-        # plan 的实际执行由 ChatWidget._on_plan_confirmed 处理
-        # 它创建 ExecutionEngine 并注册回调，在 _on_plan_all_finished 中调用 handle_execution_complete
 
     def _execute_react(self, steps: list) -> bool:
         """ReAct 模式：逐个执行工具步骤（跳过每步完成回调，由调用方统一触发）。"""

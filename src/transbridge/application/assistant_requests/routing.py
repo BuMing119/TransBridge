@@ -7,7 +7,8 @@ from dataclasses import asdict, dataclass, replace
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
-from .models import ItemStatus, RequestError, RequestItem, UserRequest, digest
+from .agent_intent import clarification, parent_control_question, validate_investigation
+from .models import ItemStatus, ModelBinding, RequestError, RequestItem, UserRequest, digest, same_account
 from .reducer import RequestEvent, reduce_request
 
 
@@ -45,6 +46,7 @@ class RoutingBatch:
     proposal: RoutingProposal | None = None
     proposal_digest: str = ""
     receipts: tuple[DirectiveReceipt, ...] = ()
+    model_binding: ModelBinding | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -61,6 +63,7 @@ class RoutingBatch:
             parse_proposal(data["proposal"]) if data.get("proposal") else None,
             data.get("proposal_digest", ""),
             tuple(DirectiveReceipt(**r) for r in data.get("receipts", ())),
+            ModelBinding.from_dict(data.get("model_binding")),
         )
 
 
@@ -83,6 +86,7 @@ _FIELDS = {
     "constraints",
     "related_to",
     "response",
+    "investigation",
 }
 
 
@@ -114,6 +118,8 @@ def parse_proposal(data: dict) -> RoutingProposal:
                 raise RequestError("REQUEST_PROTOCOL_INVALID", "direct replies require text and cannot change requests")
         elif "response" in directive:
             raise RequestError("REQUEST_PROTOCOL_INVALID", "response is only valid for RESPOND")
+        if "investigation" in directive:
+            validate_investigation(directive)
         span = directive["span"]
         if not isinstance(span, (list, tuple)) or len(span) != 2 or any(type(n) is not int for n in span):
             raise RequestError("REQUEST_PROTOCOL_INVALID", "source span must contain two integer offsets")
@@ -145,7 +151,9 @@ def seal_proposal(batch: RoutingBatch, proposal: RoutingProposal) -> RoutingBatc
     return replace(batch, proposal=proposal, proposal_digest=fingerprint)
 
 
-def apply_proposal(requests: tuple[UserRequest, ...], batch: RoutingBatch, proposal: RoutingProposal) -> RoutingResult:
+def apply_proposal(
+    requests: tuple[UserRequest, ...], batch: RoutingBatch, proposal: RoutingProposal, *, agent_controls=None
+) -> RoutingResult:
     batch = seal_proposal(batch, proposal)
     by_id = {r.request_id: r for r in requests}
     receipts = {r.local_id: r for r in batch.receipts}
@@ -167,8 +175,10 @@ def apply_proposal(requests: tuple[UserRequest, ...], batch: RoutingBatch, propo
                 target_receipt = receipts.get(target_id.removeprefix("local:"))
                 target_id = target_receipt.request_id if target_receipt and target_receipt.status == "applied" else ""
             target = by_id.get(target_id)
+            if action == "CREATE" and target_id:
+                raise RequestError("REQUEST_PROTOCOL_INVALID", "new work cannot implicitly inherit a request")
             if action != "CREATE":
-                if target is None:
+                if target is None or not same_account(target.model_binding, batch.model_binding):
                     raise RequestError(
                         "REQUEST_TARGET_AMBIGUOUS", "select an existing request before applying this action"
                     )
@@ -178,8 +188,27 @@ def apply_proposal(requests: tuple[UserRequest, ...], batch: RoutingBatch, propo
                     raise RequestError(
                         "REQUEST_REVISION_CONFLICT", "target revision changed; clarify against current state"
                     )
+            investigation = directive.get("investigation")
+            question = (
+                clarification(requests, agent_controls or {}, batch, source, directive, target)
+                if investigation
+                else parent_control_question(target, source, directive)
+            )
+            if question:
+                receipts[local_id] = DirectiveReceipt(local_id, directive_id, "clarified", diagnostic=question)
+                continue
+            if investigation:
+                assert target is not None
+                if investigation["action"] != "recheck":
+                    # Individual controls never release a parent pause or mutate its work round.
+                    ids = tuple(dict.fromkeys((*target.source_message_ids, source.message_id)))
+                    by_id[target_id] = replace(target, source_message_ids=ids)
+                    receipts[local_id] = DirectiveReceipt(local_id, directive_id, "applied", target_id)
+                    continue
             if action in ("CREATE", "FOLLOW_UP", "REPLACE"):
                 items = tuple(RequestItem.from_dict(i) for i in directive.get("items", ()))
+                if investigation and (len(items) != 1 or items[0].kind != "answer"):
+                    raise RequestError("REQUEST_PROTOCOL_INVALID", "a recheck requires one answer item")
                 created = UserRequest(
                     request_id,
                     batch.session_id,
@@ -190,7 +219,17 @@ def apply_proposal(requests: tuple[UserRequest, ...], batch: RoutingBatch, propo
                     source_message_ids=(source.message_id,),
                     work_round_id=source.message_id,
                     related_to=target_id,
+                    model_binding=batch.model_binding,
                 )
+                if action in ("CREATE", "FOLLOW_UP") and not directive.get("investigation"):
+                    from .agent_edit_sources import resolve_edit_intent
+
+                    refs, question = resolve_edit_intent(created, target, requests, batch, source, directive["span"])
+                    if question:
+                        receipts[local_id] = DirectiveReceipt(local_id, directive_id, "clarified", diagnostic=question)
+                        continue
+                    if refs:
+                        created = replace(created, agent_edit_sources=refs)
                 if request_id in by_id and by_id[request_id] != created:
                     raise RequestError("COMMAND_PAYLOAD_CONFLICT", "request identity already exists")
                 if action == "REPLACE":

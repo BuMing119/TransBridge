@@ -254,8 +254,11 @@ def test_model_cannot_inject_step_identity(admitted_handler):
         lambda args, context: pytest.fail("forged identity executed"), parameters={"assistant_step_id": {"type": "str"}}
     )
     steps = [{"tool": "audit_read", "args": {"assistant_step_id": "0"}}]
-    gate.prepare_steps(steps)
-    assert handler.execute_steps_detached(steps)[0].result.error_code == "REQUEST_PROTOCOL_INVALID"
+    with pytest.raises(RequestError, match="REQUEST_PROTOCOL_INVALID"):
+        gate.prepare_steps(steps)
+    with pytest.raises(RequestError, match="REQUEST_PROTOCOL_INVALID"):
+        gate.before("audit_read", steps[0]["args"], handler.build_execution_context())
+    assert not gate.current_request().dispatches
     assert not gate.current_request().unsettled
 
 

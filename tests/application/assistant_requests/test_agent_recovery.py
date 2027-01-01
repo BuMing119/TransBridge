@@ -130,6 +130,22 @@ def session(tmp_path):
         yield service, context
 
 
+def test_concurrent_check_timeline_projects_only_changed_dispatch_and_persisted_status(session):
+    from transbridge.application.assistant_requests.journal import read_events
+
+    service, context = session
+    failed, done = _run("left"), _run("right")
+    result = AgentResult("failed", gaps=("网络连接中断，检查未完成。",), failure="network")
+    publish_result(service, context, failed, _snapshot(context, failed, JobState.FAILED), result)
+    publish_result(service, context, done, _snapshot(context, done), _result(done))
+    state = service.state(context)
+    events = read_events(state, request_id="r")["events"]
+    outcomes = [event["checks"] for event in events if event["operation"] == "agent.terminal"]
+    assert outcomes == [[{"goal": "Read", "status": "failed"}], [{"goal": "Read", "status": "completed"}]]
+    assert all("checks" not in event for event in state["lifecycle_events"])
+    assert verified_material(service, context, "r", failed.run_id, 8)["failure"] == "network"
+
+
 def test_publication_retry_uses_the_first_outcome(session, monkeypatch):
     service, context = session
     run = _run("left")
@@ -256,7 +272,7 @@ def test_stale_or_cancelled_outcomes_cannot_publish(session, command):
 
 def test_advanced_options_survive_recovery_and_belong_only_to_their_run(session):
     service, context = session
-    options = dict(template="review", template_version="1", service_id="test", config_revision=3, resumed_from="prior")
+    options = dict(service_id="test", config_revision=3, resumed_from="prior", model_display_name="精校")
 
     def configure(state):
         state["requests"][0]["dispatches"][0]["delegation"].update(options, resume_source="m1")
@@ -267,13 +283,14 @@ def test_advanced_options_survive_recovery_and_belong_only_to_their_run(session)
     with pytest.raises(RequestError) as error:
         stage_agent_result(service, context, run, snapshot, _result(run))
     assert error.value.code == "REQUEST_SCOPE_MISMATCH"
-    run = replace(
-        run, task=replace(run.task, template="review", service_id="test"), template_version="1", config_revision=3
-    )
+    run = replace(run, task=replace(run.task, service_id="test"), config_revision=3, model_display_name="精校")
     stage_agent_result(service, context, run, snapshot, _result(run))
     state = service.ensure_recovered(context)
-    original, sibling = agent_index(service.requests(state)[0], state)
-    assert options.items() <= original.items()
+    request = service.requests(state)[0]
+    original, sibling = agent_index(request, state)
+    assert all(getattr(request.dispatches[0].delegation, key) == value for key, value in options.items())
+    assert original["resumed_from"] == "prior" and original["model_display_name"] == "精校"
+    assert not {"service_id", "config_revision"}.intersection(original)
     assert not options.keys() & sibling.keys()
 
 

@@ -70,7 +70,7 @@ def _session(path):
             work_round_id="round",
             dispatches=tuple(_dispatch(_run(name), context) for name in ("left", "right")),
         )
-        service.transact(context, lambda state: state.update(requests=[request.to_dict()], delegation_format=1))
+        service.transact(context, lambda state: state.update(requests=[request.to_dict()]))
         yield service, context
 
 
@@ -82,6 +82,43 @@ def session(tmp_path):
 
 def _attempt(*, retry_of=None):
     return UsageAttempt("openai", "test", "delegation", retry_of=retry_of)
+
+
+def test_model_change_never_resets_parent_allowance_and_preserves_charge_identity(session):
+    service, context = session
+    runs = []
+    for index, name in enumerate(("left", "right")):
+        run = _run(name)
+        runs.append(
+            replace(
+                run,
+                task=replace(run.task, service_id=f"preset-{name}"),
+                config_revision=index + 1,
+                model_display_name=f"名称 {index}",
+            )
+        )
+
+    def bind(state):
+        for dispatch, run in zip(state["requests"][0]["dispatches"], runs, strict=True):
+            dispatch["delegation"].update(
+                service_id=run.task.service_id,
+                config_revision=run.config_revision,
+                model_display_name=run.model_display_name,
+            )
+
+    service.transact(context, bind)
+    left, right = (AgentUsage(service, context, run, parent_tokens=20) for run in runs)
+    left.reserve(UsageAttempt("openai", "model-left", "delegation"), 11, 4)
+    assert right.remaining() == 5
+    with pytest.raises(RequestError, match="AGENT_BUDGET_EXHAUSTED"):
+        right.reserve(UsageAttempt("openai", "model-right", "delegation"), 5, 1)
+    right.reserve(UsageAttempt("openai", "model-right", "delegation"), 4, 1)
+    assert left.remaining() == right.remaining() == 0
+    ledger = service.state(context)["agent_usage"]
+    assert {(r["model"], r["service_id"], r["config_revision"], r["model_display_name"]) for r in ledger.values()} == {
+        ("model-left", "preset-left", 1, "名称 0"),
+        ("model-right", "preset-right", 2, "名称 1"),
+    }
 
 
 def test_two_batches_compete_for_last_parent_tokens_in_one_transaction(session):

@@ -177,7 +177,9 @@ def test_clear_storage_failure_retains_original_conversation(environment, monkey
     _until(lambda: not binding.inputs.clearing)
     assert any(m.get("message_id") == "keep" for m in chat._conversation.get_transcript())
     assert any(w.property("message_id") == "keep" for w in chat._message_list._owned_widgets)
-    assert any("disk unavailable" in getattr(w, "_text", "") for w in chat._message_list._owned_widgets)
+    notices = [getattr(w, "_text", "") for w in chat._message_list._owned_widgets]
+    assert sum("未能确认清空结果" in text for text in notices) == 1
+    assert all("disk unavailable" not in text for text in notices)
 
 
 def test_clear_in_flight_admission_hides_it_and_does_not_route_it(environment, monkeypatch):

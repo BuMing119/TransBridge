@@ -22,7 +22,7 @@ from transbridge.persistence.v2.ids import SessionRef
 from transbridge.persistence.v2.models import ReadOnlyWriteRefused
 
 from .aggregate import EventApplication, SessionAggregate, SessionRuntimeEvent
-from .commands import save_command
+from .commands import retire_deleted_session_logs, save_command
 from .models import SessionSnapshot
 from .ports import (
     IdentitySessionReconciler,
@@ -377,11 +377,23 @@ class SessionLifecycleService:
 
     def delete(self, ref: SessionRef, context: RequestContext) -> OperationResult[dict[str, Any]]:
         """Detach the active pointer before deleting its record; restore it on deletion failure."""
+        rollback = None
         if self._delete_preflight is not None:
             try:
-                self._delete_preflight(ref, replace(context, session_id=ref.identity.value))
+                rollback = self._delete_preflight(ref, replace(context, session_id=ref.identity.value))
             except Exception as exc:
                 return _from_exception(exc, "SESSION_DELETE_PENDING", context)
+        result = self._delete_record(ref, context)
+        if result.is_success:
+            return retire_deleted_session_logs(result, ref, context)
+        if rollback is not None:
+            try:
+                rollback()
+            except Exception as exc:
+                return _from_exception(exc, "SESSION_DELETE_RESTORE_FAILED", context)
+        return result
+
+    def _delete_record(self, ref: SessionRef, context: RequestContext) -> OperationResult[dict[str, Any]]:
         with self._lock:
             was_active = self._active is not None and self._active.aggregate.ref == ref
             detached = False

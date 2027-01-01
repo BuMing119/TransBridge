@@ -60,9 +60,8 @@ def require_active_run(
         or grant.goal != run.task.goal
         or grant.skills != run.task.skills
         or grant.output != run.task.output
-        or grant.template != run.task.template
-        or grant.template_version != run.template_version
         or grant.service_id != run.task.service_id
+        or grant.model_display_name != run.model_display_name
         or grant.config_revision != run.config_revision
         or frozenset(grant.tools) != run.capabilities
     ):
@@ -174,6 +173,7 @@ class AgentUsage:
                 "provider": attempt.provider,
                 "model": attempt.model,
                 "service_id": self._run.task.service_id,
+                "model_display_name": self._run.model_display_name,
                 "config_revision": self._run.config_revision,
                 "purpose": attempt.purpose,
                 "reserved_input": inputs,

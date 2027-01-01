@@ -18,12 +18,13 @@ from transbridge.smart_assistant.tools.entry_queries import ScopedQueries
 
 
 class Script:
-    def __init__(self, respond):
+    def __init__(self, respond, *, model="fake"):
         self.respond = respond
         self.sent = []
+        self.model = model
 
     def chat_stream_with_tools(self, messages, limit, tools, callback, *, send_permit, usage_callback, purpose):
-        attempt = UsageAttempt("openai", "fake", purpose, usage_callback)
+        attempt = UsageAttempt("openai", self.model, purpose, usage_callback)
         with send_permit(attempt):
             self.sent.append((messages, limit, tools))
             result = self.respond(messages)
@@ -94,6 +95,7 @@ def test_last_query_is_not_delivery_if_next_turn_cannot_run():
     client = Script(respond)
     result = invoke(run, reader, client, limits=AgentLimits(rounds=2))
     assert result.status == "failed" and len(client.sent) == 2
+    assert result.failure == "limit" and "用量上限" in result.gaps[0]
     assert reader.coverage()["complete"] == 0
 
 
@@ -110,6 +112,15 @@ def test_revoke_or_exhaust_before_first_send():
     assert invoke(*sample(), client, limits=AgentLimits(tokens=1)).status == "failed"
     assert invoke(*sample(), client, cancelled=lambda: True).status == "cancelled"
     assert not client.sent
+
+
+def test_failure_reason_survives_without_exposing_provider_errors_to_results():
+    def fail(_messages):
+        raise TimeoutError("run-id secret diagnostic")
+
+    result = invoke(*sample(), Script(fail))
+    assert result.failure == "network" and result.gaps == ("网络连接中断，检查未完成。",)
+    assert "secret" not in str(result)
 
 
 def test_no_compatibility_retry_when_permission_changes():

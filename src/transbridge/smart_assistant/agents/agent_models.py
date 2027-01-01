@@ -3,17 +3,28 @@
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+import re
 from threading import RLock
 
 from transbridge.application.assistant_agents.options import AgentOptionError
+from transbridge.application.security.redaction import SecretRedactor
 from transbridge.config.llm import MAX_CONCURRENT, LLMConfig
 from transbridge.infra.llm_client import create_llm_client
 from transbridge.infra.llm_request_config import resolve_anthropic_endpoint
 
 from ..context_budget import ContextBudget, budget_for_config
 from ..service_readiness import service_availability
-from .agent_templates import checked_identifier
-from .service_budget import ServiceBudget, ServiceCapacity
+from .service_budget import ServiceBudget, ServiceCapacity, account_budget
+
+
+def checked_identifier(value: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not re.fullmatch(r"[\w-][\w.-]{0,127}", value)
+        or SecretRedactor.default().redact_text(value) != value
+    ):
+        raise AgentOptionError("调查服务仅允许本地标识，不能包含地址、路径或凭据。")
+    return value
 
 
 @dataclass(frozen=True)
@@ -24,6 +35,7 @@ class ModelSelection:
     client_factory: Callable = field(repr=False)
     outbound: ServiceBudget
     require_current: Callable[[], None] = field(repr=False)
+    display_name: str = ""
 
 
 def _service_config(config: LLMConfig) -> LLMConfig:
@@ -55,7 +67,7 @@ def _service_config(config: LLMConfig) -> LLMConfig:
 
 
 class AgentModels:
-    """Trusted composition supplies detached LLMConfig values keyed by public service ID."""
+    """Create one isolated model client per investigation, from a preset or injected config."""
 
     def __init__(
         self,
@@ -93,7 +105,6 @@ class AgentModels:
                 previous = self._services.get(service_id)
                 if previous is not None and previous == selection:
                     selected[service_id] = previous
-            # Aliases must not bootstrap a client for an unconfigured account.
             self._services = selected if not self.default_service_id or self.default_service_id in selected else {}
             self._issues = issues
 
@@ -101,13 +112,45 @@ class AgentModels:
         with self._lock:
             return tuple(sorted(self._services))
 
+    def resolve_preset(self, store, choice, *, outbound) -> ModelSelection:
+        def read():
+            try:
+                config = store.resolve(
+                    choice.preset_id, choice.revision, for_subtasks=True, account_id=choice.account_id
+                )
+                return _service_config(config)
+            except (OSError, ValueError, RuntimeError) as exc:
+                raise AgentOptionError("指定模型无法用于这项检查，请重新选择可用模型。") from exc
+
+        config = read()
+        try:
+            window = budget_for_config(config)
+        except ValueError as exc:
+            raise AgentOptionError("所选模型的上下文或输出上限无效。") from exc
+
+        def require_current():
+            if read() != config:
+                raise AgentOptionError("所选模型的服务或账户已变更，请重新选择。")
+
+        def factory():
+            require_current()
+            return self._factory(config.copy_for_execution())
+
+        return ModelSelection(
+            config.config_revision,
+            config.model,
+            window,
+            factory,
+            account_budget(outbound, choice.account_id, config.max_concurrent, require_current),
+            require_current,
+            choice.name,
+        )
+
     def resolve(self, service_id: str, *, outbound) -> ModelSelection:
         with self._lock:
             selected = self._services.get(service_id)
             if selected is None:
                 raise AgentOptionError(self._issues.get(service_id, "指定的调查模型服务未配置或已禁用。"))
-            # Desktop aliases use the very same provider and credentials. A new
-            # model name or an updated limit must not grant fresh capacity.
             capacity = self._capacities.setdefault("" if self._shared_capacity else service_id, ServiceCapacity())
 
         def require_current():

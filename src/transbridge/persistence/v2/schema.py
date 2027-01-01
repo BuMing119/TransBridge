@@ -15,7 +15,7 @@ from transbridge.application.projects.source_registry import SourceRegistrySnaps
 
 from .ids import EntityKind, EntityRef, OpaqueId
 from .models import (
-    SCHEMA_VERSION,
+    SCHEMA_VERSION as SCHEMA_VERSION,
     PersistenceDto,
     ProjectDto,
     SchemaEnvelope,
@@ -24,7 +24,7 @@ from .models import (
     VariantDto,
 )
 from .schema_execution import local_schema_validator, schema_execution
-from .schema_versions import supported_versions, validate_session_version
+from .schema_versions import schema_version_for
 from .variant_validation import variant_validation_view
 
 _COMMON_PROPERTIES = {
@@ -234,16 +234,46 @@ _DATA_SCHEMAS: dict[EntityKind, dict[str, Any]] = {
     },
     EntityKind.SESSION: {
         "type": "object",
-        "required": ["name", "messages", "project_id", "variant_id"],
+        "required": [
+            "name",
+            "messages",
+            "history",
+            "project_id",
+            "variant_id",
+            "owner",
+            "created_at",
+            "last_active_at",
+            "assistant_state",
+            "transcript_manifest",
+        ],
         "properties": {
             "name": {"type": "string", "minLength": 1},
             "messages": {"type": "array", "items": {"type": "object"}},
             "project_id": {"type": ["string", "null"]},
             "variant_id": {"type": ["string", "null"]},
             "history": {"type": "array", "items": {"type": "object"}},
-            "assistant_state": {"type": "object"},
+            "owner": {
+                "type": "object",
+                "required": ["owner_id", "entrypoint", "session_id"],
+                "properties": {
+                    key: {"type": "string", "minLength": 1} for key in ("owner_id", "entrypoint", "session_id")
+                },
+            },
+            "created_at": {"type": "string", "minLength": 1},
+            "last_active_at": {"type": "string", "minLength": 1},
+            "assistant_state": {
+                "type": "object",
+                "properties": {
+                    "requests": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {"dispatches": {"type": "array", "items": {"type": "object"}}},
+                        },
+                    }
+                },
+            },
             "transcript_manifest": {"type": "object"},
-            "legacy": {"type": "object"},
         },
         "additionalProperties": True,
     },
@@ -251,14 +281,13 @@ _DATA_SCHEMAS: dict[EntityKind, dict[str, Any]] = {
 
 
 def schema_for(kind: EntityKind) -> dict[str, Any]:
-    versions = supported_versions(kind)
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "required": ["schema_version", "entity_type", "id", "revision", "data"],
         "properties": {
             **_COMMON_PROPERTIES,
-            "schema_version": {"const": SCHEMA_VERSION} if len(versions) == 1 else {"enum": list(versions)},
+            "schema_version": {"const": schema_version_for(kind)},
             "entity_type": {"const": kind.value},
             "data": _DATA_SCHEMAS[kind],
         },
@@ -346,8 +375,6 @@ def validate_v2(document: dict[str, Any], ref: EntityRef) -> PersistenceDto:
     data = document["data"]
     _validate_semantics(ref, data)
     version = version_of(document)
-    if ref.kind is EntityKind.SESSION:
-        validate_session_version(version, data.get("assistant_state", {}))
     envelope = SchemaEnvelope(
         schema_version=version,
         entity_type=ref.kind,
@@ -447,6 +474,13 @@ def _validate_semantics(ref: EntityRef, data: dict[str, Any]) -> None:
                 )
         return
 
+    owner = data["owner"]
+    if owner["session_id"] != ref.identity.value or any(
+        owner.get(key) != data[key] for key in ("project_id", "variant_id")
+    ):
+        raise SchemaValidationError(
+            "SESSION_OWNER_MISMATCH", "Session scope does not match its saved owner.", pointer="/data/owner"
+        )
     project_id = data["project_id"]
     variant_id = data["variant_id"]
     for key, value in (("project_id", project_id), ("variant_id", variant_id)):

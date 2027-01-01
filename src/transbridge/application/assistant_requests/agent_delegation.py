@@ -9,10 +9,13 @@ from transbridge.application.assistant_agents.budget import LimitReached
 from transbridge.application.assistant_agents.capabilities import AGENT_STARTS, RESUME_AGENT
 from transbridge.application.assistant_agents.options import AgentOptionError
 from transbridge.application.assistant_agents.proposal import parse_tasks
+from transbridge.application.assistant_feedback import Failure, classify_failure, failure_text
 from transbridge.persistence.v2.ids import SessionId, SessionRef
 
 from .admission import validate_turn
-from .agent_resume import continuation_for, validate_source
+from .agent_intent import needs_check_reference
+from .agent_messages import request_instructions
+from .agent_resume import continuation_for, recheck_target, validate_source
 from .control_results import control_receipt, control_request, record_control_receipt
 from .models import AssistantExecutionRef, Delegation, ExecutionDispatch, RequestError
 from .scheduler import ready_item_ids
@@ -97,7 +100,6 @@ def _publish(service, context, staged, receipt, *, admission=None, dispatches=()
                     raise RequestError("REQUEST_STATE_CHANGED", "delegation target is no longer ready")
             updated = replace(request, dispatches=(*request.dispatches, *dispatches))
             state["requests"] = [updated.to_dict() if row["request_id"] == owner else row for row in state["requests"]]
-            state["delegation_format"] = 1
         state.pop("pending_delegation")
         state.setdefault("message_owners", {})[parent["message_id"]] = owner
         state.setdefault("recorded_ids", []).append(parent["message_id"])
@@ -107,9 +109,10 @@ def _publish(service, context, staged, receipt, *, admission=None, dispatches=()
     return receipt
 
 
-def _reject(service, context, staged, reason):
+def _reject(service, context, staged, reason, *, failure=Failure.CANCELLED):
     call = staged["parent"]["tool_calls"][0]
-    return _publish(service, context, staged, control_receipt(call["id"], call["name"], {"error": reason}, True))
+    receipt = control_receipt(call["id"], call["name"], {"error": reason}, True, failure=failure)
+    return _publish(service, context, staged, receipt)
 
 
 def recover_delegation(service, context):
@@ -144,9 +147,8 @@ def _dispatch(request, admission, batch, reservation, continuation):
         tuple(sorted(run.capabilities)),
         run.task.skills,
         output=run.task.output,
-        template=run.task.template,
-        template_version=run.template_version,
         service_id=run.task.service_id,
+        model_display_name=run.model_display_name,
         config_revision=run.config_revision,
         resumed_from=continuation.run_id if continuation else "",
         resume_source=continuation.source if continuation else "",
@@ -167,22 +169,36 @@ def admit_delegation(service, context, admission, parent, runtime, *, cancelled=
         batch = uuid4().hex
         reservations = []
         committed = False
+        option_failure = Failure.CHANGED
         try:
             continuation = None
             if runtime is None:
                 raise AgentOptionError("调查功能未开启。")
+            if request.agent_edit_sources:
+                raise AgentOptionError("修改建议时不能自动重新检查。")
             if call["name"] == RESUME_AGENT:
                 continuation = continuation_for(service, context, request, call["arguments"])
                 tasks = (continuation.task,)
             else:
+                instructions = request_instructions(request, state)
+                if not instructions or recheck_target(request, state) or needs_check_reference(instructions):
+                    raise AgentOptionError("追加检查须核对上次结果。")
                 tasks = parse_tasks(
                     call["arguments"],
-                    templates=getattr(runtime, "templates_enabled", False),
                     models=getattr(runtime, "models_enabled", False),
                 )
+                if any(
+                    d.delegation
+                    and d.execution.request_revision == request.revision
+                    and set(d.execution.item_ids).intersection(task.item_ids)
+                    for d in request.dispatches
+                    for task in tasks
+                ):
+                    raise AgentOptionError("这些事项已检查过，请先查看结果。")
             ready = set(ready_item_ids(request)).intersection(admission.ready_item_ids)
             if not all(ready.issuperset(t.item_ids) for t in tasks):
                 raise ValueError("委派不可用或目标不在就绪项中")
+            option_failure = Failure.MODEL
             if continuation:
                 runtime.validate_batch(request, tasks, continuation=continuation)
             else:
@@ -208,13 +224,15 @@ def admit_delegation(service, context, admission, parent, runtime, *, cancelled=
             _publish(service, context, staged, receipt, admission=admission, dispatches=dispatches)
             committed = True
         except AgentOptionError as exc:
-            return _reject(service, context, staged, str(exc))
-        except LimitReached:
-            return _reject(service, context, staged, "所选模型的上下文或调查剩余额度不足。")
+            return _reject(service, context, staged, str(exc), failure=option_failure)
+        except LimitReached as exc:
+            reason = classify_failure(exc)
+            return _reject(service, context, staged, failure_text(reason), failure=reason)
         except (ValueError, PermissionError, RuntimeError) as exc:
             if isinstance(exc, RequestError) and exc.code == "ADMISSION_PERSIST_FAILED":
                 raise
-            return _reject(service, context, staged, "委派未获准，请核对范围、技能、权限和额度。")
+            reason = Failure.CANCELLED if cancelled and cancelled() else classify_failure(exc)
+            return _reject(service, context, staged, failure_text(reason, fallback="未能开始检查。"), failure=reason)
         finally:
             if not committed:
                 for reservation in reversed(reservations):

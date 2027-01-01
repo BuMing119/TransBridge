@@ -2,6 +2,7 @@
 """User result review and navigation backed by persisted request evidence."""
 
 from dataclasses import replace
+import logging
 from pathlib import Path
 from threading import Event
 
@@ -27,9 +28,9 @@ from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, 
 from transbridge.ui.foundation.components.elided_combo_box import ElidedComboBox
 from transbridge.ui.foundation.components.review import style_readonly_field
 
-from .agent_progress_view import investigation_count
 from .agent_result_view import AgentResultView
-from .change_preview_view import ChangeReviewView
+from .change_preview_view import ChangeReviewView, entry_label
+from .check_evidence import CheckEvidence, evidence_page
 from .operation_preview import operation_name
 from .session_execution_access import execution_allowed
 
@@ -44,19 +45,7 @@ _STATUS = {
 }
 
 
-def supports_project_review(service, context, request):
-    runtime = getattr(service, "agent_runtime", None)
-    if getattr(runtime, "projects", None) is None or context is None or request.status not in {"open", "completed"}:
-        return False
-    if getattr(runtime, "desktop", False):
-        return runtime.enabled and runtime.projects.has_binding(context, request)
-    from transbridge.application.assistant_agents.projects import ProjectRequest
-
-    try:
-        ProjectRequest.from_request(context, request)
-    except PermissionError:
-        return False
-    return True
+logger = logging.getLogger(__name__)
 
 
 class RequestReviewDialog(QDialog):
@@ -71,12 +60,12 @@ class RequestReviewDialog(QDialog):
         undo=None,
         findings=None,
         choose=None,
-        projects_enabled=False,
+        read_page=None,
     ):
         super().__init__(parent)
         self.review = review
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        self.setWindowTitle("任务结果验收")
+        self.setWindowTitle("任务结果")
         self.resize(900, 650)
         layout = QVBoxLayout(self)
         goal = QLabel(review.goal)
@@ -85,21 +74,33 @@ class RequestReviewDialog(QDialog):
         layout.addWidget(goal)
         self.tabs = None
         self.investigations = None
-        if findings is not None or projects_enabled:
+        self.evidence = None
+        if findings is not None:
             tabs = self.tabs = QTabWidget()
             layout.addWidget(tabs)
-            if findings is not None:
-                self.investigations = AgentResultView(findings, edits_enabled=choose is not None)
-                if choose:
-                    self.investigations.choose.connect(choose)
-                tabs.addTab(self.investigations, "调查建议")
+            self.investigations = AgentResultView(findings, edits_enabled=choose is not None)
+            if choose:
+                self.investigations.choose.connect(choose)
+            tabs.addTab(self.investigations, "修改建议")
+            sources = tuple(
+                row
+                for row in findings.coverage
+                if row.get("request_id") == review.request_id and row.get("finding_count", 0) > 0
+            )
+            if sources and read_page:
+                self.evidence = CheckEvidence(sources)
+                self.evidence.requested.connect(read_page)
+                tabs.addTab(self.evidence, "检查依据")
+                tabs.currentChanged.connect(
+                    lambda: self.evidence.start() if tabs.currentWidget() is self.evidence else None
+                )
             receipts = QWidget()
-            tabs.addTab(receipts, "操作凭据")
+            tabs.addTab(receipts, "操作记录")
             if failures_only:
                 tabs.setCurrentWidget(receipts)
             layout = QVBoxLayout(receipts)
         self.summary = QLabel(
-            f"已保存 {len(review.entry_ids)} 条词条的修改凭据；{len(review.exported_files)} 个导出文件。"
+            f"已保存 {len(review.entry_ids)} 条词条的修改记录，{len(review.exported_files)} 个导出文件。"
         )
         self.summary.setWordWrap(True)
         layout.addWidget(self.summary)
@@ -182,8 +183,8 @@ class RequestReviewDialog(QDialog):
         self.changes.setVisible(not only_failures and bool(self.review.changes))
         rows = self.review.failures if only_failures else self.review.outcomes
         text = "\n\n".join(
-            f"{operation_name({'tool': row.tool})} · {_STATUS.get(row.status, row.status)}"
-            + (f" · {row.entry_id}" if row.entry_id else "")
+            f"{operation_name({'tool': row.tool})} · {_STATUS.get(row.status, '待核对')}"
+            + (f" · {entry_label(row.entry_id)}" if row.entry_id else "")
             + f"\n{row.message}"
             for row in rows
         )
@@ -223,27 +224,26 @@ class RequestResultReviewBinding:
         context, generation, sequence = self.binding.context, self.binding._turn_generation, self._sequence
         service = self.binding.service
         if investigation_revision is not None and not self._investigation_allowed():
-            self.binding.facade.add_system_message("请先切换到此会话所属工程，再审查调查建议。")
+            self.binding.facade.add_system_message("请先切换到此会话所属工程，再查看修改建议。")
             return
 
         def read():
             if investigation_revision is None:
-                return read_request_review(service, context, request_id), None, False
+                return read_request_review(service, context, request_id), None
             from transbridge.application.assistant_requests.agent_findings import read_agent_findings
 
             with service.serialized(context):
                 requests = service.requests(service.state(context))
                 request = next((r for r in requests if r.request_id == request_id), None)
                 if request is None or request.revision != investigation_revision:
-                    raise ValueError("原调查请求已变化，请重新打开审查。")
+                    raise ValueError("原检查要求已变化，请重新查看建议。")
                 review = read_request_review(service, context, request_id)
-                findings = read_agent_findings(service, context, request_id) if investigation_count(request) else None
-                return review, findings, supports_project_review(service, context, request)
+                return review, read_agent_findings(service, context, request_id)
 
         def received(result):
             if not self._current(context, generation, sequence):
                 return
-            review, findings, projects_enabled = result
+            review, findings = result
             if investigation_revision is not None and not self._investigation_allowed():
                 return
             scope = dict(review.scope)
@@ -255,9 +255,10 @@ class RequestResultReviewBinding:
                     return
                 try:
                     callback(*args)
-                except Exception as exc:
+                except Exception:
+                    logger.warning("Could not open the recorded result", exc_info=True)
                     if self.dialog is not None and not sip.isdeleted(self.dialog):
-                        self.dialog.notice.setText(f"操作未完成：{exc}")
+                        self.dialog.notice.setText("操作未完成，请核对当前工程和文件位置。")
 
             def undo():
                 self.binding.undo.request(request_id)
@@ -278,6 +279,29 @@ class RequestResultReviewBinding:
                     return
                 self._choose(context, generation, sequence, request_id, refs, closed)
 
+            def read_page(run_id, version, page):
+                if not current():
+                    self.invalidate()
+                    return
+
+                def display_page(result):
+                    if closed.is_set() or self._sequence != sequence:
+                        return
+                    if not current():
+                        self.invalidate()
+                    elif result is None:
+                        dialog.evidence.unavailable()
+                        dialog.investigations.unavailable()
+                    else:
+                        dialog.evidence.display(result)
+
+                self.binding.background.submit(
+                    lambda: evidence_page(service, context, request_id, run_id, version, page),
+                    display_page,
+                    context=context,
+                    failed=lambda exc: display_page(None),
+                )
+
             runtime = getattr(service, "agent_runtime", None)
             dialog = RequestReviewDialog(
                 review,
@@ -290,18 +314,10 @@ class RequestResultReviewBinding:
                 undo=lambda: action(undo),
                 findings=findings,
                 choose=choose if getattr(runtime, "edits_enabled", False) else None,
-                projects_enabled=projects_enabled,
+                read_page=read_page,
             )
             dialog.finished.connect(lambda: closed.set())
             dialog.destroyed.connect(lambda: closed.set())
-            if projects_enabled:
-                from .agent_project_review import AgentProjectReview
-
-                projects = AgentProjectReview(service, target, request_id, current=current, parent=dialog)
-                dialog.tabs.addTab(projects, "跨工程汇总")
-                if findings is None and not failures_only:
-                    dialog.tabs.setCurrentWidget(projects)
-                dialog.finished.connect(lambda: projects.close())
             self.dialog = dialog
             dialog.show()
 
@@ -338,6 +354,8 @@ class RequestResultReviewBinding:
                 return
             if findings is None:
                 self.dialog.investigations.unavailable()
+                if self.dialog.evidence is not None:
+                    self.dialog.evidence.unavailable()
             else:
                 self.dialog.investigations.display(findings, chosen=refs)
 
@@ -345,7 +363,7 @@ class RequestResultReviewBinding:
 
     def _failed(self, context, generation, sequence, exc):
         if self._current(context, generation, sequence):
-            self.binding.facade.add_system_message(f"无法读取该任务的已保存结果：{exc}")
+            self.binding.facade.add_system_message("无法读取任务结果，请核对工程和访问权限。")
 
     @staticmethod
     def _open_directory(directory):

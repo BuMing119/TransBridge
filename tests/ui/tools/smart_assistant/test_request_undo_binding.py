@@ -136,7 +136,7 @@ def test_unavailable_and_failed_undo_expose_reason_without_retry():
     case = _setup()
 
     def fail(*args, **kwargs):
-        raise RuntimeError("版本已变化")
+        raise RuntimeError("UNDO_STORAGE_FAILURE: private detail")
 
     case.binding.service.undo.undo = fail
     case.adapter.stopped("request")
@@ -145,7 +145,8 @@ def test_unavailable_and_failed_undo_expose_reason_without_retry():
     case.adapter.request()
     _run(case)
     _run(case)
-    assert "版本已变化" in case.messages[-1][0]
+    assert "还不能确认撤销结果" in case.messages[-1][0]
+    assert "UNDO_STORAGE_FAILURE" not in case.messages[-1][0]
     assert not case.messages[-1][1] and not case.jobs
 
 

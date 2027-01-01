@@ -111,6 +111,31 @@ def test_preview_is_isolated_from_application_and_business_widgets(qapp, tmp_pat
     qapp.setPalette(original_palette)
 
 
+def test_preview_failure_shows_active_theme_and_recovers_on_a_new_choice(qapp, tmp_path, monkeypatch):
+    preferences = _preferences(tmp_path)
+    preferences.save_theme_preference(ThemeMode.LIGHT, DEFAULT_THEME_ID)
+    service, dialog = _dialog(qapp, preferences)
+
+    def unavailable(_preference):
+        raise RuntimeError("internal detail")
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(service, "preview", unavailable)
+            dialog.set_draft(ThemePreference(ThemeMode.DARK, DEFAULT_THEME_ID))
+            assert "无法生成" in dialog.last_notice and "浅色" in dialog.last_notice
+            assert "internal detail" not in dialog.last_notice
+            assert "当前主题" in dialog._effective_scheme.text()
+            assert dialog.preview.snapshot == service.snapshot()
+            assert preferences.load().theme_mode is ThemeMode.LIGHT
+        dialog.set_draft(ThemePreference(ThemeMode.SYSTEM, DEFAULT_THEME_ID))
+        assert not dialog.last_notice
+        assert "当前主题" not in dialog._effective_scheme.text()
+    finally:
+        dialog.reject()
+        service.close()
+
+
 @pytest.mark.parametrize("section", list(SettingsSection))
 def test_save_validation_feedback_stays_visible_on_every_settings_page(qapp, tmp_path: Path, section) -> None:
     service, dialog = _dialog(qapp, _preferences(tmp_path), llm_config=LLMConfig(), initial_section=section)
@@ -125,7 +150,7 @@ def test_save_validation_feedback_stays_visible_on_every_settings_page(qapp, tmp
         qapp.processEvents()
 
         assert dialog.isVisible() and not dialog.disposed
-        assert dialog.current_section is section
+        assert dialog.current_section is (section if section in dialog._settings_pages else SettingsSection.APPEARANCE)
         assert dialog._feedback.isVisible()
         assert "Base URL" in dialog._feedback.message
         assert dialog._feedback.accessibleDescription() == dialog.last_notice
@@ -214,6 +239,10 @@ def test_unknown_theme_is_rejected_before_apply_or_persistence(qapp, tmp_path: P
     before = service.preference
     revision = service.snapshot().revision
     dialog.set_draft(ThemePreference(ThemeMode.DARK, "removed.provider"))
+    assert dialog._theme_combo.currentText() in dialog.last_notice
+    assert ("深色" if service.snapshot().effective_scheme.value == "dark" else "浅色") in dialog.last_notice
+    assert dialog.preview.snapshot.theme_id == service.snapshot().theme_id
+    assert "当前主题" in dialog._effective_scheme.text()
 
     assert not dialog.apply_draft()
 
@@ -222,6 +251,8 @@ def test_unknown_theme_is_rejected_before_apply_or_persistence(qapp, tmp_path: P
     assert preferences.load().theme_id == DEFAULT_THEME_ID
     assert "不可用" in dialog.last_notice
     assert dialog.result() == 0
+    dialog.restore_default()
+    assert not dialog.last_notice
     dialog.reject()
     service.close()
     qapp.setPalette(original_palette)
@@ -289,10 +320,10 @@ def test_settings_center_has_stable_sections_and_supports_deep_link(qapp, tmp_pa
 
     assert dialog.current_section is SettingsSection.EMBEDDING
     assert [dialog._section_list.item(index).data(256) for index in range(dialog._section_list.count())] == [
-        section.value for section, _label in SECTION_LABELS
+        section.value for section, _label in SECTION_LABELS if section in dialog._settings_pages
     ]
     dialog.select_section("paratranz")
-    assert dialog.current_section is SettingsSection.PARATRANZ
+    assert dialog.current_section is SettingsSection.EMBEDDING
 
     dialog.reject()
     service.close()

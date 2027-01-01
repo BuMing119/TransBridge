@@ -32,6 +32,41 @@ def test_openai_automatic_output_retains_a_local_context_reserve() -> None:
     assert budget_for_config(config, 0).output_reserve == 4096
 
 
+def test_main_model_rechecks_account_and_material_on_each_provider_attempt(tmp_path, monkeypatch):
+    from tests.config.preset_support import investigation_presets
+    from transbridge.application.assistant_requests.models import ModelBinding
+    from transbridge.config.model_presets import ModelPresetError
+    from transbridge.smart_assistant.main_model import MainModel, resolve_model
+
+    store = investigation_presets(tmp_path)
+    reference = ModelBinding.capture(store.catalog().choices[0])
+    sent = []
+
+    class Client:
+        def chat_stream_with_tools(self, messages, max_tokens, tools, chunk_callback, *, send_permit):
+            with send_permit(None):
+                sent.append("first")
+            store.delete(reference.preset_id, expected_revision=store.load().revision)
+            with send_permit(None):
+                sent.append("retry")
+
+    monkeypatch.setattr("transbridge.infra.llm_client.create_llm_client", lambda config: Client())
+    model = MainModel(reference, resolve_model(store, reference), store, lambda: None, None)
+    client = model.client(model.config)
+
+    def revoked():
+        raise PermissionError("removed")
+
+    model.verify_material = revoked
+    with pytest.raises(PermissionError):
+        client.chat([], max_tokens=50)
+    assert not sent
+    model.verify_material = None
+    with pytest.raises(ModelPresetError):
+        client.chat([], max_tokens=50)
+    assert sent == ["first"]
+
+
 class _Conversation:
     def __init__(self) -> None:
         self.assistant_messages: list[str] = []
@@ -117,6 +152,47 @@ def test_round_preparation_uses_complete_transcript_beyond_twenty_turns(monkeypa
         assert len(value._round_messages) == 51
     finally:
         value.shutdown(wait=True, timeout=0.1)
+
+
+@pytest.mark.parametrize("stage", ["configuration", "streaming", "worker"])
+def test_synchronous_startup_failure_terminates_attempt_without_details(monkeypatch, stage):
+    value, _, _, _, systems = _orchestrator(monkeypatch)
+
+    def fail(*_args):
+        raise RuntimeError("private diagnostic 401 network")
+
+    if stage == "configuration":
+        value._get_llm_client = fail
+    elif stage == "streaming":
+        value._on_streaming_bubble_factory = fail
+    else:
+        monkeypatch.setattr(_Worker, "start", fail)
+    value.start_round()
+    for _ in range(3):
+        _APP.processEvents()
+    assert value.worker is None and value._active_generation is None
+    assert systems == ["无法开始这次对话，请检查模型设置。"]
+    value.shutdown()
+
+
+def test_preset_setup_failure_before_worker_dispatch_still_reports_one_pause(monkeypatch):
+    from types import SimpleNamespace
+
+    value, _, _, _, systems = _orchestrator(monkeypatch)
+    pauses = []
+
+    def fail(*_args):
+        raise TimeoutError("private diagnostic")
+
+    value.request_binding = SimpleNamespace(
+        admission=SimpleNamespace(model_binding=object()),
+        context_preparation=SimpleNamespace(prepare_client=fail),
+        fail=lambda message, **options: pauses.append((message, options)),
+    )
+    value.start_round()
+    assert not systems and not _Worker.instances
+    assert pauses == [("网络连接中断，检查未完成。", {"reason": "network", "retry": True})]
+    value.shutdown()
 
 
 def test_cancel_discards_worker_callback_already_queued_to_gui(monkeypatch) -> None:
@@ -230,6 +306,34 @@ def test_json_looking_text_is_never_executed(monkeypatch) -> None:
 
     assert parsed[0]["steps"] == []
     value.shutdown(wait=True, timeout=0.1)
+
+
+@pytest.mark.parametrize(
+    "reason,expected,can_retry",
+    [
+        ("credentials", "密钥未通过验证", False),
+        ("network", "网络连接中断", True),
+        ("write_unknown", "查看操作记录", False),
+        ("unknown", "未能完成这次回复", False),
+    ],
+)
+def test_duplicate_worker_error_is_delivered_once_to_pause_owner(monkeypatch, reason, expected, can_retry):
+    from types import SimpleNamespace
+
+    value, _, _, _, systems = _orchestrator(monkeypatch)
+    offers, failures = [], []
+    value._on_retry_offer = offers.append
+    value.request_binding = SimpleNamespace(fail=lambda message, **options: failures.append((message, options)))
+    worker = value._worker = _Worker(None, [])
+    worker.failure = reason
+    value._generation = value._active_generation = 1
+    for _ in range(2):
+        value._on_error(1, worker, 'RuntimeError {"run_id":"private", "api_key":"secret", "detail":"401 network"}')
+    assert not offers and not systems and len(failures) == 1
+    text, options = failures[0]
+    assert options["retry"] is can_retry and expected in text
+    assert all(value not in text for value in ("RuntimeError", "private", "secret", "401", "{"))
+    value.shutdown()
 
 
 @pytest.mark.parametrize(

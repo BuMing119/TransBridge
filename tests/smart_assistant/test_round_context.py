@@ -103,25 +103,17 @@ def test_legacy_round_receives_fresh_workspace_without_persisting_it(monkeypatch
     conversation = ConversationManager()
     conversation.add_user("Explain", message_id="input")
     ctx = SimpleNamespace(collection=[make_entry()], esp_path="First.esp")
-    orchestrator = SimpleNamespace(
-        _shutdown_complete=False,
-        cancel_current_round=lambda: None,
-        _get_llm_client=lambda: object(),
-        _generation=0,
-        _react_depth=0,
-        _conversation=conversation,
-        _ctx=ctx,
-        _on_thinking_indicator_hide=lambda: None,
-        _cached_llm_config=LLMConfig(model="example", api_key="test"),
-    )
-    ConversationOrchestrator.start_round(orchestrator)
+    orchestrator = ConversationOrchestrator(ctx, conversation, tool_execution_handler=object())
+    orchestrator._cached_llm_config = LLMConfig(model="example", api_key="test")
+    monkeypatch.setattr(orchestrator, "_get_llm_client", lambda: object())
+    orchestrator.start_round()
     first = orchestrator._round_messages
     assert "Plugin: First" in first[-1]["content"]
     assert '"material_only":true' in first[-1]["content"]
     evidence = conversation.get_transcript()
     ctx.esp_path = "Second.esp"
     ctx.collection = [make_entry(translation="名称", stage=1)]
-    ConversationOrchestrator.start_round(orchestrator)
+    orchestrator.start_round()
     assert "Plugin: Second" in orchestrator._round_messages[-1]["content"]
     assert "1 translated" in orchestrator._round_messages[-1]["content"]
     assert "Plugin: First" not in str(orchestrator._round_messages)

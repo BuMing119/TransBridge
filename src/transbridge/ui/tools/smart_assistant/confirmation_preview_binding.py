@@ -33,8 +33,10 @@ class ConfirmationPreviewBinding:
         try:
             context = self.context_provider()
         except Exception as exc:
-            logger.warning("Unable to capture operation preview context", exc_info=True)
-            card._preview.set_unavailable(str(exc))
+            from transbridge.application.security import diagnostic_exception_text
+
+            logger.warning("Unable to capture operation preview context: %s", diagnostic_exception_text(exc))
+            card._preview.set_unavailable("请重新核对当前工程和选区")
             card._exec_btn.setEnabled(not needs_review)
             return
         future = self._worker.submit(build_operation_previews, deepcopy(steps), context)
@@ -58,8 +60,10 @@ class ConfirmationPreviewBinding:
                         if preview.edit_review is not None
                     )
             except Exception as exc:
-                logger.warning("Unable to project operation preview", exc_info=True)
-                current._preview.set_unavailable(str(exc))
+                from transbridge.application.security import diagnostic_exception_text
+
+                logger.warning("Unable to project operation preview: %s", diagnostic_exception_text(exc))
+                current._preview.set_unavailable("请核对词条是否已改动")
             current._exec_btn.setEnabled(self.ready(current))
 
         future.add_done_callback(lambda _: self.view.dispatch(received))

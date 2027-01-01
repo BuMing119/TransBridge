@@ -8,6 +8,7 @@ from pathlib import Path
 
 from transbridge.application.contracts import DomainError, ErrorCategory, OperationResult
 from transbridge.application.projects.models import DirtyDecision, TransitionTarget
+from transbridge.application.projects.operation_log import record_open
 from transbridge.persistence.project_recovery import validate_recovery_context
 from transbridge.persistence.v2.ids import ProjectId, ProjectRef, VariantId, VariantRef
 
@@ -67,13 +68,21 @@ class StoredProjectOpener:
 
     def open_path(self, path, context, *, dirty_decision=None):
         if dirty_decision is DirtyDecision.CANCEL:
-            return OperationResult.cancelled(run_id=context.run_id)
+            result = OperationResult.cancelled(run_id=context.run_id)
+            record_open(path, context, result)
+            return result
         prepared = self.prepare_path(path, context)
         if not prepared.is_success or prepared.value is None:
             return prepared
         return self.activate(prepared.value, context, dirty_decision=dirty_decision)
 
     def prepare_path(self, path, context, *, target_variant_id=None, paged=False):
+        result = self._prepare_path(path, context, target_variant_id=target_variant_id, paged=paged)
+        if not result.is_success:
+            record_open(path, context, result, target_variant_id=target_variant_id)
+        return result
+
+    def _prepare_path(self, path, context, *, target_variant_id, paged):
         try:
             selected = Path(path).resolve()
             if selected.name != PROJECT_FILENAME:
@@ -128,9 +137,16 @@ class StoredProjectOpener:
                 raise DomainError(ErrorCategory.PREREQUISITE, "ACTIVE_PROJECT_REQUIRED", "当前没有可恢复的项目。")
             return self.prepare_path(self._projects.path_for(ProjectRef(project_id)), context, paged=paged)
         except Exception as exc:
-            return OperationResult.from_exception(exc, run_id=context.run_id)
+            result = OperationResult.from_exception(exc, run_id=context.run_id)
+            record_open(self._active.path, context, result)
+            return result
 
     def activate(self, prepared, context, *, dirty_decision=None, prepare_view=None, expected_active_signature=...):
+        result = self._activate(prepared, context, dirty_decision, prepare_view, expected_active_signature)
+        record_open(self._projects.path_for(prepared.project_ref), context, result, prepared=prepared)
+        return result
+
+    def _activate(self, prepared, context, dirty_decision, prepare_view, expected_active_signature):
         captured = None
         if prepared.records.paged_read is None:
             captured = self._baselines.capture_catalog(prepared.project_ref, prepared.variant_refs)

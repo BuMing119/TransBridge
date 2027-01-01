@@ -13,18 +13,15 @@ from transbridge.smart_assistant.tool_registry import ToolSpec
 from .test_agent_loop import sample
 
 
-def test_repeated_registration_preserves_seven_presets_without_private_tools(monkeypatch):
-    from transbridge.smart_assistant.agents import AgentRegistry
+def test_repeated_registration_never_exposes_private_tools_or_role_presets():
+    from transbridge.smart_assistant import agents
+    from transbridge.smart_assistant.tool_registry import ToolRegistry
     from transbridge.smart_assistant.tools import register_all
 
-    monkeypatch.setattr(AgentRegistry, "_agents", {})
-    monkeypatch.setattr(AgentRegistry, "_finalized", False)
     register_all()
-    presets = {s.agent_id: tuple(s.tools) for s in AgentRegistry.list_all()}
     register_all()
-    assert presets == {s.agent_id: tuple(s.tools) for s in AgentRegistry.list_all()}
-    assert set(presets) == {"translator", "proofreader", "orchestrator", "parser", "editor", "paratranz", "writer"}
-    assert all(INTERNAL_TOOLS.isdisjoint(names) for names in presets.values())
+    assert not hasattr(agents, "AgentRegistry")
+    assert INTERNAL_TOOLS.isdisjoint(spec.name for spec in ToolRegistry.list_all())
 
 
 @pytest.mark.parametrize(

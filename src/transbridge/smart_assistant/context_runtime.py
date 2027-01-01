@@ -13,7 +13,7 @@ from transbridge.application.assistant_context.projection import (
     source_digest,
 )
 from transbridge.application.assistant_context.state_projection import decision_context
-from transbridge.application.assistant_requests.agent_access import require_agent_access, require_page_access
+from transbridge.application.assistant_requests.agent_access import require_page_access, require_result_access
 from transbridge.application.assistant_requests.models import RequestError, digest
 from transbridge.application.assistant_requests.summary_service import RequestSummaryService
 from transbridge.persistence.assistant_context_store import AssistantContextStore
@@ -45,7 +45,13 @@ class ContextRuntime:
         self.client, self.config, self.on_usage, self.still_current = client, config, on_usage, still_current
         self.config_digest = configuration_digest(config)
         self.store = AssistantContextStore(service.transcript_store) if service.transcript_store else None
-        self.sources = RequestSummaryService(service)
+        self.transcript = RequestSummaryService(service)
+        self._check_access = None
+
+    def verify_material(self):
+        """Repeat the context's permission checks after queued sends and on every retry."""
+        if self._check_access is not None:
+            self._check_access()
 
     def _decision(self, request, state, workspace):
         decision = decision_context(request, self.admission, state)
@@ -65,6 +71,7 @@ class ContextRuntime:
         snapshot = self.service.lifecycle.read_session(SessionRef(SessionId(self.context.session_id)), self.context)
         state = snapshot.assistant_data()
         request = require_admitted(self.service, self.admission, state)
+        state, history = self.transcript.sources(snapshot, state, request)
         workspace = (prepared.request_state or {}).get("workspace_snapshot")
         decision = self._decision(request, state, workspace)
         tools = prepared.tools
@@ -73,17 +80,9 @@ class ContextRuntime:
 
             tools = scope_investigation_tools(tools, decision)
         prepared = replace(prepared, request_state=decision, tools=tools)
-        history = self.sources._history(snapshot, state)
         owners = {**state.get("result_owners", {}), **state.get("message_owners", {})}
         old_head = state.get("context_heads", {}).get(request.request_id)
         previous = self.store.read(request.session_id, request.request_id, request.scope, old_head)
-        summaries = ()
-        if previous is None and request.request_id in state.get("request_summaries", {}):
-            from transbridge.application.assistant_context.migration import import_legacy_summary
-
-            summaries = (
-                import_legacy_summary(state["request_summaries"][request.request_id], request, history, owners),
-            )
         fingerprint = digest({
             "configuration": self.config_digest,
             "tools": [
@@ -114,13 +113,14 @@ class ContextRuntime:
                 for page in pages:
                     require_page_access(self.service, self.context, request.request_id, current_state, page)
                 for run in runs:
-                    require_agent_access(self.service, self.context, request.request_id, run, state=current_state)
+                    require_result_access(self.service, self.context, request.request_id, run, state=current_state)
             except RequestError as exc:
                 raise PreparationWait("CONTEXT_SCOPE_CHANGED", "调查材料的访问权限已变化，请核对请求及选区。") from exc
 
         def verify_agents(protected_pages, protected_runs):
             nonlocal pages, runs
             pages, runs = protected_pages, protected_runs
+            self._check_access = recheck_agents
             recheck_agents()
 
         try:
@@ -132,7 +132,6 @@ class ContextRuntime:
                 config_digest=fingerprint,
                 previous=base,
                 owners=owners,
-                summaries=summaries,
                 verified_immutable=True,
                 verify_agents=verify_agents,
             )
@@ -155,9 +154,10 @@ class ContextRuntime:
             )
             fresh_state = refreshed.assistant_data()
             request = require_admitted(self.service, self.admission, fresh_state)
+            fresh_state, fresh_history = self.transcript.sources(refreshed, fresh_state, request)
             fresh_owners = {**fresh_state.get("result_owners", {}), **fresh_state.get("message_owners", {})}
             fresh_history = related_history(
-                self.sources._history(refreshed, fresh_state),
+                fresh_history,
                 request,
                 self.service.requests(fresh_state),
                 fresh_owners,
@@ -187,7 +187,7 @@ class ContextRuntime:
             def validate_sources(current, current_state):
                 current_request = require_admitted(self.service, self.admission, current_state)
                 recheck_agents(current_state)
-                canonical = self.sources._history(current, current_state)
+                current_state, canonical = self.transcript.sources(current, current_state, current_request)
                 current_owners = {**current_state.get("result_owners", {}), **current_state.get("message_owners", {})}
                 canonical = related_history(
                     canonical, current_request, self.service.requests(current_state), current_owners, candidate

@@ -18,6 +18,27 @@ from transbridge.ui.foundation.theme_service import ThemePreference
 from transbridge.ui.settings.sections import SettingsSection
 
 
+def test_missing_optional_pages_do_not_leave_empty_sections_or_broken_links(layout_app, tmp_path):
+    service, dialog = _dialog(layout_app, _preferences(tmp_path), initial_section="ai_service")
+    try:
+        dialog.show()
+        settle_layout(layout_app)
+        assert not dialog._api_button.isVisible()
+        assert dialog.current_section is SettingsSection.APPEARANCE
+        expected = [SettingsSection.APPEARANCE, SettingsSection.TEXT_ENCODING, SettingsSection.STORAGE]
+        assert dialog._stack.count() == dialog._section_list.count() == len(expected)
+        for index, section in enumerate(expected):
+            dialog._section_list.setCurrentRow(index)
+            assert dialog.current_section is section
+            page = dialog._settings_pages[section]
+            assert page.isVisible()
+        dialog.select_section("paratranz")
+        assert dialog.current_section is SettingsSection.STORAGE
+    finally:
+        dialog.reject()
+        service.close()
+
+
 @pytest.mark.parametrize("mode", [ThemeMode.LIGHT, ThemeMode.DARK])
 def test_settings_tab_visits_active_form_before_footer_and_returns_to_navigation(layout_app, tmp_path, mode):
     preferences = _preferences(tmp_path)

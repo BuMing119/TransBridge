@@ -31,15 +31,15 @@ class PlanExecutionBinding:
         on_task_started: Callable[[str, str], None] | None = None,
         on_lifecycle_changed: Callable[[], None] | None = None,
         on_execution_failed: Callable[[str], None] | None = None,
+        pause_execution: Callable | None = None,
         on_tool_result: Callable[[dict, object], None] | None = None,
     ) -> None:
         self._context = context
         self._execution_context = execution_context or (lambda: self._context)
-        self._on_task_started = on_task_started or (
-            lambda task_id, _run_id: self._system_message(f"计划任务已启动: {task_id}")
-        )
+        self._on_task_started = on_task_started or (lambda _task_id, _run_id: None)
         self._on_lifecycle_changed = on_lifecycle_changed or (lambda: None)
         self._failure_callback = on_execution_failed
+        self._pause_execution = pause_execution
         self._on_tool_result = on_tool_result or (lambda _step, _result: None)
         self._controller = controller
         self._middlewares = middlewares
@@ -60,6 +60,10 @@ class PlanExecutionBinding:
         return self._engine
 
     def confirm(self, steps: list, confirmation_view: ConfirmationView) -> None:
+        if not self._closed and self._controller().handle_user_confirmed(steps, "plan") is not False:
+            self.start(steps, confirmation_view)
+
+    def start(self, steps: list, confirmation_view: ConfirmationView) -> None:
         if self._closed:
             return
         from transbridge.smart_assistant.entry_edit_review import EDIT_TOOLS
@@ -67,8 +71,6 @@ class PlanExecutionBinding:
         from transbridge.smart_assistant.plan_task_runtime import PlanTaskRuntime
         from transbridge.smart_assistant.tool_registry import ToolRegistry
 
-        if self._controller().handle_user_confirmed(steps, "plan") is False:
-            return
         self._hide_thinking()
         self._dispose_engine()
         feedback = confirmation_view.plan_feedback(steps)
@@ -171,12 +173,12 @@ class PlanExecutionBinding:
             return
         self._dispose_engine()
         self._hide_thinking()
-        self._system_message("计划已取消")
         controller = self._controller()
         if getattr(getattr(controller, "state", None), "value", "") == "awaiting":
             controller.handle_user_cancelled()
         else:
             controller.handle_abort()
+            self._system_message("计划已取消")
         self._on_lifecycle_changed()
 
     def abort(self) -> None:
@@ -207,18 +209,20 @@ class PlanExecutionBinding:
             return
         if self._closed or self._engine is not engine or self._generation != generation:
             return
-        self._present(engine, generation, "on_all_finished", results)
-        cancelled = any(
-            isinstance(result.data, dict) and result.data.get("status") == "cancelled" for result in results
+        from transbridge.application.assistant_feedback import WRITE_UNKNOWN
+
+        delivered = self._present(engine, generation, "on_all_finished", results)
+        statuses = [result.data.get("status") for result in results if isinstance(result.data, dict)]
+        unknown = "outcome_unknown" in statuses
+        cancelled = "cancelled" in statuses
+        successes = sum(result.success for result in results)
+        summary = (
+            "计划已取消" if cancelled else f"计划已结束，成功 {successes} 项，未完成 {len(results) - successes} 项。"
         )
-        lines = []
-        for result in results:
-            was_cancelled = isinstance(result.data, dict) and result.data.get("status") == "cancelled"
-            icon = "[CANCELLED]" if was_cancelled else "[OK]" if result.success else "[FAIL]"
-            lines.append(f"{icon} 步骤 {result.step_id} ({result.tool}): {result.message}")
-        summary = "\n".join(lines)
-        title = "计划已取消" if cancelled else "计划执行完成"
-        self._system_message(f"【{title}】\n{summary}")
+        if unknown:
+            summary = WRITE_UNKNOWN
+        elif cancelled:
+            self._system_message(summary)
         structured_results = [
             {
                 "step_id": result.step_id,
@@ -226,8 +230,8 @@ class PlanExecutionBinding:
                 "success": result.success,
                 "message": result.message,
                 "status": (
-                    "cancelled"
-                    if isinstance(result.data, dict) and result.data.get("status") == "cancelled"
+                    result.data["status"]
+                    if isinstance(result.data, dict) and result.data.get("status") in ("cancelled", "outcome_unknown")
                     else "completed"
                     if result.success
                     else "failed"
@@ -243,7 +247,18 @@ class PlanExecutionBinding:
         self._observability.end_conversation()
         self._dispose_engine()
         controller = self._controller()
-        if cancelled:
+        if unknown:
+            controller.handle_round_interrupted()
+
+            def present(message):
+                if not delivered:
+                    self._system_message(message)
+
+            if self._pause_execution is not None:
+                self._pause_execution(summary, presenter=present)
+            else:
+                present(summary)
+        elif cancelled:
             controller.handle_round_interrupted()
         else:
             controller.handle_execution_complete(results)
@@ -262,14 +277,13 @@ class PlanExecutionBinding:
     def _finish_failure(self, error: Exception, feedback, title: str) -> None:
         from transbridge.application.security import diagnostic_exception_text
 
-        summary = f"{title}: {type(error).__name__}: {diagnostic_exception_text(error)[:300]}"
-        logger.error("%s", summary, exc_info=(type(error), error, error.__traceback__))
+        logger.error("%s: %s", title, diagnostic_exception_text(error)[:300])
+        summary = f"{title}，请先查看操作记录。"
         self._dispose_engine()
         # An exception is not an empty successful result. Stop this round before
         # releasing its request lease; only explicit recovery may execute again.
         self._controller().handle_round_interrupted()
         for present in (
-            lambda: feedback("set_failure", summary) if feedback is not None else None,
             self._observability.end_conversation,
             lambda: self._conversation.add_plan_result(summary, success=False),
         ):
@@ -278,21 +292,27 @@ class PlanExecutionBinding:
             except Exception:
                 # A failed history save or view must not keep the request lease.
                 logger.exception("Failed to present plan execution failure")
-        if self._failure_callback is not None:
-            self._failure_callback(summary)
+
+        def present(message):
+            if feedback is None or feedback("set_failure", message) is False:
+                self._system_message(message)
+
+        if self._pause_execution is not None:
+            self._pause_execution(summary, presenter=present)
         else:
-            self._system_message(summary)
+            present(summary)
+            if self._failure_callback is not None:
+                self._failure_callback(summary)
         try:
             self._on_lifecycle_changed()
         except Exception:
             logger.exception("Failed to save presentation after plan execution failure")
 
-    def _present(self, engine, generation: int, event: str, *args) -> None:
+    def _present(self, engine, generation: int, event: str, *args) -> bool:
         if self._closed or self._engine is not engine or self._generation != generation:
-            return
+            return False
         feedback = self._feedback.get(engine)
-        if feedback is not None:
-            feedback(event, *args)
+        return bool(feedback is not None and feedback(event, *args))
 
     def _dispose_engine(self) -> None:
         self._generation += 1

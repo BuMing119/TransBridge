@@ -10,6 +10,7 @@ from PyQt6.QtCore import QCoreApplication, QObject, Qt, QThread, pyqtSignal
 from PyQt6.QtWidgets import QMessageBox
 
 from .confirmation_preview_binding import ConfirmationPreviewBinding
+from .operation_feedback import operation_feedback
 from .plan_card import PlanCard
 from .plan_execution_binding import PlanExecutionBinding
 from .session_execution_access import ensure_execution
@@ -147,10 +148,10 @@ class ConfirmationView:
     def edit_review_for(self, step, *, required=True):
         return self._preview_loader.review_for(step, required=required)
 
-    def complete_tool(self, step: dict, result) -> None:
+    def complete_tool(self, step: dict, result) -> bool:
         """Deliver only to the original accepted invocation, never a matching name."""
         if self._closed:
-            return
+            return False
         for card in tuple(self._active_cards):
             if sip.isdeleted(card) or isinstance(card, PlanCard):
                 continue
@@ -158,15 +159,7 @@ class ConfirmationView:
             index = next((index for index, original in enumerate(steps) if original is step), None)
             if index is None:
                 continue
-            message = result.message or ("操作已完成" if result.success else "执行未成功，未提供具体原因")
-            data = result.data if isinstance(result.data, dict) else {}
-            status = ""
-            if data.get("status") == "cancelled":
-                status = "cancelled"
-            elif result.error_code == "RESULT_UNAVAILABLE":
-                status = "unknown"
-            elif result.success and data.get("task_id"):
-                status = "started"
+            status, message = operation_feedback(result)
             if isinstance(card, ToolCard):
                 card.set_result(result.success, message, status=status)
                 self._active_cards.discard(card)
@@ -174,18 +167,21 @@ class ConfirmationView:
                 card.set_step_result(index, result.success, message, status=status)
                 if len(card._results) == len(steps):
                     self._active_cards.discard(card)
+            return True
+        return False
 
     def plan_feedback(self, steps: list) -> Callable:
         """Capture one accepted plan and the generation which owns its updates."""
         generation = self._generation
         card = next((card for card in self._active_cards if isinstance(card, PlanCard) and card._steps is steps), None)
 
-        def deliver(event: str, *args) -> None:
+        def deliver(event: str, *args) -> bool:
             if self._closed or generation != self._generation or card not in self._active_cards or sip.isdeleted(card):
-                return
+                return False
             getattr(card, event)(*args)
             if event in {"on_all_finished", "set_failure"}:
                 self._active_cards.discard(card)
+            return True
 
         return deliver
 
@@ -353,8 +349,6 @@ class ConfirmationActions:
             controller.handle_execution_complete([])
 
     def ignore_tool(self, step: dict) -> None:
-        tool_name = step.get("tool", "?")
-        self._system_message(f"已忽略: {tool_name}")
         self._controller().handle_user_cancelled()
 
     def execute_batch(self, steps: list) -> None:
@@ -365,8 +359,6 @@ class ConfirmationActions:
             controller.handle_execution_complete([])
 
     def ignore_batch(self, steps: list) -> None:
-        tool_names = [step.get("tool", "?") for step in steps]
-        self._system_message("已跳过: " + ", ".join(tool_names))
         self._controller().handle_user_cancelled()
 
 

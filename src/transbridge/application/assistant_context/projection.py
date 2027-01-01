@@ -132,6 +132,7 @@ def project_result(record, *, threshold=6000):
 def _decision_runs(state):
     yield from (agent["run_id"] for agent in state.get("agents", ()))
     yield from (ref["run_id"] for ref in state.get("investigation_edits", {}).get("selected", ()))
+    yield from (ref["run_id"] for ref in state.get("investigation_edits", {}).get("sources", ()))
 
 
 def agent_background_refs(items):
@@ -169,7 +170,6 @@ def append_context(
     config_digest,
     previous=None,
     owners=None,
-    summaries=(),
     verified_immutable=False,
     verify_agents=None,
 ):
@@ -178,7 +178,7 @@ def append_context(
     _check_agent_material(
         records,
         [required_state, *(state for _, state in states)],
-        previous.summaries if previous else summaries,
+        previous.summaries if previous else (),
         verify_agents,
     )
     sequence = max((number for number, _ in states), default=0)
@@ -209,7 +209,6 @@ def append_context(
             uuid4().hex,
             config_digest,
             encode(systems),
-            summaries=tuple(summaries),
         )
     elif previous.config_digest != config_digest or previous.systems_json != encode(systems):
         # A new provider/config version keeps every summary, rebuilding only raw protocol projections.

@@ -206,18 +206,10 @@ class SessionListWidget(QWidget):
         searching = bool(self._search_input.text().strip())
         for project_id in ordered:
             metadata = grouped[project_id]
-            raw_name = next((str(meta["project_name"]) for meta in metadata if meta.get("project_name")), project_id)
-            if (
-                project_id is not None
-                and raw_name == project_id
-                and project_id.startswith("project-")
-                and not any(meta.get("available", True) for meta in metadata)
-            ):
-                display_name = f"已移除工程 · {project_id.removeprefix('project-')[:6]}"
-                tooltip_name = f"{display_name}（{project_id}）"
-            else:
-                display_name = raw_name or "未归属对话"
-                tooltip_name = None
+            display_name = next(
+                (str(meta["project_name"]) for meta in metadata if meta.get("project_name")),
+                "工程名称不可用" if project_id else "未归属对话",
+            )
             group = SessionGroup(
                 project_id,
                 display_name,
@@ -225,7 +217,6 @@ class SessionListWidget(QWidget):
                 current=project_id is not None and project_id == self._workbench_project_id,
                 expanded=searching or self._expanded_projects.get(project_id, project_id == self._workbench_project_id),
                 theme=self._theme,
-                tooltip_name=tooltip_name,
             )
             group.expansion_changed.connect(self._remember_expansion)
             self._groups[project_id] = group
@@ -331,7 +322,9 @@ class SessionListWidget(QWidget):
 
     def _on_delete(self, session_id: str) -> None:
         row = self._rows.get(session_id)
-        name = row.name if row else session_id
+        if row is None:
+            return
+        name = session_display_name(row.name)
         reply = QMessageBox.question(
             self,
             "删除会话",

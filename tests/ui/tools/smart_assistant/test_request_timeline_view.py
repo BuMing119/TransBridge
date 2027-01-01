@@ -70,7 +70,7 @@ def test_formatter_reads_journal_item_deltas_and_handles_wait_operations():
 
 def test_dialog_pages_refreshes_and_reveals_only_explicit_plain_text_diagnostics():
     calls = []
-    injected = '<a href="https://example.invalid">unsafe</a>'
+    injected = '<a href="#example">unsafe</a>'
 
     def load(sequence):
         calls.append(sequence)
@@ -171,7 +171,14 @@ def test_timeline_buttons_are_independent_from_request_control(monkeypatch):
     assert timeline == [""]
     assert not view.timeline_request.isEnabled()
     request = SimpleNamespace(
-        request_id="request-a", goal="translate", status="open", items=[], effects=[], dispatches=[], pause_reasons=[]
+        request_id="request-a",
+        goal="translate",
+        status="open",
+        items=[],
+        effects=[],
+        dispatches=[],
+        pause_reasons=[],
+        agent_edit_sources=(),
     )
     view.display([request])
     view.timeline_request.click()
@@ -271,7 +278,40 @@ def test_session_timeline_stays_reachable_without_requests_or_pending_inputs():
     dialog = next(iter(management._timelines))
     try:
         _until(lambda: dialog.events.count() == 1)
-        assert "请求归属未通过校验" in dialog.events.item(0).text()
+        assert "未能接收这条消息" in dialog.events.item(0).text()
     finally:
         dialog.close()
         view.close()
+
+
+def test_real_check_states_remain_distinct_and_unknown_events_are_not_announced():
+    private = "private-run-id"
+    event = _event(
+        1,
+        operation="agent.terminal",
+        checks=[
+            {"goal": "术语检查", "status": "completed"},
+            {"goal": "人物语气检查", "status": "cancelled"},
+            {"goal": "称呼检查", "status": "failed"},
+        ],
+        references={"run_ids": [private]},
+        details={"api_key": "test-key-literal"},
+    )
+    dialog = RequestTimelineView(
+        lambda _: {"events": [_event(2, operation="internal"), event], "next_sequence": 2, "has_more": False}
+    )
+    dialog.resize(330, 400)
+    dialog.show()
+    try:
+        _until(lambda: not dialog._busy)
+        assert dialog.events.count() == 1
+        item = dialog.events.item(0)
+        label = item.text()
+        assert label == item.toolTip() == item.data(Qt.ItemDataRole.AccessibleTextRole)
+        assert "术语检查已结束" in label and "人物语气检查已停止" in label and "称呼检查失败" in label
+        assert private not in label and "生命周期" not in label and "test-key-literal" not in label
+        assert dialog.events.accessibleName() == "操作记录"
+        assert "test-key-literal" not in dialog.details.toPlainText()
+        assert dialog.events.horizontalScrollBar().maximum() == 0
+    finally:
+        dialog.close()

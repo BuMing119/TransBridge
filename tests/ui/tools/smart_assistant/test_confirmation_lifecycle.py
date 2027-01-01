@@ -332,7 +332,11 @@ def test_detached_plan_rejects_queued_confirmation_without_cancelling_existing_c
         parent.close()
 
 
-def test_active_plan_cancelled_child_closes_real_controller_without_restarting_model():
+def test_active_plan_cancelled_child_closes_real_controller_without_restarting_model(monkeypatch):
+    from transbridge.smart_assistant.tool_registry import ToolRegistry, ToolSpec
+
+    spec = ToolSpec("start_translation", "翻译", "翻译", {}, permission="write", require_confirmation=True)
+    monkeypatch.setattr(ToolRegistry, "_namespaced_tools", {"default": {spec.name: spec}})
     model_rounds = []
     controller = SessionController(on_llm_round_start=lambda: model_rounds.append(True))
     steps = [{"id": 1, "tool": "start_translation", "args": {}}]
@@ -350,9 +354,7 @@ def test_active_plan_cancelled_child_closes_real_controller_without_restarting_m
 
     assert controller.state is controller.State.IDLE
     assert model_rounds == [True]
-    assert "计划已取消" in messages[0]
-    assert "[CANCELLED]" in messages[0]
-    assert "[FAIL]" not in messages[0]
+    assert messages == ["计划已取消"]
     assert conversation.add_plan_result.call_args.kwargs["results"][0]["status"] == "cancelled"
     assert binding.engine is None
     engine._executor.shutdown.assert_called_once_with(wait=False)

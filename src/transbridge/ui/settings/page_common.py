@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PyQt6.QtWidgets import QFormLayout, QFrame, QLabel, QLineEdit, QWidget
+from PyQt6.QtWidgets import QFormLayout, QFrame, QLabel, QLineEdit, QSpinBox, QWidget
 
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 from transbridge.ui.foundation.components.review import style_readonly_field
@@ -80,6 +80,14 @@ def readonly_info_field(parent: QWidget | None = None) -> QLineEdit:
     return field
 
 
+def spin_box(minimum: int, maximum: int, value: int, parent) -> QSpinBox:
+    widget = QSpinBox(parent)
+    ComponentStyle.apply_static(widget, ComponentKind.INPUT)
+    widget.setRange(minimum, maximum)
+    widget.setValue(max(minimum, min(maximum, value)))
+    return widget
+
+
 __all__ = [
     "SettingsPage",
     "apply_if_present",
@@ -88,5 +96,6 @@ __all__ = [
     "section_divider",
     "section_heading",
     "signal_dirty",
+    "spin_box",
     "unavailable_page",
 ]

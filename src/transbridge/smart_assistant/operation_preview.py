@@ -137,7 +137,7 @@ def build_operation_previews(steps, context) -> tuple[OperationChangePreview, ..
                 identity = key.serialize() if key.original is not None else key.local_key
                 detail = f"词条状态：{STAGE_LABELS[before.stage]} → {STAGE_LABELS[edit.stage]}"
                 if review.agent is not None:
-                    detail += "\n调查依据：" + "、".join(review.agent.suggestions[index_in_review].reasons)
+                    detail += "\n修改理由：" + "、".join(review.agent.suggestions[index_in_review].reasons)
                 rows.append(ProposedEntry(identity, before.original, before.translation, edit.translation, detail))
             rows.extend(ProposedEntry(key, None, None, None, "未找到唯一词条") for key in review.prepared.missing)
             previews.append(OperationChangePreview(tool, tuple(rows), "执行前会再次核对此处的词条值。", True, review))

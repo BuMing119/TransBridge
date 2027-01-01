@@ -46,7 +46,7 @@ def has_agent_review(context):
 
 def has_investigation(request):
     # An answer-only investigation does not authorize edits through a sibling execution item.
-    return any(
+    return bool(request.agent_edit_sources) or any(
         d.delegation is not None and d.execution.request_revision == request.revision for d in request.dispatches
     )
 
@@ -90,7 +90,7 @@ class AgentEditReview:
     item_id: str
     suggestions: tuple[Suggestion, ...]
     materials: tuple
-    require_original_grant: Callable[[], None]
+    require_current: tuple[Callable[[], None], ...]
 
     def validate(self, gate, context, edits):
         _require_enabled(gate)
@@ -116,7 +116,8 @@ class AgentEditReview:
             )
         ):
             raise RequestError("EDIT_REVIEW_STALE", "调查建议与当前确认事项不一致。")
-        self.require_original_grant()
+        for check in self.require_current:
+            check()
         _check_baseline(context, edits, self.suggestions)
         materials = _materials(gate, request, state, self.suggestions)
         if self.materials != materials:
@@ -125,11 +126,17 @@ class AgentEditReview:
 
 def _materials(gate, request, state, suggestions):
     from transbridge.application.assistant_requests.agent_access import require_agent_access
+    from transbridge.application.assistant_requests.agent_edit_sources import edit_sources
     from transbridge.application.assistant_requests.agent_findings import require_choice
 
     for suggestion in suggestions:
         require_choice(request, state, suggestion)
     versions = {(ref["run_id"], ref["version"]) for s in suggestions for ref in s.refs}
+    if request.agent_edit_sources:
+        sources = edit_sources(gate.service, gate.context, request, state)
+        if not versions.issubset(request.agent_edit_sources):
+            raise RequestError("EDIT_REVIEW_STALE", "原检查与确认的建议不一致。")
+        return sources
     for run_id, version in versions:
         dispatch = require_agent_access(gate.service, gate.context, request.request_id, run_id, state=state)
         if dispatch.last_sequence != version or not dispatch.delegation.result_ref:
@@ -159,8 +166,13 @@ def prepare_agent_review(context, tool, args, prepared):
         suggestions = _resolve(gate, request, items, prepared.edits, translation_rows(args))
         _check_baseline(context, prepared.edits, suggestions)
         try:
-            scope = gate.service.agent_runtime.scope_for(gate.context, request)
-            scope.require_current()
+            state = gate.service.state(gate.context)
+            owners = [request]
+            if request.agent_edit_sources:
+                owners.extend(r for r in gate.service.requests(state) if r.request_id == request.related_to)
+            checks = tuple(gate.service.agent_runtime.scope_for(gate.context, r).require_current for r in owners)
+            for check in checks:
+                check()
         except (PermissionError, LookupError) as exc:
             raise RequestError("REQUEST_SCOPE_MISMATCH", "调查授权已失效，请重新核对。") from exc
         return AgentEditReview(
@@ -169,8 +181,8 @@ def prepare_agent_review(context, tool, args, prepared):
             request.lease_epoch,
             items[0],
             suggestions,
-            _materials(gate, request, gate.service.state(gate.context), suggestions),
-            scope.require_current,
+            _materials(gate, request, state, suggestions),
+            checks,
         )
 
 

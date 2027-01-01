@@ -235,6 +235,21 @@ def append_events(state, before, session_id, cause: EventCause | None = None) ->
         })
 
 
+def _check_outcomes(event, requests):
+    """Resolve labels within this request without storing source text in journal diagnostics."""
+    before = event["before"].get("dispatches", {})
+    after = event["after"].get("dispatches", {})
+    return [
+        {"goal": dispatch["delegation"]["goal"], "status": after[key]["status"]}
+        for request in requests
+        if request["request_id"] in event["request_ids"]
+        for dispatch in request.get("dispatches", ())
+        if dispatch.get("delegation")
+        and (key := dispatch["dispatch_id"]) in after
+        and after[key].get("status") != before.get(key, {}).get("status")
+    ]
+
+
 def read_events(state: dict, *, request_id=None, after_sequence=0, limit=100) -> dict:
     """Read a cursor page from already owner-checked Session state."""
     if type(after_sequence) is not int or after_sequence < 0 or type(limit) is not int or not 1 <= limit <= 200:
@@ -258,9 +273,12 @@ def read_events(state: dict, *, request_id=None, after_sequence=0, limit=100) ->
         selected.append(event)
         if len(selected) > limit:
             break
-    page = selected[:limit]
+    page = deepcopy(selected[:limit])
+    for event in page:
+        if event["operation"] == "agent.terminal":
+            event["checks"] = _check_outcomes(event, state.get("requests", ()))
     return {
-        "events": deepcopy(page),
+        "events": page,
         "next_sequence": page[-1]["sequence"] if page else after_sequence,
         "has_more": len(selected) > limit,
     }

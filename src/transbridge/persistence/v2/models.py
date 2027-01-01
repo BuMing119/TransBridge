@@ -87,15 +87,20 @@ class QuarantineResult:
 
 
 @dataclass(frozen=True, slots=True)
-class FutureSchemaResult:
+class UnsupportedSchemaResult:
     ref: EntityRef
     found_version: int
     supported_version: int = SCHEMA_VERSION
     read_only: bool = True
+    reason_code: str = "UNSUPPORTED_SCHEMA_READ_ONLY"
+
+
+@dataclass(frozen=True, slots=True)
+class FutureSchemaResult(UnsupportedSchemaResult):
     reason_code: str = "FUTURE_SCHEMA_READ_ONLY"
 
 
-LoadResult = LoadedRecord | QuarantineResult | FutureSchemaResult
+LoadResult = LoadedRecord | QuarantineResult | UnsupportedSchemaResult
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,5 +159,6 @@ __all__ = [
     "SchemaEnvelope",
     "SchemaValidationError",
     "SessionDto",
+    "UnsupportedSchemaResult",
     "VariantDto",
 ]

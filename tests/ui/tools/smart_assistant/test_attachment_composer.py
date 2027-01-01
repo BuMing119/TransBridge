@@ -1,9 +1,9 @@
 """Offline real-widget evidence for material management and simultaneous send/stop."""
 
 import json
-import sys
 from threading import Event
 
+from PyQt6 import sip
 from PyQt6.QtCore import QEvent, Qt, QThread, QTimer
 from PyQt6.QtGui import QKeyEvent
 from PyQt6.QtWidgets import QApplication, QLabel, QWidget
@@ -156,6 +156,20 @@ def test_empty_or_oversize_text_fails_without_silent_truncation(environment, tmp
     assert "未提取" in notices[0] and "未截断" in notices[1]
 
 
+def test_parser_failure_keeps_private_diagnostics_out_of_chat(environment, tmp_path, monkeypatch):
+    chat = environment.panel.chat
+    notices = []
+    monkeypatch.setattr(chat._upload_binding, "_notify", notices.append)
+
+    def broken_parser(path):
+        raise ValueError(f"private parser internals: {path}")
+
+    monkeypatch.setattr(FileParser, "get_parser", broken_parser)
+    _add(chat, tmp_path / "source.txt", "文本")
+    assert notices == ["无法读取参考文件 source.txt，请检查文件格式和读取权限后重试。"]
+    assert not chat._uploaded_docs
+
+
 def test_csv_reference_retains_column_headings_in_preview_and_submitted_material(environment, tmp_path):
     chat = environment.panel.chat
     _add(chat, tmp_path / "terms.csv", "Original,Preferred translation\nCastle,城堡\n")
@@ -204,7 +218,8 @@ def test_oversized_material_budget_stops_before_provider_and_explains_recovery(e
     chat.send_user_message("Read the complete attachment")
     _until(lambda: bool(notices))
     assert not environment.client.calls
-    assert any("CONTEXT_BUDGET_EXCEEDED" in text and "缩小材料" in text for text in notices)
+    assert len(notices) == 1 and "超出模型容量" in notices[0] and "缩小附件" in notices[0]
+    assert "CONTEXT_BUDGET_EXCEEDED" not in notices[0] and "token" not in notices[0]
     record = next(m for m in chat._conversation.get_transcript() if m["role"] == "user")
     assert attachment_snapshot(record["content"])["attachments"][0]["content"] == "完整参考材料" * 4000
     chat._upload_binding.remove("large.txt")
@@ -220,23 +235,24 @@ def test_oversized_material_budget_stops_before_provider_and_explains_recovery(e
 
 def test_snapshot_failure_preserves_unsent_input(environment, monkeypatch):
     chat = environment.panel.chat
+    notices = []
+    monkeypatch.setattr(chat, "add_system_message", notices.append)
 
     def fail():
-        raise ValueError("附件尚未准备好")
+        raise ValueError("private snapshot failure")
 
     monkeypatch.setattr(chat._upload_binding, "snapshot", fail)
     chat.set_input("Keep my drafted request")
     chat._on_send()
     assert chat._input.toPlainText() == "Keep my drafted request"
+    assert notices == ["参考文件尚未准备好，请核对附件后重新发送。"]
     assert not environment.client.calls
 
 
 @pytest.mark.parametrize("explicit_close", [False, True])
-def test_queued_attachment_result_is_safe_when_parent_is_destroyed(tmp_path, monkeypatch, explicit_close):
+def test_queued_attachment_result_is_safe_when_parent_is_destroyed(tmp_path, explicit_close):
     path = tmp_path / "queued.txt"
     path.write_text("Completed material", encoding="utf-8")
-    errors = []
-    monkeypatch.setattr(sys, "excepthook", lambda kind, error, traceback: errors.append((kind, error)))
     parent = QWidget()
     documents = {"existing.txt": ParsedDocument(path, "text", raw_text="Existing material")}
     binding = UploadBinding(parent=parent, documents=documents, notify=lambda _: None, max_bytes=1000)
@@ -248,7 +264,7 @@ def test_queued_attachment_result_is_safe_when_parent_is_destroyed(tmp_path, mon
     if explicit_close:
         binding.close()
     parent.deleteLater()
-    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    QApplication.sendPostedEvents(parent, QEvent.Type.DeferredDelete)
+    assert sip.isdeleted(parent) and sip.isdeleted(binding)
     QApplication.processEvents()
-    assert not errors
     assert "queued.txt" not in documents

@@ -67,7 +67,9 @@ def test_current_project_expands_with_variants_and_others_remain_browsable(sideb
     assert not sidebar._rows["b-terms"].isVisible()
     assert sidebar._rows["b-terms"].isEnabled()
     assert sidebar._rows["a-main"]._variant_label.full_text == "版本：稳定版"
-    assert sidebar._rows["a-preview"]._variant_label.full_text == "版本：preview-variant-id"
+    preview = sidebar._rows["a-preview"]
+    assert preview._variant_label.full_text == "版本：名称不可用"
+    assert "preview-variant-id" not in preview.accessibleDescription() + preview.toolTip()
     assert not sidebar._rows["a-main"].property("outsideWorkbench")
     assert sidebar._rows["a-preview"].property("outsideWorkbench")
     assert sidebar._rows["b-terms"].property("outsideWorkbench")
@@ -172,7 +174,8 @@ def test_unavailable_generated_project_id_displays_friendly_group_label_and_rema
     ])
     try:
         group = sidebar._groups["project-1eab6e123456"]
-        assert group.name == "已移除工程 · 1eab6e"
+        assert group.name == "工程名称不可用"
+        assert "1eab6e" not in group.header.toolTip() + group.header.accessibleName()
         sidebar._search_input.setText("project-1eab6e")
         assert list(sidebar._rows) == ["s-missing"]
     finally:

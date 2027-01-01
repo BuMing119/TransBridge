@@ -7,12 +7,18 @@ from transbridge.application.assistant_requests.models import RequestError
 from transbridge.application.security import diagnostic_exception_text
 
 from .reflexion.retry_executor import ToolRetryExecutor
+from .tool_logging import admission_denied, step_trace, tool_attempt
 from .tools.types import ToolResult
 
 
 def run_step(
     step, context, invoke, *, executor=None, retry_allowed=False, tool_schema=None, cancelled=None, on_retry=None
 ):
+    with step_trace(getattr(context, "assistant_gate", None), step):
+        return _run_step(step, context, invoke, executor, retry_allowed, tool_schema, cancelled, on_retry)
+
+
+def _run_step(step, context, invoke, executor, retry_allowed, tool_schema, cancelled, on_retry):
     context = copy(context)
     context.assistant_step_managed = True
     gate = getattr(context, "assistant_gate", None)
@@ -21,10 +27,10 @@ def run_step(
         try:
             handle = gate.begin_step(step["tool"], step.get("args", {}), retry_allowed=retry_allowed)
         except RequestError as error:
-            return _admission_failure(gate, error)
+            return admission_denied(step, tool_schema, _admission_failure(gate, error))
         except Exception as error:
             failure = RequestError("ADMISSION_PERSIST_FAILED", diagnostic_exception_text(error))
-            return _admission_failure(gate, failure)
+            return admission_denied(step, tool_schema, _admission_failure(gate, failure))
 
     def attempt(args):
         attempt_number = None
@@ -32,9 +38,21 @@ def run_step(
             try:
                 attempt_number = gate.attempt(handle, args, context)
             except RequestError as error:
-                return ToolResult.fail(str(error), error_category="permission", error_code=error.code)
+                result = ToolResult.fail(str(error), error_category="permission", error_code=error.code)
+                return admission_denied({**step, "args": args}, tool_schema, result)
         try:
-            raw = invoke(args, context)
+            with tool_attempt(
+                step["tool"],
+                args,
+                tool_schema,
+                attempt_number=attempt_number,
+                step_id=getattr(handle, "step_id", step.get("id")),
+                dispatch_id=getattr(gate, "dispatch_id", ""),
+            ) as log:
+                raw = invoke(args, context)
+                result = ToolRetryExecutor._normalize_result(raw)
+                if log:
+                    log.finish(result)
         except Exception as error:
             failure = ToolResult.fail(
                 diagnostic_exception_text(error), error_category="internal", error_code=type(error).__name__
@@ -42,7 +60,6 @@ def run_step(
             if handle is not None:
                 gate.attempt_finished(handle, attempt_number, failure)
             raise
-        result = ToolRetryExecutor._normalize_result(raw)
         if handle is not None:
             try:
                 gate.attempt_finished(handle, attempt_number, result)

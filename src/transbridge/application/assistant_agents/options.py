@@ -3,4 +3,4 @@
 
 
 class AgentOptionError(ValueError):
-    """An unavailable service or template. Never include a path, secret or raw configuration."""
+    """An unavailable service. Never include a path, secret or raw configuration."""

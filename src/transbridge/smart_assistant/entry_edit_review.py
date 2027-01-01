@@ -6,11 +6,15 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass
 from graphlib import TopologicalSorter
+import logging
+
+from transbridge.application.assistant_feedback import classify_failure, failure_text
 
 from .agent_edit_review import AgentEditReview, prepare_agent_review
 from .tools._editor_edits import PreparedEntryEdits, prepare_entry_edits
 
 EDIT_TOOLS = frozenset({"edit_translation", "set_stage"})
+logger = logging.getLogger(__name__)
 
 
 def _source(context):
@@ -66,7 +70,10 @@ def prepare_reviews(steps, context, collection):
             prepared = prepare_entry_edits(tool, args, context, collection, projected=projected)
             agent = prepare_agent_review(context, tool, args, prepared)
         except (ValueError, KeyError, TypeError, AttributeError) as error:
-            reviews[index] = str(error)
+            logger.info("无法准备词条修改预览 (%s)", type(error).__name__)
+            reviews[index] = failure_text(
+                classify_failure(error), fallback="无法确认这项修改，请重新核对词条和建议译文。"
+            )
             continue
         reviews[index] = EntryEditReview(tool, deepcopy(args), deepcopy(_source(context)), prepared, agent)
         updated = {edit.before.entry_key: edit.after for edit in prepared.edits}

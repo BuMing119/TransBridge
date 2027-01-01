@@ -37,7 +37,9 @@ def reconcile_outcome(binding, request_id):
     outcome, ok = QInputDialog.getItem(binding.facade, "核对执行结果", "已核实的结果", list(outcomes), editable=False)
     if not ok:
         return
-    reference, ok = QInputDialog.getMultiLineText(binding.facade, "核对依据", "填写检查过的文件、结果或回执及核对说明")
+    reference, ok = QInputDialog.getMultiLineText(
+        binding.facade, "核对依据", "请说明检查了哪个文件或哪项操作，以及看到的结果。"
+    )
     if not ok or not reference.strip():
         return
     binding.interrupt()
@@ -54,4 +56,4 @@ def reconcile_outcome(binding, request_id):
         )
         binding.management.sync_inputs()
     except Exception as exc:
-        binding.fail(str(exc))
+        binding.fail(exc)

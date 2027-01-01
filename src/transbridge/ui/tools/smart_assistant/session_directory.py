@@ -8,8 +8,8 @@ from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
 def scope_labels(project_id, variant_id):
     return {
-        "project_name": project_id or "未归属对话",
-        "variant_name": variant_id or "未绑定版本",
+        "project_name": "工程名称不可用" if project_id else "未归属对话",
+        "variant_name": "名称不可用" if variant_id else "未绑定版本",
         "available": bool(project_id and variant_id),
     }
 
@@ -20,7 +20,11 @@ def _read_directory(source, lookup):
     for row in rows:
         key = (row.get("project_id"), row.get("variant_id"))
         if key not in labels:
-            labels[key] = dict(lookup(*key) if lookup is not None else scope_labels(*key))
+            if lookup is not None:
+                labels[key] = dict(lookup(*key))
+            else:
+                labels[key] = scope_labels(*key)
+                labels[key].update({name: row[name] for name in ("project_name", "variant_name") if row.get(name)})
         row.update({name: value for name, value in labels[key].items() if name in {"project_name", "variant_name"}})
         if "available" not in row and "available" in labels[key]:
             row["available"] = labels[key]["available"]

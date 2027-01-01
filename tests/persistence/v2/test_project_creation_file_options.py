@@ -147,6 +147,7 @@ def test_no_matching_translation_is_reported_after_success(creation, tmp_path):
     coordinator.create()
     assert coordinator.state.phase is GuidedDraftPhase.COMPLETED, coordinator.state.diagnostic_message
     assert len(coordinator.state.completion_notes) == 1
+    assert path.name in coordinator.state.completion_notes[0]
     assert "未产生更新" in coordinator.state.completion_notes[0]
 
 

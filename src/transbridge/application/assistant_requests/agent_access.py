@@ -53,6 +53,23 @@ def require_agent_access(service, context, request_id, run_id, *, state=None) ->
     return dispatch
 
 
+def require_result_access(service, context, request_id, run_id, *, state):
+    """Only derived edit pages and their history may use the restricted follow-up grant."""
+    from .agent_edit_sources import edit_sources
+
+    request = next((r for r in service.requests(state) if r.request_id == request_id), None)
+    if request and request.agent_edit_sources:
+        if any(entry["request_id"] == request.related_to for entry in state.get("request_archives", ())):
+            from .archival import hydrate_request_state
+
+            state = hydrate_request_state(state, context.session_id, service.transcript_store)
+        for dispatch in edit_sources(service, context, request, state):
+            if dispatch.run_id == run_id:
+                return dispatch
+        raise _denied()
+    return require_agent_access(service, context, request_id, run_id, state=state)
+
+
 def _source(context, dispatch):
     return {
         "owner_id": context.owner_id,
@@ -103,7 +120,7 @@ def require_page_access(service, context, request_id, state, record):
     for source in sources:
         if not isinstance(source, dict):
             raise _denied()
-        dispatch = require_agent_access(service, context, request_id, source.get("run_id"), state=state)
+        dispatch = require_result_access(service, context, request_id, source.get("run_id"), state=state)
         if _source(context, dispatch) != source:
             raise _denied()
     return sources
@@ -134,7 +151,7 @@ def bind_page_sources(service, context, request, state, receipt, value, history)
         else:
             return
         sources = [
-            _source(context, require_agent_access(service, context, request.request_id, run, state=state))
+            _source(context, require_result_access(service, context, request.request_id, run, state=state))
             for run in runs
         ]
     if sources:

@@ -107,6 +107,28 @@ def test_success_adapters_keep_disabled_and_missing_configuration_neutral(monkey
     assert connection_checks.check_embedding_connection(SimpleNamespace()).level == "info"
 
 
+def test_connection_failure_at_settings_preserves_reason_but_no_provider_details(layout_app, monkeypatch):
+    def fail(*_args, **_kwargs):
+        raise ConnectionError("private endpoint and key")
+
+    monkeypatch.setattr("transbridge.infra.llm_client.create_llm_client", lambda _: SimpleNamespace(chat=fail))
+    config = LLMConfig(api_key="synthetic", model="test")
+    button, status = QPushButton("测试连接"), QLabel()
+    controller = SettingsConnectionController(
+        button, status, lambda: connection_checks.llm_operation(config), idle_text="测试连接"
+    )
+    try:
+        assert controller.start()
+        _wait(layout_app, lambda: not controller.is_running)
+        assert status.text() == status.accessibleDescription() == "网络连接中断，未能验证连接。请检查网络后重试。"
+        assert button.isEnabled() and status.property("tbStatusId") == "error"
+    finally:
+        controller.close()
+        _wait(layout_app, lambda: not connection_checks._ACTIVE_WORKERS and not get_api_worker_registry().busy)
+        button.close()
+        status.close()
+
+
 def test_embedding_and_paratranz_only_report_success_after_a_completed_check(monkeypatch):
     from transbridge.infra import embedding_client
     from transbridge.paratranz.api import paratranz_user_api

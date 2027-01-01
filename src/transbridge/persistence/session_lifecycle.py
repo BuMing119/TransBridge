@@ -9,7 +9,6 @@ from threading import RLock
 from typing import Protocol, runtime_checkable
 
 from transbridge.application.contracts import DomainError, ErrorCategory, RequestContext
-from transbridge.application.sessions.legacy_owner import session_snapshot_for_context
 from transbridge.application.sessions.models import SessionSnapshot
 
 from .v2.ids import SessionRef
@@ -34,7 +33,7 @@ class V2SessionSnapshotRepository:
                     "SESSION_RECORD_UNAVAILABLE",
                     "The Session record is unavailable or read-only.",
                 )
-            return session_snapshot_for_context(result.value, ref, context)
+            return SessionSnapshot.from_dto(result.value, ref)
 
     def save(
         self,

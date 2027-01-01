@@ -6,7 +6,13 @@ from uuid import uuid4
 
 import pytest
 
-from transbridge.application.assistant_requests.models import ItemKind, RequestItem, RequestStatus, UserRequest
+from transbridge.application.assistant_requests.models import (
+    ItemKind,
+    RequestError,
+    RequestItem,
+    RequestStatus,
+    UserRequest,
+)
 from transbridge.application.contracts import RequestContext
 from transbridge.bootstrap.persistence import build_persistence_v2_services
 from transbridge.smart_assistant.request_execution import RequestExecutionGate
@@ -578,7 +584,25 @@ def test_saved_result_query_ignores_missing_selection_but_keeps_authorization(se
     assert query(result_ids[1]).error_code == "TASK_RESULT_UNAVAILABLE"
     assert query(result_ids[2]).error_code == "TASK_RESULT_UNAVAILABLE"
     service.scheduler.release(gate.admission)
-    assert query(result_ids[0]).error_code == "TURN_LEASE_STALE"
+    if prepared:
+        with pytest.raises(RequestError, match="TURN_LEASE_STALE"):
+            query(result_ids[0])
+    else:
+        assert query(result_ids[0]).error_code == "TURN_LEASE_STALE"
+
+
+@pytest.mark.parametrize("plan", [False, True])
+@pytest.mark.parametrize(
+    "invalid", [{"tool": "unadmitted"}, {"tool": "request_test_write", "args": {"owner_id": "forged"}}]
+)
+def test_unadmitted_step_blocks_the_entire_proposal_before_preparing_effects(setup, plan, invalid):
+    _, _, gate, _, _ = setup
+    register(lambda *_: pytest.fail("write executed"))
+    validate = gate.validate_proposal if plan else gate.prepare_steps
+    with pytest.raises(RequestError, match="REQUEST_PROTOCOL_INVALID"):
+        validate([{"tool": "request_test_write"}, invalid])
+    assert not gate.current_request().effects
+    assert not gate.current_request().dispatches
 
 
 def test_tool_request_scope_contract_cannot_exempt_modifying_tools():

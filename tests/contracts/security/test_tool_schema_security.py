@@ -152,32 +152,13 @@ def test_json_schema_diagnostics_are_field_level_complete_and_do_not_copy_values
     assert "secret-value" not in json.dumps(list(issues.values()), ensure_ascii=False)
 
 
-def test_registered_agent_wildcards_resolve_only_after_tools_are_loaded() -> None:
-    from transbridge.smart_assistant.agents.agent_registry import AgentRegistry
-    from transbridge.smart_assistant.tools import register_all
-
-    AgentRegistry.init_presets()
-    register_all()
-
-    editor = AgentRegistry.get("editor")
-    assert editor is not None
-    assert isinstance(editor.tools, tuple)
-    assert editor.tools
-    assert not any(name.endswith(":*") for name in editor.tools)
-    assert set(editor.tools) == {
-        spec.name for spec in ToolRegistry.list_namespace("editor") if spec.available and not spec.deprecated
-    }
-
-
-def test_register_all_is_idempotent_after_agent_and_tool_freeze() -> None:
-    from transbridge.smart_assistant.agents.agent_registry import AgentRegistry
+def test_register_all_is_idempotent() -> None:
     from transbridge.smart_assistant.tools import register_all
 
     register_all()
     before_tools = {
         namespace: tuple(spec.name for spec in specs) for namespace, specs in ToolRegistry.list_all_namespaces().items()
     }
-    before_agents = tuple(agent.agent_id for agent in AgentRegistry.list_all())
 
     register_all()
 
@@ -185,7 +166,6 @@ def test_register_all_is_idempotent_after_agent_and_tool_freeze() -> None:
         namespace: tuple(spec.name for spec in specs) for namespace, specs in ToolRegistry.list_all_namespaces().items()
     }
     assert after_tools == before_tools
-    assert tuple(agent.agent_id for agent in AgentRegistry.list_all()) == before_agents
 
 
 def test_absolute_path_under_grant_is_allowed(tmp_path: Path) -> None:

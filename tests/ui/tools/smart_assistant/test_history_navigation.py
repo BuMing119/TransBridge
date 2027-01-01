@@ -163,9 +163,26 @@ def test_historical_tool_messages_never_recreate_execution_controls(environment)
     view._history.provider = lambda: saved
     assert view.search_history("secret routing prose") == 0
     assert view.jump_to_message("proposal")
-    assert view.search_history("Previously cancelled") == 1
+    assert view.search_history("Previously cancelled") == 0
+    assert view.search_history("raw internal payload") == 0
     controls = [button.text() for widget in view._page_widgets for button in widget.findChildren(QPushButton)]
     assert not any("执行" in text or "确认" in text or "重试" in text for text in controls)
+
+
+def test_copy_and_accessibility_preserve_user_literals_when_technical_receipts_are_hidden(environment):
+    environment.binding.set_active(False)
+    chat, view = environment.panel.chat, environment.panel.chat._message_list
+    literal = '【工具执行结果】 None {"run_id":"example-id"} RuntimeError'
+    view.clear()
+    chat.load_history([
+        {"role": "user", "message_id": "input", "content": literal},
+        {"role": "tool", "message_id": "tool", "content": literal, "display_summary": literal},
+    ])
+    assert len(view._owned_widgets) == 1
+    bubble = view._owned_widgets[0]
+    assert bubble.role == "user" and bubble.accessibleDescription() == literal
+    bubble.copy_button.click()
+    assert QApplication.clipboard().text() == literal
 
 
 def test_copy_uses_full_markdown_and_clear_invalidates_page_search(environment):

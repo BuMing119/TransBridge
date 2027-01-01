@@ -10,7 +10,6 @@ import logging
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .agents import AgentInstance, AgentRegistry, AgentSpec
     from .chat_worker import ChatWorker
     from .checkpoint_manager import CheckpointManager
     from .condition_evaluator import ConditionEvaluator
@@ -54,9 +53,6 @@ __all__ = [
     "ToolSpec",
     "ContextBuilder",
     "build_system_prompt",
-    "AgentSpec",
-    "AgentInstance",
-    "AgentRegistry",
     "GraphSpec",
     "ActionNode",
     "ConditionNode",
@@ -96,9 +92,6 @@ _SYMBOL_MODULES: dict[str, str] = {
     "ToolSpec": ".tool_registry",
     "ContextBuilder": ".context_builder",
     "build_system_prompt": ".prompts",
-    "AgentSpec": ".agents",
-    "AgentInstance": ".agents",
-    "AgentRegistry": ".agents",
     "GraphSpec": ".graph_types",
     "ActionNode": ".graph_types",
     "ConditionNode": ".graph_types",

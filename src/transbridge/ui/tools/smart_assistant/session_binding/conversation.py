@@ -19,11 +19,13 @@ class ConversationBinding:
         session_binding,
         system_message,
         observability_visible,
+        response_failed=None,
     ) -> None:
         self._controller = controller
         self._task_binding = task_binding
         self._session_binding = session_binding
         self._system_message = system_message
+        self._response_failed = response_failed or system_message
         self._observability_visible = observability_visible
         self._closed = False
 
@@ -40,9 +42,13 @@ class ConversationBinding:
             return
         try:
             self._controller().handle_llm_response(parsed)
-        except Exception:
-            logger.error("SessionController.handle_llm_response 异常", exc_info=True)
-            self._system_message("内部错误：响应处理失败，请重试")
+        except Exception as error:
+            from transbridge.application.security import diagnostic_exception_text
+
+            logger.error("Could not apply assistant response: %s", diagnostic_exception_text(error))
+            self._controller().handle_round_interrupted()
+            self._response_failed("未能处理这项操作，请核对工程和操作记录。")
+            return
         try:
             self._session_binding().auto_save(parsed)
         except Exception:

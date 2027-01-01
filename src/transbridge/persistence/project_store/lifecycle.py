@@ -11,6 +11,7 @@ from threading import RLock
 
 from transbridge.application.contracts import Diagnostic, DiagnosticSeverity, ErrorCategory
 from transbridge.application.projects.models import LifecycleActivation, LifecycleProjectUpdate, LifecycleSave
+from transbridge.application.projects.operation_log import storage_write
 from transbridge.application.projects.provisioning_models import ProjectProvisioningCommit
 from transbridge.application.projects.save_changes import project_needs_encoding_defaults
 from transbridge.persistence.terminology.project_selection import decode_selection
@@ -129,11 +130,9 @@ class ProjectLifecycleStore:
             )
             connection.execute("UPDATE project SET settings = ?", (project_settings(commit.project),))
 
-        publish_project(
-            self.projects.store_for(project_id).path,
-            populate,
-            publication=self.catalog.publish_name(data["name"]),
-        )
+        path = self.projects.store_for(project_id).path
+        with storage_write(commit, path, creating=True):
+            publish_project(path, populate, publication=self.catalog.publish_name(data["name"]))
         self.baselines.register(commit.project_ref, commit.variant_ref, commit.baselines, allow_empty=True)
         return self._publish_pointer(project_id, token)
 
@@ -148,7 +147,8 @@ class ProjectLifecycleStore:
             _write_project(connection, project)
 
     def _save(self, save: LifecycleSave) -> None:
-        with self._connection(save.project) as connection:
+        path = self.projects.store_for(ProjectId(save.project.envelope.identity)).path
+        with storage_write(save, path), project_connection(path, write=True) as connection:
             _verify_project(connection, save.project, save.expected_persisted_project_revision)
             snapshot = save.variant
             project_changed = save.project.envelope.revision != save.expected_persisted_project_revision

@@ -110,9 +110,8 @@ class RequestExecutionGate:
             self.service.scheduler.validate(self.admission)
             require_open(request, self.admission.request_revision)
 
-    def before(self, tool_name: str, args: dict, execution_context) -> EffectHandle:
-        from .tool_registry import ToolRegistry
-
+    @staticmethod
+    def _validate_arguments(tool_name: str, args: dict) -> None:
         if tool_name in CONTROL_TOOLS:
             raise RequestError("REQUEST_PROTOCOL_INVALID", "control calls cannot execute as business tools")
         if set(args) & {
@@ -127,6 +126,11 @@ class RequestExecutionGate:
             "step_id",
         }:
             raise RequestError("REQUEST_PROTOCOL_INVALID", "model arguments cannot supply execution ownership")
+
+    def before(self, tool_name: str, args: dict, execution_context) -> EffectHandle:
+        from .tool_registry import ToolRegistry
+
+        self._validate_arguments(tool_name, args)
         request = self.current_request()
         self._validate(request, tool_name)
         self._validate_scope(request, execution_context, tool_name)
@@ -139,24 +143,9 @@ class RequestExecutionGate:
         if spec is None:
             raise RequestError("REQUEST_PROTOCOL_INVALID", "tool is not registered")
         is_write = spec.permission != "read"
-        if is_write:
-            if self.service.undo is None:
-                raise RequestError("UNDO_STORAGE_UNAVAILABLE", "助手撤销服务未配置，操作未开始")
-            if not request.work_round_id:
-                raise RequestError("UNDO_ROUND_SOURCE_MISSING", "旧任务缺少工作轮次，请发送新的继续指令后再执行修改")
         if not is_write:
             return EffectHandle("", tool_name)
-        items = tuple(
-            i.item_id
-            for i in request.items
-            if i.item_id in self.admission.ready_item_ids and i.kind == ItemKind.EXECUTION
-        )
-        if not items:
-            if is_write:
-                raise RequestError("REQUEST_PROTOCOL_INVALID", "question-only turn cannot perform writes")
-            return EffectHandle("", tool_name)
-        if len(items) != 1:
-            raise RequestError("REQUEST_TARGET_AMBIGUOUS", "execute one acceptance item at a time")
+        items = self._write_items(request)
         effect_id = uuid4().hex
         execution = AssistantExecutionRef(
             request.request_id,
@@ -210,15 +199,47 @@ class RequestExecutionGate:
         self._contexts[effect_id] = execution_context
         return handle
 
-    def prepare_steps(self, steps: list[dict]) -> None:
-        """Stage a batch; waiting for confirmation must not create a running dispatch."""
+    def _write_items(self, request):
+        if self.service.undo is None:
+            raise RequestError("UNDO_STORAGE_UNAVAILABLE", "助手撤销服务未配置，操作未开始")
+        if not request.work_round_id:
+            raise RequestError("UNDO_ROUND_SOURCE_MISSING", "旧任务缺少工作轮次，请发送新的继续指令后再执行修改")
+        items = tuple(
+            i.item_id
+            for i in request.items
+            if i.item_id in self.admission.ready_item_ids and i.kind == ItemKind.EXECUTION
+        )
+        if not items:
+            raise RequestError("REQUEST_PROTOCOL_INVALID", "question-only turn cannot perform writes")
+        if len(items) != 1:
+            raise RequestError("REQUEST_TARGET_AMBIGUOUS", "execute one acceptance item at a time")
+        return items
+
+    def validate_proposal(self, steps: list[dict]) -> None:
+        """Check the whole batch before review, including steps nested in a plan."""
+        from transbridge.application.assistant_requests.operation_confirmation import operation_confirmation
+
+        from .tool_registry import ToolRegistry
+
         if not steps:
             raise RequestError("REQUEST_PROTOCOL_INVALID", "business step batch must not be empty")
+        request = self.current_request()
         for step in steps:
             if step.get("tool") not in self.admission.allowed_tools or step.get("tool") in CONTROL_TOOLS | {
                 "propose_plan"
             }:
                 raise RequestError("REQUEST_PROTOCOL_INVALID", "control or unadmitted tool in business batch")
+            name = step["tool"]
+            self._validate_arguments(name, step.get("args", {}))
+            self._validate(request, name)
+            spec = ToolRegistry.get(name)
+            operation_confirmation(name, step.get("args", {}), spec)
+            if spec.permission != "read":
+                self._write_items(request)
+
+    def prepare_steps(self, steps: list[dict]) -> None:
+        """Stage a batch; waiting for confirmation must not create a running dispatch."""
+        self.validate_proposal(steps)
         self._prepared_step_specs = tuple((str(step["tool"]), digest(step.get("args", {}))) for step in steps)
         from .tool_registry import ToolRegistry
 
@@ -387,6 +408,8 @@ class RequestExecutionGate:
         partial = bool(getattr(result, "partial", False) or getattr(result, "truncated", False))
         receipt = json.dumps({"tool": handle.tool_name, "result": result.to_dict()}, ensure_ascii=False, sort_keys=True)
         status = EffectStatus.SUCCEEDED if success else EffectStatus.FAILED
+        if getattr(result, "error_code", None) == "OUTCOME_UNKNOWN":
+            status = EffectStatus.OUTCOME_UNKNOWN
         try:
             self.service.update_request(
                 self.context,
@@ -397,12 +420,13 @@ class RequestExecutionGate:
                     status=status,
                     receipt=receipt,
                     sequence=effect.last_sequence + 1,
-                    item_complete=not partial,
+                    item_complete=not partial and status != EffectStatus.OUTCOME_UNKNOWN,
                     satisfy_item=False,
                 ),
             )
         finally:
-            self.resources.release(handle.effect_id)
+            if status != EffectStatus.OUTCOME_UNKNOWN:
+                self.resources.release(handle.effect_id)
 
     def failed(self, handle: EffectHandle, error: Exception) -> None:
         if not handle.effect_id:

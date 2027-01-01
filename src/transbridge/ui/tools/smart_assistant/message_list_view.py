@@ -1,14 +1,14 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 from __future__ import annotations
 
-from PyQt6.QtCore import QObject, QTimer
+from PyQt6.QtCore import QObject, Qt, QTimer
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QScrollArea, QWidget
 
 from .history_navigation import HistoryNavigation
 from .message_bubble import MessageBubble
 from .message_history_view import MessageHistory, visible_record
 from .message_scroll import MessageScrollFollowing
-from .theme_support import CARD_STRUCTURE_STYLE, SmartAssistantTheme
+from .theme_support import CARD_STRUCTURE_STYLE, QUIET_BUTTON_STYLE, SmartAssistantTheme
 from .thinking_indicator import ThinkingIndicator
 
 
@@ -22,14 +22,16 @@ class _SystemMessageFrame(QFrame):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(8, 4, 8, 4)
         self._label = QLabel(text)
+        self._label.setTextFormat(Qt.TextFormat.PlainText)
         self._label.setWordWrap(True)
-        layout.addWidget(self._label)
+        layout.addWidget(self._label, 1)
         self.apply_theme(theme)
 
     def apply_theme(self, theme: SmartAssistantTheme) -> None:
         theme.apply_semantic(self, self._state, background=True)
         theme.apply_semantic(self._label, self._state)
         theme.mark_status(self, self._text, self._state)
+        self.setAccessibleDescription(self._text)
 
 
 def _history_record(widget):
@@ -137,6 +139,25 @@ class MessageListView(QObject):
         if not self._closed:
             self.add_widget(_SystemMessageFrame(text, theme=self._theme))
 
+    def add_retry(self, text, retry):
+        if self._closed:
+            return None
+        frame = _SystemMessageFrame(text, theme=self._theme)
+        button = QPushButton("重试")
+        button.setStyleSheet(QUIET_BUTTON_STYLE)
+        button.setAccessibleName("重试未完成的请求")
+        button.setAccessibleDescription(text)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        frame.layout().addWidget(button)
+
+        def clicked():
+            button.setEnabled(False)
+            retry()
+
+        button.clicked.connect(clicked)
+        self.add_widget(frame)
+        return button
+
     def load_history(self, messages: list[dict]) -> None:
         if self._closed:
             return
@@ -156,10 +177,7 @@ class MessageListView(QObject):
                 if content:
                     bubble = MessageBubble(content, "assistant", theme=self._theme)
             elif role == "user":
-                if content.startswith("【工具执行结果") or content.startswith("【计划执行完成】"):
-                    bubble = _SystemMessageFrame(content, theme=self._theme)
-                else:
-                    bubble = MessageBubble(content, "user", theme=self._theme)
+                bubble = MessageBubble(content, "user", theme=self._theme)
             elif role == "system":
                 bubble = _SystemMessageFrame(content, theme=self._theme)
             if bubble is not None:

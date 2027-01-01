@@ -16,6 +16,46 @@ class RequestError(ValueError):
         super().__init__(f"{code}: {detail}")
 
 
+@dataclass(frozen=True, slots=True)
+class ModelBinding:
+    """Local reference to one effective preset version. No provider settings or credentials."""
+
+    preset_id: str
+    revision: int
+    name: str
+    account_id: str
+
+    def __post_init__(self):
+        if (
+            type(self.revision) is not int
+            or self.revision < 0
+            or not all(isinstance(s, str) and s.strip() for s in (self.preset_id, self.name, self.account_id))
+        ):
+            raise RequestError("REQUEST_PROTOCOL_INVALID", "模型预设引用无效，请重新选择。")
+
+    @classmethod
+    def capture(cls, choice) -> ModelBinding:
+        return cls(choice.preset_id, choice.revision, choice.name, choice.account_id)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict | None) -> ModelBinding | None:
+        if data is None:
+            return None
+        try:
+            return cls(**data)
+        except TypeError as exc:
+            raise RequestError("REQUEST_PROTOCOL_INVALID", "无法读取已保存的模型预设引用。") from exc
+
+
+def same_account(left: ModelBinding | None, right: ModelBinding | None) -> bool:
+    if left is None or right is None:
+        return left is right
+    return left.account_id == right.account_id
+
+
 def digest(value: Any) -> str:
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
 
@@ -184,13 +224,12 @@ class Delegation:
     tools: tuple[str, ...]
     skills: tuple[str, ...] = ()
     result_ref: str = ""
-    template: str = ""
-    template_version: str = ""
     service_id: str = ""
     config_revision: int = 0
     output: str = ""
     resumed_from: str = ""
     resume_source: str = ""
+    model_display_name: str = ""
 
     @classmethod
     def from_dict(cls, data: dict) -> Delegation:
@@ -216,9 +255,8 @@ class Delegation:
             or any(
                 not isinstance(value, str)
                 for value in (
-                    result.template,
-                    result.template_version,
                     result.service_id,
+                    result.model_display_name,
                     result.output,
                     result.resumed_from,
                     result.resume_source,
@@ -226,7 +264,6 @@ class Delegation:
             )
             or type(result.config_revision) is not int
             or result.config_revision < 0
-            or bool(result.template) != bool(result.template_version)
             or bool(result.resumed_from) != bool(result.resume_source)
             or type(result.lease_epoch) is not int
             or result.lease_epoch < 0
@@ -262,7 +299,7 @@ class ExecutionDispatch:
             values[key] = tuple(data.get(key, ()))
         values["step_attempts"] = tuple(StepAttempt(**v) for v in data.get("step_attempts", ()))
         values["step_receipts"] = tuple(StepReceipt(**v) for v in data.get("step_receipts", ()))
-        if "delegation" in values:
+        if values.get("delegation") is not None:
             values["delegation"] = Delegation.from_dict(values["delegation"])
             if (
                 not values.get("job_id")
@@ -298,8 +335,20 @@ class UserRequest:
     automatic_turns: int = 0
     execution_version_json: str = ""
     work_round_id: str = ""
+    model_binding: ModelBinding | None = None
+    agent_edit_sources: tuple[tuple[str, int], ...] = ()
 
     def __post_init__(self) -> None:
+        if self.agent_edit_sources and (
+            not self.related_to
+            or not self.source_message_ids
+            or len(dict(self.agent_edit_sources)) != len(self.agent_edit_sources)
+            or any(
+                not isinstance(run, str) or not run or type(version) is not int or version < 0
+                for run, version in self.agent_edit_sources
+            )
+        ):
+            raise RequestError("REQUEST_PROTOCOL_INVALID", "修改建议的来源无效")
         if not self.request_id or not self.session_id or not self.goal.strip() or not self.items or self.revision < 1:
             raise RequestError("REQUEST_PROTOCOL_INVALID", "request identity, goal and items are required")
         ids = {item.item_id for item in self.items}
@@ -334,32 +383,15 @@ class UserRequest:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        data = asdict(self)
-        # A null field breaks older readers and changes archived request checksums.
-        for dispatch in data["dispatches"]:
-            if dispatch["delegation"] is None:
-                del dispatch["delegation"]
-            else:
-                grant = dispatch["delegation"]
-                for optional in (
-                    "template",
-                    "template_version",
-                    "service_id",
-                    "config_revision",
-                    "output",
-                    "resumed_from",
-                    "resume_source",
-                ):
-                    if not grant[optional]:
-                        del grant[optional]
-        return data
+        return asdict(self)
 
     @classmethod
     def from_dict(cls, data: dict) -> UserRequest:
         values = dict(data)
+        values["model_binding"] = ModelBinding.from_dict(values.get("model_binding"))
         for key in ("constraints", "source_message_ids", "pause_reasons"):
             values[key] = tuple(values.get(key, ()))
-        for key in ("scope", "applied_events"):
+        for key in ("scope", "applied_events", "agent_edit_sources"):
             values[key] = tuple(tuple(pair) for pair in values.get(key, ()))
         for key, factory in (
             ("items", RequestItem),

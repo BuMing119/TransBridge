@@ -2,6 +2,13 @@
 """Read-only user-task summaries, joining background work by authoritative identities."""
 
 
+def task_name(task):
+    metadata = task.get("metadata", {})
+    if name := metadata.get("display_name") or metadata.get("name"):
+        return str(name)
+    return {"translation": "翻译", "polish": "润色", "write": "写回"}.get(metadata.get("type"), "后台任务")
+
+
 def related_tasks(request, tasks):
     identities = {(d.job_id, d.run_id) for d in request.dispatches if d.job_id and d.run_id}
     return tuple(
@@ -16,6 +23,8 @@ def task_progress_text(tasks):
     lines = []
     phases = {
         "preparing": "准备中",
+        "queued": "等待中",
+        "cancelling": "正在取消",
         "translating": "翻译中",
         "running": "处理中",
         "saving": "保存中",
@@ -29,10 +38,10 @@ def task_progress_text(tasks):
         status = task.get("status")
         phase = str(
             status
-            if status in {"paused", "completed", "failed", "cancelled"}
+            if status in {"paused", "completed", "failed", "cancelled", "cancelling"}
             else progress.get("phase") or status or "处理中"
         )
-        label = phases.get(phase, phase)
+        label = phases.get(phase, phases.get(status, "进度未知"))
         current, total = progress.get("current", 0), progress.get("total", 0)
         count = f" · {current}/{total}" if isinstance(total, (int, float)) and total > 0 else ""
         lines.append(label + count)

@@ -53,10 +53,10 @@ def clear_chat(facade):
             binding.inputs.failures.pop(context.session_id, None)
             binding.refresh()
 
-    def failed(error):
+    def failed(_error):
         if current():
             binding.inputs.clearing = False
-            facade.add_system_message(f"清空未能保存，原对话已保留，请重试：{error}")
+            facade.add_system_message("未能确认清空结果。当前窗口仍保留原对话，请先核对会话记录。")
 
     binding.background.submit(
         lambda: clear_conversation(binding.service, context, history), cleared, context=context, failed=failed

@@ -138,7 +138,7 @@ class _AnswerClient:
 
 
 @pytest.fixture
-def environment(tmp_path, monkeypatch):
+def environment(tmp_path, monkeypatch, own_window):
     from transbridge.smart_assistant.tool_registry import ToolRegistry, ToolSpec
     from transbridge.smart_assistant.tools.base import ToolResult
 
@@ -146,8 +146,9 @@ def environment(tmp_path, monkeypatch):
     namespaces.setdefault("default", {})["get_statistics"] = ToolSpec(
         "get_statistics",
         "Statistics",
-        "Read statistics",
+        "Read restricted statistics",
         {},
+        require_confirmation=True,
         execute=lambda _args, _context: ToolResult(success=True, message="Offline statistics"),
     )
     monkeypatch.setattr(ToolRegistry, "_namespaced_tools", namespaces)
@@ -190,6 +191,9 @@ def environment(tmp_path, monkeypatch):
                 session_projection=services.session_projection,
                 runtime_context=RequestContext("owner"),
             )
+            # processEvents() alone can leave a hidden panel and its app-wide
+            # focus subscriptions alive until the next test enters qWait().
+            own_window(panel)
             _until(lambda: bool(setup_errors) or (panel.chat.session_ready and panel._workspace.ready()))
             assert not setup_errors, "\n".join(setup_errors)
             panel.chat.add_system_prompt("Offline request integration context")
@@ -231,7 +235,6 @@ def environment(tmp_path, monkeypatch):
             if binding is None:
                 binding = panel.chat._request_binding
             panel.dispose()
-            panel.deleteLater()
         if binding is not None:
             binding._queue.shutdown(wait=True)
         services.close()
@@ -452,6 +455,13 @@ def test_summary_generation_failure_waits_without_failing_business_request(envir
     assert not _requests(environment)[0].terminal
     assert not environment.client.calls
     assert _stored_context(environment, request) is None
+    wait = environment.service.state(environment.binding.context)["context_waits"][request.request_id]
+    assert "injected" not in wait["message"] and wait["code"] not in wait["message"]
+    _until(lambda: request.request_id in environment.binding.view.context_waits)
+    assert wait["message"] in environment.binding.view.items.item(0).text()
+    assert all(
+        wait["message"] not in row["content"] for row in environment.panel.chat._message_list._history_snapshot()
+    )
 
 
 def test_new_unsaved_tool_result_uses_same_history_for_summary_generation_and_consumption(environment):
@@ -993,8 +1003,9 @@ def test_immediate_ignore_waits_for_busy_release_without_blocking_or_losing_inte
     if receipt_failure:
         _until(lambda: binding._user_stopped and not binding.confirmations._release_waiters)
         assert request.request_id in environment.service.state(binding.context)["confirmations"]
-        diagnostics = [(text, thread) for text, thread in messages if "injected interrupted-step" in text]
-        assert diagnostics and all(thread is _APP.thread() for _, thread in diagnostics)
+        assert all("injected interrupted-step" not in text for text, _ in messages)
+        notices = [thread for text, thread in messages if "操作记录" in text]
+        assert notices == [_APP.thread()]
         lease = scheduler.acquire_routing(binding.context.session_id, binding.view_id)
         assert lease is not None
         scheduler.release(lease)
@@ -1107,7 +1118,7 @@ def test_request_list_restores_confirmation_after_new_question_and_retains_real_
 
     namespaces = {name: dict(specs) for name, specs in ToolRegistry._namespaced_tools.items()}
     namespaces.setdefault("default", {})["get_statistics"] = ToolSpec(
-        "get_statistics", "Statistics", "Read statistics", {}, execute=execute
+        "get_statistics", "Statistics", "Read restricted statistics", {}, execute=execute, require_confirmation=True
     )
     monkeypatch.setattr(ToolRegistry, "_namespaced_tools", namespaces)
     environment.panel.chat.send_user_message("Inspect A")

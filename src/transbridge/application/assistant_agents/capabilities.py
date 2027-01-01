@@ -24,13 +24,11 @@ class SkillSnapshot:
     allowed: tuple[str, ...] | None
 
 
-def resolve_capabilities(*, requested, parent, available, skills=(), template=None) -> frozenset[str]:
+def resolve_capabilities(*, requested, parent, available, skills=()) -> frozenset[str]:
     requested = frozenset(requested)
     effective = QUERY_NAMES.intersection(parent, available, requested)
     if requested != effective:
         raise ValueError("申请了未授权或不可用的查询")
-    if template is not None:
-        effective = effective.intersection(template)
     for skill in skills:
         if skill.allowed is not None:
             effective = effective.intersection(skill.allowed)

@@ -12,11 +12,15 @@ from .models import RequestError, digest
 from .skill_context import snapshot_skill_context
 
 
-def accept_input(service, context, text, *, selection, command_id=None, attachments=None, skill_context=None):
+def accept_input(
+    service, context, text, *, selection, command_id=None, attachments=None, skill_context=None, model_binding=None
+):
     command_id = command_id or uuid4().hex
     skill = snapshot_skill_context(skill_context)
     content = encode_user_content(text, attachments)
     identity = {"text": text, "context": context.to_dict(), "selection": selection}
+    binding = model_binding.to_dict() if model_binding is not None else None
+    identity["model_binding"] = binding
     if attachments is not None:
         identity["attachment_content"] = content
     if skill is not None:
@@ -40,6 +44,7 @@ def accept_input(service, context, text, *, selection, command_id=None, attachme
             "sequence": len(ingress) + 1,
             "context": context.to_dict(),
             "selection": deepcopy(selection),
+            "model_binding": binding,
             "digest": content_hash,
             "status": "pending",
             "batch_id": "",

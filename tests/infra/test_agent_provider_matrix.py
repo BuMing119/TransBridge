@@ -3,6 +3,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from dataclasses import replace
 import json
 from threading import Event
 
@@ -10,19 +11,125 @@ import httpx
 import pytest
 
 from tests.application.assistant_agents.test_agent_budget import _run, _services, _session
+from tests.application.assistant_requests.test_request_repository import _proposal
+from tests.config.preset_support import investigation_presets
 from tests.conftest import make_entry
 from tests.infra.test_limited_llm_client import _wait_until
+from tests.routing_fixtures import apply_routing_fixture
+from tests.smart_assistant.agents.test_desktop_agents import _runtime
 from transbridge.application.assistant_agents.budget import AgentLimits
+from transbridge.application.assistant_agents.capabilities import DELEGATE
 from transbridge.application.assistant_agents.scope import AgentScope
+from transbridge.application.assistant_requests.agent_delegation import admit_delegation
 from transbridge.application.assistant_requests.agent_usage import AgentUsage, remaining_parent_tokens
+from transbridge.application.assistant_requests.models import ModelBinding
 from transbridge.application.translation.ai_request_budget import AiRequestBudget
 from transbridge.infra import anthropic_client, openai_client
 from transbridge.infra.assistant_prompt_cache import decorate_assistant_messages
 from transbridge.infra.limited_llm_client import LimitedLLMClient
+from transbridge.infra.llm_client import create_llm_client
 from transbridge.infra.llm_usage import UsageAttempt
 from transbridge.smart_assistant.agents import agent_loop
+from transbridge.smart_assistant.agents.desktop import update_desktop_agents
 from transbridge.smart_assistant.context_budget import ContextBudget
 from transbridge.smart_assistant.tools.entry_queries import ScopedQueries
+
+pytest_plugins = ["tests.application.assistant_requests.test_request_repository"]
+
+
+@pytest.mark.parametrize(
+    "case", ["parallel", "same_account", "revoke", "wrong", "unknown", "tiny", "hidden", "cropped"]
+)
+def test_desktop_batch_calls_only_the_selected_service_with_its_own_credentials(composed, tmp_path, monkeypatch, case):
+    _, service, context = composed
+    store = investigation_presets(tmp_path, shared=case == "same_account", window=1 if case == "tiny" else 16384)
+    fast, proof = store.catalog(for_subtasks=True).choices
+    main = ModelBinding.capture(proof)
+    source = "术语用快速，语气用私人" if case == "hidden" else "术语用快速，语气用精校"
+    if case == "cropped":
+        source = "用私人检查术语和语气"
+    service.accept_input(context, source, selection={}, model_binding=main)
+    batch = service.prepare_batch(context)
+    proposal = _proposal(batch)
+    if case == "cropped":
+        proposal["directives"][0].update(span=[3, len(source)], goal=source[3:])
+        proposal["directives"][0]["items"][0]["description"] = source[3:]
+    apply_routing_fixture(service, context, batch.batch_id, proposal)
+    service.scheduler.activate(context.session_id, "view")
+    admission = service.scheduler.select_next_turn(
+        context.session_id, "view", service.requests(service.state(context)), allowed_tools=(DELEGATE,)
+    ).admission
+    entry = make_entry(original="A", translation="甲")
+    scope = AgentScope(
+        source_id="source", version="v1", keys=(entry.identity,), read_batch=lambda _: [entry], current=lambda: True
+    )
+    sent = []
+
+    def respond(request):
+        body = json.loads(request.content)
+        goal = json.loads(body["messages"][1]["content"])["goal"]
+        model = body["model"]
+        account = "a" if case == "same_account" or goal == "术语" else "b"
+        matched = request.url.host == f"{account}.test" and (
+            request.headers.get("authorization") == f"Bearer local-only-{account}"
+        )
+        isolated = all(value not in str(body) for value in ("私人", "investigation_services", "适合低成本", "适合语气"))
+        first = "stream_options" in body
+        sent.append((matched, isolated, goal, model, first))
+        if first and goal == "术语":
+            if case == "revoke":
+                store.save(
+                    replace(store.load().get(fast.preset_id), allow_subtasks=False),
+                    expected_revision=store.load().revision,
+                )
+            return httpx.Response(400, json={"error": {"message": "stream_options unsupported"}})
+        return _usage_stream("openai")
+
+    monkeypatch.setattr(
+        openai_client, "create_http_client", lambda: httpx.Client(transport=httpx.MockTransport(respond))
+    )
+    runtime = _runtime(service=service, scope=scope, factory=create_llm_client)
+    service.agent_runtime = runtime
+    assert update_desktop_agents(runtime, None, store=store)
+    quick, precise = runtime.desktop_catalog.public_catalog(admission.turn_id, main)["investigation_services"]
+    tasks = [
+        {"goal": goal, "item_ids": ["answer"], "tools": ["read_entries"], "service_id": model["key"]}
+        for goal, model in (("术语", quick), ("语气", precise))
+    ]
+    if case == "unknown":
+        tasks[1]["service_id"] = fast.preset_id
+    elif case == "wrong":
+        tasks[1]["service_id"] = quick["key"]
+    parent = {
+        "role": "assistant",
+        "content": "",
+        "message_id": "parent",
+        "control_turn_id": admission.turn_id,
+        "tool_calls": [{"id": "call", "name": DELEGATE, "arguments": {"tasks": tasks}}],
+    }
+    receipt = admit_delegation(service, context, admission, parent, runtime.for_request(context, admission))
+    service.scheduler.release(admission)
+    if case in {"wrong", "unknown", "tiny", "hidden", "cropped"}:
+        assert receipt["is_error"]
+        assert not sent and not service.requests(service.state(context))[0].dispatches
+        return
+    assert not receipt["is_error"], receipt
+    _wait_until(lambda: not service.requests(service.state(context))[0].unsettled, timeout=12)
+    state = service.state(context)
+    request = service.requests(state)[0]
+    assert request.model_binding == main
+    assert [d.delegation.model_display_name for d in request.dispatches] == ["快速", "精校"]
+    assert len(sent) == (2 if case == "revoke" else 3)
+    assert all(matched and isolated for matched, isolated, *_ in sent)
+    assert {(goal, model) for _, _, goal, model, _ in sent} == {("术语", "quick-test"), ("语气", "proof-test")}
+    charges = list(state["agent_usage"].values())
+    assert len(charges) == len(sent)
+    assert all(row["status"] == "settled" for row in charges)
+    assert sum(bool(row["retry_of"]) for row in charges) == (0 if case == "revoke" else 1)
+    assert {row["model_display_name"] for row in charges if row["charged_tokens"] == 10} == (
+        {"精校"} if case == "revoke" else {"快速", "精校"}
+    )
+    assert all(secret not in str(state) for secret in ("local-only", "global-only", ".test/"))
 
 
 def _usage_stream(provider):

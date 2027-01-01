@@ -454,13 +454,13 @@ class _OverlayPanelStub(QDockWidget):
         self.is_disposed = True
 
 
-def test_tool_windows_shows_assistant_as_centered_workspace_without_resizing_central_widget(monkeypatch) -> None:
+def test_tool_windows_shows_assistant_as_centered_workspace_without_resizing_central_widget(monkeypatch, own_window):
     _OverlayPanelStub.instances.clear()
     monkeypatch.setattr(
         "transbridge.ui.tools.smart_assistant.SmartAssistantPanel",
         _OverlayPanelStub,
     )
-    host = QMainWindow()
+    host = own_window(QMainWindow())
     host.context = object()
     host.session_commands = None
     host.session_projection = None
@@ -477,6 +477,7 @@ def test_tool_windows_shows_assistant_as_centered_workspace_without_resizing_cen
     windows.toggle_smart_assistant()
     _APP.processEvents()
     panel = windows.assistant_panel
+    own_window(panel)
     first_overlay_geometry = panel.geometry()
 
     assert panel.isFloating()

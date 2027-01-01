@@ -6,18 +6,18 @@ import pytest
 
 from tests.application.assistant_requests.test_request_repository import _proposal, _snapshot
 from transbridge.application.assistant_requests.control_operations import recover_control_calls
-from transbridge.application.assistant_requests.models import RequestError
+from transbridge.application.assistant_requests.models import ModelBinding, RequestError
 from transbridge.application.assistant_requests.routing_results import run_routing_call
 
 pytest_plugins = ["tests.application.assistant_requests.test_request_repository"]
 
 
-def _setup(composed):
+def _setup(composed, *, model_binding=None, admission_binding=None):
     _, service, context = composed
-    service.accept_input(context, "question", selection={}, command_id="input")
+    service.accept_input(context, "question", selection={}, command_id="input", model_binding=model_binding)
     batch = service.prepare_batch(context)
     service.scheduler.activate(context.session_id, "view")
-    admission = service.scheduler.acquire_routing(context.session_id, "view")
+    admission = service.scheduler.acquire_routing(context.session_id, "view", model_binding=admission_binding)
     proposal = _proposal(batch)
     parsed = {"tool_call_id": "routing", "control": "submit_request_routing", "arguments": proposal}
     parent = {
@@ -29,6 +29,24 @@ def _setup(composed):
         "tool_calls": [{"id": "routing", "name": "submit_request_routing", "arguments": proposal}],
     }
     return service, context, admission, batch, parsed, parent
+
+
+@pytest.mark.parametrize("valid", [False, True])
+def test_model_binding_is_verified_locally_and_never_part_of_a_tool_reply(composed, valid):
+    binding = ModelBinding("preset-local", 1, "快速", "service-private")
+    admitted = binding if valid else ModelBinding("different", 2, "精校", "service-b")
+    service, context, admission, batch, parsed, parent = _setup(
+        composed, model_binding=binding, admission_binding=admitted
+    )
+    receipt = run_routing_call(service, context, admission, batch.batch_id, parsed, parent, cancelled=lambda: False)
+    assert receipt["is_error"] is not valid
+    assert "service-private" not in receipt["content"] and "preset-local" not in receipt["content"]
+    state = service.state(context)
+    if valid:
+        assert service.requests(state)[0].model_binding == binding
+    else:
+        assert not service.requests(state)
+        assert service.prepare_batch(context) == batch
 
 
 def test_routing_and_receipt_commit_once_and_replay_after_release(composed):

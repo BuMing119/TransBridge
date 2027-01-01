@@ -24,10 +24,7 @@ from transbridge.smart_assistant.desktop_agent_projects import capture_desktop_p
 
 @pytest.fixture
 def desktop(tmp_path):
-    templates = tmp_path / "templates"
-    templates.mkdir()
-    (templates / "terms.toml").write_text('[meta]\nversion = "1"\n', encoding="utf-8")
-    options = desktop_agent_resources(directory=tmp_path, client_factory=lambda _config: Script(_respond))
+    options = desktop_agent_resources(client_factory=lambda _config: Script(_respond))
     runtime = build_runtime(
         settings={
             "persistence_v2_root": tmp_path / "v2",
@@ -152,6 +149,11 @@ def test_reopening_with_feature_off_restores_history_only(desktop):
 def test_project_deletion_blocks_rebinding_old_snapshots_and_failure_allows_rechecking(desktop, monkeypatch):
     runtime, service, agents = desktop
     project = _project(runtime, 1, "正")
+    other = _project(runtime, 2, "反")
+    other_request = other.request(service)
+    _with_terms(other)
+    assert prepare_desktop_project(agents, other.context, other_request, other.workbench)
+    other_scope = agents.scope_for(other.context, other_request)
     request = project.request(service)
     captured = capture_desktop_project(project.workbench)
     state = service.state(project.context)
@@ -171,7 +173,9 @@ def test_project_deletion_blocks_rebinding_old_snapshots_and_failure_allows_rech
     assert establish()
     with agents.projects.deletion_scope(project.context.project_id):
         assert not establish()
+        assert other_scope.resolve("Sword").decision.translation == "反"
     assert not establish()
+    assert agents.scope_for(other.context, other_request) is other_scope
 
 
 def test_closed_registry_cannot_accept_a_late_worker_capture(desktop):

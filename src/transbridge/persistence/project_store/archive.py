@@ -13,6 +13,7 @@ from uuid import uuid4
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 from transbridge.application.contracts import DomainError
+from transbridge.application.projects.operation_log import package_transfer
 from transbridge.persistence.project_archive import ProjectArchiveInspection
 from transbridge.persistence.project_catalog_document import project_display_name
 from transbridge.persistence.terminology.portable_assets import (
@@ -48,6 +49,10 @@ class ProjectPackage:
         self.lifecycle = lifecycle
 
     def export_project(self, destination: str, context, *, include_snapshots: bool = True) -> str:
+        with package_transfer(destination, context, export=True) as group:
+            return self._export(destination, context, group, include_snapshots=include_snapshots)
+
+    def _export(self, destination, context, group, *, include_snapshots):
         active = self.lifecycle.active
         if active is None or active.variant is None or active.dirty:
             raise ValueError("请先保存当前项目再导出。")
@@ -63,6 +68,18 @@ class ProjectPackage:
             with _staging(target.parent, ".transbridge-package-") as directory:
                 copy = directory / PROJECT_FILENAME
                 source = self.projects.store_for(active.project_ref.identity).path
+                group.event(
+                    "source",
+                    source=str(source),
+                    include_snapshots=include_snapshots,
+                    project_id=active.project_ref.identity.value,
+                    variant_id=active.formal_variant_ref.identity.value,
+                    project_revision=active.persisted_project_revision,
+                    variant_revision=active.persisted_variant_revision,
+                    persisted_project_revision=active.persisted_project_revision,
+                    persisted_variant_revision=active.persisted_variant_revision,
+                    dirty=active.dirty,
+                )
                 with project_connection(source) as connection, closing(sqlite3.connect(copy)) as backup:
                     summary = read_summary(connection)
                     if summary.revision != active.persisted_project_revision or not any(
@@ -110,6 +127,7 @@ class ProjectPackage:
                 if not result.is_success:
                     raise ProjectStorageConflict(result.diagnostics[0].message)
                 os.replace(staged, target)
+                group.event("publication", target=str(target), published=True, members=members)
         finally:
             self.lifecycle.validate_export_lease(token, context)
         return str(target)
@@ -127,7 +145,17 @@ class ProjectPackage:
     def import_project(
         self, source: str, _context, *, requested_name: str | None = None, copy_on_identity_conflict: bool = False
     ) -> str:
+        with package_transfer(source, _context, export=False) as group:
+            return self._import(source, group, requested_name, copy_on_identity_conflict=copy_on_identity_conflict)
+
+    def _import(self, source, group, requested_name, *, copy_on_identity_conflict):
         with self._prepared(source) as (staged, summary, assets):
+            group.event(
+                "validated",
+                project_id=summary.identity.value,
+                variant_id=summary.active_variant.value,
+                project_revision=summary.revision,
+            )
             conflicts = self._conflicts(summary)
             project_id = summary.identity
             if conflicts.identity_conflict:
@@ -170,6 +198,7 @@ class ProjectPackage:
                     if target.parent.exists():
                         raise ProjectStorageConflict("项目身份已被另一项操作使用。")
                     staged.parent.rename(target.parent)
+                    group.event("installed", target=str(target), project_id=project_id.value, variant_id=active_variant)
             except FileExistsError as exc:
                 raise ProjectStorageConflict("项目身份已被另一项操作使用。") from exc
             except DomainError as exc:

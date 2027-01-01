@@ -7,6 +7,7 @@ import logging
 from PyQt6.QtCore import QObject, QTimer
 from PyQt6.QtWidgets import QMessageBox
 
+from .session_directory import scope_labels
 from .session_scope_notice import SessionScopeNotice
 
 logger = logging.getLogger(__name__)
@@ -91,11 +92,7 @@ class SessionWorkspace(QObject):
         lookup = self._navigation.get("session_project_labels")
         if lookup is not None:
             return lookup(values.get("project_id"), values.get("variant_id"))
-        return {
-            "project_name": values.get("project_id") or "未归属对话",
-            "variant_name": values.get("variant_id") or "未绑定版本",
-            "available": bool(values.get("project_id") and values.get("variant_id")),
-        }
+        return scope_labels(values.get("project_id"), values.get("variant_id"))
 
     def ensure(self, action, resume):
         panel, sessions = self.panel, self.sessions

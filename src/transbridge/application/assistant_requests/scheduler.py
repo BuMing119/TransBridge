@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass, replace
 from threading import RLock
 from uuid import uuid4
 
-from .models import Evidence, ItemKind, ItemStatus, RequestError, RequestStatus, UserRequest, digest
+from .models import Evidence, ItemKind, ItemStatus, ModelBinding, RequestError, RequestStatus, UserRequest, digest
 from .reducer import add_evidence, require_open
 
 
@@ -24,6 +24,7 @@ class TurnAdmission:
     stage: str = "execution"
     allowed_tools: tuple[str, ...] = ()
     scope: tuple[tuple[str, str], ...] = ()
+    model_binding: ModelBinding | None = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -119,7 +120,9 @@ class RequestScheduler:
         self._leases[session_id] = lease
         return lease
 
-    def acquire_routing(self, session_id: str, holder_view_id: str) -> TurnAdmission | None:
+    def acquire_routing(
+        self, session_id: str, holder_view_id: str, *, model_binding: ModelBinding | None = None
+    ) -> TurnAdmission | None:
         with self._lock:
             return self._acquire(
                 session_id,
@@ -129,6 +132,7 @@ class RequestScheduler:
                 ready_item_ids=(),
                 request_lease_epoch=0,
                 stage="routing",
+                model_binding=model_binding,
                 allowed_tools=("submit_request_routing",),
             )
 
@@ -177,6 +181,7 @@ class RequestScheduler:
                 if tools_by_request is None
                 else tools_by_request.get(request.request_id, allowed_tools),
                 scope=request.scope,
+                model_binding=request.model_binding,
             )
             if lease is None:
                 return None

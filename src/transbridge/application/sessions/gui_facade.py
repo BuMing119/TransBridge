@@ -24,7 +24,6 @@ from transbridge.persistence.v2.ids import ProjectId, SessionId, SessionRef, Var
 from transbridge.persistence.v2.models import ReadOnlyWriteRefused, SessionDto
 from transbridge.persistence.v2.session_catalog import SessionCatalogEntry, SessionCatalogRepository
 
-from .legacy_owner import session_snapshot_for_context
 from .lifecycle import SessionLifecycleService
 from .models import ControllerSnapshot, RecoveryStatus, SessionJobRef, SessionSnapshot
 from .scope_cache import SessionScopeCache
@@ -124,7 +123,7 @@ class GuiSessionCommandFacade:
         from transbridge.application.projections.adapters import session_projection
 
         try:
-            snapshot = self._read_snapshot(ref, context)
+            snapshot = self._read_snapshot(ref)
             if snapshot.owner.owner_id != context.owner_id:
                 raise DomainError(
                     ErrorCategory.PERMISSION, "SESSION_OWNER_MISMATCH", "The Session belongs to another owner."
@@ -213,15 +212,11 @@ class GuiSessionCommandFacade:
                 rows.append({**asdict(current), "available": True})
         return sorted(rows, key=lambda row: row["last_active_at"], reverse=True)
 
-    def _read_snapshot(self, ref: SessionRef, context: RequestContext | None = None) -> SessionSnapshot:
+    def _read_snapshot(self, ref: SessionRef) -> SessionSnapshot:
         try:
-            # load() may migrate or quarantine a record. Browsing must never write.
+            # load() may quarantine a record. Browsing must never write.
             dto = self._repository.read_snapshot(ref)
-            return (
-                SessionSnapshot.from_dto(dto, ref)
-                if context is None
-                else session_snapshot_for_context(dto, ref, context)
-            )
+            return SessionSnapshot.from_dto(dto, ref)
         except Exception as exc:
             raise DomainError(
                 ErrorCategory.PREREQUISITE,
