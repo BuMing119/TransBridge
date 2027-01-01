@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import Protocol
@@ -22,6 +22,7 @@ from .models import (
     StageEventType,
     StageResult,
 )
+from .review import ReviewSession
 
 
 class CancellationSignal(Protocol):
@@ -48,6 +49,7 @@ class StageContext:
     artifacts: Mapping[str, ArtifactRef]
     cancellation: object | None
     commit_guard: CommitGuard
+    review: ReviewSession = field(default_factory=ReviewSession)
 
     def require(self, artifact_id: str) -> ArtifactRef:
         try:
@@ -132,6 +134,19 @@ class PipelineEngine:
                 {},
                 list(result.diagnostics),
             )
+        inputs = (
+            spec.new_archive_hash,
+            spec.old_archive_hash or "",
+            spec.old_original_archive_hash or "",
+            spec.target_locale,
+            spec.options.scope,
+        )
+        if spec.options.inputs and spec.options.inputs != inputs:
+            result = StageResult.failed(FomodStageId.DISCOVER, "FOMOD_REVIEW_STALE", "安装包或语言已变化，请重新分析")
+            self._record_result(spec.run_id, result)
+            return _pipeline_result(spec, OperationOutcome.FAILED, [result], {}, list(result.diagnostics))
+        review = ReviewSession(spec.options, inputs)
+        prepared = None
         commit_guard = self._commit_guard or DirectCommitGuard(cancellation)
         artifacts: dict[str, ArtifactRef] = {}
         results: list[StageResult] = []
@@ -189,9 +204,19 @@ class PipelineEngine:
                     artifacts=MappingProxyType(dict(artifacts)),
                     cancellation=cancellation,
                     commit_guard=commit_guard,
+                    review=review,
                 )
                 try:
                     result = stage.execute(context)
+                    if result.outcome is OperationOutcome.COMPLETED:
+                        if stage.stage_id is FomodStageId.DIFF:
+                            review.diff = tuple(
+                                (k, int(v)) for k, v in result.metrics if k in {"added", "removed", "changed"}
+                            )
+                        if stage.stage_id is FomodStageId.XML:
+                            review.apply_to_staging()
+                        if stage.stage_id is FomodStageId.FILTER:
+                            prepared = review.report()
                     if result.stage is not stage.stage_id:
                         raise ValueError("stage returned a result for a different stage id")
                 except TaskCancelled as exc:
@@ -254,8 +279,12 @@ class PipelineEngine:
                     )
                 optional_incomplete = True
 
+            if prepared is not None and prepared.status != "published":
+                break
+
         outcome = OperationOutcome.PARTIAL if optional_incomplete else OperationOutcome.COMPLETED
-        return _pipeline_result(spec, outcome, results, artifacts, diagnostics)
+        report = _pipeline_result(spec, outcome, results, artifacts, diagnostics)
+        return replace(report, review=prepared)
 
     def _record_result(self, run_id: str, result: StageResult) -> None:
         self._publish(StageEvent(run_id, result.stage, StageEventType.FINISHED, result))

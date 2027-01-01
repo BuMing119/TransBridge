@@ -25,6 +25,7 @@ class FomodManifest:
     build_fingerprint: str = ""
     artifact_sha256: str = ""
     artifact_size: int = 0
+    old_original_archive_hash: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -36,6 +37,7 @@ class FomodManifest:
             "output_format": self.output_format,
             "new_archive_hash": self.new_archive_hash,
             "old_archive_hash": self.old_archive_hash,
+            **({"old_original_archive_hash": self.old_original_archive_hash} if self.schema_version == 2 else {}),
             "policy_ids": list(self.policy_ids),
             "build_fingerprint": self.build_fingerprint,
             "artifact_sha256": self.artifact_sha256,
@@ -46,9 +48,14 @@ class FomodManifest:
     def from_dict(cls, value: Any) -> FomodManifest:
         if not isinstance(value, dict):
             raise ValueError("FOMOD manifest root must be an object")
-        if value.get("schema_version") != 1:
+        version = value.get("schema_version")
+        if version not in (1, 2):
             raise ValueError("unsupported FOMOD manifest schema version")
+        original_hash = value.get("old_original_archive_hash")
+        if version == 2 and (not isinstance(original_hash, str) or not original_hash.strip()):
+            raise ValueError("FOMOD manifest v2 requires the previous original archive digest")
         return cls(
+            schema_version=version,
             run_id=str(value["run_id"]),
             target_locale=str(value["target_locale"]),
             config_hash=str(value["config_hash"]),
@@ -56,6 +63,7 @@ class FomodManifest:
             output_format=str(value["output_format"]),
             new_archive_hash=str(value["new_archive_hash"]),
             old_archive_hash=value.get("old_archive_hash"),
+            old_original_archive_hash=original_hash if version == 2 else None,
             policy_ids=tuple(value.get("policy_ids", ())),
             build_fingerprint=str(value["build_fingerprint"]),
             artifact_sha256=str(value["artifact_sha256"]),
@@ -72,6 +80,7 @@ class FomodManifest:
         artifact_size: int,
     ) -> FomodManifest:
         return cls(
+            schema_version=2 if spec.old_original_archive_hash else 1,
             run_id=spec.run_id,
             target_locale=spec.target_locale,
             config_hash=spec.config_hash,
@@ -79,6 +88,7 @@ class FomodManifest:
             output_format=spec.output_format,
             new_archive_hash=spec.new_archive_hash,
             old_archive_hash=spec.old_archive_hash,
+            old_original_archive_hash=spec.old_original_archive_hash,
             policy_ids=spec.policies.as_tuple(),
             build_fingerprint=build_fingerprint,
             artifact_sha256=artifact_sha256,

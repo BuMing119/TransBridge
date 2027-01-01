@@ -47,14 +47,19 @@ class XmlStage:
         raise_if_cancelled(context.cancellation)
         new_root = Path(context.require("translated_root").location)
         old_root = Path(context.require("old_root").location) if context.spec.old_archive is not None else None
-        if self._port is not None:
+        if context.spec.options.scope == "plugins":
+            summary = XmlTranslationSummary()
+            translated = False
+        elif self._port is not None:
             parameters = inspect.signature(self._port.translate_xml).parameters
             options = {
                 "target_locale": context.spec.target_locale,
                 "cancellation": context.cancellation,
             }
             if "ai_enabled" in parameters:
-                options["ai_enabled"] = context.spec.ai_enabled
+                options["ai_enabled"] = context.spec.ai_enabled and not context.spec.options.analyze_only
+            if "context" in parameters:
+                options["context"] = context
             result = self._port.translate_xml(new_root, old_root, **options)
             summary = result if isinstance(result, XmlTranslationSummary) else XmlTranslationSummary()
             translated = summary.translated or result is True

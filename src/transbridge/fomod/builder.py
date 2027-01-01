@@ -3,11 +3,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import os
 from pathlib import Path
 import shutil
 
-from transbridge.fileops import FilterAction, FilterDecision, FilterRules, classify_files
+from transbridge.fileops import FilterAction, FilterDecision, FilterRules
+from transbridge.fomod.output_references import plan_output, source_inventory
 
 
 def assemble_output(
@@ -23,19 +25,20 @@ def assemble_output(
     """
     src = Path(src_dir)
     dest = Path(dest_dir)
-    dest.mkdir(parents=True, exist_ok=True)
-    if rules is None:
-        rules = FilterRules()
+    inventory = source_inventory(src)
+    if decisions is None:
+        decisions = plan_output(src, inventory, rules or FilterRules(), "all").decisions
+    return assemble_inventory(src, dest, inventory, decisions)
 
-    # 收集所有文件相对路径
-    rel_files = [str(p.relative_to(src)) for p in src.rglob("*") if p.is_file()]
-    active_decisions = classify_files(rel_files, rules) if decisions is None else decisions
-    known_files = {item.path for item in classify_files(rel_files, rules)}
-    decision_paths = [item.path for item in active_decisions]
-    if len(set(decision_paths)) != len(decision_paths) or set(decision_paths) != known_files:
+
+def assemble_inventory(
+    src: Path, dest: Path, inventory: Mapping[str, int], decisions: tuple[FilterDecision, ...]
+) -> dict:
+    """Use the freshly verified BuildStage inventory without repeating classification or traversal."""
+    if len(decisions) != len(inventory) or {item.path for item in decisions} != inventory.keys():
         raise ValueError("filter decisions do not match the current source manifest")
-    kept = [item.path for item in active_decisions if item.action is FilterAction.KEEP]
-    stripped = [item.path for item in active_decisions if item.action is FilterAction.STRIP]
+    kept = [item.path for item in decisions if item.action is FilterAction.KEEP]
+    dest.mkdir(parents=True, exist_ok=True)
 
     for rel in kept:
         sp = src / rel
@@ -46,4 +49,4 @@ def assemble_output(
         except OSError:
             shutil.copy2(sp, dp)  # 跨卷回退复制
 
-    return {"kept_count": len(kept), "stripped_count": len(stripped), "dest_dir": str(dest)}
+    return {"kept_count": len(kept), "stripped_count": len(decisions) - len(kept), "dest_dir": str(dest)}

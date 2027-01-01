@@ -25,6 +25,7 @@ class CandidateOrigin(StrEnum):
     KEY_MIGRATION = "key_migration"
     TRANSLATION_MEMORY = "translation_memory"
     AI = "ai"
+    MANUAL = "manual"
 
 
 @dataclass(frozen=True, slots=True)

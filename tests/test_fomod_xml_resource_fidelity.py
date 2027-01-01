@@ -107,6 +107,7 @@ def test_namespace_declaration_order_does_not_block_pipeline_publication(tmp_pat
         str(tmp_path / "new.zip"),
         str(output),
         old_archive=str(tmp_path / "old.zip"),
+        old_original_archive=str(tmp_path / "new.zip"),
         work_dir=str(tmp_path / "workspace"),
         target_lang="zh_CN",
         ai_enabled=False,

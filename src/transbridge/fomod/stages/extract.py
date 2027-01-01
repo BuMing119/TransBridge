@@ -25,16 +25,19 @@ class ExtractStage:
         ]
         extracted_count = new_result.extraction.extracted_count
 
-        if context.spec.old_archive is not None:
+        for label, archive in (("old", context.spec.old_archive), ("old_original", context.spec.old_original_archive)):
+            if archive is None:
+                continue
+            manifest = context.require(f"{label}_archive_manifest")
             old_result = extract_fomod_archive(
-                context.spec.old_archive,
-                context.workspace / "old",
+                manifest.location,
+                context.workspace / label,
                 cancellation=context.cancellation,
             )
-            old_root = _select_root(old_result, "old")
+            old_root = _select_root(old_result, label)
             artifacts.extend((
-                ArtifactRef("old_extracted", "staging-directory", old_result.extraction.dest_dir),
-                ArtifactRef("old_root", "mod-root", str(old_root)),
+                ArtifactRef(f"{label}_extracted", "staging-directory", old_result.extraction.dest_dir),
+                ArtifactRef(f"{label}_root", "mod-root", str(old_root)),
             ))
             extracted_count += old_result.extraction.extracted_count
 

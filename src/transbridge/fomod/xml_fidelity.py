@@ -18,6 +18,7 @@ import xml.etree.ElementTree as ET
 from transbridge.application.contracts import Diagnostic, DiagnosticSeverity
 from transbridge.application.tasks import TaskCancelled
 from transbridge.config.language_profiles import load_language_profile
+from transbridge.fomod.xml_matching import DisplayField, by_identity, display_fields
 
 XML_FIDELITY_POLICY_VERSION = "fomod-xml-semantic-v2"
 
@@ -26,8 +27,6 @@ _BOMS = {
     b"\xff\xfe": "utf-16-le",
     b"\xfe\xff": "utf-16-be",
 }
-_TRANSLATABLE_TEXT_TAGS = frozenset({"modulename", "description", "name"})
-_TRANSLATABLE_NAME_ATTRIBUTE_TAGS = frozenset({"installstep", "group", "plugin"})
 _IMAGE_EXTENSIONS = frozenset({".png", ".jpg", ".jpeg", ".bmp", ".gif", ".tga", ".dds"})
 _NAMESPACE_LOCK = threading.RLock()
 
@@ -100,6 +99,7 @@ class FomodXmlSnapshot:
     resource_references: tuple[str, ...]
     source_hash: str
     lexical_diagnostics: tuple[Diagnostic, ...] = ()
+    fields: tuple[DisplayField, ...] = ()
 
     def value(self, locator: XmlLocator) -> str | None:
         return dict((item.locator.serialize(), item.text) for item in self.values).get(locator.serialize())
@@ -152,7 +152,18 @@ def parse_fomod_xml(raw: bytes) -> FomodXmlSnapshot:
     except ET.ParseError as exc:
         raise FomodXmlError("FOMOD_XML_PARSE_FAILED", str(exc)) from exc
     prolog, trailing = _outer_lexical_text(text)
-    values = tuple(_extract_values(root))
+    fields = tuple(display_fields(root))
+    values = tuple(
+        XmlTextValue(
+            XmlLocator(
+                tuple(XmlPathSegment(*part) for part in item.path),
+                XmlValueKind.ATTRIBUTE if item.attribute else XmlValueKind.TEXT,
+                item.attribute,
+            ),
+            item.text,
+        )
+        for item in fields
+    )
     references = tuple(sorted(_extract_resource_references(root)))
     diagnostics: list[Diagnostic] = []
     if "<![CDATA[" in text or "<!ENTITY" in text or "<!DOCTYPE" in text:
@@ -174,6 +185,7 @@ def parse_fomod_xml(raw: bytes) -> FomodXmlSnapshot:
         references,
         hashlib.sha256(raw).hexdigest(),
         tuple(diagnostics),
+        fields,
     )
 
 
@@ -185,20 +197,21 @@ def build_candidates(
     target_locale: str,
     cancellation: object | None = None,
 ) -> tuple[XmlTextCandidate, ...]:
-    old_values = (
-        {item.locator.serialize(): item.text for item in old_snapshot.values} if old_snapshot is not None else {}
-    )
+    from transbridge.fomod.stages.cancellation import raise_if_cancelled
+    from transbridge.fomod.xml_translation import valid_translation
+
+    # This low-level API has no review step or original-language baseline.
+    # Never infer that a translation is current from its location alone.
+    unconfirmed = by_identity(old_snapshot.fields) if old_snapshot else {}
+    if snapshot.lexical_diagnostics or llm is None:
+        return ()
     candidates: list[XmlTextCandidate] = []
-    for value in snapshot.values:
-        _raise_if_cancelled(cancellation)
-        old_value = old_values.get(value.locator.serialize())
-        if old_value and old_value != value.text:
-            candidates.append(XmlTextCandidate(value.locator, value.text, old_value, "old_archive"))
-            continue
-        if llm is None:
+    for field, value in zip(snapshot.fields, snapshot.values, strict=True):
+        raise_if_cancelled(cancellation)
+        if any(previous.text != value.text for previous in unconfirmed.get(field.identity, ())):
             continue
         try:
-            translated = str(llm.chat(_build_prompt(value.text, target_locale))).strip()
+            answer = llm.chat(_build_prompt(value.text, target_locale))
         except TaskCancelled:
             raise
         except Exception as exc:
@@ -206,8 +219,9 @@ def build_candidates(
                 "FOMOD_XML_TRANSLATION_FAILED",
                 f"{type(exc).__name__}: XML translation provider failed",
             ) from exc
-        _raise_if_cancelled(cancellation)
-        if translated and translated != value.text:
+        raise_if_cancelled(cancellation)
+        translated = answer.strip() if isinstance(answer, str) else ""
+        if valid_translation(value.text, translated) and translated != value.text:
             candidates.append(XmlTextCandidate(value.locator, value.text, translated, "llm"))
     return tuple(candidates)
 
@@ -282,9 +296,23 @@ def process_fomod_xml_file(
         target_locale=target_locale,
         cancellation=cancellation,
     )
+    return apply_xml_candidates(target, snapshot, candidates, cancellation=cancellation)
+
+
+def apply_xml_candidates(
+    target: Path,
+    snapshot: FomodXmlSnapshot,
+    candidates: tuple[XmlTextCandidate, ...],
+    *,
+    cancellation: object | None,
+) -> XmlFidelityReport:
+    from transbridge.fomod.stages.cancellation import raise_if_cancelled
+
     output, report = patch_and_validate(snapshot, candidates)
-    _raise_if_cancelled(cancellation)
+    raise_if_cancelled(cancellation)
     if output != snapshot.raw:
+        if target.read_bytes() != snapshot.raw:
+            raise FomodXmlError("FOMOD_XML_SOURCE_CHANGED", f"XML changed before write: {target.name}")
         _atomic_replace_bytes(target, output)
     return report
 
@@ -319,33 +347,6 @@ def _extract_namespaces(text: str) -> tuple[tuple[str, str], ...]:
         prefix, uri = value
         seen.setdefault(prefix or "", uri)
     return tuple(seen.items())
-
-
-def _extract_values(root: ET.Element) -> list[XmlTextValue]:
-    values: list[XmlTextValue] = []
-
-    def walk(element: ET.Element, path: tuple[XmlPathSegment, ...]) -> None:
-        if not isinstance(element.tag, str):
-            return
-        local = _local_name(element.tag).casefold()
-        core = (element.text or "").strip()
-        if core and local in _TRANSLATABLE_TEXT_TAGS:
-            values.append(XmlTextValue(XmlLocator(path, XmlValueKind.TEXT), core))
-        if local in _TRANSLATABLE_NAME_ATTRIBUTE_TAGS:
-            for attribute, value in element.attrib.items():
-                if _local_name(attribute).casefold() == "name" and value.strip():
-                    values.append(
-                        XmlTextValue(
-                            XmlLocator(path, XmlValueKind.ATTRIBUTE, attribute),
-                            value,
-                        )
-                    )
-        for index, child in enumerate(list(element)):
-            if isinstance(child.tag, str):
-                walk(child, (*path, XmlPathSegment(child.tag, index)))
-
-    walk(root, (XmlPathSegment(str(root.tag), 0),))
-    return values
 
 
 def _extract_resource_references(root: ET.Element) -> set[str]:
@@ -523,16 +524,3 @@ def _atomic_replace_bytes(path: Path, payload: bytes) -> None:
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
-
-
-def _raise_if_cancelled(signal: object | None) -> None:
-    if signal is None:
-        return
-    state = getattr(signal, "is_cancelled", None)
-    if state is not None:
-        cancelled = bool(state() if callable(state) else state)
-    else:
-        is_set = getattr(signal, "is_set", None)
-        cancelled = bool(is_set()) if callable(is_set) else False
-    if cancelled:
-        raise TaskCancelled("FOMOD XML translation cancelled")

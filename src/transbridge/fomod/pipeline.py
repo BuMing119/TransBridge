@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""FOMOD 流水线编排：解包→diff→逐插件[键对齐→词典兜底→AI翻译→写回]→界面文本翻译→组装→打包。
+"""FOMOD 流水线编排：解包→差异和配对→插件及界面翻译→集中审校或暂存写回→组装打包。
 
 纯 Python，无 PyQt 依赖（ADR-008）。翻译来源按 ADR-014 优先级：
 ① 旧归档（键对齐）→ ② 词典（文本/键兜底）→ ③ AI 翻译（AutoTranslator）。
@@ -19,12 +19,15 @@ from uuid import uuid4
 
 from transbridge.application.contracts import OperationOutcome
 from transbridge.application.fomod import (
+    CommitGuard,
     FomodPolicies,
     FomodRunSpec,
     PipelineEngine,
     PipelineResult as TypedPipelineResult,
     StageEventSink,
 )
+from transbridge.application.fomod.review import ReviewOptions, ReviewSession
+from transbridge.application.fomod.runtime import release_workspace
 from transbridge.application.io.stage_policy import DEFAULT_STAGE_POLICY, Stage
 from transbridge.application.tasks import TaskCancelled
 from transbridge.application.translation.entry_alias import ai_entry_key
@@ -84,19 +87,26 @@ class FomodPipeline:
         output_archive: str,
         *,
         old_archive: str | None = None,
+        old_original_archive: str | None = None,
+        options: ReviewOptions | None = None,
         work_dir: str | None = None,
         fmt: str = "zip",
         target_lang: str | None = None,
         ai_enabled: bool = True,
         progress_callback=None,
         stop_event: threading.Event | None = None,
+        expected_output_hash: str | None = None,
+        expected_output_missing: bool = False,
+        commit_guard: CommitGuard | None = None,
     ) -> PipelineResult:
         """Compatibility facade delegating to the typed application workload."""
         if target_lang is None or not target_lang.strip():
             raise ValueError("target_lang is required; FOMOD does not apply a locale fallback")
         new_path = Path(new_archive)
         old_path = Path(old_archive) if old_archive is not None else None
-        workspace_root = work_dir or tempfile.mkdtemp(prefix="tb_fomod_")
+        original = Path(old_original_archive) if old_original_archive else None
+        options = options or ReviewOptions(scope=getattr(self._rules, "scope", "all"))
+        workspace_root = work_dir
         run_id = uuid4().hex
         spec = FomodRunSpec(
             run_id=run_id,
@@ -104,6 +114,9 @@ class FomodPipeline:
             new_archive_hash=_hash_file(new_path),
             old_archive=None if old_path is None else str(old_path),
             old_archive_hash=None if old_path is None else _hash_file(old_path),
+            old_original_archive=old_original_archive,
+            old_original_archive_hash=_hash_file(original) if original else None,
+            options=options,
             output_archive=output_archive,
             target_locale=target_lang,
             config_hash=_config_hash(self._llm_config, target_lang),
@@ -111,6 +124,8 @@ class FomodPipeline:
             output_format=fmt,
             workspace_root=workspace_root,
             ai_enabled=ai_enabled,
+            expected_output_hash=expected_output_hash,
+            expected_output_missing=expected_output_missing,
         )
         stop = stop_event or threading.Event()
         plugin_port = _LegacyPluginPort(self, progress_callback)
@@ -122,15 +137,21 @@ class FomodPipeline:
                 xml_port=xml_port,
             ),
             event_sink=self._stage_event_sink,
+            commit_guard=commit_guard,
         )
-        report = engine.run(spec, stop)
-        self._last_report = report
-        if report.outcome is OperationOutcome.CANCELLED:
-            raise TaskCancelled("FOMOD pipeline cancelled")
-        if report.outcome is OperationOutcome.FAILED:
-            codes = ",".join(diagnostic.code for diagnostic in report.diagnostics)
-            raise RuntimeError(f"FOMOD_PIPELINE_FAILED:{codes}")
-        return from_stage_report(report)
+        owned = None if work_dir else tempfile.mkdtemp(prefix="fm-")
+        report = None
+        try:
+            spec = replace(spec, workspace_root=work_dir or owned)
+            report = engine.run(spec, stop)
+            if report.outcome is OperationOutcome.CANCELLED:
+                raise TaskCancelled("FOMOD pipeline cancelled")
+            if report.outcome is OperationOutcome.FAILED:
+                codes = ",".join(diagnostic.code for diagnostic in report.diagnostics)
+                raise RuntimeError(f"FOMOD_PIPELINE_FAILED:{codes}")
+            return from_stage_report(report)
+        finally:
+            self._last_report = release_workspace(owned, spec, report) if owned else report
 
     # ── 逐插件翻译 ───────────────────────────────────────────────
 
@@ -144,20 +165,16 @@ class FomodPipeline:
         ai_enabled=True,
         target_locale: str | None = None,
         run_id: str | None = None,
+        *,
+        context=None,
     ):
-        from transbridge.application.contracts import Diagnostic, RequestContext
-        from transbridge.application.fomod import (
-            CandidateOrigin,
-            CommitFomodCandidates,
-            FomodCandidatePlanner,
-        )
-        from transbridge.application.io import EntryKey
+        from transbridge.application.fomod import FomodCandidatePlanner
         from transbridge.config.text_encoding import TextEncodingDefaults
-        from transbridge.converter.translation_entry_collection import TranslationEntryCollection
-        from transbridge.fomod.plugin_ai_candidates import accept_ai_translations, prepare_ai_draft
+        from transbridge.fomod.plugin_decisions import prepare_decisions
+        from transbridge.fomod.plugin_migration import choose_pairs
+        from transbridge.fomod.plugin_pairing import pair_plugins, read_plugin_pairs
         from transbridge.fomod.plugin_publishing import prepare_plugin_source
-        from transbridge.migrator import KeyMigrationPlan, plan_migration
-        from transbridge.parser.plugin_parser import PluginParser
+        from transbridge.migrator import KeyMigrationPlan
         from transbridge.translation_memory import TranslationMemoryQueryService
         from transbridge.translation_memory.library import DictionaryLibrary
         from transbridge.translation_memory.library_tm_adapter import (
@@ -166,7 +183,7 @@ class FomodPipeline:
             normalize_library_locale,
         )
 
-        parser = PluginParser()
+        review = context.review if context else ReviewSession()
         encodings = TextEncodingDefaults().load()
         if not target_locale or not target_locale.strip():
             raise ValueError("target_locale is required for FOMOD translation planning")
@@ -190,18 +207,26 @@ class FomodPipeline:
         )
 
         snapshot = None
-        plugins = [p for p in new_dir.rglob("*") if p.suffix.lower() in _PLUGIN_EXTS]
-        for i, esp_path in enumerate(plugins):
-            if _cancelled(stop_event):
-                raise TaskCancelled("FOMOD plugin translation cancelled")
-            rel = esp_path.relative_to(new_dir)
-            # 解析新版
+        if context:
+            manifest = context.require("migration_plan")
+            original_root = (
+                Path(context.require("old_original_root").location) if context.spec.old_original_archive else None
+            )
+            plugins = read_plugin_pairs(
+                Path(manifest.location), new_dir, old_dir, original_root, expected=manifest.attribute("content")
+            )
+        else:
+            plugins = pair_plugins(new_dir, old_dir, None)
+        cache = {}
+        for i, pair in enumerate(choose_pairs(plugins, old_dir, review)):
+            _raise_if_cancelled(stop_event)
+            esp_path = pair.new
+            rel = Path(pair.relative_path)
             namespace = _plugin_namespace(rel)
             publication_source = prepare_plugin_source(
                 esp_path, namespace=namespace, cancellation=stop_event, encodings=encodings
             )
             new_entries = publication_source.collection_entries()
-            new_collection = TranslationEntryCollection(new_entries)
             new_fingerprint = publication_source.snapshot.sha256
 
             if self._tm_manager is not None:
@@ -221,23 +246,6 @@ class FomodPipeline:
                 plan_source_locale = resolved_source_locale
 
             migration = KeyMigrationPlan((), tuple(entry.identity for entry in new_entries), ())
-            if old_dir is not None:
-                old_esp = old_dir / rel
-                if old_esp.exists():
-                    old_entries = tuple(
-                        replace(entry, entry_key=EntryKey(namespace, entry.key, entry.identity.original))
-                        for entry in parser.parse_plugin(
-                            old_esp, **publication_source.encodings.read_options(), raise_on_error=True
-                        )
-                    )
-                    migration = plan_migration(
-                        old_entries,
-                        new_entries,
-                        old_fingerprint=_hash_file(old_esp),
-                        new_fingerprint=new_fingerprint,
-                        cancellation=stop_event,
-                    )
-
             planned = planner.plan(
                 run_id=run_id,
                 entries=tuple(entry.snapshot() for entry in new_entries),
@@ -252,61 +260,27 @@ class FomodPipeline:
             result.publish_blockers.extend(planned.blockers)
             if planned.blockers:
                 return
-            result.needs_review.extend(conflict.entry_key.serialize() for conflict in planned.conflicts)
-            if planned.conflicts:
-                result.publish_blockers.append(
-                    Diagnostic(
-                        "FOMOD_TRANSLATION_CONFIRMATION_REQUIRED",
-                        "Translation candidates conflict or are stale and require explicit arbitration.",
-                        details=(("count", len(planned.conflicts)),),
-                    )
-                )
-                return
-
-            final_candidates = planned
-            if ai_enabled and planned.unresolved:
-                working_collection = prepare_ai_draft(new_entries, planned)
-                self._ai_translate(
-                    working_collection,
-                    esp_path,
-                    stop_event,
-                    target_locale=target_locale,
-                    entry_keys=frozenset(planned.unresolved),
-                )
-                final_candidates = accept_ai_translations(planned, new_collection, working_collection)
-
-            commit = CommitFomodCandidates(new_collection).execute(
-                final_candidates,
-                RequestContext(
-                    "fomod-pipeline",
-                    run_id=planned.run_id,
-                    permissions=frozenset({"entry.translation.write", "entry.stage.write"}),
-                ),
-                stop_event,
+            prepare_decisions(
+                pair,
+                publication_source,
+                new_entries,
+                planned,
+                result,
+                review=review,
+                translate=self._ai_translate if ai_enabled and self._llm_config is not None else None,
+                locale=target_locale,
+                cancellation=stop_event,
+                cache=cache,
+                write=self._write_back,
             )
-            if commit.outcome is OperationOutcome.CANCELLED:
-                raise TaskCancelled("FOMOD plugin candidate commit cancelled")
-            if commit.outcome is OperationOutcome.FAILED:
-                codes = ",".join(item.code for item in commit.diagnostics)
-                raise RuntimeError(f"FOMOD_CANDIDATE_COMMIT_FAILED:{codes}")
-            result.inherited += sum(item.origin is CandidateOrigin.KEY_MIGRATION for item in final_candidates.selected)
-            result.dict_applied += sum(
-                item.origin is CandidateOrigin.TRANSLATION_MEMORY for item in final_candidates.selected
-            )
-            result.ai_translated += len(final_candidates.selected) - len(planned.selected)
-            result.unresolved += len(final_candidates.unresolved) + len(final_candidates.conflicts)
-            for candidate in final_candidates.selected:
-                for provenance in candidate.source_chain:
-                    result.provenance_sources[provenance.source] = (
-                        result.provenance_sources.get(provenance.source, 0) + 1
-                    )
-
-            # 写回
-            self._write_back(esp_path, new_collection, source=publication_source, stop_event=stop_event, run_id=run_id)
             result.plugins_processed += 1
 
             if progress_callback:
                 progress_callback(i + 1, len(plugins), f"已处理 {rel}")
+
+        if context is None:
+            review.apply_to_staging()
+            result.review = review.report()
 
     def _ai_translate(
         self,
@@ -334,8 +308,6 @@ class FomodPipeline:
             progress_callback=lambda *a: None,
             stop_event=_CancellationEventView(stop_event),
         )
-        if tr.failed_count:
-            raise RuntimeError(f"FOMOD_AI_TRANSLATION_PARTIAL:{tr.failed_count}")
         if _cancelled(stop_event):
             raise TaskCancelled("FOMOD AI translation cancelled")
         return tr.success_count
@@ -356,6 +328,7 @@ class FomodPipeline:
         *,
         ai_enabled: bool,
         cancellation: object | None,
+        context=None,
     ) -> XmlTranslationSummary:
         llm = None
         if ai_enabled and self._llm_config is not None:
@@ -367,6 +340,23 @@ class FomodPipeline:
                 create_llm_client(llm_config),
                 llm_config,
                 ReasoningIntent.PREFER_DIRECT,
+            )
+        if context is not None:
+            from transbridge.fomod.xml_candidates import prepare_xml
+
+            original_root = (
+                Path(context.require("old_original_root").location) if context.spec.old_original_archive else None
+            )
+            return XmlTranslationSummary(
+                prepare_xml(
+                    new_dir,
+                    old_dir,
+                    original_root,
+                    review=context.review,
+                    llm=llm,
+                    target_locale=target_lang,
+                    cancellation=cancellation,
+                )
             )
         reports = []
         for xml_path in find_fomod_xml_files(new_dir):
@@ -398,6 +388,7 @@ class _LegacyPluginPort:
         target_locale: str,
         ai_enabled: bool,
         cancellation: object | None,
+        context=None,
     ) -> PluginTranslationSummary:
         result = PipelineResult()
         self._pipeline._translate_plugins(
@@ -409,6 +400,7 @@ class _LegacyPluginPort:
             ai_enabled,
             target_locale,
             run_id,
+            context=context,
         )
         return PluginTranslationSummary(
             inherited=result.inherited,
@@ -434,6 +426,7 @@ class _LegacyXmlPort:
         target_locale: str,
         ai_enabled: bool,
         cancellation: object | None,
+        context=None,
     ) -> XmlTranslationSummary:
         _raise_if_cancelled(cancellation)
         summary = self._pipeline._translate_fomod_xml(
@@ -442,6 +435,7 @@ class _LegacyXmlPort:
             target_locale,
             ai_enabled=ai_enabled,
             cancellation=cancellation,
+            context=context,
         )
         _raise_if_cancelled(cancellation)
         return summary

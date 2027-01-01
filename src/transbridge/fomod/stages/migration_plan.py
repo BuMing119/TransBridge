@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
 import json
 from pathlib import Path
 
 from transbridge.application.fomod import ArtifactRef, FomodStageId, StageContext, StageResult
+from transbridge.fomod.plugin_pairing import pair_plugins
+
+from .cancellation import raise_if_cancelled
 
 
 class MigrationPlanStage:
@@ -15,24 +19,22 @@ class MigrationPlanStage:
     def execute(self, context: StageContext) -> StageResult:
         new_root = Path(context.require("new_root").location)
         old_root = Path(context.require("old_root").location) if context.spec.old_archive is not None else None
-        items = []
-        matched = 0
-        for plugin in sorted(
-            (path for path in new_root.rglob("*") if path.suffix.casefold() in {".esp", ".esm", ".esl"}),
-            key=lambda path: path.as_posix().casefold(),
-        ):
-            relative = plugin.relative_to(new_root).as_posix()
-            old_plugin = old_root / Path(relative) if old_root is not None else None
-            old_location = str(old_plugin) if old_plugin is not None and old_plugin.is_file() else None
-            matched += int(old_location is not None)
-            items.append({"relative_path": relative, "new": str(plugin), "old": old_location})
-        plan_path = context.workspace / "migration-plan.json"
-        plan_path.write_text(
-            json.dumps(items, ensure_ascii=False, sort_keys=True),
-            encoding="utf-8",
+        original_root = (
+            Path(context.require("old_original_root").location) if context.spec.old_original_archive else None
         )
+        items = (
+            ()
+            if context.spec.options.scope == "xml"
+            else pair_plugins(new_root, old_root, original_root, check=lambda: raise_if_cancelled(context.cancellation))
+        )
+        matched = sum(pair.old is not None for pair in items)
+        plan_path = context.workspace / "migration-plan.json"
+        content = json.dumps([asdict(pair) for pair in items], ensure_ascii=False, sort_keys=True, default=str)
+        plan_path.write_text(content, encoding="utf-8")
         return StageResult.completed(
             self.stage_id,
-            artifacts=(ArtifactRef("migration_plan", "migration-plan", str(plan_path)),),
+            artifacts=(
+                ArtifactRef("migration_plan", "migration-plan", str(plan_path), attributes=(("content", content),)),
+            ),
             metrics=(("plugins", len(items)), ("old_matches", matched)),
         )

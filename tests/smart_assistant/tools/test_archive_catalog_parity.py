@@ -14,7 +14,8 @@ from transbridge.application.contracts import RequestContext
 from transbridge.application.fomod import StagingPackPublisher
 from transbridge.config.paratranz import ParatranzConfig
 from transbridge.config.paratranz_credentials import UnavailableCredentialStore
-from transbridge.fomod.stages import DiffStage, ExtractStage
+from transbridge.fomod.stages import DiffStage, DiscoverStage, ExtractStage
+from transbridge.fomod.stages.fingerprint import hash_file
 from transbridge.paratranz.paratranz_client import ParatranzClient
 from transbridge.smart_assistant.guardrails.input_validator import InputValidationGuard
 from transbridge.smart_assistant.tools.tool_archive import (
@@ -54,10 +55,20 @@ def test_archive_tools_match_fomod_pack_extract_and_diff(tmp_path):
     context = _stage_context(
         tmp_path,
         build,
-        replace(spec, new_archive=spec.output_archive, old_archive=str(old), old_archive_hash="fixture"),
+        replace(
+            spec,
+            new_archive=spec.output_archive,
+            new_archive_hash=published.artifact_sha256,
+            old_archive=str(old),
+            old_archive_hash=hash_file(old),
+            output_archive=str(tmp_path / "updated.zip"),
+        ),
     )
     context.workspace.mkdir(parents=True)
-    extracted = ExtractStage().execute(context)
+    discovered = DiscoverStage().execute(context)
+    extracted = ExtractStage().execute(
+        replace(context, artifacts={item.artifact_id: item for item in discovered.artifacts})
+    )
     artifacts = {item.artifact_id: item for item in extracted.artifacts}
     for key, archive in [("new", spec.output_archive), ("old", str(old))]:
         target = tmp_path / f"agent-{key}"

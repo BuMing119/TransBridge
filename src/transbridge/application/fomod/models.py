@@ -10,6 +10,9 @@ import re
 from typing import Any
 
 from transbridge.application.contracts import Diagnostic, DiagnosticSeverity, OperationOutcome
+from transbridge.filesystem_paths import extended_path
+
+from .review import ReviewOptions, ReviewReport
 
 
 class FomodStageId(StrEnum):
@@ -66,13 +69,15 @@ class FomodRunSpec:
     required_stages: frozenset[FomodStageId] = field(default_factory=lambda: frozenset(FOMOD_STAGE_ORDER))
     expected_output_hash: str | None = None
     expected_output_missing: bool = False
+    old_original_archive: str | None = None
+    old_original_archive_hash: str | None = None
+    options: ReviewOptions = ReviewOptions()
 
     def __post_init__(self) -> None:
         for name in (
             "run_id",
             "new_archive",
             "new_archive_hash",
-            "output_archive",
             "target_locale",
             "config_hash",
             "output_format",
@@ -82,6 +87,18 @@ class FomodRunSpec:
                 raise ValueError(f"{name} must not be empty")
         if (self.old_archive is None) != (self.old_archive_hash is None):
             raise ValueError("old_archive and old_archive_hash must be provided together")
+        if (self.old_original_archive is None) != (self.old_original_archive_hash is None):
+            raise ValueError("old_original_archive and old_original_archive_hash must be provided together")
+        if self.old_original_archive is not None and (
+            not self.old_original_archive.strip() or not self.old_original_archive_hash.strip()
+        ):
+            raise ValueError("old original archive and fingerprint must not be empty")
+        if not self.options.analyze_only:
+            if not isinstance(self.output_archive, str) or not self.output_archive.strip():
+                raise ValueError("output_archive must not be empty")
+            inputs = (self.new_archive, self.old_archive, self.old_original_archive)
+            if any(path and Path(path).resolve() == Path(self.output_archive).resolve() for path in inputs):
+                raise ValueError("output_archive cannot replace an input archive")
         if self.run_id in {".", ".."} or re.search(r"[\\/:]", self.run_id):
             raise ValueError("run_id must be one safe path segment")
         if self.old_archive is not None and not self.old_archive.strip():
@@ -114,7 +131,8 @@ class FomodRunSpec:
     def workspace(self) -> Path:
         if self.workspace_root is None:
             raise ValueError("workspace_root must be bound before pipeline execution")
-        return Path(self.workspace_root) / self.run_id
+        # Archive members and temporary write directories extend an otherwise short root.
+        return extended_path(self.workspace_root, force=True) / self.run_id
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,6 +243,7 @@ class PipelineResult:
     stages: tuple[StageResult, ...]
     artifacts: tuple[ArtifactRef, ...]
     diagnostics: tuple[Diagnostic, ...]
+    review: ReviewReport | None = None
 
     def __post_init__(self) -> None:
         if not self.run_id.strip() or not self.target_locale.strip() or not self.config_hash.strip():
