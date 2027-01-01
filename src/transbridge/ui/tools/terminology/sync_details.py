@@ -18,8 +18,9 @@ from PyQt6.QtWidgets import (
 
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 from transbridge.ui.foundation.components.review import style_readonly_field, wrap_review_table
+from transbridge.ui.foundation.components.status_feedback import open_text_details
 
-from .sync_projection import SyncDetailRow, outcome_rows, plan_rows, proposal_rows
+from .sync_projection import OutcomeProjection, SyncDetailRow, outcome_rows, plan_rows, proposal_rows
 
 __all__ = ["SyncDetailRow", "SyncDetailsTable", "outcome_rows", "plan_rows", "proposal_rows"]
 
@@ -62,15 +63,19 @@ class SyncDetailsTable(QFrame):
         self.range_label = QLabel(self)
         self.locate_button = QPushButton("定位此项并处理", self)
         self.locate_button.setVisible(locate)
-        for button in (self.previous_button, self.next_button, self.locate_button):
+        self.diagnostic_button = QPushButton("技术详情…", self)
+        self.diagnostic_button.hide()
+        for button in (self.previous_button, self.next_button, self.locate_button, self.diagnostic_button):
             ComponentStyle.apply_static(button, ComponentKind.BUTTON)
         for widget in (self.previous_button, self.next_button, self.range_label, self.locate_button):
             controls.addWidget(widget)
+        controls.addWidget(self.diagnostic_button)
         controls.addStretch(1)
         layout.addLayout(controls)
         self.previous_button.clicked.connect(lambda: self._move(-1))
         self.next_button.clicked.connect(lambda: self._move(1))
         self.locate_button.clicked.connect(self._locate)
+        self.diagnostic_button.clicked.connect(self._show_diagnostic)
         self.table.itemSelectionChanged.connect(self._selection_changed)
 
     def set_rows(self, rows: tuple[SyncDetailRow, ...], *, busy: bool = False) -> None:
@@ -126,6 +131,7 @@ class SyncDetailsTable(QFrame):
         self.next_button.setEnabled(following and not busy)
         self.range_label.setText(f"{offset + 1 if rows else 0}-{offset + len(rows)} / {total}")
         self.locate_button.setEnabled(bool(rows) and not busy)
+        self.diagnostic_button.setVisible(bool(rows) and isinstance(self._projection, OutcomeProjection))
         if rows:
             self.table.selectRow(0)
         else:
@@ -156,3 +162,14 @@ class SyncDetailsTable(QFrame):
         row = self.table.currentRow()
         if 0 <= row < len(self._page):
             self.item_requested.emit(self._page[row].item_id)
+
+    def _show_diagnostic(self) -> None:
+        row = self.table.currentRow()
+        if isinstance(self._projection, OutcomeProjection) and 0 <= row < len(self._page):
+            result = self._projection.source
+            item = result.outcomes[self._offset + row]
+            open_text_details(
+                self,
+                "术语同步技术详情",
+                f"运行编号：{result.run_id}\n条目编号：{item.item_id}\n诊断代码：{item.code}\n{item.message}",
+            )

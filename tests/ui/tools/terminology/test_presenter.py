@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from transbridge.application.contracts import (
     Diagnostic,
     JobRef,
@@ -23,6 +25,16 @@ class _BuildInputs:
     def capture_build_input(self, _context, *, config):
         assert config == {}
         return self.result
+
+
+def test_unavailable_terminology_operations_describe_the_affected_action():
+    presenter = TerminologyPresenter(TerminologyUiServices(), RequestContext("owner", project_id="p", variant_id="v"))
+    state = presenter.preflight()
+    assert not state.ready and "提取" in state.message and "未接入" not in state.message
+    with pytest.raises(RuntimeError, match="术语列表"):
+        presenter.page_loader("list_effective_terms")
+    with pytest.raises(RuntimeError, match="术语操作"):
+        presenter.publish()
 
 
 def test_preflight_maps_prerequisite_failure_to_business_language() -> None:
@@ -205,8 +217,9 @@ def test_progressive_notices_explain_impact_history_and_recovery() -> None:
 
 
 def test_terminology_error_is_not_misclassified_by_log_substring():
-    notice = business_diagnostic("TERMINOLOGY_COMMAND_FAILED", "草稿已变化")
-    assert notice.message == "草稿已变化"
+    notice = business_diagnostic("TERMINOLOGY_COMMAND_FAILED", "raw exception")
+    assert "raw exception" not in notice.message
+    assert "raw exception" in {item.value for item in notice.technical_details}
     assert "已发布" not in notice.title
     assert notice.retry_label is None
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass
+import logging
 from threading import RLock
 from typing import Any, Protocol
 
@@ -31,6 +32,8 @@ from .view_models import (
     business_diagnostic,
     phase_label,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class TerminologyCommandPort(Protocol):
@@ -191,7 +194,8 @@ class TerminologyPresenter:
             captured_config = deepcopy(self._build_config)
             self._snapshot = None
         if self.services.build_inputs is None:
-            return preflight_failed(self.context, message="术语构建服务尚未接入当前运行环境。"), None
+            logger.warning("Terminology build inputs unavailable")
+            return preflight_failed(self.context, message="当前无法从工程来源提取术语。"), None
         result = self.services.build_inputs.capture_build_input(self.context, config=captured_config)
         with self._build_config_lock:
             if revision != self._build_config_revision or self._closed:
@@ -344,12 +348,12 @@ class TerminologyPresenter:
     def page_loader(self, name: str):
         if name in {"list_effective_terms", "list_browsable_draft_terms"}:
             if self.services.browsing is None:
-                raise RuntimeError("术语完整列表查询服务尚未接入")
+                raise RuntimeError("当前无法读取术语列表。")
             method = getattr(self.services.browsing, name)
             return lambda query, request=PageRequest(): method(query, request)
         queries = self.services.queries
         if queries is None:
-            raise RuntimeError("术语分页查询服务尚未接入")
+            raise RuntimeError("当前无法读取这页术语记录。")
         method = getattr(queries, name)
         if name == "list_versions":
             return lambda ref, request=PageRequest(): method(ref[0], ref[1], request)
@@ -375,24 +379,23 @@ class TerminologyPresenter:
     def _commands(self) -> TerminologyCommandPort:
         self._require_open()
         if self.services.commands is None:
-            raise RuntimeError("术语命令服务尚未接入当前运行环境")
+            raise RuntimeError("当前无法执行这项术语操作。")
         return self.services.commands
 
     def _command(self, name: str, *args: object, **kwargs: object) -> JobRef:
-        method = getattr(self._commands(), name, None)
-        if not callable(method):
-            raise RuntimeError(f"术语命令服务不支持：{name}")
-        result = method(*args, **kwargs)
+        result = self._short_command(name, *args, **kwargs)
         if hasattr(result, "ref"):
             result = result.ref
         if not isinstance(result, JobRef):
-            raise TypeError("术语命令必须返回 JobRef 或 Deferred[JobRef]")
+            logger.error("Unexpected result from terminology command %s: %s", name, type(result).__name__)
+            raise TypeError("无法确认术语任务是否已开始，请先查看任务中心。")
         return result
 
     def _short_command(self, name: str, *args: object, **kwargs: object):
         method = getattr(self._commands(), name, None)
         if not callable(method):
-            raise RuntimeError(f"术语命令服务不支持：{name}")
+            logger.error("Terminology command unavailable: %s", name)
+            raise RuntimeError("当前无法执行这项术语操作。")
         return method(*args, **kwargs)
 
     def _require_open(self) -> None:

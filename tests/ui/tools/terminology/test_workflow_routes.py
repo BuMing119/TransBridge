@@ -11,6 +11,7 @@ from tests.application.terminology.test_build import _entry
 from tests.integration.bootstrap.test_terminology_build_review import _Harness
 from tests.integration.bootstrap.test_terminology_task_wiring import _create_project_context
 from transbridge.application.terminology.browse_queries import TermBrowseStatus, TermFilter
+from transbridge.application.terminology.errors import RevisionConflictError
 from transbridge.application.terminology.models import ScopeKind, TermScope
 from transbridge.application.terminology_profiles import (
     ProfileTermMapping,
@@ -141,13 +142,14 @@ def test_later_success_does_not_erase_failed_write_summary(workbench):
     window, _harness = workbench
 
     def fail():
-        raise RuntimeError("草稿版本已变化")
+        raise RevisionConflictError(1, 2)
 
     window._run_draft_command(fail)
     window._run_draft_command(lambda: "saved")
     _wait(lambda: window._draft_writes.pending_count == 0)
     assert "1 项修改未保存" in window.operation_notice.message.text()
     assert "草稿版本已变化" in window.operation_notice.message.text()
+    assert "expected revision" not in window.operation_notice.message.text()
 
 
 @pytest.mark.parametrize("previous_filter", ["search", "scope", "both"])

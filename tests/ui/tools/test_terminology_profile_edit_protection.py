@@ -32,7 +32,7 @@ def editor(monkeypatch):
     first = service.create_with_content("project-a", "A", _content("saved"))
     second = service.create_with_content("project-a", "B", _content("second"))
     monkeypatch.setattr(manager_module, "choose_unsaved_action", lambda *_args: QMessageBox.StandardButton.Discard)
-    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: None)
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: pytest.fail("profile errors should be inline only"))
     dialog = TerminologyProfileManagerDialog(service, "project-a", selected_profile_id=second.profile_id)
     yield service, dialog, first, second
     dialog.close()
@@ -41,6 +41,63 @@ def editor(monkeypatch):
 
 def _content(target):
     return TerminologyProfileContent(mappings=(ProfileTermMapping("Dragon", target, "龙"),))
+
+
+def test_duplicate_rename_keeps_editor_and_reports_only_in_place(editor, monkeypatch, caplog):
+    _service, dialog, first, second = editor
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_args, **_kwargs: (first.name, True))
+    dialog._rename_profile()
+    assert dialog.current_profile == second
+    assert "同名方案" in dialog.status_label.text()
+    assert "profile name already exists" not in dialog.status_label.text()
+    assert "profile name already exists" in caplog.text
+
+
+def test_failed_list_read_keeps_previous_selection_and_input(editor, monkeypatch):
+    service, dialog, first, second = editor
+    model = dialog.mapping_table.model()
+    assert model.setData(model.index(0, 2), "local edit")
+
+    def fail(*_args, **_kwargs):
+        raise OSError("database locked")
+
+    monkeypatch.setattr(service, "list_profiles", fail)
+    dialog.profile_combo.setCurrentIndex(dialog.profile_combo.findData(first.profile_id))
+    assert dialog.profile_combo.currentData() == second.profile_id
+    assert dialog.current_profile == second and model.index(0, 2).data() == "local edit"
+    assert "未能读取" in dialog.status_label.text() and "database locked" not in dialog.status_label.text()
+
+
+def test_committed_save_and_failed_refresh_do_not_prompt_another_save(editor, monkeypatch):
+    service, dialog, _first, second = editor
+    model = dialog.mapping_table.model()
+    assert model.setData(model.index(0, 2), "local edit")
+
+    def fail(*_args, **_kwargs):
+        raise OSError("database locked")
+
+    monkeypatch.setattr(service, "list_profiles", fail)
+    monkeypatch.setattr(manager_module, "choose_unsaved_action", lambda *_args: pytest.fail("already saved"))
+    assert dialog._save_draft()
+    assert "草稿已保存" in dialog.status_label.text() and "列表未刷新" in dialog.status_label.text()
+    assert dialog.current_profile.draft_revision == second.draft_revision + 1
+    assert model.index(0, 2).data() == "local edit" and not dialog.mapping_table.is_dirty
+    assert dialog.confirm_pending_edits()
+
+
+def test_committed_rename_and_failed_refresh_are_distinguished(editor, monkeypatch):
+    service, dialog, _first, second = editor
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_args, **_kwargs: ("Renamed", True))
+    original = service.list_profiles
+
+    def fail(*_args, **_kwargs):
+        raise OSError("database locked")
+
+    monkeypatch.setattr(service, "list_profiles", fail)
+    dialog._rename_profile()
+    saved = next(item for item in original("project-a") if item.profile_id == second.profile_id)
+    assert saved.name == "Renamed"
+    assert "已重命名" in dialog.status_label.text() and "列表未刷新" in dialog.status_label.text()
 
 
 def test_current_profile_and_rename_preserve_edits_and_revision(editor, monkeypatch):
@@ -69,7 +126,8 @@ def test_rename_cannot_hide_concurrent_content_change(editor, monkeypatch):
     dialog._rename_profile()
     assert not dialog._save_draft()
     assert dialog.mapping_table.model().index(0, 2).data() == "local edit"
-    assert "操作失败" in dialog.status_label.text()
+    assert "草稿已变化" in dialog.status_label.text()
+    assert "profile draft changed" not in dialog.status_label.text()
     saved = next(item for item in service.list_profiles("project-a") if item.profile_id == second.profile_id)
     assert saved.draft.mappings[0].translation == "external edit"
 
@@ -104,7 +162,7 @@ def test_incomplete_row_is_protected_and_failed_save_cannot_leave(editor, monkey
     assert not dialog.select_profile(first.profile_id)
     assert dialog.current_profile.profile_id == second.profile_id
     assert dialog.mapping_table.model().rowCount() == 2
-    assert "操作失败" in dialog.status_label.text()
+    assert "核对" in dialog.status_label.text() and "译名" in dialog.status_label.text()
     monkeypatch.setattr(manager_module, "choose_unsaved_action", lambda *_args: QMessageBox.StandardButton.Cancel)
     dialog.show_archived.setChecked(True)
     assert not dialog.show_archived.isChecked()

@@ -14,7 +14,9 @@ from transbridge.application.terminology_sync.execution_models import (
     TerminologySyncRetryToken,
 )
 from transbridge.application.terminology_sync.inbound import InboundReviewDecision
+from transbridge.application.terminology_sync.models import TerminologySyncMode, TerminologySyncTarget
 from transbridge.application.terminology_sync.plan_models import TerminologySyncAction
+from transbridge.application.terminology_sync.service import TerminologySyncPreflight
 from transbridge.ui.tools.terminology.sync_presenter import TerminologySyncPresenter
 
 
@@ -137,6 +139,28 @@ def test_confirmed_failures_can_retry_but_cannot_reconcile() -> None:
         presenter.reconcile()
     assert presenter.retry() == JobRef("retry-job", "owner", "retry-run")
     assert service.retry_refs == [ref]
+
+
+def test_missing_access_cannot_be_overridden_by_mapping_words_in_a_message() -> None:
+    check = TerminologySyncPreflight(
+        TerminologySyncMode.BACKUP,
+        False,
+        "project",
+        "variant",
+        target=TerminologySyncTarget("https://test", 7, 42),
+        mapping_status="sync_storage_unavailable",
+        diagnostics=("另一 Variant 同步映射",),
+    )
+    service = SimpleNamespace(
+        preflight=lambda context, mode: check,
+        issue_mapping_replacement_confirmation=lambda *args: pytest.fail("unavailable mapping was authorized"),
+        activate_mapping=lambda *args: pytest.fail("unavailable mapping was changed"),
+    )
+    presenter = _presenter(service)
+    state = presenter.preflight(check.mode)
+    with pytest.raises(PermissionError):
+        presenter.activate_mapping()
+    assert presenter.state is state
 
 
 def test_inbound_review_keeps_one_page_and_retains_preview_until_commit() -> None:

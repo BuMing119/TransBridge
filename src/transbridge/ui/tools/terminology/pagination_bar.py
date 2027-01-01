@@ -65,7 +65,7 @@ class PaginationBar(QWidget):
         if state.loading:
             message = "正在加载…" + message
         elif state.error:
-            message = f"加载失败：{state.error}。可点击“重试加载”，或返回其他页。"
+            message = "未能加载这页内容。请点击“重试加载”。"
         self.notice.setText(message)
         if not isinstance(self.notice, StatusLabel):
             self.notice.setVisible(bool(message))

@@ -39,7 +39,7 @@ def test_read_task_returns_success_and_actionable_failure_through_signals() -> N
     task = _ReadTask(lambda: _Reader(error=ValueError("bad source")), object())
     task.signals.failed.connect(failed.append)
     task.run()
-    assert failed == ["bad source"]
+    assert len(failed) == 1 and "术语文件" in failed[0] and "bad source" not in failed[0]
 
 
 def test_completed_read_is_rejected_after_project_identity_changes(monkeypatch) -> None:

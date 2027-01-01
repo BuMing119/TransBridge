@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 
 
@@ -113,7 +113,69 @@ def phase_label(value: str) -> str:
 def business_diagnostic(code: str, message: str = "") -> TerminologyNotice:
     """Project technical outcomes into impact-first, recoverable user language."""
 
-    normalized = code.upper()
+    notice = _business_notice(code.upper())
+    details = (TechnicalDetail("诊断代码", code),)
+    if message:
+        details += (TechnicalDetail("诊断信息", message),)
+    return replace(notice, technical_details=details)
+
+
+def _business_notice(normalized: str) -> TerminologyNotice:
+    if normalized in {"TERMINOLOGY_PROJECT_CONTEXT_MISMATCH", "TERMINOLOGY_VARIANT_CONTEXT_MISMATCH"}:
+        return TerminologyNotice(
+            "工程或翻译版本已变化", "本次操作针对原来的翻译版本。", "未继续操作。", "请切回原版本并重新打开项目术语。"
+        )
+    if normalized in {"REVISION_CONFLICT", "REPOSITORY_CONFLICT"}:
+        return TerminologyNotice(
+            "操作未完成", "术语内容已变化。", "未覆盖较新的调整。", "请核对最新的草稿和版本后重试。"
+        )
+    if normalized == "PUBLISH_GUARD_REJECTED":
+        return TerminologyNotice(
+            "操作未完成", "当前术语与发布前的预览不一致。", "未发布新版本。", "请重新检查发布影响。"
+        )
+    if normalized == "ACTIVE_DRAFT_EXISTS":
+        return TerminologyNotice(
+            "已有草稿", "当前翻译版本已有待处理的术语。", "原草稿已保留。", "请先核对草稿并决定是否发布。"
+        )
+    if normalized == "TERMINOLOGY_SOURCE_CHANGED_DURING_CAPTURE":
+        return TerminologyNotice(
+            "来源已变化", "检查期间来源内容已变化。", "本次未提取术语。", "请确认来源文件保存完毕后重新检查。"
+        )
+    if normalized == "TERMINOLOGY_SOURCE_CAPABILITY_UNAVAILABLE":
+        return TerminologyNotice(
+            "无法读取来源", "部分来源的格式暂不支持读取。", "本次未提取术语。", "请核对项目来源的文件格式。"
+        )
+    if normalized == "TERMINOLOGY_LLM_CONFIG_INVALID":
+        return TerminologyNotice(
+            "LLM 抽取尚未就绪",
+            "当前模型配置无法用于提取术语。",
+            "本次未提取术语。",
+            "请在设置 → AI 服务中检查模型与连接配置，或切换为“仅规则整理”后重试。",
+        )
+    if normalized in {
+        "TERMINOLOGY_PREFLIGHT_FAILED",
+        "TERMINOLOGY_BUILD_INPUT_CAPTURE_FAILED",
+        "TERMINOLOGY_SOURCE_READ_FAILED",
+    }:
+        return TerminologyNotice(
+            "暂时无法从项目提取术语", "无法读取提取术语所需的来源。", "本次未提取术语。", "请检查项目来源后重试。"
+        )
+    if normalized == "BUILD_FAILED":
+        return TerminologyNotice(
+            "术语提取未完成", "未能整理出完整的术语结果。", "本次未发布新版本。", "请核对来源和提取设置后重试。"
+        )
+    if normalized == "PUBLISH_FAILED":
+        return TerminologyNotice(
+            "术语发布未完成", "无法确认本次发布结果。", "请先核对当前生效的版本。", "如未发布，请重新检查发布影响。"
+        )
+    if normalized == "REPORT_RENDER_FAILED":
+        return TerminologyNotice(
+            "未能生成质量报告", "报告文件尚不可用。", "不影响术语库。", "请检查保存位置和写入权限后重试。"
+        )
+    if normalized == "HISTORY_COMPARE_FAILED":
+        return TerminologyNotice(
+            "版本比较未完成", "无法显示两个版本的差异。", "不影响已有版本。", "请核对所选历史版本后重试。"
+        )
     if normalized in {"TERMINOLOGY_PROJECT_REQUIRED", "PROJECT_REQUIRED"}:
         return TerminologyNotice("需要先打开工程", "术语库按工程管理。", "尚未开始任何构建。", "打开工程后重试。")
     if normalized in {"TERMINOLOGY_VARIANT_REQUIRED", "VARIANT_REQUIRED"}:
@@ -139,7 +201,7 @@ def business_diagnostic(code: str, message: str = "") -> TerminologyNotice:
             "列表内容已经更新",
             "正在按最新结果重新载入首屏。",
             "旧页面不会与新结果混合。",
-            "无需操作；如仍未显示，可点击刷新。",
+            "请稍候。",
         )
     if "STALE" in normalized:
         return TerminologyNotice(
@@ -157,10 +219,10 @@ def business_diagnostic(code: str, message: str = "") -> TerminologyNotice:
         )
     if "CHANGELOG" in normalized:
         return TerminologyNotice(
-            "新版已发布，但更新日志生成失败",
-            "术语库新版已经生效，失败仅影响更新日志文件。",
-            "发布历史和新版内容均已保留。",
-            "可从已保存的发布记录重新生成，无需重新发布。",
+            "更新日志生成失败",
+            "发布记录已保留。",
+            "不影响术语库。",
+            "请在报告页重试，无需重新发布。",
             retry_label="重试生成更新日志",
         )
     if "SUPPRESS" in normalized:
@@ -179,10 +241,9 @@ def business_diagnostic(code: str, message: str = "") -> TerminologyNotice:
         )
     return TerminologyNotice(
         "操作未完成",
-        message or "术语工作台未能完成这项操作。",
-        "已有术语库、草稿和历史不会因此被覆盖。",
-        "展开技术详情并按提示重试。",
-        technical_details=(TechnicalDetail("诊断代码", code),),
+        "无法确认本次术语操作的结果。",
+        "请先核对当前术语和草稿。",
+        "如未生效，请重试。",
     )
 
 

@@ -2,6 +2,7 @@
 """Explicit whole-collection exports, independent of visible pages and filters."""
 
 from dataclasses import replace
+import logging
 from pathlib import Path
 
 from PyQt6.QtCore import QObject
@@ -14,6 +15,16 @@ from transbridge.infra.terminology_export import TerminologyExport, conflict_exp
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 
 from .async_actions import AsyncActionRunner
+
+logger = logging.getLogger(__name__)
+
+
+class _ExportUnavailable(Exception):
+    """Local prerequisite failure with recovery instructions for the current export."""
+
+    def __init__(self, recovery: str):
+        super().__init__(recovery)
+        self.recovery = recovery
 
 
 class TerminologyExportController(QObject):
@@ -78,11 +89,11 @@ class TerminologyExportController(QObject):
         if self._busy or not self.window.context_is_current:
             return
         if kind != "terms" and self._conflicts_busy():
-            self._failed(ValueError("请等待术语任务和处理决定保存完成后，再导出冲突清单。"))
+            self._failed(_ExportUnavailable("请等待术语任务和处理决定保存完成后，再导出冲突清单。"))
             return
         context = self.window.presenter.context
         if context.project_id is None or context.variant_id is None:
-            self._failed(ValueError("请先打开项目和翻译版本。"))
+            self._failed(_ExportUnavailable("请先打开工程并选择翻译版本。"))
             return
         self._set_busy(True)
         self._set_status("正在读取完整数据，导出不受当前分页和筛选限制…")
@@ -93,17 +104,19 @@ class TerminologyExportController(QObject):
             token.raise_if_cancelled()
             if kind == "terms":
                 if services.browsing is None:
-                    raise ValueError("当前环境无法读取生效术语。")
+                    raise _ExportUnavailable("当前无法读取已生效的术语。")
                 snapshot = services.browsing.describe(
                     TermBrowseQuery(context.project_id, context.variant_id), cancellation=token
                 ).effective_snapshot
+                if snapshot.status is EffectiveSnapshotStatus.NO_PROJECT_VERSION:
+                    raise _ExportUnavailable("尚无可导出的已生效术语，请先应用提取结果或选择已发布方案。")
                 if snapshot.status is not EffectiveSnapshotStatus.READY:
-                    raise ValueError("尚无可导出的已生效术语，请先应用提取结果或选择已发布方案。")
+                    raise _ExportUnavailable("无法读取当前方案的术语，请检查术语库和访问权限。")
                 return TerminologyExport("terms", tuple(item for item in snapshot.decisions if item.is_effective))
             commands = services.commands
             build = commands.latest_build_result(context.project_id, context.variant_id)
             if build is None:
-                raise ValueError("尚无提取结果，请先提取术语。")
+                raise _ExportUnavailable("尚无提取结果，请先提取术语。")
             draft = commands.active_draft(context)
             version = (
                 None
@@ -113,7 +126,7 @@ class TerminologyExportController(QObject):
             token.raise_if_cancelled()
             current = commands.latest_build_result(context.project_id, context.variant_id)
             if current is None or current.ref != build.ref:
-                raise ValueError("提取结果正在变化，请等待任务完成后重新导出。")
+                raise _ExportUnavailable("提取结果正在变化，请等待任务完成后重新导出。")
             return replace(conflict_export(build, draft, version), kind=kind)
 
         self._runner.run_read(read, lambda snapshot: self._choose_path(snapshot, profile))
@@ -127,10 +140,10 @@ class TerminologyExportController(QObject):
 
     def _choose_path(self, snapshot, profile):
         if not self.window.context_is_current or profile != self._profile_identity():
-            self._failed(ValueError("当前项目或方案已变化，请重新导出。"))
+            self._failed(_ExportUnavailable("当前工程或方案已变化，请重新导出。"))
             return
         if not snapshot.items:
-            self._failed(ValueError("当前没有可导出的内容。"))
+            self._failed(_ExportUnavailable("当前没有可导出的内容。"))
             return
         conflicts = snapshot.kind != "terms"
         summary = snapshot.kind == "conflict_summary"
@@ -180,21 +193,33 @@ class TerminologyExportController(QObject):
                 self._set_status("已取消导出。")
                 return
         if not self.window.context_is_current or profile != self._profile_identity():
-            self._failed(ValueError("当前项目或方案已变化，请重新导出。"))
+            self._failed(_ExportUnavailable("当前工程或方案已变化，请重新导出。"))
             return
         self._set_status("正在写入完整文件…")
         self._runner.run(
             lambda: write_terminology_export(path, snapshot, cancellation=self._cancellation),
             lambda count: self._saved(path, count),
+            on_error=lambda error: self._failed(error, path=path, workbook=workbook),
         )
 
     def _saved(self, path, count):
         self._set_busy(False)
         self._set_status(f"已完整导出 {count:,} 项：{path}")
 
-    def _failed(self, error):
+    def _failed(self, error, *, path=None, workbook=False):
         self._set_busy(False)
-        self._set_status(f"导出失败：{error}")
+        if isinstance(error, _ExportUnavailable):
+            recovery = error.recovery
+        else:
+            logger.warning("Terminology export failed", exc_info=error)
+            if path is None:
+                recovery = "无法读取完整术语数据，请检查当前工程和术语库。"
+            elif isinstance(error, ValueError):
+                formats = "Excel（.xlsx）" if workbook else "JSON 或 CSV"
+                recovery = f"请核对文件格式，选择 {formats} 文件。"
+            else:
+                recovery = f"请检查 {path} 是否可写，或另选保存位置。"
+        self._set_status(f"导出失败：{recovery}")
 
     def _set_busy(self, busy):
         self._busy = busy

@@ -40,7 +40,7 @@ class TerminologyLauncher:
             old_window.invalidate_context()
         runtime = getattr(self._host, "app_runtime", None)
         if runtime is None:
-            getattr(self._host, "show_message")("术语工作台需要应用运行服务，当前不可用。")
+            getattr(self._host, "show_message")("无法打开术语工作台。仍可使用词典查询。")
             return None
         context = _terminology_context(self._host, runtime)
         services = TerminologyUiServices.from_runtime(runtime, context)

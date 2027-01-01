@@ -88,7 +88,27 @@ def test_export_failure_is_visible_without_success_message(export_window, tmp_pa
     window._exports.terms_button.click()
     _wait(lambda: not window._exports._busy)
     assert "导出失败" in window._exports.status.text()
+    assert "JSON 或 CSV" in window._exports.status.text()
     assert not path.exists()
+
+
+def test_write_failure_keeps_destination_without_technical_information(export_window, tmp_path, monkeypatch):
+    window, _, _ = export_window
+    path = tmp_path / "terms.json"
+
+    def fail(*args, **kwargs):
+        raise PermissionError("private staging path")
+
+    monkeypatch.setattr(
+        "transbridge.ui.tools.terminology.export_controller.QFileDialog.getSaveFileName",
+        lambda *args: (str(path), "JSON (*.json)"),
+    )
+    monkeypatch.setattr("transbridge.ui.tools.terminology.export_controller.write_terminology_export", fail)
+    window._exports.terms_button.click()
+    _wait(lambda: not window._exports._busy)
+    text = window.operation_notice.message.text()
+    assert str(path) in text and "可写" in text
+    assert "private staging path" not in text and window._exports.terms_button.isEnabled()
 
 
 @pytest.mark.parametrize("summary", [False, True])

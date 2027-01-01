@@ -70,9 +70,9 @@ def test_context_switch_drains_original_writes_and_opens_a_fresh_window(monkeypa
         release.set()
         _wait(lambda: len(writes) == (1 if fail else 2))
         if fail:
-            _wait(lambda: "original database is read-only" in old.operation_notice.message.text())
+            _wait(lambda: "切回原版本" in old.operation_notice.message.text())
             assert not old_presenter.closed
-            assert "切回原版本" in old.operation_notice.message.text()
+            assert "original database is read-only" not in old.operation_notice.message.text()
             assert not old.workspace.isEnabled()
             old.close()
         _wait(lambda: old_presenter.closed)

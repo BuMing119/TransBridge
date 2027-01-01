@@ -71,9 +71,11 @@ class KeysetPageWindow:
             return False
         return True
 
-    def prepare_refresh(self, *, retry_failed: bool) -> None:
+    def prepare_refresh(self, *, retry_failed: bool, loading: bool = False) -> None:
         self.cache.clear()
-        if not retry_failed:
+        # A same-query refresh can supersede an in-flight page read. The user's
+        # destination is already known even though the old page is still visible.
+        if not (retry_failed or loading):
             self.pending_index = self.current_index
 
     def accept(self, page: Page[Any], *, trim: bool = True) -> None:

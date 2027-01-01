@@ -133,13 +133,29 @@ def test_refresh_retains_page_and_filters_and_stale_last_page_returns_to_first(p
     assert source.requests[-1][1].query_fingerprint == last_request[1].query_fingerprint
 
 
-def test_failed_navigation_keeps_current_rows_and_retry_loads_requested_page(paging):
+def test_refresh_during_navigation_retains_the_requested_page_and_rejects_late_results(paging):
+    model, bar, source, pool = paging
+    for page in range(1, 6):
+        bar.next_button.click()
+        assert model.is_loading
+        superseded = model.generation
+        model.refresh()
+        assert not model.accept_page(superseded, Page(("late",), "initial"))
+        pool.drain()
+        assert model.index(0, 0).data() == f"Term {page * 100}"
+        assert source.requests[-1][1].query_fingerprint == "search=Sword&scope=project&state=adopted"
+    assert len(source.requests) == 6
+
+
+def test_failed_navigation_keeps_current_rows_and_retry_loads_requested_page(paging, caplog):
     model, bar, source, pool = paging
     source.failure = RuntimeError("<server> unavailable")
     model.navigate_next()
     pool.drain()
     assert model.index(0, 0).data() == "Term 0"
-    assert "<server> unavailable" in bar.notice.text()
+    assert "<server> unavailable" not in bar.notice.text()
+    assert "未能加载" in bar.notice.text()
+    assert "<server> unavailable" in caplog.text
     assert bar.refresh_button.text() == "重试加载"
     source.failure = None
     bar.refresh_button.click()
@@ -184,7 +200,8 @@ def test_first_page_stale_failure_is_reported_without_an_infinite_restart():
         pool.drain()
         assert calls == [True]
         assert not model.is_loading
-        assert "snapshot reference no longer available" in bar.notice.text()
+        assert "snapshot reference no longer available" not in bar.notice.text()
+        assert "未能加载" in bar.notice.text()
         assert bar.refresh_button.isEnabled()
     finally:
         model.close()

@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from PyQt6.QtCore import QSignalBlocker, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QButtonGroup,
@@ -29,6 +31,7 @@ from transbridge.ui.foundation.components.review import style_readonly_field
 from transbridge.ui.foundation.components.text_comparison import TextComparison
 
 from .conflict_review_dialog import ConflictReviewChoice
+from .draft_write_queue import draft_failure_message
 
 
 def _label(parent, *, title=False):
@@ -173,7 +176,7 @@ class ConflictReviewPane(QWidget):
         self.exclude_button.clicked.connect(self._exclude)
         layout.addWidget(self.exclude_button, 0, Qt.AlignmentFlag.AlignLeft)
         self.error = _label(self)
-        self.error.setAccessibleName("审核保存状态")
+        self.error.setAccessibleName("术语审核状态")
         root.addWidget(self.error)
         footer = QHBoxLayout()
         self.skip_button = _button("稍后处理", self)
@@ -189,6 +192,7 @@ class ConflictReviewPane(QWidget):
 
     def set_details(self, details):
         self._reveal_timer.stop()
+        self.scroll.show()
         self.details = details
         self._saving = False
         self.error.clear()
@@ -335,6 +339,7 @@ class ConflictReviewPane(QWidget):
         self.save_requested.emit(choice)
 
     def set_loading(self):
+        self.scroll.show()
         self.details = None
         self._initial_inputs = None
         self.body.setEnabled(False)
@@ -344,7 +349,16 @@ class ConflictReviewPane(QWidget):
 
     def set_error(self, error):
         self._saving = False
-        self.error.setText(f"操作未完成：{error}")
+        if self.details is None:
+            logging.getLogger(__name__).error("Failed to read terminology conflict details", exc_info=error)
+            self.scroll.hide()
+            self.title.clear()
+            self.error.setText("未能读取术语与来源。请重新选择左侧术语，或重新打开术语窗口。")
+        elif isinstance(error, BaseException):
+            logging.getLogger(__name__).error("Failed to save terminology review", exc_info=error)
+            self.error.setText(draft_failure_message(error))
+        else:
+            self.error.setText(error)
         self._update_controls()
 
     def set_saving(self, saving):

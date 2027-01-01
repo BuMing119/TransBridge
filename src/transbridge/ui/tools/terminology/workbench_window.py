@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import QVBoxLayout, QWidget
 from transbridge.application.contracts import JobRef
 from transbridge.application.tasks import JobState, OwnerRef
 from transbridge.application.terminology.conflict_queries import ConflictFilter, ConflictQuery
+from transbridge.application.terminology.publish import PublishGuardRejectedError
 from transbridge.application.terminology.workloads import TerminologyWorkloadType
 from transbridge.ui.source_input_state import SourceInputScope, ensure_source_input
 
@@ -45,7 +46,7 @@ from .task_adapter import TerminologyTaskViewState
 from .task_dialog import fit_window_to_screen
 from .term_browsing import TermBrowsingController
 from .version_interactions import VersionInteractionController
-from .view_models import TerminologyArea, TerminologyPreflightViewState, business_diagnostic
+from .view_models import TerminologyArea, TerminologyNotice, TerminologyPreflightViewState, business_diagnostic
 from .workbench_shell import TerminologyWorkbenchShell
 from .workflow_controller import TerminologyWorkflowController
 
@@ -115,7 +116,6 @@ class TerminologyWindow(QWidget):
             self,
             on_started=lambda: self.operation_notice.show_message("正在保存人工调整…"),
             on_saved=self._draft_saved,
-            on_error=self._show_command_error,
         )
         self._workflow = TerminologyWorkflowController(
             self,
@@ -358,12 +358,11 @@ class TerminologyWindow(QWidget):
         if self._closed:
             return
         self.build_view.preflight_button.setEnabled(True)
-        notice = self.presenter.notice("TERMINOLOGY_PREFLIGHT_FAILED", str(error))
         state = preflight_failed(self.presenter.context, message=str(error))
         self.build_view.set_preflight(state)
         self.workspace.set_context(state.project_display_name, state.variant_display_name, state.source_count)
         if self.terms_view.extract_dialog.isVisible():
-            self.operation_notice.show_error(notice)
+            self.operation_notice.show_message(f"{state.title}：{state.message}", details=state.technical_details)
 
     def _bind_existing_assets(self, workload=None, run_id=None) -> None:
         if not self.context_is_current:
@@ -454,7 +453,16 @@ class TerminologyWindow(QWidget):
         state = getattr(error, "state", None)
         if isinstance(state, TerminologyPreflightViewState):
             self.build_view.set_preflight(state)
-        notice = business_diagnostic(str(getattr(error, "code", "TERMINOLOGY_COMMAND_FAILED")), str(error))
+            self.operation_notice.show_message(f"{state.title}：{state.message}", details=state.technical_details)
+            return
+        code = str(getattr(error, "code", "TERMINOLOGY_COMMAND_FAILED"))
+        if isinstance(error, PublishGuardRejectedError):
+            code = "PUBLISH_GUARD_REJECTED"
+        elif not self.context_is_current:
+            code = "TERMINOLOGY_VARIANT_CONTEXT_MISMATCH"
+        self._show_failure_notice(business_diagnostic(code, str(error)))
+
+    def _show_failure_notice(self, notice: TerminologyNotice) -> None:
         self.operation_notice.show_error(notice)
         self.reports_view.set_notice(notice)
         self.publish_status.setText(f"{notice.title}：{notice.message} {notice.recovery}")
@@ -516,14 +524,8 @@ class TerminologyWindow(QWidget):
             self._bind_existing_assets(value.workload_type, value.run_id)
 
     def _show_task_failure(self, task, reason):
-        code = (
-            "CHANGELOG_RENDER_FAILED"
-            if task.workload_type is TerminologyWorkloadType.CHANGELOG_RENDER
-            else "TERMINOLOGY_TASK_FAILED"
-        )
-        self._show_command_error(RuntimeError(reason or business_diagnostic(code).message))
-        if code == "CHANGELOG_RENDER_FAILED":
-            self.reports_view.set_notice(business_diagnostic(code, reason or ""))
+        if self.context_is_current:
+            self._show_failure_notice(business_diagnostic(f"{task.workload_type.name}_FAILED", reason or ""))
 
     def _set_conflict_anchor(self, anchor: str | None) -> None:
         self._conflict_filter = replace(self._conflict_filter, start_at=anchor)

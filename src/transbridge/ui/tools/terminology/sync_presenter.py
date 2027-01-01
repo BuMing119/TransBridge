@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+import logging
 from threading import RLock
 
 from transbridge.application.contracts import JobRef, RequestContext
@@ -33,9 +34,13 @@ from transbridge.application.terminology_sync.service import (
     TerminologySyncPreflight,
 )
 from transbridge.application.terminology_sync.task_adapter import TerminologySyncTaskFailure
+from transbridge.application.terminology_sync.use_case import TerminologySyncPlanStaleError
 
 from .inbound_review import choices_from_edits
+from .sync_copy import confirmation_copy, error_text
 from .sync_projection import OutcomeProjection, ProposalProjection
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +55,7 @@ class TerminologySyncViewState:
     plan_total: int = 0
     confirmation_copy: str | None = None
     confirmation_token: ConfirmationToken | None = None
+    review_changed: bool = False
     job: JobSnapshot | None = None
     job_ref: JobRef | None = None
     job_state: JobState | None = None
@@ -83,19 +89,21 @@ class TerminologySyncViewState:
             object.__setattr__(self, "inbound_projection", ProposalProjection(self.inbound_proposal))
 
     @property
-    def can_execute(self) -> bool:
+    def can_review(self) -> bool:
         summary = self.summary
-        if (
-            summary is None
-            or summary.blocked
-            or summary.has_conflicts
-            or self.busy
-            or not summary.execution_available
-            or self.job_ref is not None
-            or self.error is not None
-        ):
-            return False
-        return not summary.requires_confirmation or self.confirmation_token is not None
+        return (
+            summary is not None
+            and not summary.blocked
+            and not summary.has_conflicts
+            and not self.busy
+            and summary.execution_available
+            and self.job_ref is None
+            and self.error is None
+        )
+
+    @property
+    def can_execute(self) -> bool:
+        return self.can_review and (not self.summary.requires_confirmation or self.confirmation_token is not None)
 
     @property
     def retry_token(self) -> TerminologySyncRetryToken | None:
@@ -139,6 +147,7 @@ class TerminologySyncPresenter:
     def preflight(self, mode: TerminologySyncMode) -> TerminologySyncViewState:
         mode = TerminologySyncMode(mode)
         self._begin_operation()
+        self._state = TerminologySyncViewState(mode=mode)
         result = self._service.preflight(self._context, mode)
         self._state = TerminologySyncViewState(mode=mode, preflight=result)
         return self._state
@@ -151,7 +160,8 @@ class TerminologySyncPresenter:
             summary = self._service.create_plan(self._context, self._state.mode)
             page = self._service.page_plan(summary.ref, PageRequest())
         except Exception as exc:
-            return self.invalidate_plan(str(exc))
+            logger.exception("Could not prepare terminology synchronization")
+            return self.invalidate_plan(error_text(exc))
         self._plan_pages = [(None, 0, 100)]
         self._plan_page = 0
         self._state = replace(
@@ -161,7 +171,7 @@ class TerminologySyncPresenter:
             next_cursor=page.next_cursor,
             plan_offset=0,
             plan_total=page.total if page.total is not None else sum(count for _name, count in summary.counts),
-            confirmation_copy=_confirmation_copy(summary),
+            confirmation_copy=confirmation_copy(summary),
             confirmation_token=None,
             error=None,
             job=None,
@@ -174,18 +184,46 @@ class TerminologySyncPresenter:
         return self._state
 
     def activate_mapping(self) -> TerminologySyncViewState:
-        if self._state.mode is None:
-            raise RuntimeError("select backup or bidirectional mode before activating a mapping")
+        reviewed = self._state.preflight
+        if reviewed is None or not reviewed.can_activate or self._state.mode is not reviewed.mode:
+            raise PermissionError("no actionable terminology association was reviewed")
         self._begin_operation()
-        replacing = self._state.preflight is not None and any(
-            "另一 Variant" in diagnostic for diagnostic in self._state.preflight.diagnostics
-        )
-        token = (
-            self._service.issue_mapping_replacement_confirmation(self._context, self._state.mode) if replacing else None
-        )
-        result = self._service.activate_mapping(self._context, self._state.mode, token)
-        self._state = TerminologySyncViewState(mode=self._state.mode, preflight=result)
+        try:
+            token = None
+            if reviewed.requires_replacement:
+                token = self._service.issue_mapping_replacement_confirmation(
+                    self._context, reviewed.mode, reviewed=reviewed
+                )
+            result = self._service.activate_mapping(self._context, reviewed.mode, token, reviewed=reviewed)
+        except TerminologySyncPlanStaleError:
+            logger.info("Terminology association changed before approval", exc_info=True)
+            self._state = replace(self.preflight(reviewed.mode), review_changed=True)
+            return self._state
+        self._state = TerminologySyncViewState(mode=reviewed.mode, preflight=result)
         return self._state
+
+    def decline_replacement(self) -> TerminologySyncViewState:
+        reviewed = self._state.preflight
+        if reviewed is not None and reviewed.requires_replacement and not self._state.busy:
+            self._begin_operation()
+            self._state = replace(self._state, preflight=None, review_changed=False, error=None)
+        return self._state
+
+    def prepare(self, mode: TerminologySyncMode, *, activate: bool = False) -> TerminologySyncViewState:
+        if activate and mode is not self._state.mode:
+            raise TerminologySyncPlanStaleError("reviewed terminology mode changed")
+        state = self.activate_mapping() if activate else self.preflight(mode)
+        return self.create_plan() if state.preflight and state.preflight.available else state
+
+    def submit_review(self, *, confirm: bool) -> JobRef | TerminologySyncViewState:
+        if confirm:
+            self.confirm()
+        try:
+            return self.execute()
+        except TerminologySyncPlanStaleError:
+            logger.info("Terminology inputs changed before execution", exc_info=True)
+            self._state = replace(self.prepare(self._state.mode), review_changed=True)
+            return self._state
 
     def load_inbound(self, *, page_size: int = INBOUND_PAGE_SIZE) -> TerminologySyncViewState:
         values = self._service.list_inbound(self._context)
@@ -305,7 +343,7 @@ class TerminologySyncPresenter:
         return self._state
 
     def confirm(self) -> TerminologySyncViewState:
-        if self._state.summary is None or self._state.job_ref is not None or self._state.busy:
+        if not self._state.can_review or self._state.confirmation_token is not None:
             raise RuntimeError("create a terminology sync plan before confirmation")
         token = self._service.issue_confirmation(self._state.summary.ref, self._owner)
         self._state = replace(self._state, confirmation_token=token, error=None)
@@ -320,7 +358,7 @@ class TerminologySyncPresenter:
             ref = self._service.execute(summary.ref, self._owner, self._state.confirmation_token)
         except Exception as exc:
             # Any freshness or authorization failure invalidates the one-use token.
-            self._state = replace(self._state, confirmation_token=None, error=str(exc))
+            self._state = replace(self._state, confirmation_token=None, error=error_text(exc))
             raise
         self._state = replace(self._state, busy=True, confirmation_token=None, error=None)
         self._state = replace(self._state, job_ref=ref, job=None, job_state=JobState.QUEUED, failure=None, result=None)
@@ -436,23 +474,14 @@ class TerminologySyncPresenter:
         return self._state
 
     def report_error(self, error: object) -> TerminologySyncViewState:
-        self._state = replace(self._state, busy=False, error=str(error), confirmation_token=None)
+        if isinstance(error, Exception):
+            logger.warning("Terminology synchronization operation failed", exc_info=error)
+        self._state = replace(self._state, busy=False, error=error_text(error), confirmation_token=None)
         return self._state
 
     def _begin_operation(self):
         with self._operation_lock:
             self._operation_generation += 1
-
-
-def _confirmation_copy(summary: TerminologySyncPlanSummary) -> str | None:
-    if not summary.requires_confirmation:
-        return None
-    counts = dict(summary.counts)
-    delete_count = counts.get("delete_remote", 0)
-    update_count = counts.get("update_remote", 0)
-    return f"即将更新远端术语 {update_count} 项、删除 {delete_count} 项。请检查下方全部影响后确认。" + (
-        "远端删除不可由 TransBridge 自动撤销。" if delete_count else ""
-    )
 
 
 __all__ = ["TerminologySyncPresenter", "TerminologySyncViewState"]

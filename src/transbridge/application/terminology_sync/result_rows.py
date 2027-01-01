@@ -12,6 +12,7 @@ from .display_text import (
     content_text,
     import_diagnostic,
     label,
+    outcome_reason,
 )
 
 
@@ -37,7 +38,7 @@ class OutcomeProjection:
         return tuple(self._row(item) for item in self.source.outcomes[offset : offset + limit])
 
     def _row(self, item):
-        name = self._names.get(item.item_id, item.item_id)
+        name = self._names.get(item.item_id, "未提供术语名称")
         if item.remote_id is not None:
             name += f" · 远端编号 {item.remote_id}"
         return SyncDetailRow(
@@ -46,7 +47,7 @@ class OutcomeProjection:
                 name,
                 label(item.action, ACTION_LABELS),
                 label(item.status, STATUS_LABELS),
-                f"{item.message}\n（{item.code}）",
+                outcome_reason(item),
             ),
         )
 

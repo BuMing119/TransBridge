@@ -62,14 +62,18 @@ def _data(response):
 class _MappingContext(_Contexts):
     def __init__(self):
         self.replacements = []
+        self.message = "Another translation is linked."
 
     def preflight(self, context, mode):
         result = super().preflight(context, mode)
         if not self.replacements:
-            return replace(result, available=False, diagnostics=("目标已映射到另一 Variant，需要确认替换同步映射",))
+            return replace(
+                result, available=False, mapping_status="variant_mapping_conflict", diagnostics=(self.message,)
+            )
         return result
 
-    def activate_mapping(self, context, mode, *, replace_existing=False):
+    def activate_mapping(self, context, mode, *, replace_existing=False, expected=None):
+        assert expected.target == self.target
         if not replace_existing:
             raise PermissionError("replace the existing mapping explicitly")
         self.replacements.append((context.project_id, context.variant_id))
@@ -89,10 +93,12 @@ def test_preflight_mapping_confirmation_and_replacement_match_desktop():
     preflight = _data(_call(assistant, "preflight", args))
     assert preflight["available"] == state.preflight.available is False
     assert preflight["diagnostics"] == list(state.preflight.diagnostics)
+    assert preflight["mapping_status"] == state.preflight.mapping_status == "variant_mapping_conflict"
     assert not _call(assistant, "activate_mapping", args).success
     assert not _call(assistant, "mapping_confirmation", args).success
 
     token = _data(_call(assistant, "mapping_confirmation", args, confirm=True))
+    mappings[0].message = "Autre version associée."
     state = desktop.activate_mapping()
     activation = dict(args, replacement_token=token)
     activated = _data(_call(assistant, "activate_mapping", activation))
@@ -100,6 +106,17 @@ def test_preflight_mapping_confirmation_and_replacement_match_desktop():
     assert activated["target"] == asdict(state.preflight.target)
     assert mappings[0].replacements == mappings[1].replacements == [("project-1", "variant-1")]
     assert not _call(assistant, "activate_mapping", activation).success
+
+
+def test_changed_target_cannot_receive_another_targets_mapping_approval():
+    mapping = _MappingContext()
+    desktop, _ = _entries(TerminologySyncApplicationService(contexts=mapping, planning=None, runtime=None, tasks=None))
+    original = desktop.preflight(MODE)
+    mapping.target = replace(original.preflight.target, remote_project_id=456)
+    refreshed = desktop.activate_mapping()
+    assert not mapping.replacements
+    assert refreshed.preflight.target == mapping.target
+    assert refreshed.confirmation_token is None
 
 
 def test_plan_and_saved_cursor_pages_use_actual_desktop_page_size():

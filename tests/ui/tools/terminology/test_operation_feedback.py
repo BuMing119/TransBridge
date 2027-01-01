@@ -4,6 +4,7 @@ from PyQt6.QtWidgets import QApplication
 
 from transbridge.application.contracts import JobRef, RequestContext
 from transbridge.application.tasks import JobState
+from transbridge.application.terminology.errors import RevisionConflictError
 from transbridge.application.terminology.workloads import TerminologyWorkloadType
 from transbridge.ui.tools.terminology.asset_refresh import AssetRefreshResult
 from transbridge.ui.tools.terminology.asset_snapshot import WorkbenchAssets
@@ -24,11 +25,36 @@ def _window():
 
 def test_command_failure_is_visible_on_the_current_terms_page():
     window = _window()
-    window._show_command_error(RuntimeError("草稿在检查后已被其他操作修改"))
+    error = RevisionConflictError(1, 2)
+    window._show_command_error(error)
     assert not window.operation_notice.isHidden()
-    assert "草稿在检查后已被其他操作修改" in window.operation_notice.message.text()
+    assert "已变化" in window.operation_notice.message.text()
+    assert str(error) not in window.operation_notice.message.text()
+    assert str(error) in window.operation_notice.message.message
     assert window.workspace.isAncestorOf(window.operation_notice)
     window.close()
+
+
+def test_command_and_task_errors_keep_diagnostics_out_of_normal_feedback():
+    window = _window()
+    raw = "ValueError: private-path"
+    try:
+        window._show_command_error(RuntimeError(raw))
+        for kind in (None, TerminologyWorkloadType.CHANGELOG_RENDER, TerminologyWorkloadType.BUILD):
+            if kind is not None:
+                window._show_task_failure(SimpleNamespace(workload_type=kind), raw)
+            label = window.operation_notice.message
+            assert raw not in label.text() + label.toolTip() + label.accessibleDescription()
+            assert raw not in window.publish_status.text() + window.reports_view.notice_message.text()
+            assert raw in label.message
+            if kind == TerminologyWorkloadType.CHANGELOG_RENDER:
+                assert "无需重新发布" in label.text()
+                assert not window.reports_view.retry.isHidden()
+            elif kind == TerminologyWorkloadType.BUILD:
+                assert "提取" in label.text()
+                assert window.reports_view.retry.isHidden()
+    finally:
+        window.close()
 
 
 def test_publish_completion_refreshes_version_but_stale_result_is_not_success():

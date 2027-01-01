@@ -109,6 +109,28 @@ def test_one_click_exclude_saves_advances_and_can_be_undone(review, monkeypatch)
     assert pane.exclude_button.isEnabled()
 
 
+def test_failed_read_stops_loading_and_allows_reselection(review, monkeypatch, caplog):
+    window, _ = review
+    view = window.conflicts_view
+    pane = view.pane
+    selected = view.next_conflict()
+
+    def fail(*_args, **_kwargs):
+        raise OSError("private conflict key")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(window.presenter, "conflict_details", fail)
+        view.review_requested.emit(selected)
+        wait(lambda: "重新选择" in pane.error.text())
+        assert pane.details is None and not pane.save_button.isEnabled()
+        assert pane.scroll.isHidden() and "未能读取" in pane.error.text()
+        assert "private conflict key" not in pane.error.text() and "private conflict key" in caplog.text
+        assert not window.operation_notice.message.text()
+    view.review_requested.emit(selected)
+    wait(lambda: pane.details is not None)
+    assert pane.details.conflict == selected and not pane.error.text() and pane.scroll.isVisible()
+
+
 def test_failed_exclude_stays_on_same_term_and_can_retry(review, monkeypatch):
     window, _ = review
     pane = window.conflicts_view.pane
@@ -119,7 +141,9 @@ def test_failed_exclude_stays_on_same_term_and_can_retry(review, monkeypatch):
 
     monkeypatch.setattr(window.presenter, "resolve_review", fail)
     pane.exclude_button.click()
-    wait(lambda: "保存失败测试" in pane.error.text())
+    wait(lambda: "核对术语" in pane.error.text())
+    assert "保存失败测试" not in pane.error.text()
+    assert not window.operation_notice.message.text()
     assert pane.details == original
     assert pane.exclude_button.isEnabled()
 
@@ -135,7 +159,8 @@ def test_failed_save_keeps_input_and_rejects_close(review, monkeypatch):
 
     monkeypatch.setattr(window.presenter, "resolve_review", fail)
     pane.save_button.click()
-    wait(lambda: "模拟过期草稿" in pane.error.text())
+    wait(lambda: "核对术语" in pane.error.text())
+    assert "模拟过期草稿" not in pane.error.text()
     assert pane.translation.text() == text
     assert pane.has_unsaved_inputs
     monkeypatch.setattr(QMessageBox, "question", lambda *args: QMessageBox.StandardButton.No)
@@ -200,3 +225,13 @@ def test_rejecting_filter_change_preserves_unsaved_choice(review, monkeypatch):
     assert view.review_state == "pending"
     assert view.pane.details.conflict == original
     assert view.pane.has_unsaved_inputs
+
+
+def test_conflict_list_reports_a_page_failure_once_without_raw_errors(review):
+    window, _ = review
+    view = window.conflicts_view
+    assert view.model.accept_error(view.model.generation, RuntimeError("internal detail"))
+    assert "未能加载" in view.pagination.notice.text()
+    assert "internal detail" not in view.pagination.notice.text()
+    assert not view.status.text()
+    assert view.pagination.refresh_button.isEnabled()

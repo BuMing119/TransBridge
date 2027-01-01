@@ -5,14 +5,27 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
+import logging
 
 from PyQt6.QtCore import QObject, pyqtSignal
+
+from transbridge.application.terminology.errors import RepositoryConflictError, RevisionConflictError
 
 from .async_actions import AsyncActionRunner
 
 
 class DraftWriteDiscarded(RuntimeError):
     """The user explicitly withdrew a write before it started."""
+
+
+def draft_failure_message(error: object) -> str:
+    if isinstance(error, (RevisionConflictError, RepositoryConflictError)):
+        return "草稿版本已变化，请重新打开并核对词条。"
+    if isinstance(error, OSError):
+        return "无法写入草稿，请检查磁盘空间和文件权限。"
+    if isinstance(error, ValueError):
+        return "请核对术语名称和输入内容后重试。"
+    return "请核对草稿中的词条后重试。"
 
 
 @dataclass(frozen=True)
@@ -28,7 +41,7 @@ class DraftWriteQueue(QObject):
     pending_changed = pyqtSignal(int)
     drained = pyqtSignal(bool)
 
-    def __init__(self, parent=None, *, on_started, on_saved, on_error):
+    def __init__(self, parent=None, *, on_started, on_saved, on_error=None):
         super().__init__(parent)
         self._on_started = on_started
         self._on_saved = on_saved
@@ -36,9 +49,9 @@ class DraftWriteQueue(QObject):
         self._commands = deque()
         self._running = False
         self._current = None
-        self._failed_in_batch = False
         self.last_error = None
         self.failure_count = 0
+        self.last_unhandled_error = None
         self._closed = False
         self._runner = AsyncActionRunner(self, on_error=self._failed)
         self.destroyed.connect(self._runner.close)
@@ -51,9 +64,9 @@ class DraftWriteQueue(QObject):
         if self._closed:
             return
         if not self.pending_count:
-            self._failed_in_batch = False
             self.last_error = None
             self.failure_count = 0
+            self.last_unhandled_error = None
         self._commands.append(_Write(command, on_saved, on_error))
         self.pending_changed.emit(self.pending_count)
         self._start_next()
@@ -89,12 +102,15 @@ class DraftWriteQueue(QObject):
 
     def _failed(self, error) -> None:
         if not self._closed:
-            self._failed_in_batch = True
+            logging.getLogger(__name__).error("Terminology draft write failed", exc_info=error)
             self.last_error = error
             self.failure_count += 1
-            self._on_error(error)
             if self._current.failed is not None:
                 self._current.failed(error)
+            else:
+                self.last_unhandled_error = error
+                if self._on_error is not None:
+                    self._on_error(error)
             self._settled()
 
     def _settled(self) -> None:
@@ -105,4 +121,4 @@ class DraftWriteQueue(QObject):
             self.pending_changed.emit(self.pending_count)
         else:
             self.pending_changed.emit(0)
-            self.drained.emit(not self._failed_in_batch)
+            self.drained.emit(not self.failure_count)

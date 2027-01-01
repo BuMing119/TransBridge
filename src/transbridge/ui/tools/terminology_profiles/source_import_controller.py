@@ -4,11 +4,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import logging
 
 from PyQt6.QtCore import QObject, QRunnable, QThreadPool, pyqtSignal
 from PyQt6.QtWidgets import QDialog, QMessageBox, QWidget
 
 from transbridge.application.terminology_profiles import TerminologyProfileImportPolicy
+
+logger = logging.getLogger(__name__)
 
 
 class _ReadSignals(QObject):
@@ -26,8 +29,13 @@ class SourceReadTask(QRunnable):
     def run(self) -> None:
         try:
             snapshot = self._reader_factory().read(self._request)
-        except Exception as exc:  # noqa: BLE001 - worker boundary returns an actionable UI error
-            self.signals.failed.emit(str(exc))
+        except Exception:  # noqa: BLE001 - worker boundary returns an actionable UI error
+            logger.exception("Could not read the selected terminology source")
+            self.signals.failed.emit(
+                "请检查网络连接和 ParaTranz 项目访问权限，再重新导入。"
+                if getattr(self._request, "source_id", None) == "paratranz"
+                else "请确认术语文件可读取，并检查原文和译名列。"
+            )
         else:
             self.signals.succeeded.emit(snapshot)
 
@@ -116,8 +124,9 @@ class TerminologySourceImportController(QObject):
         try:
             options = {} if self._target_profile_id is None else {"target_profile_id": self._target_profile_id}
             preview = self._profiles.preview_source_import(source, policy=self._policy, **options)
-        except Exception as exc:  # noqa: BLE001 - application error belongs in the user flow
-            QMessageBox.warning(self._parent, "无法导入术语", str(exc))
+        except Exception:  # noqa: BLE001 - application error belongs in the user flow
+            logger.exception("Could not preview terminology import")
+            QMessageBox.warning(self._parent, "无法预览术语", "请核对所选术语来源和当前译名方案。")
             return
         from .import_dialog import TerminologySourceImportDialog
 
@@ -137,8 +146,9 @@ class TerminologySourceImportController(QObject):
                 preview,
                 select=dialog.select_after_create,
             )
-        except Exception as exc:  # noqa: BLE001 - persistence failures remain visible and recoverable
-            QMessageBox.warning(self._parent, "导入术语失败", str(exc))
+        except Exception:  # noqa: BLE001 - persistence failures remain visible and recoverable
+            logger.exception("Could not save terminology import")
+            QMessageBox.warning(self._parent, "导入术语未完成", "请先查看当前方案的内容并检查术语库写入权限。")
             return
         kept = preview.kept_mapping_count
         if self._target_profile_id is not None:

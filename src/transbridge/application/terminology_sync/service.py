@@ -18,36 +18,15 @@ from .execution_models import TerminologyBackupExecutionResult, TerminologySyncR
 from .inbound import InboundTerminologyChangeSet
 from .models import TerminologySyncMode, TerminologySyncTarget
 from .plan_models import TerminologySyncPlan, TerminologySyncPlanItem
+from .preflight import TerminologySyncPreflight
 from .task_adapter import TerminologySyncTaskDraft, TerminologySyncTaskEntrypoint, TerminologySyncTaskFailure
 from .use_case import (
     AuthorizedTerminologySyncPlan,
     AuthorizeTerminologySyncPlanRequest,
     CreateTerminologySyncPlanRequest,
     TerminologySyncPlanningUseCase,
+    TerminologySyncPlanStaleError,
 )
-
-
-@dataclass(frozen=True, slots=True)
-class TerminologySyncPreflight:
-    """Bounded prerequisite projection shared by UI, Agent and MCP."""
-
-    mode: TerminologySyncMode
-    available: bool
-    project_id: str | None = None
-    variant_id: str | None = None
-    local_version_id: str | None = None
-    local_content_digest: str | None = None
-    target: TerminologySyncTarget | None = None
-    profile_id: str | None = None
-    mapping_status: str = "unmapped"
-    last_outcome: str | None = None
-    diagnostics: tuple[str, ...] = ()
-
-    def __post_init__(self) -> None:
-        object.__setattr__(self, "mode", TerminologySyncMode(self.mode))
-        object.__setattr__(self, "diagnostics", tuple(self.diagnostics))
-        if self.available and (self.project_id is None or self.variant_id is None or self.target is None):
-            raise ValueError("available terminology sync preflight requires Project, Variant and target")
 
 
 class TerminologySyncContextPort(Protocol):
@@ -64,6 +43,7 @@ class TerminologySyncContextPort(Protocol):
         context: RequestContext,
         mode: TerminologySyncMode,
         *,
+        expected: TerminologySyncPreflight,
         replace_existing: bool = False,
     ) -> TerminologySyncPreflight: ...
 
@@ -170,9 +150,15 @@ class TerminologySyncApplicationService:
         self,
         context: RequestContext,
         mode: TerminologySyncMode,
+        *,
+        reviewed: TerminologySyncPreflight | None = None,
     ) -> ConfirmationToken:
         mode = TerminologySyncMode(mode)
         preflight = self.preflight(context, mode)
+        if reviewed is not None and reviewed != preflight:
+            raise TerminologySyncPlanStaleError("reviewed terminology association changed")
+        if not preflight.requires_replacement:
+            raise PermissionError("no replaceable terminology association")
         return self._mapping_confirmations.issue(
             owner_id=context.owner_id,
             request_hash=_mapping_request_hash(context, mode, preflight),
@@ -183,14 +169,20 @@ class TerminologySyncApplicationService:
         context: RequestContext,
         mode: TerminologySyncMode,
         replacement_token: ConfirmationToken | None = None,
+        *,
+        reviewed: TerminologySyncPreflight | None = None,
     ) -> TerminologySyncPreflight:
         activate = getattr(self._contexts, "activate_mapping", None)
         if not callable(activate):
             raise RuntimeError("terminology sync mapping activation is not configured")
         mode = TerminologySyncMode(mode)
         replace_existing = replacement_token is not None
+        preflight = self.preflight(context, mode)
+        if reviewed is not None and reviewed != preflight:
+            raise TerminologySyncPlanStaleError("reviewed terminology association changed")
+        if not preflight.can_activate or replace_existing != preflight.requires_replacement:
+            raise PermissionError("terminology association is unavailable or requires a different approval")
         if replace_existing:
-            preflight = self.preflight(context, mode)
             decision = self._mapping_confirmations.consume(
                 replacement_token,
                 owner_id=context.owner_id,
@@ -198,7 +190,7 @@ class TerminologySyncApplicationService:
             )
             if not decision.allowed:
                 raise PermissionError(decision.reason)
-        result = activate(context, mode, replace_existing=replace_existing)
+        result = activate(context, mode, expected=preflight, replace_existing=replace_existing)
         with self._lock:
             self._plans.clear()
         return result
@@ -442,6 +434,7 @@ def _mapping_request_hash(
     payload = (
         f"terminology-sync-mapping\0{context.project_id}\0{context.variant_id}\0{mode.value}"
         f"\0{target_id}\0{preflight.profile_id or ''}\0{preflight.mapping_status}"
+        f"\0{preflight.local_version_id or ''}\0{preflight.local_content_digest or ''}"
     )
     return hashlib.sha256(payload.encode()).hexdigest()
 

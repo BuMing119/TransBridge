@@ -14,7 +14,7 @@ OUTCOME_LABELS = {
     ImportPreviewOutcome.ADOPTED: "采用来源译名",
     ImportPreviewOutcome.KEPT: "保留已有译名",
     ImportPreviewOutcome.SOURCE_CONFLICT: "来源重复，已按策略处理",
-    ImportPreviewOutcome.SCOPE_AMBIGUOUS: "作用域不明确，保留已有",
+    ImportPreviewOutcome.SCOPE_AMBIGUOUS: "适用范围不明确，保留已有译名",
     ImportPreviewOutcome.SOURCE_ONLY: "新增方案术语",
 }
 _PROBLEM_OUTCOMES = {

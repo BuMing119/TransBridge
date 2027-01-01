@@ -1,6 +1,8 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Explicit project extraction-cache maintenance, separate from draft actions."""
 
+import logging
+
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton
 
@@ -65,9 +67,11 @@ class ExtractionCacheActions:
         )
 
     def _failed(self, error):
+        logging.getLogger(__name__).error("Failed to clear project extraction cache", exc_info=error)
         self._busy = False
         self.button.setEnabled(not self._task_busy and self.window.context_is_current)
-        self._message(f"提取缓存清理失败：{error}。可重试。")
+        hint = "请确认项目文件可写且未被占用，再重试。" if isinstance(error, OSError) else "请稍后重试。"
+        self._message(f"提取缓存清理失败。{hint}")
 
     def _task_changed(self, state):
         self._task_busy = not state.is_terminal
