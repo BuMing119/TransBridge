@@ -138,3 +138,42 @@ def test_pathless_non_project_proofreading_keeps_optional_terminology(compose):
     assert observed == []
     assert result.issues == ()
     assert result.accepted is True
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_standalone_proofread_skips_unused_vectors_and_respects_cancellation(tmp_path, monkeypatch, cancel):
+    from threading import Event
+
+    from transbridge.config.llm import EmbeddingConfig
+
+    monkeypatch.setattr(LLMConfig, "get_ai_translator_dir", staticmethod(lambda _: str(tmp_path)))
+    monkeypatch.setattr(
+        "transbridge.infra.embedding_client.create_embedding_client",
+        lambda _: pytest.fail("standalone proofread only looks up literal references"),
+    )
+    config = LLMConfig(
+        term_priority=["dynamic"],
+        enable_semantic_match=True,
+        embedding=EmbeddingConfig(mode="api"),
+        pp_strategy="proofread" if cancel else "strict",
+        pp_enable_quality_gate=False,
+        pp_enable_refinement=False,
+        pp_enable_polish=False,
+        pp_enable_arbitration=False,
+    )
+    stop = Event()
+    monkeypatch.setattr("transbridge.infra.llm_client.create_llm_client", lambda _: pytest.fail("unexpected LLM"))
+    pipeline = build_proofread_pipeline(
+        config,
+        "one.esp",
+        profile=AiExecutionProfile.from_config("polish", config),
+        term_snapshot_observer=(lambda _: stop.set()) if cancel else None,
+        request_budget=None,
+        terminology_binding=None,
+        stop_event=stop,
+        pause_event=None,
+        log_store=None,
+    )
+    assert (pipeline is None) is cancel
+    assert stop.is_set() is cancel
+    assert config.enable_semantic_match

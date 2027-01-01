@@ -555,7 +555,10 @@ def test_real_auto_translator_constructor_buffers_then_commits_once(monkeypatch)
         def __init__(self, *args, **kwargs) -> None:
             pass
 
-        def load_all(self) -> None:
+        def close(self) -> None:
+            pass
+
+        def load_all(self, **kwargs) -> None:
             pass
 
         def get_load_log(self):
@@ -656,7 +659,10 @@ def test_stream_candidate_is_only_accepted_after_durable_checkpoint_and_retries(
         def __init__(self, *args, **kwargs) -> None:
             pass
 
-        def load_all(self) -> None:
+        def close(self) -> None:
+            pass
+
+        def load_all(self, **kwargs) -> None:
             pass
 
         def get_load_log(self):

@@ -36,7 +36,10 @@ class _Terms:
         self.exact = {}
         self.canonical = "雪漫城"
 
-    def load_all(self):
+    def close(self) -> None:
+        pass
+
+    def load_all(self, **kwargs):
         pass
 
     def get_load_log(self):

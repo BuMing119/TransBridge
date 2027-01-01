@@ -20,7 +20,10 @@ from transbridge.converter.translation_entry_collection import TranslationEntryC
 @pytest.mark.parametrize("mode", ["failure", "retry"])
 def test_translation_produces_typed_actionable_events_without_raw_provider_errors(monkeypatch, tmp_path, mode):
     class Terms:
-        def load_all(self):
+        def close(self) -> None:
+            pass
+
+        def load_all(self, **kwargs):
             pass
 
         def get_load_log(self):

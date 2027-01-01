@@ -91,7 +91,10 @@ class _TermManager:
             None,
         )
 
-    def load_all(self):
+    def close(self) -> None:
+        pass
+
+    def load_all(self, **kwargs):
         return {}
 
     def get_load_log(self):

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import logging
 import os
 
@@ -113,3 +114,14 @@ class LocalSentenceTransformerClient(EmbeddingClient):
             show_progress_bar=False,
         )
         return np.array(embeddings).astype("float32")
+
+    def encode_with_progress(self, texts: list[str], progress: Callable[[int, int], None]) -> np.ndarray:
+        """Return to the task between local inference batches so cancellation can be observed."""
+        if not texts:
+            return np.empty((0, self.dimension), dtype="float32")
+        chunks = []
+        for offset in range(0, len(texts), 32):
+            batch = texts[offset : offset + 32]
+            chunks.append(self.encode(batch))
+            progress(offset + len(batch), len(texts))
+        return np.concatenate(chunks)

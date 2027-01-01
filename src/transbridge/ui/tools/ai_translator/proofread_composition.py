@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
+from copy import copy
 
 
 def build_proofread_pipeline(
@@ -35,10 +35,16 @@ def build_proofread_pipeline(
     from .source_run_identity import source_terminology_path
     from .workflow_logging_client import WorkflowLoggingLLMClient
 
+    if stop_event is not None and stop_event.is_set():
+        return None
     term_manager = None
     if esp_path or shared_term_pool is not None:
+        # Standalone proofreading only resolves literal terms, including live
+        # project references. It never uses translation's related candidates.
+        references = copy(config)
+        references.enable_semantic_match = False
         term_manager = TermDatabaseManager(
-            config,
+            references,
             source_terminology_path(esp_path, request_lane),
             paratranz_client,
             project_id,
@@ -48,10 +54,9 @@ def build_proofread_pipeline(
             reference_source=request_lane,
             **(terminology_binding.term_database_kwargs() if terminology_binding is not None else {}),
         )
-        with (terminology_access or nullcontext)():
-            term_manager.load_all(stop_event=stop_event)
-            if term_snapshot_observer is not None:
-                term_snapshot_observer(term_manager)
+        term_manager.load_all(stop_event=stop_event, access=terminology_access, observer=term_snapshot_observer)
+        if stop_event is not None and stop_event.is_set():
+            return None
     llm_client = arbitration = None
     if profile.requires_llm:
         provider = create_llm_client(config)

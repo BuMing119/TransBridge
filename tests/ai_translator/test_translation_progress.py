@@ -24,7 +24,10 @@ def test_translation_replaces_full_progress_before_postprocess_request(monkeypat
     elapsed = [0.0]
 
     class Terms:
-        def load_all(self):
+        def close(self) -> None:
+            pass
+
+        def load_all(self, **kwargs):
             pass
 
         def get_load_log(self):

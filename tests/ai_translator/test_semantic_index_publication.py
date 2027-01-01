@@ -21,7 +21,7 @@ def test_query_never_reads_an_index_during_build(tmp_path, monkeypatch, rebuild)
         def __init__(self, *_args, **_kwargs):
             self.translation = ""
 
-        def build_index(self, _entries, *, force=False, snapshot_identity=None):
+        def build_index(self, _entries, *, force=False, snapshot_identity=None, stop_event=None):
             if force == rebuild:
                 self.translation = "构建中"
                 building.set()

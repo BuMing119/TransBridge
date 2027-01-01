@@ -26,47 +26,25 @@ import numpy as np
 
 from ..infra.embedding_client import EmbeddingClient
 from ..infra.embedding_client.client import EmbeddingCancelledError
-from .term_vector_storage import load_index, save_index
+from .term_embedding import TermEmbedding
+from .term_vector_build import TermForms, VectorRows, check_cancelled, prepare_index, unique_forms
+from .term_vector_manifest import VectorScope, embedding_fingerprint, vector_scope
+from .term_vector_storage import load_candidate, save_index
 
 if TYPE_CHECKING:
     from .term_database import TermEntry
 
 logger = logging.getLogger(__name__)
 
-# 延迟导入，避免未安装时崩溃
-_faiss = None
-
 
 def _get_faiss():
     """延迟导入 FAISS。"""
-    global _faiss
-    if _faiss is None:
-        try:
-            import faiss
-
-            _faiss = faiss
-        except ImportError:
-            logger.warning("faiss not installed, semantic matching disabled")
-            return None
-    return _faiss
-
-
-# 延迟导入 rank_bm25，避免未安装时崩溃
-_bm25_okapi = None
-
-
-def _get_bm25():
-    """延迟导入 BM25Okapi。"""
-    global _bm25_okapi
-    if _bm25_okapi is None:
-        try:
-            from rank_bm25 import BM25Okapi
-
-            _bm25_okapi = BM25Okapi
-        except ImportError:
-            logger.warning("rank_bm25 not installed, hybrid retrieval disabled")
-            return None
-    return _bm25_okapi
+    try:
+        import faiss
+    except ImportError:
+        logger.warning("faiss not installed, semantic matching disabled")
+        return None
+    return faiss
 
 
 # 默认语义召回相似度阈值 (内积，归一化后 0~1)
@@ -131,9 +109,13 @@ class TermVectorIndex:
         similarity_threshold: float = DEFAULT_SIMILARITY_THRESHOLD,
         top_k_per_entry: int = DEFAULT_TOP_K_PER_ENTRY,
         bm25_weight: float = 0.5,
+        *,
+        embedding: TermEmbedding | None = None,
     ):
         self._esp_path = esp_path
         self._embedding_client = embedding_client
+        self._embedding = embedding or TermEmbedding(embedding_client)
+        self._fingerprint = None
         self._similarity_threshold = similarity_threshold
         self._top_k_per_entry = top_k_per_entry
         self._bm25_weight = bm25_weight
@@ -177,6 +159,10 @@ class TermVectorIndex:
         """初始化失败时的错误信息。"""
         return self._init_error
 
+    def close(self) -> None:
+        self._available = False
+        self._embedding.close()
+
     def _compute_term_hash(self, terms: list[TermEntry], snapshot_identity: str | None = None) -> str:
         """计算术语列表的内容 hash，包含变体。"""
         payload: object = [
@@ -213,238 +199,83 @@ class TermVectorIndex:
         Returns:
             是否成功构建
         """
+        self._available = False
+        self._init_error = None
         if not terms:
-            self._available = False
             return False
-
         if stop_event is not None and stop_event.is_set():
             self._init_error = "Embedding encoding cancelled"
-            self._available = False
-            logger.info("Vector index build cancelled before start")
             return False
-
-        # 检查 embedding client 是否可用
         if not self._embedding_client.available:
             self._init_error = f"Embedding client not available: {self._embedding_client.error_message}"
             logger.warning(self._init_error)
             return False
-
-        # 检查是否需要重建
-        new_hash = self._compute_term_hash(terms, snapshot_identity)
-        unique_entries = self._build_unique_entries(terms)
-        if not force and self._try_load_index(new_hash, unique_entries):
-            self._available = True
-            logger.info(f"Loaded existing vector index with {len(self._term_meta)} terms")
-            return True
-
-        # 需要构建
         faiss = _get_faiss()
         if faiss is None:
             self._init_error = "faiss not installed"
             return False
 
-        # 增量路径：已有索引且非 force
-        if not force and self._index is not None and self._term_meta:
-            return self._incremental_update(unique_entries, new_hash, stop_event=stop_event)
-
-        # 全量重建
-        return self._full_rebuild(unique_entries, new_hash, faiss, stop_event=stop_event)
-
-    def _encode_texts(self, texts: list[str], *, stop_event: threading.Event | None = None) -> np.ndarray:
-        """Run embedding encoding on the caller thread while forwarding stop_event to client.cancel()."""
-        if stop_event is None:
-            return self._embedding_client.encode(texts)
-        if stop_event.is_set():
-            raise EmbeddingCancelledError("Embedding encoding cancelled")
-
-        done = threading.Event()
-        cancelled = threading.Event()
-
-        def _watch_stop() -> None:
-            while not done.wait(0.05):
-                if stop_event.is_set():
-                    cancelled.set()
-                    cancel = getattr(self._embedding_client, "cancel", None)
-                    if callable(cancel):
-                        try:
-                            cancel()
-                        except Exception:
-                            logger.warning("Embedding client cancel failed", exc_info=True)
-                    return
-
-        monitor = threading.Thread(target=_watch_stop, name="embedding-cancel-watch", daemon=True)
-        monitor.start()
+        new_hash = self._compute_term_hash(terms, snapshot_identity)
+        scope = vector_scope(self._esp_path, snapshot_identity)
+        forms = unique_forms(terms)
         try:
-            embeddings = self._embedding_client.encode(texts)
-        except EmbeddingCancelledError:
-            raise
-        except Exception as exc:
-            if cancelled.is_set() or stop_event.is_set():
-                raise EmbeddingCancelledError("Embedding encoding cancelled") from exc
-            raise
-        finally:
-            done.set()
-            monitor.join()
+            check_cancelled(stop_event)
+            previous = None if force else self._reuse_base(new_hash, forms, scope)
+            exact = previous and previous.term_hash == new_hash and previous.matching(forms).keys() == forms.keys()
+            if exact:
+                candidate = previous
+            else:
+                candidate = prepare_index(
+                    forms,
+                    new_hash,
+                    previous=previous,
+                    faiss=faiss,
+                    embedding=self._embedding,
+                    stop_event=stop_event,
+                    rebuild_threshold=self._rebuild_threshold,
+                )
+            check_cancelled(stop_event)
+            bm25 = self._build_bm25(candidate.terms)
+            fingerprint = embedding_fingerprint(self._embedding_client, scope=scope)
+            check_cancelled(stop_event)
+            if not exact:
+                self._save_index(candidate, scope, stop_event)
 
-        if cancelled.is_set() or stop_event.is_set():
-            raise EmbeddingCancelledError("Embedding encoding cancelled")
-        return embeddings
-
-    def _build_unique_entries(self, terms: list[TermEntry]) -> list[tuple[str, str, str]]:
-        """构建去重后的索引条目列表 (文本, 主术语, 译文)。"""
-        index_entries: list[tuple[str, str, str]] = []
-        for e in terms:
-            index_entries.append((e.term, e.term, e.translation))
-            for variant in e.variants:
-                if variant:
-                    index_entries.append((variant, e.term, e.translation))
-        seen_texts = set()
-        unique_entries = []
-        for text, main_term, trans in index_entries:
-            if text not in seen_texts:
-                seen_texts.add(text)
-                unique_entries.append((text, main_term, trans))
-        return unique_entries
-
-    def _full_rebuild(
-        self,
-        unique_entries,
-        new_hash,
-        faiss,
-        *,
-        stop_event: threading.Event | None = None,
-    ) -> bool:
-        """全量编码并重建 FAISS 索引。"""
-        try:
-            texts_to_encode = [e[0] for e in unique_entries]
-            logger.info(f"Encoding {len(texts_to_encode)} terms (including variants) for vector index...")
-            embeddings = self._encode_texts(texts_to_encode, stop_event=stop_event)
-            if stop_event is not None and stop_event.is_set():
-                raise EmbeddingCancelledError("Embedding encoding cancelled")
-            dimension = embeddings.shape[1]
-            self._index = faiss.IndexFlatIP(dimension)
-            self._index.add(embeddings)
-
-            self._term_meta = [
-                {"text": text, "term": main_term, "translation": trans} for text, main_term, trans in unique_entries
-            ]
+            # The retriever holds its publication lock across build_index.
+            if fingerprint != self._fingerprint:
+                self._encode_cache.clear()
+            self._fingerprint = fingerprint
+            self._index = candidate.index
+            self._term_meta = candidate.terms
+            self._row_map = candidate.active
+            self._inactive_rows = candidate.inactive
             self._term_hash = new_hash
-            self._row_map = {m["text"]: i for i, m in enumerate(self._term_meta)}
-            self._inactive_rows = set()
-            self._build_bm25()
-
-            self._save_index()
+            self._bm25 = bm25
             self._available = True
-            logger.info(f"Built vector index with {len(self._term_meta)} entries (dim={dimension})")
+            logger.info("%s vector index with %d active terms", "Loaded" if exact else "Built", len(forms))
             return True
         except EmbeddingCancelledError:
             self._init_error = "Embedding encoding cancelled"
             logger.info("Vector index build cancelled")
-            self._available = False
-            return False
-        except Exception as e:
-            self._init_error = f"Failed to build index: {e}"
+        except Exception as exc:
+            # Provider failures may contain the request or the user's terminology.
+            self._init_error = f"Failed to build index: {type(exc).__name__}"
+            status = getattr(exc, "status_code", None)
+            if isinstance(status, int):
+                self._init_error += f" (HTTP {status})"
             logger.error(self._init_error)
-            self._available = False
-            return False
+        return False
 
-    def _incremental_update(
-        self,
-        unique_entries,
-        new_hash,
-        *,
-        stop_event: threading.Event | None = None,
-    ) -> bool:
-        """增量更新：只编码新增/修改的文本，标记删除的旧向量失效。"""
-        old_map = {
-            text: (self._term_meta[row]["term"], self._term_meta[row]["translation"])
-            for text, row in self._row_map.items()
-        }
-        new_map = {e[0]: (e[1], e[2]) for e in unique_entries}
-
-        to_add: list[tuple[str, str, str]] = []
-        for text, main_term, trans in unique_entries:
-            if text not in old_map:
-                to_add.append((text, main_term, trans))
-            elif old_map[text] != (main_term, trans):
-                old_row = self._row_map.get(text)
-                if old_row is not None:
-                    self._inactive_rows.add(old_row)
-                to_add.append((text, main_term, trans))
-
-        for text in old_map:
-            if text not in new_map:
-                old_row = self._row_map.get(text)
-                if old_row is not None:
-                    self._inactive_rows.add(old_row)
-                    del self._row_map[text]
-
+    @staticmethod
+    def _build_bm25(rows):
+        """用候选术语构建 BM25，取消后不修改已发布的检索状态。"""
         try:
-            if to_add:
-                embeddings = self._encode_texts([t[0] for t in to_add], stop_event=stop_event)
-                start_row = len(self._term_meta)
-                self._index.add(embeddings)
-                for i, (text, main_term, trans) in enumerate(to_add):
-                    self._term_meta.append({"text": text, "term": main_term, "translation": trans})
-                    self._row_map[text] = start_row + i
-
-            self._term_hash = new_hash
-
-            if self._term_meta and len(self._inactive_rows) / len(self._term_meta) > self._rebuild_threshold:
-                self._compact_index(stop_event=stop_event)
-
-            self._build_bm25()
-            self._save_index()
-            self._available = True
-            logger.info(f"Incremental updated index: +{len(to_add)}, inactive={len(self._inactive_rows)}")
-            return True
-        except EmbeddingCancelledError:
-            self._init_error = "Embedding encoding cancelled"
-            logger.info("Vector index incremental update cancelled")
-            self._available = False
-            return False
-        except Exception as e:
-            self._init_error = f"Failed to incrementally update index: {e}"
-            logger.error(self._init_error)
-            return self._full_rebuild(unique_entries, new_hash, _get_faiss(), stop_event=stop_event)
-
-    def _compact_index(self, *, stop_event: threading.Event | None = None) -> None:
-        """剔除失效行，全量重建压缩索引。"""
-        if self._index is None or not self._term_meta:
-            return
-        active_meta = [m for i, m in enumerate(self._term_meta) if i not in self._inactive_rows]
-        if not active_meta:
-            self._index = None
-            self._term_meta = []
-            self._row_map = {}
-            self._inactive_rows = set()
-            return
-        faiss = _get_faiss()
-        if faiss is None:
-            return
-        try:
-            embeddings = self._encode_texts([m["text"] for m in active_meta], stop_event=stop_event)
-            dimension = embeddings.shape[1]
-            new_index = faiss.IndexFlatIP(dimension)
-            new_index.add(embeddings)
-            self._index = new_index
-            self._term_meta = active_meta
-            self._row_map = {m["text"]: i for i, m in enumerate(active_meta)}
-            self._inactive_rows = set()
-            logger.info(f"Compacted vector index to {len(active_meta)} active entries")
-        except EmbeddingCancelledError:
-            raise
-        except Exception as e:
-            logger.warning(f"Compaction failed: {e}")
-
-    def _build_bm25(self) -> None:
-        """用 term 文本构建 BM25 索引（rank_bm25 缺失时置 None）。"""
-        BM25Okapi = _get_bm25()
-        if BM25Okapi is None:
-            self._bm25 = None
-            return
-        tokenized = [[t for t in m["text"].split() if t] for m in self._term_meta]
-        self._bm25 = BM25Okapi(tokenized) if tokenized else None
+            from rank_bm25 import BM25Okapi
+        except ImportError:
+            logger.warning("rank_bm25 not installed, hybrid retrieval disabled")
+            return None
+        tokenized = [row["text"].split() for row in rows]
+        return BM25Okapi(tokenized) if tokenized else None
 
     def search_hybrid(
         self,
@@ -474,13 +305,17 @@ class TermVectorIndex:
         if not queries:
             return {}
 
+        vec_results = {}
         try:
-            vec_results = self.search_batch(queries, top_k * 2)
+            vec_results = self._search_batch(queries, top_k * 2)
             results: dict[str, list[VectorSearchResult]] = {}
             a = self._bm25_weight if 0.0 <= self._bm25_weight <= 1.0 else 0.5
-            for q in queries:
+            for q in dict.fromkeys(queries):
                 tokenized = [t for t in q.split() if t]
-                bm25_raw = self._bm25.get_scores(tokenized) if tokenized else np.zeros(len(self._term_meta))
+                if not tokenized:
+                    results[q] = []
+                    continue
+                bm25_raw = self._bm25.get_scores(tokenized)
 
                 # BM25 归一化到 [0,1]
                 if bm25_raw.size > 0 and bm25_raw.max() > bm25_raw.min():
@@ -519,57 +354,45 @@ class TermVectorIndex:
 
                 results[q] = _ranked_terms(scored, top_k)
             return results
-        except Exception as e:
-            logger.warning(f"Hybrid search failed: {e}")
-            return self.search_batch(queries, top_k)
+        except EmbeddingCancelledError:
+            return {q: [] for q in queries}
+        except Exception as exc:
+            logger.warning("Hybrid search failed (%s)", type(exc).__name__)
+            return {q: vec_results.get(q, [])[:top_k] for q in queries}
 
-    def _try_load_index(self, expected_hash: str, entries) -> bool:
-        """尝试加载已存在的索引。"""
+    def _reuse_base(self, expected_hash: str, forms: TermForms, scope: VectorScope) -> VectorRows | None:
+        if self._index is not None and self._fingerprint == embedding_fingerprint(self._embedding_client, scope=scope):
+            return VectorRows(self._index, self._term_meta, self._row_map, self._term_hash)
+        return self._try_load_index(expected_hash, forms, scope)
+
+    def _try_load_index(self, expected_hash: str, forms: TermForms, scope: VectorScope) -> VectorRows | None:
         if not os.path.exists(self._index_path) or not os.path.exists(self._meta_path):
-            return False
-
-        faiss = _get_faiss()
-        if faiss is None:
-            return False
-
+            return None
         try:
-            loaded = load_index(
+            return load_candidate(
                 self._index_path,
                 self._meta_path,
-                faiss=faiss,
+                faiss=_get_faiss(),
                 client=self._embedding_client,
                 term_hash=expected_hash,
-                entries=entries,
+                forms=forms,
+                scope=scope,
             )
-            if loaded is None:
-                return False
-            self._index, self._term_meta, self._row_map, self._inactive_rows = loaded
-            self._term_hash = expected_hash
-            self._build_bm25()
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError) as exc:
+            logger.warning("Failed to load existing vector index (%s), rebuilding", type(exc).__name__)
+            return None
 
-            return True
-
-        except Exception as e:
-            logger.warning(f"Failed to load existing index: {e}")
-            return False
-
-    def _save_index(self) -> None:
-        """持久化索引和元数据。"""
-        if self._index is None:
-            return
-
-        faiss = _get_faiss()
-        if faiss is None:
-            return
-
+    def _save_index(self, candidate: VectorRows, scope: VectorScope, stop_event: threading.Event | None) -> None:
         save_index(
             self._index_path,
             self._meta_path,
-            faiss=faiss,
+            faiss=_get_faiss(),
             client=self._embedding_client,
-            term_hash=self._term_hash,
-            rows=self._term_meta,
-            index=self._index,
+            term_hash=candidate.term_hash,
+            rows=candidate.terms,
+            index=candidate.index,
+            scope=scope,
+            stop_event=stop_event,
         )
 
     def _vector_candidates(self, scores, rows):
@@ -612,17 +435,19 @@ class TermVectorIndex:
         Returns:
             {query: [VectorSearchResult, ...]}
         """
+        try:
+            return self._search_batch(queries, top_k)
+        except EmbeddingCancelledError:
+            return {q: [] for q in queries}
+
+    def _search_batch(self, queries: list[str], top_k: int | None) -> dict[str, list[VectorSearchResult]]:
         if top_k is None:
             top_k = self._top_k_per_entry
 
-        if not self._available or self._index is None:
-            return {q: [] for q in queries}
-
-        if not self._embedding_client.available:
-            return {q: [] for q in queries}
-
-        if not queries:
-            return {}
+        results: dict[str, list[VectorSearchResult]] = {q: [] for q in queries}
+        queries = [q for q in results if q.strip()]
+        if not queries or not self._available or self._index is None or not self._embedding_client.available:
+            return results
 
         try:
             # 分离缓存命中/未命中，未命中的批量编码
@@ -636,7 +461,7 @@ class TermVectorIndex:
                     to_encode.append(q)
 
             if to_encode:
-                embeddings = self._embedding_client.encode(to_encode)
+                embeddings = self._embedding.encode_query(to_encode)
                 for q, vec in zip(to_encode, embeddings):
                     if self._cache_size > 0:
                         self._encode_cache[q] = vec
@@ -644,22 +469,22 @@ class TermVectorIndex:
                             self._encode_cache.popitem(last=False)
                     cached[q] = vec
 
-            query_embeddings = np.array([cached[q] for q in queries]).astype("float32")
+            query_embeddings = np.asarray([cached[q] for q in queries], dtype=np.float32)
 
             # 批量检索（多取以容纳失效行）
             k = min(top_k * 2, self._index.ntotal)
             if k <= 0:
-                return {q: [] for q in queries}
+                return results
             similarities, indices = self._index.search(query_embeddings, k)
+            for query, scores, rows in zip(queries, similarities, indices, strict=True):
+                results[query] = _ranked_terms(self._vector_candidates(scores, rows), top_k)
+            return results
 
-            return {
-                query: _ranked_terms(self._vector_candidates(similarities[i], indices[i]), top_k)
-                for i, query in enumerate(queries)
-            }
-
-        except Exception as e:
-            logger.warning(f"Batch vector search failed: {e}")
-            return {q: [] for q in queries}
+        except EmbeddingCancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("Batch vector search failed (%s)", type(exc).__name__)
+            return {q: [] for q in results}
 
     def delete_index_files(self) -> None:
         """删除索引文件（术语库清空或重置时调用）。"""

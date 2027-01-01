@@ -12,8 +12,7 @@ AutoTranslator.translate() 驱动整个翻译流程：
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from contextlib import nullcontext
-from inspect import Parameter, signature
+from contextlib import closing
 from pathlib import Path
 import secrets
 import threading
@@ -24,6 +23,7 @@ from transbridge.application.io.identity import EntryKey
 from transbridge.application.translation.entry_alias import ai_entry_key
 from transbridge.infra.llm_request_config import resolve_output_tokens
 
+from ..activity import ActivityKind, ActivityMessage
 from ..generated_term_writer import GeneratedTerms, GeneratedTermWriter, TerminologyAccess
 from ..translation_entry_outcomes import (
     build_translation_entry_outcomes,
@@ -42,20 +42,6 @@ if TYPE_CHECKING:
     from transbridge.application.translation.draft_reuse import CommittedDraftTranslations
     from transbridge.converter.translation_entry_collection import TranslationEntryCollection
     from transbridge.infra.llm_client import LLMClient
-
-
-def _load_terms(manager, stop_event: threading.Event) -> None:
-    """Pass stop_event to TermDatabaseManager without breaking legacy load_all() doubles."""
-    load_all = manager.load_all
-    params = signature(load_all).parameters
-    param = params.get("stop_event")
-    accepts_stop = (param is not None and param.kind is not Parameter.POSITIONAL_ONLY) or any(
-        item.kind is Parameter.VAR_KEYWORD for item in params.values()
-    )
-    if accepts_stop:
-        load_all(stop_event=stop_event)
-    else:
-        load_all()
 
 
 class AutoTranslator:
@@ -105,7 +91,7 @@ class AutoTranslator:
         self._candidate_checkpoint_port = candidate_checkpoint
         self._term_snapshot_observer = term_snapshot_observer
         self._term_update_observer = term_update_observer
-        self._terminology_access = terminology_access or nullcontext
+        self._terminology_access = terminology_access
         self._run_id_factory = run_id_factory or (lambda: f"translation-{secrets.token_hex(16)}")
         self._request_lane = request_lane
         self._batch_executor = batch_executor
@@ -210,6 +196,31 @@ class AutoTranslator:
         stage_progress_callback(stage, current, total, message) — 术语准备、后处理与结果收尾阶段进度
         pause_event: set=运行中，clear=暂停中（wait() 会阻塞直到 set）
         """
+        with closing(self._term_mgr):
+            return self._translate(
+                collection,
+                target_entry_ids,
+                progress_callback,
+                stop_event,
+                pause_event,
+                log_callback,
+                stream_callback,
+                stage_progress_callback,
+                term_repair_requirements,
+            )
+
+    def _translate(
+        self,
+        collection,
+        target_entry_ids,
+        progress_callback,
+        stop_event,
+        pause_event,
+        log_callback,
+        stream_callback,
+        stage_progress_callback,
+        term_repair_requirements,
+    ) -> TranslationResult:
         result = TranslationResult()
         t_total_start = time.perf_counter()
 
@@ -261,15 +272,21 @@ class AutoTranslator:
                 log_callback(idx, line)
 
         # 主动加载术语库并记录各来源情况
-        with self._terminology_access():
-            _load_terms(self._term_mgr, stop_event)
-            if self._term_snapshot_observer is not None:
-                self._term_snapshot_observer(self._term_mgr)
+        if stop_event.is_set():
+            return result
+        self._term_mgr.load_all(
+            stop_event=stop_event,
+            pause_event=pause_event,
+            progress=stage_progress_callback,
+            access=self._terminology_access,
+            observer=self._term_snapshot_observer,
+        )
         if stop_event.is_set():
             return result
         for source, count, err in self._term_mgr.get_load_log():
             if err:
-                _log(f"⚠ 术语来源 [{source}] 加载失败: {err}")
+                _log(ActivityMessage(f"术语来源 [{source}] 加载失败: {err}", ActivityKind.DETAIL))
+                _log(ActivityMessage("有术语来源未能加载，本次只使用可用的术语。", ActivityKind.WARNING))
             else:
                 _log(f"  术语来源 [{source}]: {count} 条")
 

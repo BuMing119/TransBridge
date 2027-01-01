@@ -114,7 +114,7 @@ def test_generated_revision_and_vector_scope_changes_are_not_published_version_c
     shared_task.save("one", manager, [("Sword", "剑", "auto_name", "")])
 
     class Index:
-        def build_index(self, entries, *, force, snapshot_identity):
+        def build_index(self, entries, *, force, snapshot_identity, stop_event=None):
             assert "one.esp" in snapshot_identity
             return True
 
