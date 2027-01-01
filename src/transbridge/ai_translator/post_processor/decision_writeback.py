@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from transbridge.application.translation.entry_alias import ai_entry_id
@@ -36,7 +36,7 @@ def apply_decisions(
     apply_changes: bool,
 ) -> PostProcessExecutionResult:
     counts = PostProcessExecutionResult()
-    for entry in entries:
+    for index, entry in enumerate(entries):
         entry_id = ai_entry_id(entry)
         decision = decisions.get(entry_id)
         if not decision:
@@ -45,15 +45,17 @@ def apply_decisions(
             if apply_changes:
                 refined = refine_results.get(entry_id)
                 polished = polish_results.get(entry_id)
-                if polished and polished.polished_translation:
-                    entry.translation = polished.polished_translation
-                elif refined and refined.refined_translation:
-                    entry.translation = refined.refined_translation
-                entry.stage = 1
+                translation = (
+                    (polished and polished.polished_translation)
+                    or (refined and refined.refined_translation)
+                    or entry.translation
+                )
+                if translation != entry.translation or entry.stage != 1:
+                    entries[index] = replace(entry, translation=translation, stage=1)
             counts.passed += 1
         elif decision.verdict == "reject":
-            if apply_changes:
-                entry.stage = 0
+            if apply_changes and entry.stage != 0:
+                entries[index] = replace(entry, stage=0)
             counts.rejected += 1
         elif decision.verdict == "pending":
             counts.pending += 1

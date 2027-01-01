@@ -35,8 +35,14 @@ def test_memory_dictionary_retains_exact_originals_and_both_apply_paths(original
     assert len(dictionary.entries) == 2
     assert not dictionary.text_index  # Qualified records cannot pollute normalized fallback.
     targets = TranslationEntryCollection(replace(row, translation="", stage=0) for row in rows)
+    before = tuple(targets)
     assert manager.apply_to_collection(targets, QueryContext("mod")).applied == 2
     assert [row.translation for row in targets] == ["T1", "T2"]
+    for previous in before:
+        updated = targets.get(previous.identity)
+        assert updated.revision == previous.revision.next()
+        assert updated.stage == previous.stage == 0
+        assert previous.translation == ""
     for row in rows:
         result = TranslationMemoryQueryService(manager).query(
             TranslationMemoryQuery(row.identity, row.original, "en_US", "zh_CN", 0, "fingerprint")
@@ -97,8 +103,11 @@ def test_dictionary_conflict_receipt_identifies_only_the_qualified_target():
     collection = TranslationEntryCollection([first, second])
     result = manager.apply_to_collection(collection)
     assert len(result.conflicts) == 1
-    assert collection.get(result.conflicts[0]["entry_id"]) is first
-    assert not second.translation
+    assert result.conflicts[0]["entry_id"] == first.identity.serialize()
+    updated = collection.get(result.conflicts[0]["entry_id"])
+    assert updated.identity == first.identity and updated.revision == first.revision.next()
+    assert {updated.translation, result.conflicts[0]["translation"]} == {"T1", "T2"}
+    assert collection.get(second.identity) is second and not second.translation
 
 
 def test_migration_matches_each_original_independently():
@@ -110,9 +119,14 @@ def test_migration_matches_each_original_independently():
         ("First", "T1"),
         ("Second", "T2"),
     ]
-    result = migrate(TranslationEntryCollection(old), TranslationEntryCollection(new))
+    targets = TranslationEntryCollection(new)
+    result = migrate(TranslationEntryCollection(old), targets)
     assert result.inherited == 2
-    assert [row.translation for row in new] == ["T1", "T2"]
+    for previous, source in zip(new, old, strict=True):
+        updated = targets.get(previous.identity)
+        assert (updated.translation, updated.stage) == (source.translation, 1)
+        assert updated.revision == previous.revision.next()
+        assert (previous.translation, previous.stage) == ("", 0)
 
 
 @pytest.mark.parametrize("source_flag,target_flag", [(True, True), (True, False), (False, True)])

@@ -5,6 +5,8 @@ import pytest
 
 from transbridge.application.io import FormatId
 from transbridge.application.io.migration_import import prepare_migration_import
+from transbridge.application.io.migration_target import MigrationTargetChanged
+from transbridge.converter import sst_matching
 from transbridge.converter.sst_matching import apply_entries, target_locator, update_entry
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
@@ -88,6 +90,50 @@ def test_indistinguishable_dialogue_records_are_not_guessed():
     source = SST_Entry.from_record(_source("INFO NAM1"), 0)
     assert apply_entries(collection, (source, replace(source, ordinal=1))) == {"matched": 0, "updated": 0, "skipped": 0}
     assert not next(iter(collection)).translation
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_sst_matches_publish_once_and_keep_skipped_entries(monkeypatch, existing):
+    entries = [_target(kind, "") for kind in ("INFO NAM1", "DIAL FULL")]
+    if existing:
+        entries[1] = replace(entries[1], translation="Existing", stage=1)
+    collection = TranslationEntryCollection(entries)
+    source = [SST_Entry.from_record(_source(kind), 0) for kind in ("INFO NAM1", "DIAL FULL")]
+    builds = []
+    build = collection._build_external_index
+
+    def count_build(projected):
+        builds.append(len(projected))
+        return build(projected)
+
+    monkeypatch.setattr(collection, "_build_external_index", count_build)
+    skipped = int(existing)
+    assert collection.apply_sst_entries(source) == {"matched": 2, "updated": 2 - skipped, "skipped": skipped}
+    if existing:
+        assert collection.get(entries[1].identity) is entries[1]
+    assert builds == [2]
+
+
+def test_sst_rejects_batch_when_an_in_place_edit_interrupts_matching(monkeypatch):
+    entries = [_target(kind, "") for kind in ("INFO NAM1", "DIAL FULL")]
+    collection = TranslationEntryCollection(entries)
+    revision = collection.collection_revision
+    source = [SST_Entry.from_record(_source(kind), 0) for kind in ("INFO NAM1", "DIAL FULL")]
+
+    def edit_after_match(entry, candidate):
+        result = update_entry(entry, candidate)
+        if entry is entries[1]:
+            with pytest.warns(
+                DeprecationWarning, match=r"^Direct TranslationEntry\.translation mutation is deprecated"
+            ):
+                entry.translation = "Manual edit"
+        return result
+
+    monkeypatch.setattr(sst_matching, "update_entry", edit_after_match)
+    with pytest.raises(MigrationTargetChanged, match="MIGRATION_TARGET_CHANGED"):
+        collection.apply_sst_entries(source)
+    assert collection.collection_revision == revision
+    assert [entry.translation for entry in collection] == ["", "Manual edit"]
 
 
 @pytest.mark.parametrize("second_translation", ["Translated line", ""])

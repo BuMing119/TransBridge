@@ -39,8 +39,12 @@ def prepare_eet_migration(collection, path, context=None):
 
 def apply_eet_migration(collection, path, context=None):
     """Compatibility boundary for the legacy Step1 worker's mutable collection."""
+    version = collection.change_journal.version
     prepared, count = prepare_eet_migration(collection, path, context)
-    for entry in prepared:
-        if collection.get(entry.identity) != entry:
-            collection.add(entry, overwrite=True)
+    states = {
+        entry.identity: (entry.translation, entry.stage)
+        for entry in prepared
+        if collection.get(entry.identity) != entry
+    }
+    collection.apply_import_translations(states, expected_version=version)
     return count

@@ -27,8 +27,7 @@ def repository(request, tmp_path):
 def test_model_reextraction_preserves_old_result_and_legacy_input_key(repository):
     source = _source("source-a")
     snapshot = _snapshot((source,))
-    entry = _entry("source-a", "one", "Dragon carries sword", "龙携带剑")
-    entry.context = "BOOK:DESC"
+    entry = replace(_entry("source-a", "one", "Dragon carries sword", "龙携带剑"), context="BOOK:DESC")
     parser = _Parser({"source-a": (entry,)})
 
     class Model:

@@ -1,6 +1,5 @@
 """Restore binds popup editing immediately and prepares task context on first use."""
 
-from dataclasses import replace
 from threading import Event
 from types import SimpleNamespace
 
@@ -10,6 +9,7 @@ import pytest
 
 from tests.dialogue_catalog_support import dialogue_plugin, dialogue_plugin_bytes
 from tests.dialogue_support import dialogue_entries
+from tests.entry_mutations import update_entry
 from tests.ui.test_dialogue_editor import drain
 from transbridge.application.dialogue import loading
 from transbridge.application.io.contracts import FormatId, SourceDescriptor, SourceSnapshot
@@ -81,9 +81,7 @@ def test_restore_does_no_index_work_then_first_use_builds_once_and_source_change
     assert editor.view.context_panel.isEnabled()
     original_index = editor._index
     editor.dialog.close()
-    collection = editor.context.collection
-    with pytest.warns(DeprecationWarning):
-        collection.add(replace(collection.get(dialogue_entries()[2].identity), translation="external"))
+    update_entry(editor.context.collection, dialogue_entries()[2].identity, translation="external")
     editor.refresh()
     editor.open_entry(dialogue_entries()[2].identity)
     drain(editor)
@@ -157,9 +155,7 @@ def test_structural_metadata_change_rebuilds_but_reuses_source_catalog(lazy_edit
     editor.open_entry(target)
     drain(editor)
     old_index, generation = editor._index, editor._generation
-    entry = editor.context.collection.get(target)
-    with pytest.warns(DeprecationWarning):
-        editor.context.collection.add(replace(entry, context="INFO|00000002"))
+    update_entry(editor.context.collection, target, context="INFO|00000002")
     editor.refresh()
     drain(editor)
     assert editor._generation > generation
@@ -196,9 +192,7 @@ def test_translation_delta_in_open_editor_does_not_walk_unchanged_entries(lazy_e
     editor.open_entry(target)
     drain(editor)
     original_index, generation = editor._index, editor._generation
-    entry = editor.context.collection.get(target)
-    with pytest.warns(DeprecationWarning):
-        editor.context.collection.add(replace(entry, translation="new translation"))
+    update_entry(editor.context.collection, target, translation="new translation")
 
     def unexpected_iteration(_collection):
         pytest.fail("translation delta caused a full relationship snapshot")

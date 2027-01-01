@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING
 from transbridge.application.security.diagnostic_logging import client_diagnostic_redactor, diagnostic_exception_text
 from transbridge.application.translation.batch_execution import wait_until_runnable
 from transbridge.application.translation.entry_alias import ai_entry_id
+from transbridge.application.translation.review_writeback import commit_review_entries
 from transbridge.infra.token_counting import TiktokenContentTokenCounter
 
 from ..activity import ActivityKind, ActivityMessage
@@ -172,8 +173,11 @@ class PostProcessor:
         Returns:
             后处理结果
         """
-        entries = list(collection)
-        return self.process_entries(entries)
+        before = list(collection)
+        reviewed = before.copy()
+        result = self.process_entries(reviewed)
+        commit_review_entries(collection, (new for old, new in zip(before, reviewed, strict=True) if new is not old))
+        return result
 
     def process_entries(
         self,
@@ -195,7 +199,7 @@ class PostProcessor:
             pause_event: 暂停事件（clear=暂停，set=运行）
             max_workers: 并发线程数
             log_callback: 日志回调
-            apply_changes: 是否把裁决结果写入传入条目；候选预览应传 False
+            apply_changes: 是否在列表中替换变更的条目。候选预览应传 False，集合写回请使用 process。
 
         Returns:
             后处理结果
@@ -489,20 +493,26 @@ class PostProcessor:
             统计信息
         """
         stats = {"reset_to_untranslated": 0, "kept_for_review": 0}
+        updates = []
 
+        # Legacy reports may identify the same entry by id, local key or serialized EntryKey.
+        by_identity = {}
         for entry_id, issues in self._group_issues_by_entry(result.issues).items():
-            entry = collection.get(entry_id)
+            entry = collection.get(entry_id, reject_ambiguous=True)
             if entry is None:
                 continue
+            _, combined = by_identity.setdefault(entry.identity, (entry, []))
+            combined.extend(issues)
 
+        for entry, issues in by_identity.values():
             has_error = bool(substantive_errors(issues))
             has_warning = any(i.severity == "warning" for i in issues)
 
             if has_error and self._config.reset_stage_on_error:
-                updated = replace(entry, stage=0)
-                collection.add(updated, overwrite=True)
+                updates.append(replace(entry, stage=0))
                 stats["reset_to_untranslated"] += 1
             elif has_error or has_warning:
                 stats["kept_for_review"] += 1
 
+        commit_review_entries(collection, updates)
         return stats

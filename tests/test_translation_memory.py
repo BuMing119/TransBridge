@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests.entry_mutations import update_entry
+from transbridge.application.io.migration_target import MigrationTargetChanged
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 from transbridge.translation_memory import (
@@ -230,6 +232,50 @@ def test_apply_to_collection_fills_empty_only():
     vals = [e.translation for e in c]
     assert vals.count("你好") == 1
     assert vals.count("已有") == 1
+    assert entries[0].translation == ""
+    assert c.get(entries[0].identity).revision == entries[0].revision.next()
+    assert c.get(entries[1].identity) is entries[1]
+
+
+def test_dictionary_overwrite_counts_equal_hits_without_revising_unchanged_entries():
+    manager = TranslationMemoryManager()
+    manager.add("first", "Hello", "你好", mod_file_id="mod")
+    manager.add("second", "Old source", "更新", mod_file_id="mod")
+    first = TranslationEntry("first", "first", "Hello", "你好", 1, None)
+    second = TranslationEntry("second", "second", "New source", "旧译", 3, None, metadata=(("owner", "test"),))
+    collection = TranslationEntryCollection([first, second])
+    revision = collection.collection_revision
+
+    result = manager.apply_to_collection(collection, QueryContext("mod"), overwrite=True)
+
+    assert (result.key_hits, result.applied, result.misses) == (2, 2, 0)
+    assert result.needs_review == ["second"]
+    assert collection.collection_revision == revision.next()
+    assert collection.get(first.identity) is first
+    updated = collection.get(second.identity)
+    assert (updated.translation, updated.stage, updated.metadata) == ("更新", 3, second.metadata)
+    assert updated.revision == second.revision.next()
+
+
+def test_dictionary_rejects_all_matches_if_target_changes_during_lookup(monkeypatch):
+    manager = TranslationMemoryManager()
+    manager.add("", "Hello", "你好", mod_file_id="mod")
+    first, second = [TranslationEntry(key, key, "Hello", "", 0, None) for key in ("first", "second")]
+    collection = TranslationEntryCollection([first, second])
+    revision = collection.collection_revision
+    query = manager.query
+
+    def edit_during_lookup(key, original, context):
+        if key == second.key:
+            update_entry(collection, second, translation="人工编辑")
+        return query(key, original, context)
+
+    monkeypatch.setattr(manager, "query", edit_during_lookup)
+    with pytest.raises(MigrationTargetChanged):
+        manager.apply_to_collection(collection)
+    assert collection.collection_revision == revision.next()
+    assert collection.get(first.identity) is first and first.translation == ""
+    assert collection.get(second.identity).translation == "人工编辑"
 
 
 def test_apply_excludes_locked_stage():
@@ -241,7 +287,7 @@ def test_apply_excludes_locked_stage():
     c = TranslationEntryCollection([entry])
     r = m.apply_to_collection(c, QueryContext(mod_file_id=""))
     assert r.applied == 0
-    assert entry.translation == ""  # 锁定条目不被套用
+    assert c.get(entry.identity) is entry and entry.translation == ""
 
 
 # ---------------------------------------------------------------------------

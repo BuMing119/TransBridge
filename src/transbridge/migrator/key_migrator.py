@@ -250,17 +250,20 @@ def migrate(old_collection, new_collection) -> MigrationResult:
     键命中但原文变化 → 标记需复核（不套用）；
     键未命中 → 保留待翻译（count missed）。
 
-    不修改旧集合，仅就地填充 new_collection 的译文。
+    保留旧集合，在 new_collection 中一次发布匹配的译文与状态。
+    匹配期间目标集合发生变化时抛出 MigrationTargetChanged。
     """
     if old_collection is None or new_collection is None:
         return MigrationResult()
 
+    expected_version = new_collection.change_journal.version
     old_by_key = defaultdict(list)
     for e in old_collection:
         if e.key:
             old_by_key[e.key].append(e)
 
     result = MigrationResult()
+    updates: dict[EntryKey, tuple[str, int]] = {}
     for e in new_collection:
         if not e.key or e.key not in old_by_key:
             result.missed += 1
@@ -278,10 +281,12 @@ def migrate(old_collection, new_collection) -> MigrationResult:
             result.missed += 1
             continue
         if _normalize_text(old.original) == _normalize_text(e.original):
-            e.translation = old.translation
-            e.stage = STAGE_TRANSLATED
+            if e.translation != old.translation or e.stage != STAGE_TRANSLATED:
+                updates[e.identity] = (old.translation, STAGE_TRANSLATED)
             result.inherited += 1
         else:
             # 原文变化：标记需复核，不套用
             result.needs_review.append(e.key)
+    if updates:
+        new_collection.apply_import_translations(updates, expected_version=expected_version)
     return result

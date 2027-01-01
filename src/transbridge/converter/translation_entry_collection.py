@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import replace
 import json
 from pathlib import Path
@@ -12,6 +12,7 @@ import warnings
 
 from transbridge.application.contracts import Diagnostic, RequestContext
 from transbridge.application.io.identity import EntryKey, EntryRevision, ExternalEntryRef
+from transbridge.application.io.migration_target import MigrationTargetChanged
 from transbridge.application.io.mutation import (
     ChangeSet,
     EntrySnapshot,
@@ -22,7 +23,11 @@ from transbridge.application.io.mutation import (
 )
 from transbridge.converter.collection_changes import CollectionChangeJournal
 from transbridge.converter.collection_json import dsd_records, read_dsd_entries, read_translation_entries
-from transbridge.converter.collection_patches import prepare_entry_patches
+from transbridge.converter.collection_patches import (
+    normalize_legacy_upsert,
+    prepare_entry_patches,
+    prepare_import_replacement,
+)
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.converter.translation_import_matching import (
     match_eet_updates,
@@ -91,13 +96,7 @@ class TranslationEntryCollection:
                         DeprecationWarning,
                         stacklevel=3,
                     )
-                    entry = replace(
-                        entry,
-                        revision=EntryRevision(max(existing.revision.value + 1, entry.revision.value)),
-                        external_refs=entry.external_refs or existing.external_refs,
-                        provenance=entry.provenance or existing.provenance,
-                        metadata=entry.metadata or existing.metadata,
-                    )
+                    entry = prepare_import_replacement(existing, entry)
                 projected[storage_key] = entry
                 revision = revision.next()
             external_index, conflicts = self._build_external_index(projected)
@@ -116,7 +115,7 @@ class TranslationEntryCollection:
         :param overwrite: 若 key 已存在，是否覆盖（默认 True）
         """
         with self._lock:
-            entry = self._normalize_legacy_upsert(entry)
+            entry = normalize_legacy_upsert(entry, self._legacy_matches)
             storage_key = entry.identity.serialize()
             existing = self._entries.get(storage_key)
             if existing is not None and not overwrite:
@@ -128,14 +127,7 @@ class TranslationEntryCollection:
                     DeprecationWarning,
                     stacklevel=2,
                 )
-                next_revision = max(existing.revision.value + 1, entry.revision.value)
-                entry = replace(
-                    entry,
-                    revision=EntryRevision(next_revision),
-                    external_refs=entry.external_refs or existing.external_refs,
-                    provenance=entry.provenance or existing.provenance,
-                    metadata=entry.metadata or existing.metadata,
-                )
+                entry = prepare_import_replacement(existing, entry)
             projected = dict(self._entries)
             projected[storage_key] = entry
             external_index, conflicts = self._build_external_index(projected)
@@ -145,6 +137,20 @@ class TranslationEntryCollection:
             self.change_journal.publish(projected, (storage_key,))
             self._external_ref_index = external_index
             self._collection_revision = self._collection_revision.next()
+
+    def apply_import_translations(self, states: Mapping[EntryKey, tuple[str, int]], *, expected_version: int) -> int:
+        """Publish exact matches prepared against a captured change_journal.version.
+
+        Include compatibility edits in the version check and keep the live
+        identities and metadata when applying translations prepared off-lock.
+        """
+        with self._lock:
+            if self.change_journal.version != expected_version:
+                raise MigrationTargetChanged()
+            return self._replace_import_entries(
+                replace(self._entries[key.serialize()], translation=translation, stage=stage)
+                for key, (translation, stage) in states.items()
+            )
 
     def _replace_import_entries(self, updates: Iterable[TranslationEntry]) -> int:
         """Publish matched replacements atomically, with legacy per-update revisions.
@@ -163,13 +169,7 @@ class TranslationEntryCollection:
             existing = projected.get(key)
             if existing is None:
                 raise ValueError(f"import replacement identity does not exist: {key}")
-            projected[key] = replace(
-                entry,
-                revision=EntryRevision(max(existing.revision.value + 1, entry.revision.value)),
-                external_refs=entry.external_refs or existing.external_refs,
-                provenance=entry.provenance or existing.provenance,
-                metadata=entry.metadata or existing.metadata,
-            )
+            projected[key] = prepare_import_replacement(existing, entry)
             count += 1
             changed_keys.add(key)
         if projected is not None:
@@ -182,29 +182,6 @@ class TranslationEntryCollection:
             self._collection_revision = EntryRevision(self._collection_revision.value + count)
         return count
 
-    def _normalize_legacy_upsert(self, entry: TranslationEntry) -> TranslationEntry:
-        if entry.identity.namespace.value != "legacy:v1" or entry.requires_original_match:
-            return entry
-        matches = self._legacy_matches(entry.key, include_id=True)
-        if len(matches) != 1:
-            return entry
-        existing = matches[0]
-        if existing.identity == entry.identity or existing.requires_original_match:
-            return entry
-        warnings.warn(
-            "Legacy collection.add() resolved a unique local key; use CollectionMutationPort.apply()",
-            DeprecationWarning,
-            stacklevel=3,
-        )
-        return replace(
-            entry,
-            entry_key=existing.identity,
-            external_refs=entry.external_refs or existing.external_refs,
-            revision=existing.revision,
-            provenance=entry.provenance or existing.provenance,
-            metadata=entry.metadata or existing.metadata,
-        )
-
     def get(self, key: str | EntryKey, *, reject_ambiguous: bool = False) -> TranslationEntry | None:
         """Read by exact EntryKey, or by an unambiguous legacy key/id facade."""
         if isinstance(key, EntryKey):
@@ -212,7 +189,7 @@ class TranslationEntryCollection:
         exact = self._entries.get(key)
         if exact is not None:
             return exact
-        matches = self._legacy_matches(key, include_id=True)
+        matches = self._legacy_matches(key)
         if len(matches) == 1:
             return matches[0]
         if len(matches) > 1:
@@ -225,9 +202,9 @@ class TranslationEntryCollection:
             )
         return None
 
-    def _legacy_matches(self, value: str, *, include_id: bool) -> list[TranslationEntry]:
+    def _legacy_matches(self, value: str) -> list[TranslationEntry]:
         local_matches = [entry for entry in self._entries.values() if entry.identity.local_key == value]
-        if local_matches or not include_id:
+        if local_matches:
             return local_matches
         return [entry for entry in self._entries.values() if entry.id == value]
 
