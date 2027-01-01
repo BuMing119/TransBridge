@@ -7,7 +7,8 @@ from pathlib import Path
 
 from transbridge.application.fomod import ArtifactRef, FomodStageId, StageContext, StageExecutionError, StageResult
 from transbridge.fileops import RESOURCE_FILTER_POLICY_VERSION, FilterAction, FilterDecision, FilterRules, ResourceRole
-from transbridge.fomod.builder import assemble_output
+from transbridge.fomod.builder import assemble_inventory
+from transbridge.fomod.output_references import source_inventory
 
 from .cancellation import raise_if_cancelled
 from .fingerprint import directory_manifest_fingerprint
@@ -24,10 +25,19 @@ class BuildStage:
         raise_if_cancelled(context.cancellation)
         output = context.workspace / "build"
         source = Path(context.require("xml_root").location)
-        manifest = json.loads(Path(context.require("filter_manifest").location).read_text(encoding="utf-8"))
+        plan = context.require("filter_manifest")
+        manifest = json.loads(Path(plan.location).read_text(encoding="utf-8"))
         if manifest.get("policy_version") != RESOURCE_FILTER_POLICY_VERSION:
             raise StageExecutionError("FOMOD_FILTER_POLICY_STALE", "filter policy version changed")
-        if manifest.get("source_fingerprint") != directory_manifest_fingerprint(source):
+        expected = plan.attribute("source_fingerprint")
+        if (
+            not expected
+            or manifest.get("source_fingerprint") != expected
+            or manifest.get("decisions") != list(context.review.files)
+        ):
+            raise StageExecutionError("FOMOD_FILTER_PLAN_CHANGED", "过滤清单已变化或仅供预览，请重新生成。")
+        inventory = source_inventory(source)
+        if expected != directory_manifest_fingerprint(source, files=inventory, cancellation=context.cancellation):
             raise StageExecutionError("FOMOD_FILTER_SOURCE_CHANGED", "source changed after filtering")
         decision_payload = manifest.get("decisions", ())
         if any(item.get("policy_version") != RESOURCE_FILTER_POLICY_VERSION for item in decision_payload):
@@ -42,7 +52,7 @@ class BuildStage:
             )
             for item in decision_payload
         )
-        result = assemble_output(str(source), str(output), self._rules, decisions=decisions)
+        result = assemble_inventory(source, output, inventory, decisions)
         raise_if_cancelled(context.cancellation)
         return StageResult.completed(
             self.stage_id,

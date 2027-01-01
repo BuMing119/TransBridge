@@ -23,7 +23,7 @@ _GAME_DATA_DIRECTORIES = frozenset({"textures", "meshes", "sound", "music", "vid
 
 
 PRESETS = {
-    "常规 mod": {"keep": set(KEEP_ESSENTIAL), "strip": set(STRIP_ASSETS)},
+    "常规 mod": {"keep": set(KEEP_ESSENTIAL), "strip": STRIP_ASSETS | KEEP_SCRIPTS},
     "含脚本 mod": {
         "keep": set(KEEP_ESSENTIAL) | set(KEEP_SCRIPTS),
         "strip": set(STRIP_ASSETS),
@@ -32,8 +32,11 @@ PRESETS = {
         "keep": {".esp", ".esm", ".esl"},
         "strip": set(STRIP_ASSETS) | set(KEEP_SCRIPTS) | {".xml"},
     },
+    "仅安装界面": {"keep": {".xml"}, "strip": STRIP_ASSETS | KEEP_SCRIPTS | _PLUGIN_EXTENSIONS},
+    "自定义": {"keep": set(KEEP_ESSENTIAL), "strip": set(STRIP_ASSETS)},
 }
 DEFAULT_PRESET = "常规 mod"
+_PRESET_SCOPE = {"仅插件（最小）": "plugins", "仅安装界面": "xml"}
 
 
 class ResourceRole(StrEnum):
@@ -73,21 +76,27 @@ class FilterDecision:
 @dataclass
 class FilterRules:
     keep_exts: set[str] = field(default_factory=lambda: set(PRESETS[DEFAULT_PRESET]["keep"]))
-    strip_exts: set[str] = field(default_factory=lambda: set(PRESETS[DEFAULT_PRESET]["strip"]))
+    # Existing callers without a desktop preset retain scripts.
+    strip_exts: set[str] = field(default_factory=lambda: set(STRIP_ASSETS))
     dir_rules: dict = field(default_factory=dict)
+    scope: str = "all"
 
     @classmethod
     def from_preset(cls, preset: str) -> FilterRules:
         selected = PRESETS.get(preset, PRESETS[DEFAULT_PRESET])
-        return cls(keep_exts=set(selected["keep"]), strip_exts=set(selected["strip"]))
+        return cls(
+            keep_exts=set(selected["keep"]), strip_exts=set(selected["strip"]), scope=_PRESET_SCOPE.get(preset, "all")
+        )
 
     @classmethod
     def from_json(cls, path: str) -> FilterRules:
         with open(path, encoding="utf-8") as stream:
             data = json.load(stream)
         keep = set(data.get("keep", PRESETS[DEFAULT_PRESET]["keep"]))
-        strip = set(data.get("strip", PRESETS[DEFAULT_PRESET]["strip"]))
-        return cls(keep_exts=keep, strip_exts=strip, dir_rules=data.get("dir_rules", {}))
+        strip = set(data.get("strip", STRIP_ASSETS))
+        return cls(
+            keep_exts=keep, strip_exts=strip, dir_rules=data.get("dir_rules", {}), scope=data.get("scope", "all")
+        )
 
     def _effective(self, rel_path: str) -> tuple[set[str], set[str], str | None]:
         normalized = _normalize_path(rel_path)
@@ -131,15 +140,41 @@ def classify_files(
     rules: FilterRules,
     *,
     references: Iterable[str] = (),
+    scope: str | None = None,
 ) -> tuple[FilterDecision, ...]:
-    classifier = ResourceRoleClassifier(references)
+    scope = scope or rules.scope
+    if scope not in {"all", "plugins", "xml"}:
+        raise ValueError(f"Unknown output scope: {scope}")
+    referenced = {_normalize_path(item).casefold() for item in references}
+    classifier = ResourceRoleClassifier(referenced)
+    if scope == "plugins":
+        files = tuple(files)
+        companions = _plugin_companions(files)
     decisions: list[FilterDecision] = []
     for path in files:
         normalized = _normalize_path(path)
         suffix = PurePosixPath(normalized).suffix.casefold()
         role = classifier.classify(normalized)
         keep, strip, directory_rule = rules._effective(normalized)
-        if directory_rule is not None and suffix in keep:
+        if scope == "plugins":
+            if suffix in _PLUGIN_EXTENSIONS:
+                action, reason = FilterAction.KEEP, "plugin-essential"
+            elif normalized.casefold() in companions:
+                action, reason = FilterAction.KEEP, "plugin-strings"
+            else:
+                action, reason = FilterAction.STRIP, "outside-plugin-scope"
+        elif scope == "xml":
+            is_metadata = normalized.casefold() in {
+                "fomod/moduleconfig.xml",
+                "fomod/info.xml",
+                "moduleconfig.xml",
+                "info.xml",
+            }
+            if is_metadata or normalized.casefold() in referenced:
+                action, reason = FilterAction.KEEP, "installer-metadata" if is_metadata else "installer-image"
+            else:
+                action, reason = FilterAction.STRIP, "outside-installer-scope"
+        elif directory_rule is not None and suffix in keep:
             action, reason = FilterAction.KEEP, f"directory-rule:{directory_rule}:keep"
         elif directory_rule is not None and suffix in strip:
             action, reason = FilterAction.STRIP, f"directory-rule:{directory_rule}:strip"
@@ -147,16 +182,29 @@ def classify_files(
             action, reason = FilterAction.KEEP, "fomod-reference-or-directory"
         elif role is ResourceRole.PLUGIN:
             action, reason = FilterAction.KEEP, "plugin-essential"
-        elif role is ResourceRole.DATA and (suffix in strip or suffix in _IMAGE_EXTENSIONS):
+        elif role is ResourceRole.DATA and (suffix in strip or (suffix in _IMAGE_EXTENSIONS and suffix not in keep)):
             action, reason = FilterAction.STRIP, "game-data-policy"
         elif suffix in keep:
             action, reason = FilterAction.KEEP, "extension-keep-policy"
-        elif suffix in strip and suffix not in _IMAGE_EXTENSIONS:
+        elif suffix in strip:
             action, reason = FilterAction.STRIP, "extension-strip-policy"
         else:
             action, reason = FilterAction.KEEP, "unknown-default-keep"
         decisions.append(FilterDecision(normalized, role, action, reason))
     return tuple(decisions)
+
+
+def _plugin_companions(files: tuple[str, ...]) -> set[str]:
+    """Keep only sibling Strings/<plugin>_<language> tables in each optional branch."""
+    paths = [PurePosixPath(_normalize_path(name).casefold()) for name in files]
+    plugins = {(path.parent, path.stem) for path in paths if path.suffix in _PLUGIN_EXTENSIONS}
+    return {
+        path.as_posix()
+        for path in paths
+        if path.suffix in {".strings", ".dlstrings", ".ilstrings"}
+        and path.parent.name == "strings"
+        and (path.parent.parent, path.stem.rpartition("_")[0]) in plugins
+    }
 
 
 def filter_files(

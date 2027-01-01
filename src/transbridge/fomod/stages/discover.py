@@ -19,6 +19,12 @@ class DiscoverStage:
         artifacts = [self._inspect("new_archive_manifest", spec.new_archive, spec.new_archive_hash)]
         if spec.old_archive is not None and spec.old_archive_hash is not None:
             artifacts.append(self._inspect("old_archive_manifest", spec.old_archive, spec.old_archive_hash))
+        if spec.old_original_archive is not None:
+            artifacts.append(
+                self._inspect(
+                    "old_original_archive_manifest", spec.old_original_archive, spec.old_original_archive_hash
+                )
+            )
         return StageResult.completed(
             self.stage_id,
             artifacts=tuple(artifacts),

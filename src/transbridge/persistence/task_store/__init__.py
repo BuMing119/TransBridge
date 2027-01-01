@@ -33,6 +33,11 @@ class TaskStore:
     def history(self, *, owner_id=None, session_id=None, entrypoint=None):
         return ReportsView(self, TaskScope(owner_id, session_id, entrypoint))
 
+    def fomod(self):
+        from .fomod_results import FomodResults
+
+        return FomodResults(self.path)
+
     def application_decisions(self, scope=None):
         return ApplicationDecisions(self.path, scope or TaskScope())
 

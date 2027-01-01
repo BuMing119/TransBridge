@@ -17,12 +17,13 @@ class DiffStage:
 
     def execute(self, context: StageContext) -> StageResult:
         report_path = context.workspace / "diff.json"
-        if context.spec.old_archive is None:
+        baseline = "old_original_root" if context.spec.old_original_archive else "old_root"
+        if context.spec.old_archive is None and context.spec.old_original_archive is None:
             payload = {"added": [], "removed": [], "changed": [], "unchanged": []}
             metrics = (("skipped", True),)
         else:
             result = diff_directories(
-                context.require("old_root").location,
+                context.require(baseline).location,
                 context.require("new_root").location,
                 skip_hash_exts=self._rules.strip_exts,
             )

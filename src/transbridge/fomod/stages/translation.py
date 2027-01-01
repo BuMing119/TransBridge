@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import inspect
 import json
 from pathlib import Path
 from typing import Protocol
@@ -64,16 +65,20 @@ class TranslationStage:
         raise_if_cancelled(context.cancellation)
         new_root = Path(context.require("new_root").location)
         old_root = Path(context.require("old_root").location) if context.spec.old_archive is not None else None
+        keywords = {}
+        if self._port is not None and "context" in inspect.signature(self._port.translate_plugins).parameters:
+            keywords["context"] = context
         summary = (
             self._port.translate_plugins(
                 new_root,
                 old_root,
                 run_id=context.spec.run_id,
                 target_locale=context.spec.target_locale,
-                ai_enabled=context.spec.ai_enabled,
+                ai_enabled=context.spec.ai_enabled and not context.spec.options.analyze_only,
+                **keywords,
                 cancellation=context.cancellation,
             )
-            if self._port is not None
+            if self._port is not None and context.spec.options.scope != "xml"
             else PluginTranslationSummary()
         )
         raise_if_cancelled(context.cancellation)

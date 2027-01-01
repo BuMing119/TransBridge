@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 
 from transbridge.application.fomod import FomodStageId, PipelineResult as TypedPipelineResult
+from transbridge.application.fomod.review import ReviewReport
 
 
 @dataclass
@@ -25,6 +26,7 @@ class PipelineResult:
     kept_count: int = 0
     stripped_count: int = 0
     archive_path: str = ""
+    review: ReviewReport | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -46,6 +48,7 @@ class PipelineResult:
 
 def from_stage_report(report: TypedPipelineResult) -> PipelineResult:
     result = PipelineResult(
+        review=report.review,
         extracted_count=int(report.metric(FomodStageId.EXTRACT, "extracted_count", 0)),
         inherited=int(report.metric(FomodStageId.TRANSLATE, "inherited", 0)),
         dict_applied=int(report.metric(FomodStageId.TRANSLATE, "dictionary_applied", 0)),
