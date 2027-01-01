@@ -390,9 +390,11 @@ class TranslationMemoryManager:
     def apply_to_collection(
         self, collection, context: QueryContext | None = None, overwrite: bool = False
     ) -> ApplyResult:
-        """按词典补集合空译文。返回统计（含 conflicts）。"""
+        """按完整身份批量套用词典，保留原阶段。匹配期间集合变化时拒绝写回。"""
         if collection is None:
             raise ValueError("collection 不能为 None")
+        version = collection.change_journal.version
+        states = {}
         result = ApplyResult()
         for e in collection:
             if e.translation and not overwrite:
@@ -403,7 +405,8 @@ class TranslationMemoryManager:
                 continue
             res = self.query(dictionary_key(e), e.original, context)
             if res.translation:
-                e.translation = res.translation
+                if res.translation != e.translation:
+                    states[e.identity] = res.translation, e.stage
                 result.applied += 1
                 if res.matched_via == "key":
                     result.key_hits += 1
@@ -418,6 +421,8 @@ class TranslationMemoryManager:
                         result.conflicts.append(c)
             else:
                 result.misses += 1
+        if states:
+            collection.apply_import_translations(states, expected_version=version)
         return result
 
     # ------------------------------------------------------------------

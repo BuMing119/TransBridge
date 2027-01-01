@@ -310,11 +310,19 @@ def test_legacy_add_facade_preserves_v2_envelope_without_second_index() -> None:
     collection = TranslationEntryCollection((existing,))
     legacy_rebuild = TranslationEntry(existing.id, existing.key, existing.original, "updated", 1, existing.context)
 
-    with pytest.warns(DeprecationWarning, match="Legacy collection.add"):
+    with pytest.warns(DeprecationWarning) as caught:
         collection.add(legacy_rebuild)
+    assert [(item.category, str(item.message)) for item in caught] == [
+        (DeprecationWarning, "Legacy collection.add() resolved a unique local key; use CollectionMutationPort.apply()"),
+        (
+            DeprecationWarning,
+            "TranslationEntryCollection.add(overwrite=True) is a compatibility facade; use apply(ChangeSet, context)",
+        ),
+    ]
     updated = collection.get(existing.identity)
 
     assert len(collection) == 1
+    assert (updated.translation, updated.stage) == ("updated", 1)
     assert updated.identity == existing.identity
     assert updated.external_refs == existing.external_refs
     assert updated.provenance == existing.provenance

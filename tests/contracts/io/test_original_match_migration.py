@@ -358,8 +358,15 @@ def test_legacy_import_original_matching_is_exact_and_does_not_take_first_siblin
             for index, entry in enumerate(entries)
         ]
         collection = TranslationEntryCollection(entries)
-        collection.apply_sst_entries(source)
+        assert collection.apply_sst_entries(source) == {"matched": 2, "updated": 2, "skipped": 0}
         result = list(collection)
+        assert result == [
+            replace(entry, translation=f"translation {index}", stage=1, revision=entry.revision.next())
+            for index, entry in enumerate(entries)
+        ]
+        revision = collection.collection_revision
+        assert collection.apply_sst_entries(source) == {"matched": 2, "updated": 0, "skipped": 2}
+        assert collection.collection_revision == revision
     assert [(entry.original, entry.translation) for entry in result] == [
         ("Same", "translation 0"),
         (" Same ", "translation 1"),

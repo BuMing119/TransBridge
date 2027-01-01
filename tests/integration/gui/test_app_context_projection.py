@@ -9,6 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtWidgets import QApplication
 import pytest
 
+from tests.entry_mutations import update_entry
 from transbridge.application.contracts import OperationResult
 from transbridge.application.io.identity import EntryKey, SourceNamespace
 from transbridge.application.projections import ProjectionSnapshot, ProjectionStore
@@ -281,15 +282,17 @@ def test_authoritative_projection_divergence_detects_unsaved_ui_copy(monkeypatch
         None,
         entry_key=EntryKey(namespace, "entry-a"),
     )
-    context.add_slot("source", CollectionSlot("source", TranslationEntryCollection([entry])))
+    collection = TranslationEntryCollection([entry])
+    context.add_slot("source", CollectionSlot("source", collection))
 
     assert context.variant_revision == 3
     assert not context.authoritative_projection_diverged()
 
-    entry.translation = "只改了界面"
+    edited = update_entry(collection, entry, translation="只改了界面")
 
     assert context.authoritative_projection_diverged()
-    entry.translation = "权威译文"
+    update_entry(collection, edited, translation="权威译文")
+    assert not context.authoritative_projection_diverged()
     context.remove_slot("source")
     assert context.authoritative_projection_diverged()
     context.close_projection()

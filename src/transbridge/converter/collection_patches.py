@@ -1,10 +1,11 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Prepare authorized entry replacements before a collection publishes any changes."""
+"""Prepare entry replacements for authorized edits and legacy imports."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
+import warnings
 
 from transbridge.application.contracts import Diagnostic, RequestContext
 from transbridge.application.io.identity import EntryKey, EntryRevision
@@ -16,6 +17,37 @@ from transbridge.converter.translation_entry import TranslationEntry
 class PreparedEntryPatches:
     entries: dict[str, TranslationEntry]
     changed: tuple[TranslationEntry, ...]
+
+
+def normalize_legacy_upsert(
+    entry: TranslationEntry, lookup: Callable[[str], list[TranslationEntry]]
+) -> TranslationEntry:
+    """Rebind only an unqualified legacy write with one unambiguous target."""
+    if entry.identity.namespace.value != "legacy:v1" or entry.requires_original_match:
+        return entry
+    matches = lookup(entry.key)
+    if len(matches) != 1:
+        return entry
+    existing = matches[0]
+    if existing.identity == entry.identity or existing.requires_original_match:
+        return entry
+    warnings.warn(
+        "Legacy collection.add() resolved a unique local key; use CollectionMutationPort.apply()",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+    return replace(entry, entry_key=existing.identity, revision=existing.revision)
+
+
+def prepare_import_replacement(existing: TranslationEntry, entry: TranslationEntry) -> TranslationEntry:
+    """Advance the existing revision and inherit omitted identity metadata."""
+    return replace(
+        entry,
+        revision=EntryRevision(max(existing.revision.value + 1, entry.revision.value)),
+        external_refs=entry.external_refs or existing.external_refs,
+        provenance=entry.provenance or existing.provenance,
+        metadata=entry.metadata or existing.metadata,
+    )
 
 
 def prepare_entry_patches(

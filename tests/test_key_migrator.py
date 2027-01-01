@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
-from transbridge.converter.translation_entry import TranslationEntry
+from dataclasses import replace
+
+import pytest
+
+from tests.entry_mutations import update_entry
+from transbridge.application.io.migration_target import MigrationTargetChanged
+from transbridge.converter.translation_entry import STAGE_TRANSLATED, TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 from transbridge.migrator import migrate
 
@@ -71,3 +77,49 @@ def test_migrate_normalize_whitespace():
     new = _col(_mk("K1", "Hello\nWorld"))
     result = migrate(old, new)
     assert result.inherited == 1
+
+
+def test_migrate_replaces_only_changed_targets_in_one_batch(monkeypatch):
+    old = _col(_mk("K1", "A", "甲", 1), _mk("K2", "B", "乙", 1), _mk("K3", "C", "丙", 1))
+    first = replace(_mk("K1", "A"), revision=5, metadata=(("source", "new"),))
+    second = _mk("K2", "B", "乙", 0)
+    same = _mk("K3", "C", "丙", 1)
+    new = _col(first, second, same)
+    before = new.collection_revision
+    batches = []
+    publish = new.apply_import_translations
+
+    def observe(states, *, expected_version):
+        batches.append(tuple(states))
+        return publish(states, expected_version=expected_version)
+
+    monkeypatch.setattr(new, "apply_import_translations", observe)
+    assert migrate(old, new).inherited == 3
+    assert batches == [(first.identity, second.identity)]
+    assert tuple(new) == (
+        replace(first, translation="甲", stage=STAGE_TRANSLATED, revision=first.revision.next()),
+        replace(second, stage=STAGE_TRANSLATED, revision=second.revision.next()),
+        same,
+    )
+    assert first.translation == "" and second.stage == 0
+    assert new.collection_revision == before.next().next()
+    assert migrate(old, new).inherited == 3
+    assert len(batches) == 1 and new.collection_revision == before.next().next()
+
+
+def test_target_edit_during_matching_prevents_partial_migration():
+    first, second = _mk("K1", "A"), _mk("K2", "B")
+
+    class EditedDuringScan(TranslationEntryCollection):
+        def __iter__(self):
+            yield from super().__iter__()
+            update_entry(self, second, translation="手工修改", stage=STAGE_TRANSLATED)
+
+    old = _col(_mk("K1", "A", "甲", 1), _mk("K2", "B", "乙", 1))
+    new = EditedDuringScan((first, second))
+    before = new.collection_revision
+    with pytest.raises(MigrationTargetChanged):
+        migrate(old, new)
+    assert new.get(first.identity) is first
+    assert new.get(second.identity).translation == "手工修改"
+    assert new.collection_revision == before.next()

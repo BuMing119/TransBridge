@@ -55,8 +55,9 @@ def workflow(tmp_path, monkeypatch):
     harness = _Harness(repository, monkeypatch)
     model = Model()
     config = LLMConfig(model="test-terminology", api_key="test-secret", max_concurrent=2)
-    text = _entry("source-a", "text", "We must return to Whiterun.", "我们必须返回白漫城。")
-    text.context = "INFO:NAM1"
+    text = replace(
+        _entry("source-a", "text", "We must return to Whiterun.", "我们必须返回白漫城。"), context="INFO:NAM1"
+    )
     # Use the existing real ParseResult fixture parser and preserve registered source identity.
     from tests.application.terminology.test_build import _Parser
 

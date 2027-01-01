@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 import json
 from unittest.mock import MagicMock, mock_open, patch
 
@@ -6,6 +7,10 @@ import pytest
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 from transbridge.parser.xt import XT_Entry
+
+_OVERWRITE_WARNING = (
+    r"^TranslationEntryCollection\.add\(overwrite=True\) is a compatibility facade; use apply\(ChangeSet, context\)$"
+)
 
 
 class TestTranslationEntryCollection:
@@ -17,7 +22,8 @@ class TestTranslationEntryCollection:
         records = [TranslationEntry("id", "key", "source", value, 1, None).to_dict() for value in ("一", "二")]
         path.write_text(json.dumps(records, ensure_ascii=False), encoding="utf-8")
 
-        collection = TranslationEntryCollection.from_json_file(path, overwrite=overwrite)
+        with pytest.warns(DeprecationWarning, match=_OVERWRITE_WARNING) if overwrite else nullcontext():
+            collection = TranslationEntryCollection.from_json_file(path, overwrite=overwrite)
 
         assert [entry.translation for entry in collection] == [expected]
         assert collection.collection_revision.value == (2 if overwrite else 1)
@@ -104,7 +110,8 @@ class TestTranslationEntryCollection:
 
         collection.add(entry1)
         original_snapshot = entry1.snapshot()
-        collection.add(entry2, overwrite=True)
+        with pytest.warns(DeprecationWarning, match=_OVERWRITE_WARNING):
+            collection.add(entry2, overwrite=True)
 
         assert len(collection) == 1
         updated = collection.get("id1")
@@ -159,7 +166,8 @@ class TestTranslationEntryCollection:
             TranslationEntry("id3", "key3", "original3", "translation3", 0, None),
         ])
 
-        collection1.merge(collection2)
+        with pytest.warns(DeprecationWarning, match=_OVERWRITE_WARNING):
+            collection1.merge(collection2)
         assert len(collection1) == 3
         assert collection1.get("id1").translation == "translation1"
         assert collection1.get("id2").translation == "translation2_new"  # 覆盖

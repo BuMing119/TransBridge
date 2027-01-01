@@ -47,11 +47,13 @@ def apply_entries(collection, sst_entries) -> dict:
     targets = defaultdict(list)
     for item in sst_entries:
         source[(item.form_id, item.rec, item.text)].append(item)
+    version = collection.change_journal.version
     for entry in collection:
         locator = target_locator(entry)
         if locator is not None:
             targets[(*locator, entry.original)].append(entry)
-    matched = updated = 0
+    matched = 0
+    states = {}
     for locator, entries in targets.items():
         candidates = source.get(locator, ())
         if len(entries) != 1 or len(candidates) != 1:
@@ -62,6 +64,6 @@ def apply_entries(collection, sst_entries) -> dict:
             continue
         matched += 1
         if result is not entry:
-            collection.add(result, overwrite=True)
-            updated += 1
+            states[entry.identity] = result.translation, result.stage
+    updated = collection.apply_import_translations(states, expected_version=version)
     return {"matched": matched, "updated": updated, "skipped": matched - updated}

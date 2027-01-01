@@ -113,8 +113,12 @@ def test_incremental_add_and_json_reload_preserve_qualified_legacy_siblings(tmp_
     collection = TranslationEntryCollection()
     collection.add(first)
     collection.add(second)
-    collection.add(replace(first, translation="T1 updated"))
+    with pytest.warns(
+        DeprecationWarning, match=r"^TranslationEntryCollection\.add\(overwrite=True\) is a compatibility facade"
+    ):
+        collection.add(replace(first, translation="T1 updated"))
     assert len(collection) == 2
+    assert collection.get(first.identity).revision == first.revision.next()
     assert collection.get(second.identity).translation == "T2"
     path = tmp_path / "entries.json"
     collection.to_json_file(path)

@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from PyQt6.QtWidgets import QWidget
 import pytest
 
+from tests.entry_mutations import update_entry
 from tests.parser.test_eet_binary_codec import _wire
 from tests.plugin_fixtures import write_plugin
 from tests.ui.test_parse_hydration_authority import (
@@ -15,7 +16,9 @@ from tests.ui.test_parse_hydration_authority import (
     project as project_fixture,
 )
 from transbridge.application.io import FormatId
+from transbridge.application.io.migration_target import MigrationTargetChanged
 from transbridge.parser.eet_binary_codec import EetDocument
+from transbridge.ui import eet_source
 from transbridge.ui.context import AppContext
 from transbridge.ui.coordinators.migration_coordinator import run_migration
 from transbridge.ui.coordinators.source_input_coordinator import SourceInputCoordinator
@@ -93,6 +96,48 @@ def test_xml_content_with_eet_extension_keeps_xml_format(tmp_path):
     path.write_bytes(Path("tests/contracts/io/fixtures/eet-small.xml").read_bytes())
     collection, parsed = parse_eet_collection(path)
     assert parsed.format_id is FormatId.XML_EET and len(collection) == 1
+
+
+@pytest.mark.parametrize("binary", [False, True])
+def test_step1_migration_updates_the_existing_identity_once(tmp_path, binary):
+    path = tmp_path / "source.eet"
+    if binary:
+        binary_source(path)
+    else:
+        path.write_bytes(Path("tests/contracts/io/fixtures/eet-small.xml").read_bytes())
+    collection, _ = parse_eet_collection(path)
+    (original,) = collection
+    revision = collection.collection_revision
+    if binary:
+        binary_source(path, translation="Imported")
+    else:
+        path.write_bytes(path.read_bytes().replace(b"<TRADUIT></TRADUIT>", b"<TRADUIT>Imported</TRADUIT>"))
+
+    assert eet_source.apply_eet_migration(collection, path) == 1
+    assert collection.collection_revision == revision.next()
+    assert collection.get(original.identity) == replace(
+        original, translation="Imported", stage=1, revision=original.revision.next()
+    )
+
+
+def test_step1_migration_rejects_an_edit_after_preparation(tmp_path, monkeypatch):
+    path = tmp_path / "source.eet"
+    binary_source(path)
+    collection, _ = parse_eet_collection(path)
+    (original,) = collection
+    binary_source(path, translation="Imported")
+    prepare = eet_source.prepare_eet_migration
+
+    def edit_after_prepare(*args):
+        prepared, count = prepare(*args)
+        assert count == 1
+        update_entry(collection, original, translation="User edit")
+        return prepared, count
+
+    monkeypatch.setattr(eet_source, "prepare_eet_migration", edit_after_prepare)
+    with pytest.raises(MigrationTargetChanged, match="MIGRATION_TARGET_CHANGED"):
+        eet_source.apply_eet_migration(collection, path)
+    assert collection.get(original.identity).translation == "User edit"
 
 
 @pytest.mark.parametrize("content", [b"unknown binary\0", b"EET_", b"<OtherRoot/>"])
