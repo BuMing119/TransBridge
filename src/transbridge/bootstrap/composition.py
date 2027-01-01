@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping
 from contextlib import contextmanager, nullcontext
 import logging
 from pathlib import Path
+import sys
 from typing import Any
 
 from transbridge.application.capabilities import (
@@ -41,12 +42,14 @@ from transbridge.application.terminology.runtime import (
 from transbridge.application.use_cases import ValidateContextUseCase
 from transbridge.config import ConfigRepository, UiPreferenceRepository, default_config_repository
 from transbridge.config.dictionary_preferences import DictionaryPreferences
+from transbridge.config.nexus import NexusConfig
 from transbridge.config.paths import get_data_dir, translation_progress_root
 from transbridge.config.task_results import TaskResultPreferenceRepository
 from transbridge.config.text_encoding import TextEncodingDefaults
 from transbridge.persistence.task_store import TaskStore
 
 from .adapters import DenyByDefaultSecurity, NullSecretStore, SystemClock, UuidGenerator
+from .nexus import build_nexus_client
 from .persistence import build_persistence_v2_services
 from .runtime import AppRuntime, RuntimePorts, UseCaseRegistry
 
@@ -109,7 +112,13 @@ def build_runtime(
     runtime_settings = dict(settings or {})
     if any(
         name not in runtime_use_cases.names()
-        for name in ("ui_preferences", "task_result_preferences", "text_encoding_defaults", "dictionary_preferences")
+        for name in (
+            "ui_preferences",
+            "task_result_preferences",
+            "text_encoding_defaults",
+            "dictionary_preferences",
+            "nexus_config",
+        )
     ):
         ui_config_path = runtime_settings.get("ui_config_path")
         config_repository = (
@@ -128,6 +137,15 @@ def build_runtime(
             runtime_use_cases.register("task_result_preferences", TaskResultPreferenceRepository(config_repository))
         if "text_encoding_defaults" not in runtime_use_cases.names():
             runtime_use_cases.register("text_encoding_defaults", TextEncodingDefaults(config_repository))
+        if "nexus_config" not in runtime_use_cases.names():
+            # Personal keys may be used in source builds and explicitly designated test builds only.
+            personal_testing = runtime_settings.get("nexus_personal_testing", not getattr(sys, "frozen", False))
+            runtime_use_cases.register(
+                "nexus_config",
+                NexusConfig(
+                    config_repository, client_factory=build_nexus_client, personal_testing=personal_testing is True
+                ),
+            )
     persistence_root = runtime_settings.get("persistence_v2_root")
     if persistence_root is None:
         persistence_root = Path(get_data_dir())

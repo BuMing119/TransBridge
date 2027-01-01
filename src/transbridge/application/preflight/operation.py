@@ -15,6 +15,7 @@ class OperationKind(StrEnum):
     DOWNLOAD = "download"
     WRITE = "write"
     FOMOD = "fomod"
+    NEXUS_RELEASE = "nexus.release"
 
 
 class PreflightCheckStatus(StrEnum):

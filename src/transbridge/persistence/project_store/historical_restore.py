@@ -11,6 +11,7 @@ from uuid import uuid4
 from transbridge.application.contracts import OperationResult
 from transbridge.application.io.identity import EntryRevision
 from transbridge.application.projects.models import LifecycleSnapshot
+from transbridge.application.projects.nexus_binding import reconcile_nexus_sources
 from transbridge.application.projects.provisioning import translation_registry
 from transbridge.application.projects.snapshots import SnapshotAdvice, SnapshotPrerequisite
 from transbridge.application.projects.source_content import authoritative_baseline_sources, source_content_identity
@@ -70,6 +71,21 @@ def _source_revisions_differ(connection, identity: str) -> bool:
     return current != historical
 
 
+def _restored_source_ids(connection, identity: str, settings: dict) -> tuple[str, ...]:
+    # Distinct SQLite revisions may have identical plugin bytes but different localized Strings.
+    replaced = {
+        row[0]
+        for row in connection.execute(
+            """
+            SELECT s.namespace FROM snapshot_source AS ss JOIN source AS s ON s.id = ss.source_id
+            WHERE ss.snapshot_id = ? AND ss.source_id NOT IN (SELECT source_id FROM project_source)
+            """,
+            (identity,),
+        )
+    }
+    return tuple(source["source_id"] for source in settings["sources"] if source_content_identity(source) in replaced)
+
+
 class HistoricalSourceRestore:
     def __init__(self, projects, lifecycle, baselines) -> None:
         self.projects = projects
@@ -107,15 +123,17 @@ class HistoricalSourceRestore:
             if legacy_encoding_settings:
                 settings[TEXT_INPUT_ENCODING] = captured.get(TEXT_INPUT_ENCODING, DEFAULT_TEXT_ENCODING)
                 settings[TEXT_OUTPUT_ENCODING] = captured[TEXT_OUTPUT_ENCODING]
+            data = reconcile_nexus_sources(
+                {**saved.envelope.data, **settings},
+                changed_source_ids=_restored_source_ids(connection, identity, settings),
+            )
             variants = tuple(
                 read_variant(connection, VariantRef(VariantId(value), ref.identity))
                 for value in saved.envelope.data["variant_ids"]
             )
             _, rows = next((item, rows) for item, rows in variants if item.ref == historical.ref)
             remapped, changed = encoding_restore_entries(connection, identity, rows)
-        project = ProjectDto(
-            replace(saved.envelope, revision=saved.envelope.revision + 1, data={**saved.envelope.data, **settings})
-        )
+        project = ProjectDto(replace(saved.envelope, revision=saved.envelope.revision + 1, data=data))
         old_variants = tuple(item for item, _ in variants)
         restored = {item.ref: _restore_variant(item, historical, remapped, changed) for item in old_variants}
         target = restored[historical.ref]

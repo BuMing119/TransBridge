@@ -4,6 +4,7 @@
 from dataclasses import dataclass
 
 from transbridge.application.io import FormatId
+from transbridge.application.projects.nexus_binding import NexusAdaptation
 from transbridge.application.projects.storage_contracts import ProjectReadToken
 
 
@@ -48,6 +49,7 @@ class BatchSourceUpdatePreview:
     token: str
     variant_count: int
     differences: tuple[SourceUpdateDifference, ...]
+    nexus_adaptation: NexusAdaptation | None = None
 
 
 @dataclass(frozen=True, slots=True)

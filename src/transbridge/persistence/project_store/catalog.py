@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -18,7 +17,6 @@ from transbridge.application.contracts import Diagnostic, DiagnosticSeverity, Do
 from transbridge.application.io.plugin_localized_sources import LOCALIZED_RESOURCE_FINGERPRINTS
 from transbridge.application.projects.management import ProjectDeletion
 from transbridge.application.projects.recent_catalog import ProjectCatalogEntry, ProjectCatalogSnapshot
-from transbridge.application.workbench_statistics import StatisticsSummary
 from transbridge.persistence.project_catalog_document import project_name_key
 from transbridge.persistence.v2.atomic_documents import AtomicDocumentStore
 from transbridge.persistence.v2.filesystem import OsPersistenceFilesystem
@@ -27,7 +25,7 @@ from transbridge.persistence.v2.models import ReadOnlyWriteRefused
 from transbridge.persistence.v2.session_write_lease import persistence_write_lease
 
 from .connection import project_connection, project_mutation_lease
-from .entry_codec import DEFAULT_STATE_JOIN, VISIBLE_STATE, unpack_text
+from .entry_codec import unpack_text
 from .format import (
     PROJECT_FILENAME,
     PROJECT_FORMAT,
@@ -38,6 +36,7 @@ from .format import (
 )
 from .reads import iter_source_read_entries, read_sources, read_summary
 from .records import WorkspaceProjects
+from .translation_progress import read_translation_progress
 
 _ACTIVE = f"{PROJECT_ROOT}/active.json"
 logger = logging.getLogger(__name__)
@@ -73,6 +72,36 @@ class ProjectCatalog:
     def file_sources(self, project_id: str):
         """Read source references and stored fingerprints without loading translations."""
         return self.projects.store_for(ProjectId(project_id)).sources(native_fields=False)
+
+    def nexus_project(self, project_id: str):
+        from .nexus_reads import read_tracking
+
+        return read_tracking(self.projects, project_id)
+
+    def nexus_scheme_revision(self, project_id: str, translation_version: str, scheme_id: str | None = None) -> str:
+        from .nexus_reads import read_scheme_revision
+
+        return read_scheme_revision(self.projects, project_id, translation_version, scheme_id)
+
+    def nexus_source_evidence(
+        self,
+        project_id: str,
+        translation_version: str,
+        source_ids: tuple[str, ...],
+        *,
+        expected_revision: int | None = None,
+        expected_variant_revision: int | None = None,
+    ) -> tuple[tuple[str, str], ...]:
+        from .nexus_reads import source_evidence
+
+        return source_evidence(
+            self.projects,
+            project_id,
+            translation_version,
+            source_ids,
+            expected_revision=expected_revision,
+            expected_variant_revision=expected_variant_revision,
+        )
 
     def localized_source_binding(self, project_id: str, source):
         """Read a specific binding and fall back to original rows for older projects."""
@@ -178,18 +207,7 @@ def _with_overview(entry, connection, variant, path: Path) -> ProjectCatalogEntr
     display = sources[0][1] if sources else ""
     if len(sources) > 1:
         display = f"{display} 等 {len(sources)} 个文件"
-    stages = connection.execute(
-        f"""
-        SELECT COALESCE(vs.stage, ds.stage, 0), COUNT(*)
-        FROM project_source ps JOIN source_entry e ON e.source_id = ps.source_id
-        LEFT JOIN entry_state vs ON vs.entry_id = e.id AND vs.variant_id = ?
-        {DEFAULT_STATE_JOIN}
-        WHERE {VISIBLE_STATE}
-        GROUP BY 1
-        """,
-        (variant.value,),
-    )
-    stats = StatisticsSummary.from_stage_counts(Counter(dict(stages)))
+    stats = read_translation_progress(connection, variant)
     try:
         updated_at = datetime.fromtimestamp(path.stat().st_mtime, UTC).isoformat()
     except OSError as exc:
