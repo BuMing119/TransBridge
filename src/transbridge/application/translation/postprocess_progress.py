@@ -11,6 +11,7 @@ logger = logging.getLogger(__name__)
 PHASE_LABELS = {
     "recover": "恢复已保存进度",
     "terms": "术语准备",
+    "vector_index": "术语向量索引",
     "reuse": "复用已有译文",
     "project_names": "项目名称首批",
     "term_closure": "项目参考差异校对",

@@ -337,7 +337,7 @@ def test_load_all_forwards_stop_event_to_semantic_index_initialize(monkeypatch):
     manager._terminology_context = None
     captured = {}
 
-    def fake_initialize(config, esp_path, entries, identity, *, stop_event=None):
+    def fake_initialize(config, esp_path, entries, identity, *, stop_event=None, pause_event=None, progress=None):
         captured["stop_event"] = stop_event
         return ("vector_index", 0, "已取消")
 

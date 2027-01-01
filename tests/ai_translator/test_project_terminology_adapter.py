@@ -212,7 +212,7 @@ def test_plugin_semantic_lookup_rebuilds_and_searches_the_scope_bound_index():
         def __init__(self):
             self.translation = "项目剑"
 
-        def build_index(self, entries, *, force, snapshot_identity):
+        def build_index(self, entries, *, force, snapshot_identity, stop_event=None):
             assert force and snapshot_identity.endswith(":plugin:plugin-a.esp")
             self.translation = next(item.translation for item in entries if item.term == "Sword")
             return True

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from jsonschema import Draft202012Validator
 import pytest
 
+from tests.entry_mutations import update_entry
 from transbridge.ai_translator.post_processor.base import PostProcessIssue
 from transbridge.ai_translator.post_processor.llm_arbiter import ArbiterDecision
 from transbridge.ai_translator.post_processor.polisher import LLMPolisher
@@ -61,7 +62,10 @@ def test_auto_translator_commits_each_duplicate_independently(monkeypatch, selec
     from transbridge.ai_translator import noun_extractor, term_database
 
     class Terms:
-        def load_all(self):
+        def close(self) -> None:
+            pass
+
+        def load_all(self, **kwargs):
             pass
 
         def get_load_log(self):
@@ -319,6 +323,50 @@ def test_polish_apply_and_report_keep_individual_preview_decisions() -> None:
         entries[0].identity: True,
         entries[1].identity: False,
     }
+
+
+def test_direct_polish_applies_both_originals_in_one_revision() -> None:
+    from transbridge.ui.tools.ai_translator.result_presenter import ResultPresenter
+
+    entries = _entries()
+    collection = TranslationEntryCollection(entries)
+    revision = collection.collection_revision
+    results = {
+        ai_entry_id(entry): SimpleNamespace(
+            polished_translation="润色：" + entry.original, confidence=1.0, target_stage=3
+        )
+        for entry in entries
+    }
+    summary = ResultPresenter().apply_direct(collection, entries, results)
+    assert summary.accepted_entry_ids == tuple(results)
+    assert collection.collection_revision == revision.next()
+    for entry in entries:
+        updated = collection.get(entry.identity)
+        assert (updated.translation, updated.stage) == ("润色：" + entry.original, 3)
+        assert updated.revision == entry.revision.next()
+
+
+@pytest.mark.parametrize("preview", [True, False])
+def test_polish_conflict_preserves_manual_edit_and_rejects_entire_batch(preview) -> None:
+    from transbridge.ui.tools.ai_translator.result_presenter import ResultPresenter
+
+    entries = _entries()
+    collection = TranslationEntryCollection(entries)
+    results = {
+        ai_entry_id(entry): SimpleNamespace(polished_translation="润色", confidence=1.0, target_stage=3)
+        for entry in entries
+    }
+    manual = update_entry(collection, entries[1], translation="人工编辑")
+    revision = collection.collection_revision
+    presenter = ResultPresenter()
+    with pytest.raises(RuntimeError, match="ENTRY_REVISION_CONFLICT"):
+        if preview:
+            presenter.apply_decisions(collection, entries, dict.fromkeys(results, "润色"), results=results)
+        else:
+            presenter.apply_direct(collection, entries, results)
+    assert collection.collection_revision == revision
+    assert collection.get(entries[0].identity) is entries[0]
+    assert collection.get(entries[1].identity) is manual
 
 
 def test_legacy_task_session_and_run_identity_accept_distinct_originals() -> None:

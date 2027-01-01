@@ -9,8 +9,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping
+from contextlib import nullcontext
 import logging
 import re
 from typing import TYPE_CHECKING
@@ -23,20 +23,24 @@ from transbridge.application.translation.entry_alias import ai_entry_key
 from .dynamic_term_db import DynamicTermDatabase as DynamicTermDatabase
 from .legacy_term_sources import load_local_terms, load_paratranz_terms
 from .literal_term_recall import LiteralTermRecall
-from .related_terms import RELATED_TERM_LIMIT, select_related_terms
+from .scoped_term_matches import ScopedTermMatches, match_contextual_terms
 from .shared_term_snapshot import FrozenTermEntry
 from .term_lookup_cache import TermLookupCache, invalidate_lookup_load, lookup_view
 from .term_semantic_retriever import TermSemanticRetriever
 from .term_source_cache import CACHE_FILES as CACHE_FILES, TermSourceCache
 
 if TYPE_CHECKING:
+    from threading import Event
+
     from transbridge.application.terminology.effective import EffectiveSnapshotStatus, TerminologyLookupContext
     from transbridge.converter.translation_entry import TranslationEntry
     from transbridge.paratranz.config_manager import LLMConfig
 
+    from .generated_term_writer import TerminologyAccess
     from .legacy_term_policy import LegacyTermFilterPort
     from .project_terminology_adapter import ProjectTerminologyAdapter
     from .shared_term_pool import SharedTermPool
+    from .term_embedding import IndexProgress
 
 logger = logging.getLogger(__name__)
 
@@ -49,15 +53,6 @@ def _normalized_term_text(value: str) -> str:
 
 def _normalized_primary_term(value: str) -> str:
     return _normalized_term_text(value).casefold()
-
-
-@dataclass
-class ScopedTermMatches:
-    """Batch-wide union plus per-entry direct matches and ranked semantic candidates."""
-
-    flat_terms: dict[str, str]
-    terms_by_entry: dict[str, dict[str, str]]
-    related_terms_by_entry: dict[str, dict[str, str]] = field(default_factory=dict)
 
 
 def shared_term_pool_for(manager: object) -> SharedTermPool | None:
@@ -150,7 +145,15 @@ class TermDatabaseManager:
         return self._dynamic_db
 
     @invalidate_lookup_load
-    def load_all(self, *, stop_event=None) -> dict[str, str]:
+    def load_all(
+        self,
+        *,
+        stop_event: Event | None = None,
+        pause_event: Event | None = None,
+        progress: IndexProgress | None = None,
+        access: TerminologyAccess | None = None,
+        observer: Callable[[TermDatabaseManager], None] | None = None,
+    ) -> dict[str, str]:
         """按 term_priority 顺序加载并合并，优先级从低到高（后者覆盖前者）。返回 {term: translation}。"""
         if not self._retrieval_enabled:
             self._legacy_terms = []
@@ -159,8 +162,42 @@ class TermDatabaseManager:
             self._load_log = []
             self._load_completed = True
             return {}
+        # Observe writable references under the task lock. Inference must not
+        # prevent another source from capturing or publishing its own terms.
+        with (access or nullcontext)():
+            identity = self._load_references()
+            if observer is not None:
+                observer(self)
+            embedding_mode = getattr(getattr(self._config, "embedding", None), "mode", "disabled")
+            semantic = getattr(self._config, "enable_semantic_match", False) and embedding_mode != "disabled"
+            entries = self._merged_terms
+            plugin = getattr(self, "_generated_term_plugin_id", None)
+            if semantic and self._shared_term_pool is not None and plugin:
+                context = self._terminology_context.for_plugin(plugin)
+                identity = self._snapshot_identity(context)
+                entries = self._effective_terms(context)
+
+        if semantic:
+            self._load_log.append(
+                self._semantic_index.initialize(
+                    self._config,
+                    self._esp_path,
+                    entries,
+                    identity,
+                    stop_event=stop_event,
+                    pause_event=pause_event,
+                    progress=progress,
+                )
+            )
+        return {e.term: e.translation for e in self._merged_terms}
+
+    def close(self) -> None:
+        self._semantic_index.close()
+
+    def _load_references(self) -> str:
         from .task_reference_snapshot import load_manager_references
 
+        self._load_log = []
         self._legacy_terms = load_manager_references(self)
         self._merged_terms = list(self._legacy_terms)
         loader = getattr(self, "_effective_loader", None)
@@ -178,20 +215,7 @@ class TermDatabaseManager:
             vector_identity = self._snapshot_identity(context)
             self._merged_terms = self._effective_terms()
 
-        # Disabled retrieval must not import or initialize any vector backend.
-        embedding_mode = getattr(getattr(self._config, "embedding", None), "mode", "disabled")
-        if getattr(self._config, "enable_semantic_match", False) and embedding_mode != "disabled":
-            self._load_log.append(
-                self._semantic_index.initialize(
-                    self._config,
-                    self._esp_path,
-                    self._merged_terms,
-                    vector_identity,
-                    stop_event=stop_event,
-                )
-            )
-
-        return {e.term: e.translation for e in self._merged_terms}
+        return vector_identity
 
     def _save_source_cache(self, source: str, entries: list[TermEntry]) -> None:
         self._source_cache.write(source, entries)
@@ -419,9 +443,11 @@ class TermDatabaseManager:
                 terms_by_entry={ai_entry_key(entry): {} for entry in entries},
             )
         if self.uses_project_context():
-            return self._match_terms_scoped_contextual(
+            return match_contextual_terms(
                 entries,
-                enable_semantic=enable_semantic,
+                context_for=self.lookup_context_for_entry,
+                literal=self.match_terms,
+                semantic=self._semantic_index if enable_semantic else None,
                 max_terms=max_terms,
                 in_flight_terms=in_flight_terms,
             )
@@ -513,46 +539,6 @@ class TermDatabaseManager:
     def uses_project_context(self) -> bool:
         status = getattr(self, "_project_terminology_status", None)
         return getattr(status, "value", None) == "ready" or getattr(self, "_shared_term_pool", None) is not None
-
-    def _match_terms_scoped_contextual(
-        self,
-        entries: list[TranslationEntry],
-        *,
-        enable_semantic: bool,
-        max_terms: int,
-        in_flight_terms: dict[str, str] | None,
-    ) -> ScopedTermMatches:
-        """Delegate each entry to its explicit plugin/global lookup context."""
-        terms_by_entry: dict[str, dict[str, str]] = {}
-        related_by_entry: dict[str, dict[str, str]] = {}
-        flat_terms: dict[str, str] = {}
-        for entry in entries:
-            context = self.lookup_context_for_entry(entry)
-            matched = self.match_terms([entry.original], context=context)
-            if in_flight_terms:
-                recall = LiteralTermRecall((entry.original,))
-                for term, translation in in_flight_terms.items():
-                    if valid_term_pair(term, translation) and recall.matches(term, case_sensitive=False):
-                        matched.setdefault(term, translation)
-            terms_by_entry[ai_entry_key(entry)] = matched
-            flat_terms.update(matched)
-            if enable_semantic:
-                candidates = self.semantic_match([entry.original], top_k=RELATED_TERM_LIMIT, context=context)
-                related = select_related_terms(matched, candidates)
-                related_by_entry[ai_entry_key(entry)] = related
-                flat_terms.update(related)
-        if len(flat_terms) > max_terms:
-            selected = tuple(sorted(flat_terms, key=lambda term: (len(term), term.casefold())))[:max_terms]
-            flat_terms = {term: flat_terms[term] for term in selected}
-            terms_by_entry = {
-                key: {term: translation for term, translation in values.items() if term in flat_terms}
-                for key, values in terms_by_entry.items()
-            }
-            related_by_entry = {
-                key: {term: value for term, value in values.items() if term in flat_terms}
-                for key, values in related_by_entry.items()
-            }
-        return ScopedTermMatches(flat_terms, terms_by_entry, related_by_entry)
 
     def match_terms(
         self,
