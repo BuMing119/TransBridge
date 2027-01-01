@@ -75,6 +75,25 @@ begin
       'https://aka.ms/vc14/vc_redist.x64.exe', mbError, MB_OK, IDOK);
 end;
 
+(* Check before removing any files, even if upgrading to a build without Python. *)
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Interpreter: String;
+  Probe: TFileStream;
+begin
+  Result := '';
+  Interpreter := ExpandConstant('{app}\_internal\automation\python.exe');
+  if FileExists(Interpreter) then
+  begin
+    try
+      Probe := TFileStream.Create(Interpreter, fmOpenReadWrite or fmShareExclusive);
+      Probe.Free;
+    except
+      Result := 'Cannot replace the TransBridge Python runtime. Close workbench scripts and retry.';
+    end;
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   RuntimeDir, AppExe: String;

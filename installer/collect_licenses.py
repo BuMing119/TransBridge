@@ -78,6 +78,14 @@ def collect_licenses(destination: Path, inno_compiler: Path | None) -> None:
         "build tools and dependencies that may be excluded from the bundle.",
         "",
     ]
+    runtime = destination.parent / "_internal" / "automation"
+    if runtime.exists():
+        copyfile(runtime / "LICENSE.txt", destination / "Python-automation-LICENSE.txt")
+        index.extend([
+            (runtime / "runtime.txt").read_text(encoding="ascii").strip(),
+            "License and third-party notices: Python-automation-LICENSE.txt",
+            "",
+        ])
     for distribution in sorted(metadata.distributions(), key=lambda item: item.name.lower()):
         if distribution.name.lower() == "transbridge":
             continue
