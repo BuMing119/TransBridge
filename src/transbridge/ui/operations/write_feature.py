@@ -224,6 +224,7 @@ def build_write_feature(context_factory, operation_tasks, write_preflights, *, t
                             pack_bsa=pack_bsa,
                             entry_projection=values.get("entry_projection"),
                             reference_path=getattr(slot, "reference_path", ""),
+                            source_id=getattr(slot, "source_id", "") or "",
                         )
                     )
                 except (TypeError, ValueError) as exc:
@@ -264,6 +265,7 @@ def build_write_feature(context_factory, operation_tasks, write_preflights, *, t
             pack_bsa=pack_bsa,
             entry_projection=values.get("entry_projection"),
             reference_path=getattr(slot, "reference_path", ""),
+            source_id=getattr(slot, "source_id", "") or "",
         )
         return single_write_plan(request, plugin_path, values)
 
@@ -366,6 +368,7 @@ def build_write_feature(context_factory, operation_tasks, write_preflights, *, t
                     True,
                     (request.write.target_path,),
                     independent_members=True,
+                    export_current=draft.write_scope.export_current if draft.write_scope else None,
                 ),
                 owner,
             )
@@ -417,6 +420,7 @@ def build_write_feature(context_factory, operation_tasks, write_preflights, *, t
                 True,
                 (request.target_path,),
                 independent_members=True,
+                export_current=draft.write_scope.export_current if draft.write_scope else None,
             ),
             owner,
         )

@@ -23,6 +23,46 @@ msgid "ParaTranz"
 msgstr ""
 
 #: ui/shell/menu_builder.py
+msgid "Nexus Mods"
+msgstr ""
+
+#: ui/shell/action_catalog.py
+msgid "我的 Mod"
+msgstr ""
+
+#: ui/shell/action_catalog.py
+msgid "发布中心"
+msgstr ""
+
+#: ui/shell/action_catalog.py
+msgid "发布记录"
+msgstr ""
+
+#: ui/shell/action_catalog.py
+msgid "汉化管理"
+msgstr ""
+
+#: ui/shell/action_catalog.py
+msgid "关联当前工程…"
+msgstr ""
+
+#: ui/shell/action_catalog.py
+msgid "检查原版更新"
+msgstr ""
+
+#: ui/shell/action_catalog.py
+msgid "更新原版文件…"
+msgstr ""
+
+#: ui/shell/action_catalog.py
+msgid "打包汉化…"
+msgstr ""
+
+#: ui/shell/action_catalog.py
+msgid "Nexus Mods 设置…"
+msgstr ""
+
+#: ui/shell/menu_builder.py
 msgid "视图"
 msgstr ""
 
@@ -187,7 +227,7 @@ msgid "工程属性…"
 msgstr ""
 
 #: ui/shell/action_catalog.py
-msgid "查看工程名称，进入重命名和文本编码设置"
+msgid "查看工程名称，管理文本编码和 Nexus Mods 关联"
 msgstr ""
 
 #: ui/shell/action_catalog.py

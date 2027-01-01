@@ -215,20 +215,26 @@ class ProjectTransferCoordinator(QObject):
         if not self._host.context.active_project_id:
             QMessageBox.warning(self._host, "导出", "请先打开一个项目。")
             return
-        path, _ = QFileDialog.getSaveFileName(
+        context = self._context()
+        compatible = "兼容旧版（不含 Nexus 关联） (*.transbridge)"
+        path, selected_filter = QFileDialog.getSaveFileName(
             self._host,
             "导出工程包",
             f"{self._host.context.project_name}.transbridge",
-            "TransBridge 项目 (*.transbridge);;所有文件 (*)",
+            f"TransBridge 项目 (*.transbridge);;{compatible};;所有文件 (*)",
         )
-        if not path:
+        if not path or self._is_closing():
             return
-        context = self._context()
+        if (context.project_id, context.variant_id) != self._snapshot_scope():
+            self._host.show_message("当前工程或翻译版本已变化，请重新选择导出位置。")
+            return
 
         def start(saved):
             if saved:
                 self._host.start_foreground_task(
-                    lambda: self._service("project_archive").export_project(path, context),
+                    lambda: self._service("project_archive").export_project(
+                        path, context, include_nexus=selected_filter != compatible
+                    ),
                     message="正在导出项目包…",
                     on_result=lambda target: QMessageBox.information(
                         self._host, "导出完成", f"项目已导出到:\n{target}"

@@ -16,6 +16,7 @@ class ProjectPropertiesDialog(ProjectDialog):
         row = QHBoxLayout()
         self._rename = self.button(row, "重命名工程…", lambda: self._run(IntentId.PROJECT_RENAME))
         self._encoding = self.button(row, "文本编码…", lambda: self._run(IntentId.PROJECT_TEXT_ENCODING))
+        self._nexus = self.button(row, "Nexus Mods 关联…", lambda: self._run(IntentId.NEXUS_BIND))
         row.addStretch()
         self._layout.addLayout(row)
         self._layout.addStretch()
@@ -32,6 +33,9 @@ class ProjectPropertiesDialog(ProjectDialog):
         self._rename.setEnabled(not reason)
         self._encoding.setEnabled(not reason and encoding.enabled)
         self._encoding.setToolTip(encoding.reason or "修改工程语言及文本编码设置")
+        nexus = self._availability(IntentId.NEXUS_BIND)
+        self._nexus.setEnabled(not reason and nexus.enabled)
+        self._nexus.setToolTip(reason or nexus.reason or "管理原版跟踪和汉化发布目标")
         self.set_status(reason or encoding.reason or "")
 
     def _run(self, intent: IntentId) -> None:

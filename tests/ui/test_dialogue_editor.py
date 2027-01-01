@@ -194,7 +194,12 @@ def test_popup_close_paths_protect_drafts_and_reopen_same_window(editor, monkeyp
     assert editor.dialog is dialog and dialog.isVisible()
     assert editor.view.translation.toPlainText() == ""
     assert editor.parent().pages.count() == 3
-    assert [button.text() for button in editor.parent().navigation._page_buttons] == ["开始", "工作台", "ParaTranz"]
+    assert [button.text() for button in editor.parent().navigation._page_buttons] == [
+        "开始",
+        "工作台",
+        "ParaTranz",
+        "Nexus Mods",
+    ]
 
 
 def test_popup_opens_while_index_loads_and_does_not_reopen_after_closing(editor):
@@ -438,7 +443,7 @@ def test_main_window_double_click_opens_child_window_without_adding_navigation(m
         dialog = window._dialogue_editor.dialog
         assert dialog.isVisible() and dialog.isWindow()
         assert dialog.parentWidget() is window
-        assert window.mode_tabs.pages.count() == 3
+        assert window.mode_tabs.pages.count() == 4
         assert window.mode_tabs.currentIndex() == 0
         assert window._dialogue_editor.view.original.toPlainText() == entry.original
         dialog.close()

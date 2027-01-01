@@ -142,13 +142,13 @@ def test_menu_builder_uses_task_oriented_top_level_navigation() -> None:
 
     labels = [action.text() for action in window.menuBar().actions()]
 
-    assert labels == ["工程", "翻译", "ParaTranz", "视图", "设置", "帮助"]
+    assert labels == ["工程", "翻译", "ParaTranz", "Nexus Mods", "视图", "设置", "帮助"]
     assert "小工具" not in labels
     assert "账户" not in labels
     window.close()
 
 
-def test_menu_tree_has_the_approved_six_groups_and_keeps_legacy_handles() -> None:
+def test_menu_tree_has_independent_service_groups_and_keeps_legacy_handles() -> None:
     window = QMainWindow()
     calls = []
     handles = MenuBuilder(window, _callbacks(calls)).build()
@@ -205,6 +205,23 @@ def test_menu_tree_has_the_approved_six_groups_and_keeps_legacy_handles() -> Non
                 None,
                 IntentId.SETTINGS_ACCOUNT,
                 IntentId.SETTINGS_MESSAGES,
+            ),
+        ),
+        (
+            "Nexus Mods",
+            ActionSection.NEXUS,
+            (
+                IntentId.NEXUS_MODS,
+                IntentId.NEXUS_RELEASE,
+                IntentId.NEXUS_HISTORY,
+                IntentId.NEXUS_TRANSLATIONS,
+                None,
+                IntentId.NEXUS_BIND,
+                IntentId.NEXUS_CHECK,
+                IntentId.NEXUS_SOURCE_UPDATE,
+                None,
+                IntentId.NEXUS_PACKAGE,
+                IntentId.SETTINGS_NEXUS,
             ),
         ),
         ("视图", ActionSection.VIEW, (IntentId.VIEW_SMART_ASSISTANT, IntentId.TASK_OPEN_ACTIVITY)),
@@ -447,6 +464,7 @@ def test_progressive_menu_bar_reveals_existing_top_level_actions_in_place() -> N
         "工程",
         "翻译",
         "ParaTranz",
+        "Nexus Mods",
         "视图",
         "设置",
         "帮助",
@@ -737,7 +755,8 @@ def test_menu_uses_optional_foundation_locale_without_changing_intent_identity()
 
     handles = MenuBuilder(window, _callbacks([])).build()
 
-    assert window.menuBar().actions()[4].text() == "译:设置"
+    assert window.menuBar().actions()[3].text() == "译:Nexus Mods"
+    assert window.menuBar().actions()[5].text() == "译:设置"
     assert handles.appearance.text() == "译:通用设置…"
     assert handles.appearance.statusTip() == "译:管理外观、AI 服务、Embedding、ParaTranz 与默认参数"
     assert handles.appearance.data() == IntentId.SETTINGS_APPEARANCE.value

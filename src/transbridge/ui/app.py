@@ -11,12 +11,14 @@ from PyQt6.QtWidgets import QApplication, QMessageBox
 from transbridge import __version__
 from transbridge.application.local_logs import LogGroup, configure_logs, shutdown_logs, start_group
 from transbridge.application.local_logs.runtime import log_root, report_missing
+from transbridge.application.projects.nexus_binding import NexusBindingCommands
 from transbridge.application.security.diagnostic_logging import (
     DiagnosticLogFormatter,
     application_record,
     protected_console_record,
 )
 from transbridge.bootstrap import AppRuntime, bind_runtime, build_runtime
+from transbridge.bootstrap.nexus_queries import build_nexus_status
 from transbridge.config.storage_access import storage_access
 from transbridge.config.storage_location import StorageLocationError
 from transbridge.paratranz.config_manager import ParatranzConfig
@@ -136,6 +138,8 @@ def create_workbench_context(runtime: AppRuntime, context) -> AppContext:
     def optional(name):
         return use_cases.resolve(name) if name in available else None
 
+    lifecycle = optional("project_lifecycle")
+    projects = use_cases.resolve("project_catalog")
     return AppContext(
         project_projection=use_cases.resolve("project_projection"),
         project_commands=use_cases.resolve("gui_project_commands"),
@@ -144,14 +148,16 @@ def create_workbench_context(runtime: AppRuntime, context) -> AppContext:
         text_encoding_defaults=use_cases.resolve("text_encoding_defaults"),
         dictionary_preferences=optional("dictionary_preferences"),
         dictionary_base_dir=runtime.settings.get("translation_memory_root"),
-        project_catalog=use_cases.resolve("project_catalog"),
+        project_catalog=projects,
         project_remote_bindings=use_cases.resolve("project_remote_bindings"),
+        nexus_commands=NexusBindingCommands(lifecycle, context) if lifecycle is not None else None,
         runtime_context=context,
         effective_terminology_factory=optional("effective_terminology_factory"),
         terminology_profile_service_factory=optional("terminology_profile_service_factory"),
         terminology_sync_service_factory=optional("terminology_sync_service_factory"),
         task_result_preferences_provider=use_cases.resolve("task_result_preferences").load,
         task_store=use_cases.resolve("task_store"),
+        nexus_status=build_nexus_status(optional("nexus_config"), projects),
     )
 
 

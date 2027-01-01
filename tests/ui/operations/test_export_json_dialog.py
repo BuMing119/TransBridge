@@ -177,11 +177,11 @@ def test_json_batch_reports_partial_and_preserves_externally_changed_target(tmp_
 
 
 @pytest.mark.parametrize("format_id", ["plugin.sse", "json.paratranz", "json.dsd"])
-def test_export_button_runs_checks_and_writes_without_manual_preflight(tmp_path, feature, qapp, format_id):
+def test_export_button_runs_checks_and_writes_without_manual_preflight(tmp_path, feature, qapp, own_window, format_id):
     context = _context(tmp_path)
     facade = build_operation_plan_facade(SimpleNamespace(tasks=feature.tasks), RequestContext("gui"))
     target = tmp_path / ("out.esp" if format_id == "plugin.sse" else "out.json")
-    dialog = facade.begin_write(context, output_format=format_id, target_path=str(target))
+    dialog = own_window(facade.begin_write(context, output_format=format_id, target_path=str(target)))
     try:
         assert dialog.windowTitle() == "导出文件"
         assert dialog._preflight_button.isHidden()
@@ -199,13 +199,13 @@ def test_export_button_runs_checks_and_writes_without_manual_preflight(tmp_path,
 
 @pytest.mark.parametrize("format_id,suffix", [("json.paratranz", ".json"), ("plugin.sse", ".esp")])
 def test_automatic_export_requests_overwrite_only_for_existing_file(
-    tmp_path, feature, qapp, monkeypatch, format_id, suffix
+    tmp_path, feature, qapp, own_window, monkeypatch, format_id, suffix
 ):
     context = _context(tmp_path)
     target = tmp_path / f"out{suffix}"
     target.write_text("existing")
     facade = build_operation_plan_facade(SimpleNamespace(tasks=feature.tasks), RequestContext("gui"))
-    dialog = facade.begin_write(context, output_format=format_id, target_path=str(target))
+    dialog = own_window(facade.begin_write(context, output_format=format_id, target_path=str(target)))
     prompts = []
     monkeypatch.setattr(QMessageBox, "question", lambda *a: prompts.append(a) or QMessageBox.StandardButton.Yes)
     try:
@@ -220,11 +220,13 @@ def test_automatic_export_requests_overwrite_only_for_existing_file(
         dialog.close()
 
 
-def test_declining_automatic_overwrite_preserves_file_and_starts_no_write(tmp_path, feature, qapp, monkeypatch):
+def test_declining_automatic_overwrite_preserves_file_and_starts_no_write(
+    tmp_path, feature, qapp, own_window, monkeypatch
+):
     target = tmp_path / "existing.esp"
     target.write_bytes(b"untouched existing file")
     facade = build_operation_plan_facade(SimpleNamespace(tasks=feature.tasks), RequestContext("gui"))
-    dialog = facade.begin_write(_context(tmp_path), target_path=str(target))
+    dialog = own_window(facade.begin_write(_context(tmp_path), target_path=str(target)))
     prompts = []
     monkeypatch.setattr(QMessageBox, "question", lambda *a: prompts.append(a) or QMessageBox.StandardButton.No)
     try:
@@ -251,7 +253,7 @@ def _finish_export(dialog, qapp):
 
 @pytest.mark.parametrize("accept", [False, True])
 def test_save_original_eet_requires_confirmation_and_preserves_native_format(
-    tmp_path, feature, qapp, monkeypatch, accept
+    tmp_path, feature, qapp, own_window, monkeypatch, accept
 ):
     from tests.ui.operations.test_write_binary_eet import _binary_slot
     from transbridge.parser.eet_binary_codec import EetDocument
@@ -261,7 +263,7 @@ def test_save_original_eet_requires_confirmation_and_preserves_native_format(
     before = path.read_bytes()
     context = SimpleNamespace(active_slot=slot, slots={str(path): slot}, collection=slot.collection)
     facade = build_operation_plan_facade(SimpleNamespace(tasks=feature.tasks), RequestContext("gui"))
-    dialog = facade.begin_write(context)
+    dialog = own_window(facade.begin_write(context))
     prompts = []
     answer = QMessageBox.StandardButton.Yes if accept else QMessageBox.StandardButton.No
     monkeypatch.setattr(QMessageBox, "question", lambda *args: prompts.append(args) or answer)

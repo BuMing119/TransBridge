@@ -5,12 +5,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import QMainWindow, QMenu
 
-from .action_catalog import DEFAULT_ACTION_CATALOG, ActionCatalog, IntentId
+from .action_catalog import DEFAULT_ACTION_CATALOG, ActionAvailability, ActionCatalog, IntentId
 from .dictionary_settings import DictionarySettingsMenu
+from .nexus_actions import NEXUS_PAGES, NEXUS_PROJECT_ACTIONS
 
 VoidCallback = Callable[[], None]
 
@@ -64,6 +66,8 @@ class MenuCallbacks:
     check_update: VoidCallback = lambda: None
     open_log_folder: VoidCallback = lambda: None
     save_dictionary_batch: VoidCallback = lambda: None
+    dispatch_nexus: Callable[[IntentId], object] = lambda _intent: None
+    nexus_availability: Callable[[IntentId], ActionAvailability] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +98,7 @@ class MenuHandles:
     save_dictionary_batch: QAction
     apply_dictionary: QAction
     dictionary_settings: DictionarySettingsMenu
+    workbench_nexus: QMenu
 
 
 class MenuBuilder:
@@ -138,6 +143,32 @@ class MenuBuilder:
         action.setStatusTip(status_tip)
         action.setToolTip(status_tip)
         return action
+
+    def _nexus_menus(self) -> QMenu:
+        title = self._gettext("Nexus Mods")
+        menu = self._window.menuBar().addMenu(title)
+        workbench = QMenu(title, self._window)
+        actions = {}
+        for group in (NEXUS_PAGES, NEXUS_PROJECT_ACTIONS, (IntentId.NEXUS_PACKAGE, IntentId.SETTINGS_NEXUS)):
+            if actions:
+                menu.addSeparator()
+            for intent in group:
+                actions[intent] = self._intent_action(menu, intent, partial(self._callbacks.dispatch_nexus, intent))
+        for intent in (*NEXUS_PROJECT_ACTIONS, IntentId.NEXUS_PACKAGE, IntentId.NEXUS_RELEASE):
+            workbench.addAction(actions[intent])
+
+        def refresh() -> None:
+            if self._callbacks.nexus_availability is None:
+                return
+            for intent, action in actions.items():
+                state = self._callbacks.nexus_availability(intent)
+                action.setEnabled(state.enabled)
+                action.setToolTip(state.reason or action.statusTip())
+
+        for target in (menu, workbench):
+            target.setToolTipsVisible(True)
+            target.aboutToShow.connect(refresh)
+        return workbench
 
     def build(self) -> MenuHandles:
         callbacks = self._callbacks
@@ -197,6 +228,7 @@ class MenuBuilder:
         self._intent_action(sync_menu, IntentId.SETTINGS_ACCOUNT, callbacks.show_user)
         self._intent_action(sync_menu, IntentId.SETTINGS_MESSAGES, callbacks.show_mails)
 
+        workbench_nexus = self._nexus_menus()
         view_menu = bar.addMenu(self._gettext("视图"))
         smart_assistant = self._intent_action(
             view_menu,
@@ -261,6 +293,7 @@ class MenuBuilder:
             save_dictionary_batch=save_dictionary_batch,
             apply_dictionary=apply_dictionary,
             dictionary_settings=dictionary_settings,
+            workbench_nexus=workbench_nexus,
             history_search=history_search,
             terminology=terminology,
             fomod=fomod,

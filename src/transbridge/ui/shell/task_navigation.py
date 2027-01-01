@@ -20,7 +20,7 @@ from transbridge.application.translation.task_history import TaskHistoryStore
 from transbridge.ui.foundation.components import configure_dialog
 from transbridge.ui.foundation.components.review import style_dialog_buttons, style_readonly_field
 from transbridge.ui.operations.execution_result import execution_receipt
-from transbridge.ui.operations.write_actions import add_write_actions
+from transbridge.ui.operations.write_actions import add_package_action, add_write_actions
 from transbridge.ui.windowing import show_and_activate
 
 from .action_catalog import IntentId
@@ -33,6 +33,8 @@ _PREPARATION = {
     "operation.paratranz.download": IntentId.SYNC_DOWNLOAD,
     **dict.fromkeys(_AI_TYPES, IntentId.TRANSLATION_AI),
 }
+_NEXUS_RELEASE = "nexus.release"
+_NAVIGABLE_TYPES = (*_PREPARATION, _NEXUS_RELEASE)
 
 
 class DesktopTaskNavigation:
@@ -43,11 +45,11 @@ class DesktopTaskNavigation:
         self._dispatch = dispatch
         self._dialogs = []
         self._registry = host.app_runtime.use_cases.resolve("task_history_navigators")
-        for job_type in _PREPARATION:
+        for job_type in _NAVIGABLE_TYPES:
             self._registry.register(job_type, self)
 
     def close(self):
-        for job_type in _PREPARATION:
+        for job_type in _NAVIGABLE_TYPES:
             self._registry.unregister(job_type, self)
         for dialog in tuple(self._dialogs):
             dialog.close()
@@ -87,8 +89,24 @@ class DesktopTaskNavigation:
                 raise
             return None
 
+    def _fomod_history(self, record, actor):
+        if record.job_type != "operation.fomod":
+            return None
+        store = getattr(self._host.context, "task_store", None)
+        if store is None:
+            return None
+        history = store.fomod()
+        return history if history.contains(actor, record.run_id) else None
+
     def resolve(self, record, actor, action):
         if not record.visible_to(actor):
+            return None
+        if record.job_type == _NEXUS_RELEASE:
+            # Only the account-scoped release journal may interpret this run ID.
+            if action is TaskCenterAction.OPEN_RESULT:
+                return self._intent(record, "result")
+            if action is TaskCenterAction.OPEN_LOG and record.diagnostic_code:
+                return self._intent(record, "diagnostics")
             return None
         if action is TaskCenterAction.OPEN_RESULT:
             available = (
@@ -96,12 +114,14 @@ class DesktopTaskNavigation:
                 if record.job_type in _AI_TYPES
                 else self._operation_result(record, actor) is not None
             )
-            if available:
+            if available or self._fomod_history(record, actor) is not None:
                 return self._intent(record, "result")
         if action is TaskCenterAction.OPEN_LOG:
             # A retained result has its own technical receipt, even on success.
-            if record.diagnostic_code or (
-                record.job_type not in _AI_TYPES and self._operation_result(record, actor) is not None
+            if (
+                record.diagnostic_code
+                or self._fomod_history(record, actor) is not None
+                or (record.job_type not in _AI_TYPES and self._operation_result(record, actor) is not None)
             ):
                 return self._intent(record, "diagnostics")
         return None
@@ -176,6 +196,8 @@ class DesktopTaskNavigation:
                 raise ValueError("任务结果或诊断当前不可用。")
             if action is TaskCenterAction.OPEN_RESULT and record.job_type in _AI_TYPES:
                 self._host.workbench.ai_tasks.open_history(run_id=record.run_id)
+            elif action is TaskCenterAction.OPEN_RESULT and record.job_type == _NEXUS_RELEASE:
+                self._host.nexus_coordinator.show_history(run_id=record.run_id)
             else:
                 self._show_receipt(record, actor, diagnostics_only=action is TaskCenterAction.OPEN_LOG)
         return True
@@ -189,7 +211,15 @@ class DesktopTaskNavigation:
             return None
 
     def _show_receipt(self, record, actor, *, diagnostics_only):
-        result = None if record.job_type in _AI_TYPES else self._operation_result(record, actor)
+        result = (
+            None
+            if record.job_type in _AI_TYPES or record.job_type == _NEXUS_RELEASE
+            else self._operation_result(record, actor)
+        )
+        history = self._fomod_history(record, actor)
+        if result is None and history is not None:
+            self._show_fomod_history(history, record, actor, diagnostics_only=diagnostics_only)
+            return
         if result is None and not diagnostics_only:
             raise ValueError("任务结果当前不可用。")
         text = f"任务 ID：{record.run_id}\n状态：{record.state.value}"
@@ -230,9 +260,23 @@ class DesktopTaskNavigation:
                 allow_retry=retry is not None and retry.retry_failed_files,
                 retry_requested=lambda: self._retry_from_receipt(dialog, retry),
             )
+        elif record.job_type == "operation.fomod" and not diagnostics_only:
+            ref = JobRef(record.job_id, record.owner.owner_id, record.run_id)
+            if history is not None:
+                inspect = buttons.addButton("查看翻译记录…", QDialogButtonBox.ButtonRole.ActionRole)
+                inspect.clicked.connect(lambda: self._show_fomod_history(history, record, actor))
+            add_package_action(buttons, self._host.operation_plan_facade, ref, actor)
         style_dialog_buttons(buttons)
         buttons.rejected.connect(dialog.close)
         layout.addWidget(buttons)
+        self._present(dialog)
+
+    def _show_fomod_history(self, history, record, actor, *, diagnostics_only=False):
+        from transbridge.ui.tools.fomod.history_view import FomodHistoryView
+
+        self._present(FomodHistoryView(history, actor, record.run_id, self._host, diagnostics_only=diagnostics_only))
+
+    def _present(self, dialog):
         self._dialogs.append(dialog)
         dialog.finished.connect(lambda: self._release(dialog))
         show_and_activate(dialog)

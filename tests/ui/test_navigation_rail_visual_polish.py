@@ -93,7 +93,7 @@ def test_navigation_rail_geometry_hierarchy_and_full_width_alignment(themed_rail
     utility_buttons = [button for button in rail.findChildren(QToolButton) if button.property("tbNavIntent") is True]
     divider = rail.findChild(NavigationDivider, "tbNavigationDivider")
 
-    assert len(primary_buttons) == 3
+    assert len(primary_buttons) == 4
     assert len(utility_buttons) == 4
     assert divider is not None and divider.isVisible()
 

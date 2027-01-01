@@ -24,6 +24,35 @@ def needs_result_view(result):
     )
 
 
+def add_package_action(buttons, facade, ref, actor):
+    resolve = getattr(facade, "result_action", None)
+    if resolve is None or (action := resolve(ref, actor)) is None:
+        return None
+    button = buttons.addButton(action.label, QDialogButtonBox.ButtonRole.ActionRole)
+    ComponentStyle.apply_static(button, ComponentKind.BUTTON)
+    button.setAutoDefault(False)
+
+    def handoff():
+        if (
+            action.warning
+            and QMessageBox.question(
+                buttons,
+                "核对安装包",
+                action.warning,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return
+        # A window-modal export must release its parent before opening the next window.
+        buttons.window().accept()
+        action.run()
+
+    button.clicked.connect(handoff)
+    return button
+
+
 def add_write_actions(buttons, result, facade, ref, actor, *, allow_retry=True, retry_requested=None):
     actions = []
 
@@ -67,6 +96,8 @@ def add_write_actions(buttons, result, facade, ref, actor, *, allow_retry=True, 
 
             dialog.finished.connect(refresh)
 
+    if handoff := add_package_action(buttons, facade, ref, actor):
+        actions.append(handoff)
     if allow_retry and getattr(facade, "can_retry_write", lambda *_args: False)(ref, actor):
         retry = button("重试失败的文件")
         retry.clicked.connect(start_retry)

@@ -37,6 +37,7 @@ from .connection_checks import (
 )
 from .dictionary_page import DictionarySettingsPage
 from .embedding_page import EmbeddingSettingsPage
+from .nexus_page import NexusSettingsPage
 from .paratranz_page import ParaTranzSettingsPage
 from .sections import SECTION_LABELS, SettingsSection
 from .storage_page import StorageSettingsPage
@@ -139,6 +140,8 @@ def build_settings_center(dialog: object, initial_section: SettingsSection) -> N
             (page.token_edit, page.base_url_edit, page.timeout_spin, page.disconnect_check),
         )
         _add_page(dialog, SettingsSection.PARATRANZ, page)
+    if dialog._config_draft.nexus is not None:
+        _add_page(dialog, SettingsSection.NEXUS, NexusSettingsPage(dialog._config_draft.nexus, dialog))
     if dialog._app_context is not None:
         dictionary_page = DictionarySettingsPage(dialog._app_context, dialog)
         _add_page(dialog, SettingsSection.DICTIONARY, dictionary_page)

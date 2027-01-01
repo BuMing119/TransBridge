@@ -154,6 +154,7 @@ class MainWindow(QMainWindow):
             self._operation_plan_facade = build_operation_plan_facade(runtime, runtime_context, parent=self)
         self.update_controller = UpdateController(self)
         self._intent_composition = ShellIntentComposition(self)
+        self.dispatch_intent = self._intent_composition.dispatch
 
         self._setup_op_cards()
         progressive_menu = ProgressiveMenuBar(self)
@@ -167,6 +168,7 @@ class MainWindow(QMainWindow):
         ComponentStyle.apply_static(progressive_menu, ComponentKind.MENU)
         progressive_menu.bind_existing_menus()
         self._init_central()
+        self._workbench.project_bar.nexus_menu = self._menu.workbench_nexus
         self.update_controller.bind_navigation(self._mode_tabs.navigation)
         self._init_start_center_controller()
         self._file_desk = FileDeskController(self)
@@ -220,6 +222,9 @@ class MainWindow(QMainWindow):
                 save_failed=self._auto_saver.save_failed,
             )
         self._ctx.dirty_changed.connect(lambda: self._workbench.project_bar.set_save_dirty(self._ctx.dirty))
+        from .coordinators.nexus_coordinator import NexusCoordinator
+
+        self.nexus_coordinator = NexusCoordinator(self, self.nexus_widget)
         self.update_controller.start()
 
     def _open_initial_import_when_idle(self, path: str) -> None:
@@ -247,6 +252,7 @@ class MainWindow(QMainWindow):
             if project_saves is not None:
                 project_saves.close()
             self._dialogue_editor.close()
+            self.nexus_coordinator.close()
             self._file_desk.close()
             self._intent_composition.close()
             if self._theme_view is not None:
@@ -289,6 +295,7 @@ class MainWindow(QMainWindow):
     # ── Central widget ────────────────────────────────────────
 
     def _init_central(self):
+        from .nexus import NexusWidget
         from .paratranz.widget import ParaTranzWidget
         from .tools.ai_translator.task_registry import project_directory
 
@@ -329,6 +336,11 @@ class MainWindow(QMainWindow):
         self._mode_tabs.addTab(self._pt_widget, "ParaTranz 管理")
         self._start_center = StartCenterWidget(self)
         self._mode_tabs.addTab(self._start_center, "开始")
+        self.nexus_widget = NexusWidget(self)
+        self.nexus_widget.back_requested.connect(
+            lambda: self.show_workbench() if self._ctx.active_project_id else self.show_start_center()
+        )
+        self._mode_tabs.addTab(self.nexus_widget, "Nexus Mods")
         from .dialogue.controller import DialogueEditorController
 
         self._dialogue_editor = DialogueEditorController(
@@ -380,6 +392,13 @@ class MainWindow(QMainWindow):
 
     def show_workbench(self) -> None:
         self._start_center_controller.show_workbench()
+
+    def show_nexus(self, page: str = "mods") -> None:
+        self.nexus_widget.show_page(page)
+        self._mode_tabs.setCurrentWidget(self.nexus_widget)
+        # A command-palette request can originate in simple mode.
+        self._file_desk.select_mode(False)
+        self.nexus_widget.tabBar().setFocus()
 
     def show_project_open_progress(self, message: str) -> None:
         self._start_center.set_project_opening(message)

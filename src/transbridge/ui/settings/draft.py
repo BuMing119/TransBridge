@@ -9,6 +9,8 @@ from dataclasses import dataclass
 import os
 from urllib.parse import urlsplit
 
+from transbridge.application.nexus.contracts import NexusError
+from transbridge.config.nexus import NexusConfig, VerifiedConnection
 from transbridge.config.translation_preferences import is_http_url, validate_llm_preferences
 
 
@@ -27,6 +29,53 @@ class SettingsSaveResult:
     message: str = ""
 
 
+class NexusSettingsDraft:
+    """Keep the replacement key only in its masked editor and the verification receipt."""
+
+    def __init__(self, source: NexusConfig) -> None:
+        self.source = source
+        self.source.refresh()
+        self.reset()
+
+    def reset(self) -> None:
+        self.generation = self.source.generation
+        self.original = self.preferences = self.source.preferences
+        self.verified: VerifiedConnection | None = None
+        self.replacing = False
+        self.disconnect = False
+        self.error = ""
+
+    @property
+    def dirty(self) -> bool:
+        return bool(self.error or self.disconnect or self.replacing or self.preferences != self.original)
+
+    def validate(self) -> str:
+        if not self.dirty:
+            return ""
+        if not self.source.is_current(self.generation) or self.original != self.source.preferences:
+            return "其他窗口已更改 Nexus Mods 设置，请重新打开后再试。"
+        if self.replacing and self.verified is None and not self.disconnect:
+            return "请先点击「验证密钥」，再应用设置。"
+        return self.error
+
+    def save(self) -> SettingsSaveResult:
+        if error := self.validate():
+            return SettingsSaveResult(False, error)
+        if not self.dirty:
+            return SettingsSaveResult(True)
+        try:
+            warning = self.source.apply(
+                self.preferences,
+                generation=self.generation,
+                verified=self.verified if self.replacing else None,
+                disconnect=self.disconnect,
+            )
+        except NexusError as exc:
+            return SettingsSaveResult(False, str(exc))
+        self.reset()
+        return SettingsSaveResult(True, warning)
+
+
 class SettingsConfigDraft:
     """Keep service edits detached until the settings dialog is applied."""
 
@@ -35,6 +84,7 @@ class SettingsConfigDraft:
         llm_config: object | None = None,
         paratranz_config: object | None = None,
         *,
+        nexus_config: NexusConfig | None = None,
         reload_llm: Callable[[], object] | None = None,
         on_paratranz_saved: Callable[[object], None] | None = None,
     ) -> None:
@@ -42,6 +92,7 @@ class SettingsConfigDraft:
         self._paratranz_source = paratranz_config
         self._reload_llm = reload_llm
         self._on_paratranz_saved = on_paratranz_saved
+        self.nexus = NexusSettingsDraft(nexus_config) if nexus_config is not None else None
         self.llm = _detached_copy(llm_config)
         self.llm_revision = int(getattr(llm_config, "config_revision", 0) or 0)
         self.paratranz = (
@@ -75,6 +126,8 @@ class SettingsConfigDraft:
         return _environment_has(self._llm_source, "TRANSBRIDGE_MCP_AUTH_TOKEN")
 
     def validate(self) -> str | None:
+        if self.nexus is not None and (error := self.nexus.validate()):
+            return error
         if self.llm is not None:
             validation = validate_llm_preferences(self.llm)
             if validation:
@@ -110,7 +163,17 @@ class SettingsConfigDraft:
                 self._save_paratranz()
         except Exception:
             return SettingsSaveResult(False, "无法保存设置；更改尚未完整应用，请检查凭据存储后重试。")
-        return SettingsSaveResult(True)
+        return self.save_nexus()
+
+    def save_nexus(self) -> SettingsSaveResult:
+        if self.nexus is None or not self.nexus.dirty:
+            return SettingsSaveResult(True)
+        previous = self.llm_revision
+        result = self.nexus.save()
+        if result.saved and previous and self._reload_llm:
+            # Only advance past our own INI revision, never another window's edit.
+            self.llm_revision = previous + 1
+        return result
 
     def _save_paratranz(self) -> None:
         draft = self.paratranz

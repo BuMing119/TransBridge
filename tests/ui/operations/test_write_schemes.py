@@ -154,11 +154,11 @@ def test_multi_scheme_plugin_transfer_keeps_template_guards(tmp_path):
     assert template.read_bytes() == before
 
 
-def test_dialog_checklist_uses_one_root_and_preserves_choices_on_render(tmp_path, feature, qapp):
+def test_dialog_checklist_uses_one_root_and_preserves_choices_on_render(tmp_path, feature, qapp, own_window):
     context = _context(tmp_path)
     source = _schemes()
     draft = feature.feature.create_draft(context, False, {"export_schemes": source})
-    dialog = WritePlanDialog(feature.feature.mapper.present("test", 1, draft), context)
+    dialog = own_window(WritePlanDialog(feature.feature.mapper.present("test", 1, draft), context))
     dialog.show()
     qapp.processEvents()
     assert dialog._field_edits["scheme_directory"].isHidden() or not dialog._field_edits["scheme_directory"].isVisible()

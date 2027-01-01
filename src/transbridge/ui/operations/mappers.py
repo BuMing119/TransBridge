@@ -136,4 +136,4 @@ class WriteOperationMapper(_OperationMapper):
 
 class FomodOperationMapper(_OperationMapper):
     kind = OperationKind.FOMOD
-    title = "FOMOD 构建计划"
+    title = "FOMOD 翻译"

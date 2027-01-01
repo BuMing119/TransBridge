@@ -75,6 +75,12 @@ class FileDeskController:
         menu.setCornerWidget(controls, Qt.Corner.TopRightCorner)
         menu.compact_width_changed.connect(navigation.set_compact_account)
         navigation.account_connection_requested.connect(lambda: host.tool_windows.show_ui_settings("paratranz"))
+        runtime = getattr(host, "app_runtime", None)
+        self._nexus = None
+        if runtime is not None and "nexus_config" in runtime.use_cases.names():
+            self._nexus = runtime.use_cases.resolve("nexus_config")
+            unsubscribe = self._nexus.subscribe(self._refresh_account)
+            navigation.destroyed.connect(lambda: unsubscribe())
         self._switch.simple_requested.connect(self.select_mode)
         host.context.config_changed.connect(self._refresh_account)
         host.context.user_changed.connect(self._refresh_account)
@@ -215,7 +221,8 @@ class FileDeskController:
         return user
 
     def _refresh_account(self, *_args) -> None:
-        self._host.mode_tabs.navigation.set_user(self._verified_user())
+        account = self._nexus.account if self._nexus is not None and not self._nexus.connection_restriction else None
+        self._host.mode_tabs.navigation.set_user(self._verified_user(), nexus_name=account.name if account else "")
 
     def close(self) -> None:
         self._snapshot_loader.close()

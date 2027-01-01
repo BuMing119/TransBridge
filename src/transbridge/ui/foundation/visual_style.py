@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from .control_visual_style import compile_control_visual_styles
 from .field_table_style import compile_field_table_style
 from .file_desk_style import compile_file_desk_style
+from .nexus_style import compile_nexus_style
 from .paratranz_panel_style import compile_paratranz_panel_style
 from .smart_assistant_style import compile_smart_assistant_style
 from .start_center_style import compile_start_center_style
@@ -173,6 +174,8 @@ QMenuBar[tbComponentKind="menu"]::item:pressed {{
 {compile_control_visual_styles(snapshot)}
 
 {compile_start_center_style(snapshot)}
+
+{compile_nexus_style(snapshot)}
 
 {compile_file_desk_style(snapshot)}
 
