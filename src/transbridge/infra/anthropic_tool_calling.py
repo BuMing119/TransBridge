@@ -9,6 +9,13 @@ from typing import Any
 
 from transbridge.application.security.diagnostic_logging import credential_diagnostics
 from transbridge.infra.assistant_prompt_cache import anthropic_assistant_cache_options, is_assistant_context
+from transbridge.infra.llm_call_log import (
+    log_provider,
+    observe_anthropic_message,
+    observe_text,
+    observe_tool,
+    send_request,
+)
 from transbridge.infra.llm_request_config import ASSISTANT_OUTPUT_TOKENS, resolve_output_tokens
 from transbridge.infra.llm_tool_calling import (
     LlmToolCall,
@@ -23,6 +30,7 @@ from transbridge.infra.prompt_cache import build_anthropic_system_blocks, is_cac
 
 
 @credential_diagnostics
+@log_provider("anthropic")
 def chat_stream_with_tools(
     owner: Any,
     messages: list[dict[str, Any]],
@@ -220,7 +228,7 @@ def _content_blocks(content: Any) -> list[dict[str, Any]]:
 
 
 def _run_stream(client: Any, kwargs: dict[str, Any], chunk_callback, event_callback, attempt: UsageAttempt) -> LlmTurn:
-    with client.messages.stream(**kwargs) as stream:
+    with send_request(client.messages.stream, kwargs, attempt) as stream:
         for event in stream:
             event_callback()
             event_type = _field(event, "type")
@@ -230,10 +238,20 @@ def _run_stream(client: Any, kwargs: dict[str, Any], chunk_callback, event_callb
                 attempt.observe(_field(event, "usage"))
             elif event_type == "message_stop":
                 attempt.final_received = True
+            elif event_type == "content_block_start":
+                block = _field(event, "content_block")
+                if _field(block, "type") == "tool_use":
+                    observe_tool(_field(event, "index"), _field(block, "id"), _field(block, "name"), None)
+            elif event_type == "content_block_delta":
+                delta = _field(event, "delta")
+                if _field(delta, "type") == "input_json_delta":
+                    observe_tool(_field(event, "index"), None, None, _field(delta, "partial_json"))
             text = _event_text_delta(event)
             if text:
+                observe_text(text)
                 chunk_callback(text)
         message = stream.get_final_message()
+        observe_anthropic_message(message, _field)
         event_callback()
         attempt.observe(_field(message, "usage"), final=True)
     return _turn_from_message(message)

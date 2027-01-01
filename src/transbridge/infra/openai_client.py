@@ -9,6 +9,7 @@ import threading
 from typing import TYPE_CHECKING
 
 from transbridge.application.security.diagnostic_logging import client_diagnostic_redactor, credential_diagnostics
+from transbridge.infra.llm_call_log import log_provider, observe_text, send_request
 from transbridge.infra.llm_reasoning_protocols import (
     OpenAIReasoningProtocolMixin,
 )
@@ -84,6 +85,7 @@ class OpenAICompatibleClient(OpenAIReasoningProtocolMixin, LLMClient):
         return self._chat(messages, max_tokens, reasoning_patch=None)
 
     @credential_diagnostics
+    @log_provider("openai")
     def _chat(self, messages: list[dict], max_tokens: int, *, reasoning_patch) -> str:
         from transbridge.infra.prompt_cache import (
             extract_prompt_cache_directives,
@@ -114,7 +116,7 @@ class OpenAICompatibleClient(OpenAIReasoningProtocolMixin, LLMClient):
                     request_options=req["request_options"],
                 )
                 try:
-                    resp = client.responses.create(**kwargs)
+                    resp = send_request(client.responses.create, kwargs)
                 except Exception as exc:
                     if not req["request_options"] or not is_cache_parameter_rejection(exc, fields=_OPENAI_CACHE_FIELDS):
                         raise
@@ -128,7 +130,7 @@ class OpenAICompatibleClient(OpenAIReasoningProtocolMixin, LLMClient):
                         request_options={},
                     )
                     logger.warning("OpenAI Responses 缓存参数被拒绝(%s)，降级为无缓存重试: model=%s", exc, self._model)
-                    resp = client.responses.create(**retry_kwargs)
+                    resp = send_request(client.responses.create, retry_kwargs)
                 return validate_structured_response(resp, output_schema)
 
             kwargs: dict = dict(model=self._model, messages=req["messages"])
@@ -144,7 +146,7 @@ class OpenAICompatibleClient(OpenAIReasoningProtocolMixin, LLMClient):
             if max_tokens > 0:
                 kwargs["max_tokens"] = max_tokens
             try:
-                resp = client.chat.completions.create(**kwargs)
+                resp = send_request(client.chat.completions.create, kwargs)
             except Exception as exc:
                 if req["request_options"] and is_cache_parameter_rejection(exc, fields=_OPENAI_CACHE_FIELDS):
                     clean, _ = extract_prompt_cache_directives(clean_messages)
@@ -160,11 +162,12 @@ class OpenAICompatibleClient(OpenAIReasoningProtocolMixin, LLMClient):
                         exc,
                         self._model,
                     )
-                    resp = client.chat.completions.create(**retry_kwargs)
+                    resp = send_request(client.chat.completions.create, retry_kwargs)
                 else:
                     raise
             choice = resp.choices[0]
             content = choice.message.content or ""
+            observe_text(content, getattr(choice, "finish_reason", None))
             return content
         except Exception as exc:
             if output_schema is not None:
@@ -205,6 +208,7 @@ class OpenAICompatibleClient(OpenAIReasoningProtocolMixin, LLMClient):
         )
 
     @credential_diagnostics
+    @log_provider("openai")
     def _chat_stream(self, messages: list[dict], max_tokens: int, chunk_callback, *, reasoning_patch) -> str:
         from transbridge.infra.prompt_cache import (
             extract_prompt_cache_directives,
@@ -236,7 +240,7 @@ class OpenAICompatibleClient(OpenAIReasoningProtocolMixin, LLMClient):
                     stream=True,
                 )
                 try:
-                    stream = client.responses.create(**kwargs)
+                    stream = send_request(client.responses.create, kwargs)
                 except Exception as exc:
                     if not req["request_options"] or not is_cache_parameter_rejection(exc, fields=_OPENAI_CACHE_FIELDS):
                         raise
@@ -253,7 +257,7 @@ class OpenAICompatibleClient(OpenAIReasoningProtocolMixin, LLMClient):
                     logger.warning(
                         "OpenAI Responses 流式缓存参数被拒绝(%s)，降级为无缓存重试: model=%s", exc, self._model
                     )
-                    stream = client.responses.create(**retry_kwargs)
+                    stream = send_request(client.responses.create, retry_kwargs)
                 full_text, terminal_response = consume_structured_response_stream(stream, chunk_callback)
                 return validate_structured_response(terminal_response, output_schema, raw_text=full_text)
 
@@ -268,7 +272,7 @@ class OpenAICompatibleClient(OpenAIReasoningProtocolMixin, LLMClient):
             if max_tokens > 0:
                 kwargs["max_tokens"] = max_tokens
             try:
-                stream = client.chat.completions.create(**kwargs)
+                stream = send_request(client.chat.completions.create, kwargs)
             except Exception as exc:
                 if req["request_options"] and is_cache_parameter_rejection(exc, fields=_OPENAI_CACHE_FIELDS):
                     clean, _ = extract_prompt_cache_directives(clean_messages)
@@ -284,7 +288,7 @@ class OpenAICompatibleClient(OpenAIReasoningProtocolMixin, LLMClient):
                         exc,
                         self._model,
                     )
-                    stream = client.chat.completions.create(**retry_kwargs)
+                    stream = send_request(client.chat.completions.create, retry_kwargs)
                 else:
                     raise
             full_text = ""
@@ -292,6 +296,7 @@ class OpenAICompatibleClient(OpenAIReasoningProtocolMixin, LLMClient):
                 for chunk in chunks:
                     choice = chunk.choices[0]
                     delta = choice.delta.content or ""
+                    observe_text(delta, getattr(choice, "finish_reason", None))
                     if delta:
                         full_text += delta
                         chunk_callback(delta)

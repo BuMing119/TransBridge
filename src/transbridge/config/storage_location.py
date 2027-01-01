@@ -44,7 +44,7 @@ def active_storage_root() -> Path | None:
     except FileNotFoundError:
         return None
     except (OSError, UnicodeError) as exc:
-        raise StorageLocationError(f"无法读取数据位置记录 {record}：{exc}") from exc
+        raise StorageLocationError(f"无法读取数据位置记录 {record}。请检查文件是否可读。") from exc
     try:
         root = Path(json.loads(payload)["root"])
         if not root.is_absolute():

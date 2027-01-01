@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 import httpx
 
 from transbridge.application.security.diagnostic_logging import credential_diagnostics
+from transbridge.infra.llm_call_log import log_provider, observe_text, send_request
 from transbridge.infra.llm_reasoning_protocols import (
     AnthropicReasoningProtocolMixin,
 )
@@ -109,6 +110,7 @@ class AnthropicClient(AnthropicReasoningProtocolMixin, LLMClient):
         return self._chat(messages, max_tokens, reasoning_patch=None)
 
     @credential_diagnostics
+    @log_provider("anthropic")
     def _chat(self, messages: list[dict], max_tokens: int, *, reasoning_patch) -> str:
         from transbridge.infra.prompt_cache import build_anthropic_system_blocks, is_cache_parameter_rejection
 
@@ -138,7 +140,7 @@ class AnthropicClient(AnthropicReasoningProtocolMixin, LLMClient):
             if output_schema is not None:
                 kwargs["output_config"] = {**kwargs.get("output_config", {}), **anthropic_output_config(output_schema)}
             try:
-                resp = client.messages.create(**kwargs)
+                resp = send_request(client.messages.create, kwargs)
             except Exception as exc:
                 if _has_anthropic_cache_control(system_blocks) and is_cache_parameter_rejection(
                     exc, fields=_ANTHROPIC_CACHE_FIELDS
@@ -158,7 +160,7 @@ class AnthropicClient(AnthropicReasoningProtocolMixin, LLMClient):
                         exc,
                         self._model,
                     )
-                    resp = client.messages.create(**retry_kwargs)
+                    resp = send_request(client.messages.create, retry_kwargs)
                 # 老版本 SDK 不支持 system 为 content blocks 列表时，降级为字符串重试一次。
                 elif _is_system_blocks_unsupported(exc) and system_blocks:
                     kwargs["system"] = _anthropic_system_text(system_blocks)
@@ -166,17 +168,20 @@ class AnthropicClient(AnthropicReasoningProtocolMixin, LLMClient):
                         "Anthropic 不支持 system content blocks，降级为字符串 system 重试: model=%s",
                         self._model,
                     )
-                    resp = client.messages.create(**kwargs)
+                    resp = send_request(client.messages.create, kwargs)
                 else:
                     raise
             if output_schema is None:
-                return next((block.text for block in resp.content if getattr(block, "type", "text") == "text"), "")
-            ensure_anthropic_structured_output_completion(stop_reason=getattr(resp, "stop_reason", None))
+                content = next((block.text for block in resp.content if getattr(block, "type", "text") == "text"), "")
+                observe_text(content, getattr(resp, "stop_reason", None))
+                return content
             content = "".join(
                 block.text
                 for block in resp.content
                 if getattr(block, "type", None) == "text" and getattr(block, "text", None)
             )
+            observe_text(content, getattr(resp, "stop_reason", None))
+            ensure_anthropic_structured_output_completion(stop_reason=getattr(resp, "stop_reason", None))
             return validate_structured_output(content, output_schema)
         except Exception as exc:
             if output_schema is not None and (
@@ -193,6 +198,7 @@ class AnthropicClient(AnthropicReasoningProtocolMixin, LLMClient):
         return self._chat_stream(messages, max_tokens, chunk_callback, reasoning_patch=None)
 
     @credential_diagnostics
+    @log_provider("anthropic")
     def _chat_stream(self, messages: list[dict], max_tokens: int, chunk_callback, *, reasoning_patch) -> str:
         from transbridge.infra.prompt_cache import build_anthropic_system_blocks, is_cache_parameter_rejection
 
@@ -224,7 +230,7 @@ class AnthropicClient(AnthropicReasoningProtocolMixin, LLMClient):
             full_text = ""
             with ExitStack() as streams:
                 try:
-                    stream = streams.enter_context(client.messages.stream(**kwargs))
+                    stream = streams.enter_context(send_request(client.messages.stream, kwargs))
                 except Exception as exc:
                     if _has_anthropic_cache_control(system_blocks) and is_cache_parameter_rejection(
                         exc, fields=_ANTHROPIC_CACHE_FIELDS
@@ -238,8 +244,9 @@ class AnthropicClient(AnthropicReasoningProtocolMixin, LLMClient):
                         logger.warning("Anthropic 流式改用字符串 system 重试: model=%s", self._model)
                     else:
                         raise
-                    stream = streams.enter_context(client.messages.stream(**kwargs))
+                    stream = streams.enter_context(send_request(client.messages.stream, kwargs))
                 for chunk in stream.text_stream:
+                    observe_text(chunk)
                     full_text += chunk
                     chunk_callback(chunk)
                 if output_schema is not None:

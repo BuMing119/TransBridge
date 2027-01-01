@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 import copy
@@ -29,6 +29,11 @@ def client_diagnostic_redactor(client: object) -> SecretRedactor:
     return SecretRedactor(known_secrets=_client_secrets(client))
 
 
+def protect_client_credentials(client: object, protect: Callable[..., None]) -> None:
+    """Guard later callbacks of the same request against an exact credential echo."""
+    protect(*_client_secrets(client))
+
+
 def _client_secrets(client: object) -> tuple[str, ...]:
     values: list[str] = []
     seen: set[int] = set()
@@ -50,6 +55,13 @@ def diagnostic_credentials(*values: str):
         yield
     finally:
         _request_secrets.reset(token)
+
+
+def protect_credential_echo(text: str) -> str:
+    """Keep arbitrary game text while removing actual credentials in this request."""
+    for value in sorted(_request_secrets.get(), key=len, reverse=True):
+        text = text.replace(value, SecretRedactor.REDACTED)
+    return text
 
 
 def credential_diagnostics(method):
@@ -85,6 +97,22 @@ class DiagnosticLogFormatter(logging.Formatter):
     def formatException(self, ei) -> str:
         cached = getattr(ei[1], _SAFE_TRACEBACK, None)
         return cached.rstrip() if isinstance(cached, str) else super().formatException(ei)
+
+
+def application_record(record: logging.LogRecord) -> bool:
+    """SDK wire dumps bypass the session lifecycle and may contain private bodies."""
+    return record.name.partition(".")[0] not in {"openai", "anthropic", "httpx", "httpcore", "urllib3", "requests"}
+
+
+def protected_console_record(record: logging.LogRecord) -> logging.LogRecord | bool:
+    """Hand the desktop console its own protected record, including the exception chain."""
+    if not application_record(record):
+        return False
+    detached = copy.copy(record)
+    detached.msg = DiagnosticLogFormatter("%(message)s").format(record)
+    detached.args = ()
+    detached.exc_info = detached.exc_text = detached.stack_info = None
+    return detached
 
 
 def _project_exception_arguments(value):

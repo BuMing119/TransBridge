@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
+from transbridge.application.local_logs import bind_group, read_requests, shutdown_logs, start_group
 from transbridge.infra.assistant_prompt_cache import decorate_assistant_messages
 from transbridge.infra.llm_tool_calling import (
     LlmToolDefinition,
@@ -234,6 +236,43 @@ def test_cache_rejection_before_events_retries_clean_and_preserves_tools() -> No
     assert records[0].degradation == "cache_parameter_unsupported"
 
 
+def test_local_log_replays_each_sdk_attempt_and_preserves_interrupted_tool_json(tmp_path):
+    group = start_group("translation", "tools", root=tmp_path)
+    owner = _owner(
+        _Stream(enter_error=_CacheRejected("prompt_cache_key unsupported")),
+        _FailingStream(
+            [
+                _choice(content="password: swordfish "),
+                _choice(content="opaque-"),
+                _choice(content="value"),
+                _choice(tool_calls=[_tool_delta(0, call_id="abc", name="alpha", arguments='{"x":')]),
+            ],
+            RuntimeError("offline"),
+        ),
+        model="gpt-4.1",
+    )
+    owner._api_key = "opaque-value"
+    records = []
+    with bind_group(group, task="child"), pytest.raises(RuntimeError, match="offline"):
+        chat_stream_with_tools(
+            owner, _assistant_messages(), 32, _tools(), lambda _: None, usage_callback=records.append
+        )
+    group.close("failed")
+    shutdown_logs()
+    sent = owner._client.chat.completions.create.call_args_list
+    assert list(read_requests(group.directory)) == [
+        (usage.attempt_id, request.kwargs) for usage, request in zip(records, sent, strict=True)
+    ]
+    log = (group.directory / "events.jsonl").read_text(encoding="utf-8")
+    assert "opaque-" not in log and "password: swordfish" in log
+    assert log.count("Alpha tool") == 1
+    events = [json.loads(row) for row in log.splitlines()]
+    responses = [row for row in events if row["kind"] == "response"]
+    assert responses[-1]["status"] == "interrupted"
+    assert responses[-1]["tool_calls"][0]["arguments"] == '{"x":'
+    assert responses[-1]["task"] == "child"
+
+
 @pytest.mark.parametrize(
     ("base_url", "message", "sends_cache_options"),
     [
@@ -420,3 +459,30 @@ def test_nonterminal_usage_followed_by_timeout_is_partial():
         chat_stream_with_tools(owner, [], 64, [], lambda _: None, usage_callback=records.append)
     assert records[0].input_tokens == 50
     assert records[0].completeness == "partial"
+
+
+def test_ten_rounds_replay_only_retained_messages_and_tool_versions(tmp_path):
+    group = start_group("assistant", "助手", owner="owner", session_id="session", root=tmp_path)
+    owner = _owner(*[_Stream([_choice(content=f"ok-{i}", finish_reason="stop")]) for i in range(10)])
+    tools = _tools()
+    expected = []
+    with bind_group(group, actor="main"):
+        for index in range(10):
+            if index == 6:
+                tools[0] = LlmToolDefinition("alpha", "Changed definition", {"type": "object"})
+            history = [
+                {"role": "system", "content": "immutable system"},
+                {"role": "user", "content": f"临时提示词 {index}\n术语 token=quest"},
+            ]
+            if index > 4:
+                history.insert(1, {"role": "user", "content": "compressed context"})
+            turn = chat_stream_with_tools(owner, history, 128, tools, lambda _: None)
+            expected.append((turn.usage.attempt_id, owner._client.chat.completions.create.call_args.kwargs))
+    group.close("completed")
+    shutdown_logs()
+    tools.clear()
+    owner._model = "new-model"
+    assert list(read_requests(group.directory)) == expected
+    log = (group.directory / "events.jsonl").read_text(encoding="utf-8")
+    for unchanged in ("immutable system", "compressed context", "Alpha tool", "Changed definition", "Beta tool"):
+        assert log.count(unchanged) == 1
