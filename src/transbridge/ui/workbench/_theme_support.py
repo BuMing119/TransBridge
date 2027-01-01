@@ -6,6 +6,8 @@ from __future__ import annotations
 from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import QWidget
 
+from transbridge.ui.foundation.palette_refresh import palette_for_update
+
 
 def readable_user_color(
     raw_color: object,
@@ -29,7 +31,7 @@ def set_widget_foreground(
     *,
     role: QPalette.ColorRole = QPalette.ColorRole.WindowText,
 ) -> None:
-    palette = QPalette(widget.palette())
+    palette = palette_for_update(widget)
     palette.setColor(role, color)
     widget.setPalette(palette)
 

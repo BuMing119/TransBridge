@@ -22,6 +22,7 @@ from transbridge.ui.foundation.components import (
     SemanticState,
 )
 from transbridge.ui.foundation.components.review import literal_tooltip
+from transbridge.ui.foundation.palette_refresh import palette_for_update
 from transbridge.ui.workbench.filters_presenter import ALL_CATEGORIES, FilterState, entry_category
 
 from ._theme_support import readable_user_color
@@ -349,7 +350,7 @@ class FiltersView(QWidget):
         button.setAccessibleDescription("已启用" if active else "未启用")
 
     def _apply_user_color(self, button: QPushButton) -> None:
-        palette = button.palette()
+        palette = palette_for_update(button)
         palette.setColor(
             QPalette.ColorRole.ButtonText,
             readable_user_color(

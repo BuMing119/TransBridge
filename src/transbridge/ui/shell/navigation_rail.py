@@ -6,7 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 import sys
 
-from PyQt6.QtCore import QPoint, QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QEvent, QObject, QPoint, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QFontMetrics, QIcon, QKeyEvent, QMouseEvent, QPainter, QPainterPath, QPalette, QPixmap
 from PyQt6.QtWidgets import (
     QButtonGroup,
@@ -130,7 +130,6 @@ class NavigationRail(QFrame):
         self._page_group = QButtonGroup(self)
         self._page_group.setExclusive(True)
         self._page_buttons: list[QToolButton] = []
-        self._icon_buttons: list[NavigationButton] = []
         self._add_page(primary_layout, "开始", "home", 2)
         self._add_page(primary_layout, "工作台", "layout-dashboard", 0)
         self._paratranz_button = self._add_page(primary_layout, "ParaTranz", "paratranz", 1)
@@ -193,6 +192,7 @@ class NavigationRail(QFrame):
         identity.addLayout(presence)
         user_layout.addLayout(identity, 1)
         self._account_hint = QLabel(self._user_panel)
+        self._account_hint_tint = None
         self._account_hint.setProperty("tbSecondary", True)
         self._account_hint.setToolTip("打开账户与服务")
         user_layout.addWidget(self._account_hint)
@@ -221,9 +221,9 @@ class NavigationRail(QFrame):
         self._account_menu.aboutToHide.connect(self._release_mouse_account_focus)
         self._paratranz_connected = False
         self._user_panel.clicked.connect(self._show_account_menu)
+        # The account entry may move to the header and inherit its palette.
+        self._account_hint.installEventFilter(self)
         self._refresh_icons()
-        if theme_view is not None:
-            theme_view.subscribe(self, lambda _snapshot: self._refresh_icons())
         self.set_current_page(0)
 
     def _add_page(self, layout: QVBoxLayout, text: str, icon_id: str, index: int) -> QToolButton:
@@ -246,21 +246,18 @@ class NavigationRail(QFrame):
         button.setText(text)
         button.setAccessibleName(text.strip())
         button.set_icon_id(icon_id)
-        self._icon_buttons.append(button)
         return button
 
+    def eventFilter(self, source: QObject, event: QEvent) -> bool:  # noqa: N802 - Qt override
+        if source is self._account_hint and event.type() == QEvent.Type.PaletteChange:
+            self._refresh_icons()
+        return super().eventFilter(source, event)
+
     def _refresh_icons(self) -> None:
-        self._account_hint.setPixmap(
-            tabler_pixmap(
-                "chevron-down",
-                14,
-                self._account_hint.palette().color(QPalette.ColorRole.Text),
-                dpr=_RASTER_RENDER_SCALE,
-            )
-        )
-        for button in self._icon_buttons:
-            button.refresh_icons()
-        self._update_button.refresh_icons()
+        color = self._account_hint.palette().color(QPalette.ColorRole.Text)
+        if color != self._account_hint_tint:
+            self._account_hint.setPixmap(tabler_pixmap("chevron-down", 14, color, dpr=_RASTER_RENDER_SCALE))
+            self._account_hint_tint = color
 
     def set_current_page(self, index: int) -> None:
         button = self._page_group.button(index)
@@ -343,6 +340,7 @@ class NavigationRail(QFrame):
     def set_compact_account(self, compact: bool) -> None:
         self._avatar.setVisible(not compact)
         self._account_hint.setVisible(not compact and self._paratranz_connected)
+        self._user_panel.updateGeometry()
 
     def _release_mouse_account_focus(self) -> None:
         if not self._user_panel.invoked_by_mouse:

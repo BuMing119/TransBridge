@@ -31,6 +31,26 @@ def _set_checked(button: _CheckableFilterButton, label: str) -> None:
     action.setChecked(True)
 
 
+def test_reloading_identical_rules_reuses_editors_but_changed_rules_are_rendered(own_window):
+    editor = own_window(_RuleEditorWidget())
+    table = editor._table
+    table.selectRow(0)
+    controls = [table.cellWidget(0, column) for column in (1, 2, 3)]
+    changes = QSignalSpy(editor.rules_changed)
+    rules = editor.get_rules()
+
+    editor.set_rules([rule.to_dict() for rule in reversed(rules)])
+    assert [table.cellWidget(0, column) for column in (1, 2, 3)] == controls
+    assert table.selectionModel().selectedRows()[0].row() == 0
+    assert editor.get_rules() == rules
+
+    editor.set_rules([ActionRule("different", 0, action="skip")])
+    assert table.rowCount() == 1
+    assert table.cellWidget(0, 3).currentData() == "skip"
+    assert editor.get_rules()[0].rule_id == "different"
+    assert not len(changes)
+
+
 def test_rule_editor_uses_constrained_controls_and_projects_multi_selects() -> None:
     _app()
     editor = _RuleEditorWidget()

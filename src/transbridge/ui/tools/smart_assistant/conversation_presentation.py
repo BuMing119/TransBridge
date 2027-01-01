@@ -104,16 +104,20 @@ class ConversationPresentation(QObject):
         self.timer.setInterval(150)
         self.timer.timeout.connect(self.refresh)
         self.timer.start()
-        self.apply_theme(facade._theme)
+        # OnboardingView already applied the initial theme during construction.
+        self._apply_toolbar_theme(facade._theme)
         self.refresh()
 
     def apply_theme(self, theme):
+        self._apply_toolbar_theme(theme)
+        self.empty.apply_theme(theme)
+
+    def _apply_toolbar_theme(self, theme):
         theme.apply_canvas(self.toolbar)
         for widget in (self.dialog, self.tasks_button, self.menu_button):
             theme.apply_surface(widget)
         self.tasks_button.setAutoFillBackground(False)
         self.menu_button.setAutoFillBackground(False)
-        self.empty.apply_theme(theme)
         self.menu_button.setIcon(tabler_icon(self.menu_button, "dots", 18))
         theme.apply_semantic(self._context_icon, "muted")
         self._context_icon.setPixmap(tabler_icon(self._context_icon, "folder", 14).pixmap(14, 14))

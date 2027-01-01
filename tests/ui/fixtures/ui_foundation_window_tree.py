@@ -26,7 +26,7 @@ import weakref
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-FIXTURE_SCHEMA_VERSION = 1
+FIXTURE_SCHEMA_VERSION = 2
 CANONICAL_ENTRY_COUNT = 10_000
 FIXED_FONT_FAMILY = "Segoe UI"
 FIXED_FONT_POINT_SIZE = 10.0
@@ -121,6 +121,18 @@ class RepresentativeWindowTree:
             )
         for _ in range(10):
             QApplication.processEvents()
+        if self.profile.platform_plugin == "windows":
+            self.check_visible()
+
+    def check_visible(self) -> None:
+        """A populated model in a hidden window cannot establish native performance."""
+        window = self.main_window
+        handle = window.windowHandle()
+        if not window.isVisible() or window.isMinimized() or handle is None or not handle.isExposed():
+            raise RuntimeError("representative main window is not exposed on the Windows desktop")
+        table = window.workbench.preview._table
+        if not table.isVisible() or table.viewport().visibleRegion().isEmpty():
+            raise RuntimeError("representative workbench table is not visible")
 
     def close(self) -> None:
         from PyQt6.QtCore import QCoreApplication, QEvent
@@ -162,7 +174,7 @@ def _profile(app, *, entry_count: int, warmup: int, repetitions: int) -> UiBench
     screen = QGuiApplication.primaryScreen()
     plugin = QGuiApplication.platformName()
     return UiBenchmarkProfile(
-        profile_id="fr24-no-foundation-v1",
+        profile_id=f"fr24-no-foundation-v{FIXTURE_SCHEMA_VERSION}",
         fixture_fingerprint=fixture_fingerprint(entry_count=entry_count),
         fixture_schema=FIXTURE_SCHEMA_VERSION,
         entry_count=entry_count,
@@ -224,6 +236,7 @@ def build_representative_window_tree(
         from transbridge.ui.tools.ai_translator.ai_translator_window import AITranslatorWindow
         from transbridge.ui.tools.fomod.fomod_panel import FomodPanel
         from transbridge.ui.tools.smart_assistant.chat_widget import ChatWidget
+        from transbridge.ui.tools.smart_assistant.theme_support import SmartAssistantTheme
 
         stack.enter_context(patch.object(ai_config_module.LLMConfig, "load_from_file", return_value=LLMConfig()))
         from pathlib import Path
@@ -239,14 +252,24 @@ def build_representative_window_tree(
             TranslationEntry(str(index), f"key-{index:05d}", f"Original {index}", "", index % 4, "NPC_:FULL")
             for index in range(entry_count)
         )
+        # add_slot emits collection_changed and the preview renders the collection once.
         main_window.context.add_slot(
             "fixture://representative.esp",
             CollectionSlot("Representative", collection, esp_path="fixture://representative.esp"),
         )
-        main_window.workbench.preview.refresh(collection)
+        theme_view = main_window.theme_view
+        ai_window = AITranslatorWindow(
+            main_window.context, main_window.workbench.preview, main_window, theme_view=theme_view
+        )
+        chat_theme = SmartAssistantTheme(theme_view.snapshot() if theme_view is not None else None)
+        chat = ChatWidget(main_window.context, main_window, theme=chat_theme)
+        if theme_view is not None:
+            # The standalone fixture does not construct the session-owning assistant panel.
+            def refresh_chat(snapshot):
+                chat_theme.update(snapshot)
+                chat.apply_theme(chat_theme)
 
-        ai_window = AITranslatorWindow(main_window.context, main_window.workbench.preview, main_window)
-        chat = ChatWidget(main_window.context, main_window)
+            theme_view.subscribe(chat, refresh_chat)
         task_center = TaskCenterPanel(main_window)
         availability = tuple(
             DEFAULT_ACTION_CATALOG.availability(item.intent_id, enabled=True) for item in DEFAULT_ACTION_CATALOG.all()
@@ -351,7 +374,7 @@ def measure_baseline(*, entry_count: int, repetitions: int, lifecycle_iterations
         "schema_version": 1,
         "mode": "baseline-no-foundation",
         "authority": "windows-visible"
-        if sys.platform == "win32" and app.platformName() == "windows"
+        if sys.platform == "win32" and app.platformName() == "windows" and entry_count == CANONICAL_ENTRY_COUNT
         else "partial-boundary",
         "profile": asdict(profile),
         "environment": {

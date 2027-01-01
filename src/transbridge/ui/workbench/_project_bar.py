@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import logging
 
 from PyQt6.QtCore import Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QAction, QPalette
@@ -19,6 +20,7 @@ from transbridge.ui.foundation.components import (
     reserve_text_width,
 )
 from transbridge.ui.foundation.components.elided_combo_box import ElidedComboBox
+from transbridge.ui.foundation.palette_refresh import palette_for_update
 from transbridge.ui.foundation.tabler_icons import tabler_pixmap
 from transbridge.ui.projection_types import projected_variant_name
 from transbridge.ui.text_encoding import context_text_encodings, text_encoding_summary
@@ -216,8 +218,9 @@ class ProjectBar(QWidget):
         if encoding.isEnabled():
             try:
                 summary = text_encoding_summary(context_text_encodings(self._ctx))
-            except (OSError, RuntimeError, ValueError) as exc:
-                summary = f"无法读取文本编码：{exc}"
+            except (OSError, RuntimeError, ValueError):
+                logging.getLogger(__name__).exception("Cannot read the project encoding summary")
+                summary = "无法读取当前工程的文本编码"
             status = menu.addAction(summary)
             status.setEnabled(False)
         name = self._ctx.project_name
@@ -270,7 +273,7 @@ class ProjectBar(QWidget):
             SavePhase.INCOMPLETE: SemanticState.WARNING,
         }
         if self._domain is not None:
-            palette = self._save_status.palette()
+            palette = palette_for_update(self._save_status)
             palette.setColor(
                 QPalette.ColorRole.WindowText,
                 self._domain.task(domain_keys[state.phase]).foreground.color(),
@@ -397,7 +400,7 @@ class ProjectBar(QWidget):
         except Exception:  # noqa: BLE001 - preserve the last-good visual state
             return
         self._domain = domain
-        project_palette = self._project_label.palette()
+        project_palette = palette_for_update(self._project_label)
         project_palette.setColor(QPalette.ColorRole.WindowText, domain.report("info").foreground.color())
         self._project_label.setPalette(project_palette)
         self._refresh_project_chevron()

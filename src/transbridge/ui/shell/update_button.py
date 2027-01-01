@@ -5,8 +5,8 @@ from PyQt6.QtCore import QEasingCurve, QEvent, QRectF, QSize, Qt, QVariantAnimat
 from PyQt6.QtGui import QFont, QPainter, QPalette, QPen
 from PyQt6.QtWidgets import QSizePolicy, QToolButton
 
-from transbridge.ui.foundation.tabler_icons import tabler_icon, tabler_pixmap
 from transbridge.ui.shell.navigation_button import (
+    NAV_DPR_CHANGE,
     NAV_ICON_LEFT,
     NAV_ICON_SIZE,
     NAV_RIGHT_PADDING,
@@ -14,6 +14,7 @@ from transbridge.ui.shell.navigation_button import (
     NAV_UPDATE_DOT_SIZE,
     NAV_UTILITY_HEIGHT,
     NAV_UTILITY_RADIUS,
+    NavigationIconSpec,
     blend_colors,
     neutral_hover_color,
     neutral_press_color,
@@ -31,6 +32,7 @@ class UpdateButton(QToolButton):
         self._checking = False
         self._available = False
         self._version: str | None = None
+        self._icon_inputs: NavigationIconSpec | None = None
         self.setObjectName("tbCheckUpdateButton")
         self.setProperty("tbNavIntent", True)
         self.setAutoRaise(True)
@@ -102,15 +104,12 @@ class UpdateButton(QToolButton):
 
     def refresh_icons(self) -> None:
         icon_id = "download" if self._available and not self._checking else "refresh"
-        palette = QPalette(self.palette())
-        palette.setCurrentColorGroup(QPalette.ColorGroup.Active)
-        icon = tabler_icon(self, icon_id, NAV_ICON_SIZE, palette=palette)
+        inputs = NavigationIconSpec.for_button(self, icon_id, utility=True)
+        if self._icon_inputs == inputs:
+            return
+        icon, self._muted_icon, self._normal_icon, self._accent_icon = inputs.render()
+        self._icon_inputs = inputs
         self.setIcon(icon)
-        # Keep supersampled pixmaps for smooth subpixel rotation on all screens.
-        dpr = max(2.0, self.devicePixelRatioF())
-        self._muted_icon = tabler_pixmap(icon_id, NAV_ICON_SIZE, palette.color(QPalette.ColorRole.Shadow), dpr=dpr)
-        self._normal_icon = tabler_pixmap(icon_id, NAV_ICON_SIZE, palette.color(QPalette.ColorRole.Text), dpr=dpr)
-        self._accent_icon = tabler_pixmap(icon_id, NAV_ICON_SIZE, palette.color(QPalette.ColorRole.Link), dpr=dpr)
         self.update()
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
@@ -131,6 +130,12 @@ class UpdateButton(QToolButton):
         super().leaveEvent(event)
         self._transition(self._hover, 0.0)
 
+    def event(self, event: QEvent) -> bool:
+        handled = super().event(event)
+        if event.type() == NAV_DPR_CHANGE and hasattr(self, "_icon_inputs"):
+            self.refresh_icons()
+        return handled
+
     def changeEvent(self, event) -> None:  # noqa: N802 - Qt override
         super().changeEvent(event)
         if not hasattr(self, "_hover"):
@@ -138,7 +143,7 @@ class UpdateButton(QToolButton):
         if event.type() == QEvent.Type.EnabledChange and not self.isEnabled():
             self._transition(self._hover, 0.0)
             self._transition(self._press, 0.0)
-        if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.EnabledChange):
+        if event.type() == QEvent.Type.PaletteChange:
             self.refresh_icons()
 
     def hideEvent(self, event) -> None:  # noqa: N802 - Qt override

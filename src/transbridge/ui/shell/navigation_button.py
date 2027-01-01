@@ -3,11 +3,13 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from PyQt6.QtCore import QEasingCurve, QEvent, QRectF, QSize, Qt, QVariantAnimation
-from PyQt6.QtGui import QColor, QFont, QPainter, QPalette, QPen, QPixmap
+from PyQt6.QtGui import QColor, QFont, QIcon, QPainter, QPalette, QPen, QPixmap
 from PyQt6.QtWidgets import QFrame, QSizePolicy, QToolButton, QWidget
 
-from transbridge.ui.foundation.tabler_icons import tabler_icon, tabler_pixmap
+from transbridge.ui.foundation.tabler_icons import tabler_mode_icon, tabler_pixmaps
 
 NAV_RAIL_WIDTH = 160
 NAV_RAIL_MARGIN_X = 10
@@ -27,6 +29,50 @@ NAV_INDICATOR_WIDTH = 3.0
 NAV_INDICATOR_HEIGHT = 18.0
 NAV_INDICATOR_RADIUS = 1.5
 NAV_UPDATE_DOT_SIZE = 6.0
+NAV_DPR_CHANGE = getattr(QEvent.Type, "DevicePixelRatioChange", None)
+
+
+@dataclass(frozen=True, slots=True)
+class NavigationIconSpec:
+    """All inputs to the standard QIcon and the custom-painted button states."""
+
+    icon_id: str
+    size: int
+    dpr: float
+    text: QColor
+    link: QColor
+    disabled: QColor
+    idle: QColor
+
+    @classmethod
+    def for_button(cls, button: QToolButton, icon_id: str, *, utility: bool) -> NavigationIconSpec:
+        palette = button.palette()
+        active = QPalette.ColorGroup.Active
+        text = palette.color(active, QPalette.ColorRole.Text)
+        return cls(
+            icon_id,
+            NAV_ICON_SIZE,
+            button.devicePixelRatioF(),
+            text,
+            palette.color(active, QPalette.ColorRole.Link),
+            palette.color(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text),
+            palette.color(active, QPalette.ColorRole.Shadow) if utility else text,
+        )
+
+    def render(self) -> tuple[QIcon, QPixmap, QPixmap, QPixmap]:
+        # Keep supersampled pixmaps for custom painting and subpixel rotation.
+        paint_dpr = max(2.0, self.dpr)
+        normal, active, disabled, idle, hover, accent = tabler_pixmaps(
+            self.icon_id,
+            self.size,
+            (self.text, self.dpr),
+            (self.link, self.dpr),
+            (self.disabled, self.dpr),
+            (self.idle, paint_dpr),
+            (self.text, paint_dpr),
+            (self.link, paint_dpr),
+        )
+        return tabler_mode_icon(normal, active, disabled), idle, hover, accent
 
 
 def blend_colors(first: QColor, second: QColor, progress: float) -> QColor:
@@ -113,6 +159,7 @@ class NavigationButton(QToolButton):
         self._utility = utility
         self._paint: _NavigationPaint | None = None
         self._icon_id: str | None = None
+        self._icon_inputs: NavigationIconSpec | None = None
         self._idle_pixmap = QPixmap()
         self._hover_pixmap = QPixmap()
         self._accent_pixmap = QPixmap()
@@ -164,18 +211,12 @@ class NavigationButton(QToolButton):
     def refresh_icons(self) -> None:
         if not self._icon_id:
             return
-        palette = QPalette(self.palette())
-        palette.setCurrentColorGroup(QPalette.ColorGroup.Active)
-        self.setIcon(tabler_icon(self, self._icon_id, NAV_ICON_SIZE, palette=palette))
-        dpr = max(2.0, self.devicePixelRatioF())
-        idle_role = QPalette.ColorRole.Shadow if self._utility else QPalette.ColorRole.Text
-        self._idle_pixmap = tabler_pixmap(self._icon_id, NAV_ICON_SIZE, palette.color(idle_role), dpr=dpr)
-        self._hover_pixmap = tabler_pixmap(
-            self._icon_id, NAV_ICON_SIZE, palette.color(QPalette.ColorRole.Text), dpr=dpr
-        )
-        self._accent_pixmap = tabler_pixmap(
-            self._icon_id, NAV_ICON_SIZE, palette.color(QPalette.ColorRole.Link), dpr=dpr
-        )
+        inputs = NavigationIconSpec.for_button(self, self._icon_id, utility=self._utility)
+        if self._icon_inputs == inputs:
+            return
+        icon, self._idle_pixmap, self._hover_pixmap, self._accent_pixmap = inputs.render()
+        self._icon_inputs = inputs
+        self.setIcon(icon)
         self.update()
 
     def sizeHint(self) -> QSize:  # noqa: N802 - Qt override
@@ -197,6 +238,12 @@ class NavigationButton(QToolButton):
         super().leaveEvent(event)
         self._transition(self._hover, 0.0)
 
+    def event(self, event: QEvent) -> bool:
+        handled = super().event(event)
+        if event.type() == NAV_DPR_CHANGE and getattr(self, "_icon_id", None):
+            self.refresh_icons()
+        return handled
+
     def changeEvent(self, event) -> None:  # noqa: N802 - Qt override
         super().changeEvent(event)
         if not hasattr(self, "_hover"):
@@ -207,7 +254,7 @@ class NavigationButton(QToolButton):
         if event.type() == QEvent.Type.EnabledChange and not self.isEnabled():
             self._transition(self._hover, 0.0)
             self._transition(self._press, 0.0)
-        if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.EnabledChange):
+        if event.type() == QEvent.Type.PaletteChange:
             self.refresh_icons()
 
     def hideEvent(self, event) -> None:  # noqa: N802 - Qt override
@@ -314,6 +361,7 @@ class NavigationButton(QToolButton):
 
 
 __all__ = [
+    "NAV_DPR_CHANGE",
     "NAV_ICON_LEFT",
     "NAV_ICON_SIZE",
     "NAV_ICON_TEXT_GAP",
@@ -334,6 +382,7 @@ __all__ = [
     "NAV_UTILITY_SPACING",
     "NavigationButton",
     "NavigationDivider",
+    "NavigationIconSpec",
     "blend_colors",
     "nav_divider_color",
     "neutral_hover_color",
