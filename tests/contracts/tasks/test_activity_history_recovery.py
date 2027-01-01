@@ -16,6 +16,7 @@ from transbridge.application.tasks import (
     JobCapabilities,
     JobEventType,
     JobSpec,
+    JobState,
     OwnerRef,
     RecoveryCatalog,
     RecoveryExpectationRegistry,
@@ -137,6 +138,28 @@ def test_history_is_terminal_immutable_owner_scoped_and_bounded(tmp_path) -> Non
     with pytest.raises(TaskHistoryError) as captured:
         history.append(changed)
     assert captured.value.code == "history_immutable_conflict"
+
+
+def test_history_preserves_partial_outcome_but_not_payload_or_live_title(tmp_path) -> None:
+    runtime = TaskRuntime(id_generator=SequenceIds(), clock=Clock())
+    actor = owner()
+    history = FilesystemTaskHistoryPort(tmp_path)
+    recorder = TaskHistoryRecorder(runtime, history)
+    recorder.start()
+    try:
+        ref = runtime.submit(replace(spec(), activity_title="private activity"), actor).ref
+        runtime.start(ref, actor)
+        runtime.update_progress(ref, actor, {"operation_outcome": "partial", "details": "private text"})
+        runtime.complete(ref, actor)
+        record = FilesystemTaskHistoryPort(tmp_path).list(actor)[0]
+        assert record.partial and record.state is JobState.COMPLETED
+        assert "private" not in str(record.to_dict())
+        old_record = record.to_dict()
+        del old_record["partial"]
+        assert not TaskHistoryRecord.from_dict(old_record).partial
+    finally:
+        recorder.close()
+        runtime.close()
 
 
 def test_in_memory_history_retention_drops_oldest_terminal_record() -> None:

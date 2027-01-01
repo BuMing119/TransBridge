@@ -1,6 +1,7 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Snapshot the export selection; compare and save outside the Qt event loop."""
 
+import logging
 from pathlib import Path
 
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
@@ -21,18 +22,20 @@ def install_scheme_comparison(host, edit_draft):
         try:
             request = edit_draft(fields).request
             if not isinstance(request, SchemeExportRequest) or len(request.selected) < 2:
-                raise ValueError("请至少勾选两个术语方案。")
+                QMessageBox.warning(host, "无法比较", "请至少勾选两个术语方案。")
+                return
             sources = comparison_sources(request.native.request)
-        except (ValueError, RuntimeError, TypeError) as exc:
-            QMessageBox.warning(host, "无法比较", str(exc))
+        except (ValueError, RuntimeError, TypeError, OSError):
+            logging.getLogger(__name__).exception("Failed to prepare terminology comparison")
+            QMessageBox.warning(host, "无法比较", "请核对所选术语方案和来源文件是否完整后再试。")
             return
         dialog = SchemeComparisonDialog(host)
         token = QueryCancellation()
         dialog.destroyed.connect(lambda *_args: token.cancel())
 
         def failed(error):
-            dialog.status.setText(f"操作未完成：{error}")
-            dialog.export_button.setEnabled(dialog.report is not None)
+            logging.getLogger(__name__).error("Terminology comparison failed", exc_info=error)
+            dialog.status.setText("未能比较译文。请关闭此窗口，核对方案和来源文件后重试。")
 
         runner = AsyncActionRunner(dialog, on_error=failed)
         dialog.finished.connect(lambda: (token.cancel(), runner.close()))
@@ -60,7 +63,14 @@ def install_scheme_comparison(host, edit_draft):
                 dialog.export_button.setEnabled(True)
                 dialog.status.setText(f"已导出 {count} 条差异：{target}")
 
-            runner.run(lambda: write_terminology_export(target, report, cancellation=token), saved)
+            def export_failed(error):
+                logging.getLogger(__name__).error("Failed to export comparison to %s", target, exc_info=error)
+                dialog.export_button.setEnabled(True)
+                dialog.status.setText(f"未能导出“{target.name}”。请关闭占用该文件的程序，或换个保存位置重试。")
+
+            runner.run(
+                lambda: write_terminology_export(target, report, cancellation=token), saved, on_error=export_failed
+            )
 
         dialog.export_requested.connect(export)
         dialog.show()

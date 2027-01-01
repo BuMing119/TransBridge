@@ -6,6 +6,7 @@ import logging
 from PyQt6.QtCore import QObject, QTimer
 
 from transbridge.application.projects.save_result import translations_were_saved
+from transbridge.ui.project_feedback import INCOMPLETE_SAVE_NOTICE, project_failure
 
 from .saved_dictionary import SavedDictionarySource, SavedDictionaryWriter
 
@@ -48,7 +49,7 @@ class ProjectSaveCoordinator(QObject):
             return True
         if getattr(context, "project_view_failed", False):
             safe = getattr(host, "close_pending", False) and not context.dirty
-            if not automatic and not safe:
+            if not automatic and not getattr(host, "close_pending", False):
                 host.show_message("工作台未能加载，请重新打开工程后再保存。")
             if on_finished is not None:
                 QTimer.singleShot(0, lambda: on_finished(safe))
@@ -121,10 +122,9 @@ class ProjectSaveCoordinator(QObject):
             if hasattr(result, "is_success") and not result.is_success:
                 if translations_were_saved(result):
                     succeeded = True
-                    incomplete = result.diagnostics[0].message
+                    incomplete = INCOMPLETE_SAVE_NOTICE
                     return
-                diagnostic = result.diagnostics[0]
-                self._error(f"{diagnostic.code}: {diagnostic.message}", display=diagnostic.message)
+                self._error(project_failure(result, "工程未能完整保存，请重试保存。"), diagnostic=True)
                 return
             succeeded = True
             receipt = getattr(result, "value", None)
@@ -145,20 +145,22 @@ class ProjectSaveCoordinator(QObject):
             worker.start()
         except Exception as exc:
             _logger.exception("Cannot start project save worker")
-            self._error(f"无法开始保存：{exc}")
+            self._error(str(exc))
             finished()
             if worker is not None:
                 worker.deleteLater()
             return
         host.workers.append(worker)
 
-    def _error(self, message, *, display=None):
-        if self._closed:
+    def _error(self, message, *, diagnostic=False):
+        if self._closed or self._identity() != self._target:
             return
+        display = message if diagnostic else "工程未能完整保存，请重试保存。"
         failed = getattr(self._host.workbench.project_bar, "set_save_failed", None)
         if failed is not None:
-            failed(message if display is None else display)
-        self._host.show_message(f"保存失败：{message}" if display is None else message, error=True)
+            failed(display)
+        if not self._host.close_pending:
+            self._host.show_message(display, error=True)
 
     def _finish(self, succeeded, context, automatic, *, cancelled=False, incomplete=None):
         self._waiting = False
@@ -181,7 +183,7 @@ class ProjectSaveCoordinator(QObject):
                     else:
                         host.workbench.project_bar.set_save_incomplete(incomplete)
                     host.show_message(incomplete)
-                elif succeeded or cancelled:
+                elif succeeded and not cancelled:
                     host.workbench.project_bar.set_save_completed(dirty=dirty)
                 if succeeded and incomplete is None and not automatic and not cancelled:
                     if current:
@@ -191,8 +193,11 @@ class ProjectSaveCoordinator(QObject):
                         host.show_message("保存完成，但仍有新的更改待保存")
                 if not automatic and host.foreground_worker is None:
                     host.workbench.hide_step2_progress()
-                if not automatic and not host.close_pending:
-                    host.workbench.setEnabled(True)
+                if not automatic and not host.close_pending and not cancelled:
+                    host.workbench.setEnabled(
+                        not getattr(context, "project_opening", False)
+                        and not getattr(context, "project_view_failed", False)
+                    )
         except Exception:
             _logger.exception("Cannot acknowledge project save; current changes remain unsaved")
             current = False

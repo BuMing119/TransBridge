@@ -103,7 +103,7 @@ def test_unchanged_translation_pending_review_commits_stage_and_exports_mark(tmp
     review_progress = [event for event in progress if event[1] == "term_closure"]
     assert review_progress[-1][2:4] == (1, 1)
     assert progress[-1][1:4] == ("term_closure_finalize", 1, 1)
-    (logs,) = (directory / "logs").glob("*_reference_review_*")
+    (logs,) = (directory / "logs" / "translation").glob("*_补充校对_*")
     assert logs.is_dir() and any(logs.iterdir())
     assert not (tmp_path / "log").exists()
 

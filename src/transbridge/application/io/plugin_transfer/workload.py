@@ -12,6 +12,7 @@ from transbridge.application.contracts import (
     OperationResult,
 )
 
+from ..export_log import run_export
 from ..operation_write import HydratedWriteWorkload
 from ..plugin_transfer_snapshot import TransferCommitGuard, verify_leases
 from .preflight import PluginTransferPreflight
@@ -26,6 +27,9 @@ class PluginTransferWorkload:
         self._checked = checked
 
     def __call__(self, run_context):
+        return run_export(run_context, (self._checked,), self._execute)
+
+    def _execute(self, run_context):
         token = run_context.cancellation
         if token is not None and token.is_cancelled:
             return OperationResult.cancelled(run_id=run_context.ref.run_id)

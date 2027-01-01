@@ -46,7 +46,8 @@ def test_failed_preference_save_keeps_dialog_and_draft(qapp, tmp_path, monkeypat
 
     monkeypatch.setattr(results, "save", fail)
     assert not dialog.apply_draft()
-    assert "disk full" in dialog.last_notice
+    assert "disk full" not in dialog.last_notice
+    assert "无法保存冲突处理设置" in dialog.last_notice
     assert page.ai_policy.currentData() == Policy.PREFER_INCOMING
     assert results.load() == TaskResultPreferences()
     dialog.reject()

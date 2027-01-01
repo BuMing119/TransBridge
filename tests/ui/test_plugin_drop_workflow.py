@@ -104,7 +104,9 @@ def test_add_plugin_keeps_unsaved_entries_and_survives_save_and_reopen(shared_pl
 
 
 @pytest.mark.parametrize("copy_with_different_name", [False, True])
-def test_duplicate_plugin_is_rejected_by_application(shared_plugin_window, monkeypatch, copy_with_different_name):
+def test_duplicate_plugin_is_rejected_by_application(
+    shared_plugin_window, monkeypatch, copy_with_different_name, caplog
+):
     case = shared_plugin_window
     path = case.plugin
     if copy_with_different_name:
@@ -122,14 +124,17 @@ def test_duplicate_plugin_is_rejected_by_application(shared_plugin_window, monke
     expected_codes = ("PROJECT_SOURCE_IDENTITY_DUPLICATE", "PROJECT_SOURCE_DUPLICATE")
     if not copy_with_different_name:
         expected_codes = ("PROJECT_SOURCE_NAME_DUPLICATE",)
-    assert any(code in text for text in messages for code in expected_codes)
+    assert any(code in caplog.text for code in expected_codes)
+    expected_reason = "内容相同" if copy_with_different_name else "同名插件"
+    assert any("添加插件失败" in text and expected_reason in text and path.name in text for text in messages)
+    assert all("PROJECT_SOURCE_" not in text for text in messages)
     assert case.services.project_lifecycle.active.variant.snapshot() == before
     assert case.window.context.active_slot is old_slot
     assert not case.window.context.project_view_failed
     assert not case.window.context.project_opening
 
 
-def test_dropped_plugin_with_same_basename_suggests_updating_source(shared_plugin_window, monkeypatch):
+def test_dropped_plugin_with_same_basename_suggests_updating_source(shared_plugin_window, monkeypatch, caplog):
     case = shared_plugin_window
     context = case.window.context
     original_key = context.active_key
@@ -151,7 +156,9 @@ def test_dropped_plugin_with_same_basename_suggests_updating_source(shared_plugi
     assert context.slots[original_key].source_snapshot.sha256 == original_fingerprint
     assert next(iter(context.slots[original_key].collection)).original == original
     assert not context.project_view_failed and not context.project_opening
-    assert any("PROJECT_SOURCE_NAME_DUPLICATE" in text and "更新源文件" in text for text in messages)
+    assert "PROJECT_SOURCE_NAME_DUPLICATE" in caplog.text
+    assert any(replacement.name in text and "工程 → 更新源文件…" in text for text in messages)
+    assert all("PROJECT_SOURCE_NAME_DUPLICATE" not in text for text in messages)
 
 
 @pytest.mark.parametrize("decision", [QMessageBox.StandardButton.Save, QMessageBox.StandardButton.Cancel])
@@ -254,7 +261,7 @@ def test_paged_guidance_refreshes_after_a_real_edit_and_save(shared_plugin_windo
 
 
 def test_view_install_failure_is_explicit_and_does_not_leave_partial_content_editable(
-    shared_plugin_window, monkeypatch
+    shared_plugin_window, monkeypatch, caplog
 ):
     case = shared_plugin_window
     _dirty(case)
@@ -277,12 +284,18 @@ def test_view_install_failure_is_explicit_and_does_not_leave_partial_content_edi
         failures.setattr("transbridge.ui.coordinators.source_add_operation.slot_from_hydration", fail)
         _drop_choice(case, other, "add")
         _until(lambda: case.window.foreground_worker is None)
+        assert case.window.context.project_view_failed
+        retry_while_unavailable = retries.pop()
+        retry_while_unavailable()
 
     assert case.window.context.project_view_failed
     assert not case.window.context.project_opening
     assert case.window.context.active_slot is old_slot
     assert len(case.services.project_lifecycle.active.project.envelope.data["sources"]) == 2
-    assert any("injected hydration failure" in text for text in messages)
+    assert "injected hydration failure" in caplog.text
+    assert any(record.name.endswith(".source_add_operation") and record.exc_info for record in caplog.records)
+    assert all("injected hydration failure" not in text for text in messages)
+    assert any("插件已加入工程" in text and "重试刷新工作台" in text for text in messages)
     entry = next(iter(old_slot.collection))
     rejected = case.window.context.update_projected_entry(entry.identity, translation="Must not be applied")
     assert not rejected.is_success and rejected.diagnostics[0].code == "PROJECT_VIEW_UNAVAILABLE"

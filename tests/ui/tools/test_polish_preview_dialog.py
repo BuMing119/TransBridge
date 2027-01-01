@@ -62,6 +62,20 @@ def dialog_factory():
     app.processEvents()
 
 
+def test_preview_failure_preserves_choices_and_keeps_actions_disabled(dialog_factory, monkeypatch):
+    from transbridge.ui.tools.ai_translator import _polish_preview_dialog
+
+    def fail(_):
+        raise ValueError("private diagnostic")
+
+    monkeypatch.setattr(_polish_preview_dialog, "build_preview", fail)
+    dialog = dialog_factory([_entry("one")], {"one": _result("one")})
+    assert "无法整理" in dialog._stats_lbl.text() and "private" not in dialog._stats_lbl.text()
+    assert not dialog._apply_btn.isEnabled() and not dialog._accept_all_btn.isEnabled()
+    QTest.keyClick(dialog, Qt.Key.Key_Escape)
+    assert not dialog.isVisible()
+
+
 def test_preview_populates_all_columns_and_connects_click_once() -> None:
     app = QApplication.instance() or QApplication([])
     entries = [_entry("one"), _entry("two")]

@@ -15,6 +15,13 @@ TARGET_CHANGED = (
 )
 
 
+class MigrationTargetChanged(RuntimeError):
+    """A captured target could no longer be read at the requested revision."""
+
+    def __init__(self) -> None:
+        super().__init__(TARGET_CHANGED)
+
+
 @dataclass(frozen=True)
 class MigrationTarget:
     slot: object

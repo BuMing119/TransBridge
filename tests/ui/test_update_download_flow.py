@@ -62,9 +62,9 @@ def test_known_release_opens_one_window_and_retains_notes_while_downloading(flow
     assert "更新内容" in dialog.notes.toPlainText()
     dialog.primary_button.click()
     assert controller._worker is worker
-    worker.error.emit("网络连接中断")
+    worker.error.emit("ConnectionError: synthetic transport details")
     assert dialog.state == UpdateState.ERROR
-    assert dialog.status_detail.text() == "网络连接中断"
+    assert dialog.status_detail.text() == "未能下载并验证安装包。请检查网络连接和剩余磁盘空间后重试。"
     assert not dialog.primary_button.isEnabled()
     worker.finished.emit()
     dialog.primary_button.click()

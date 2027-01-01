@@ -21,6 +21,7 @@ from transbridge.ui.foundation.adapters import ThemeView
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, ElidedLabel
 from transbridge.ui.foundation.components.elided_combo_box import ElidedComboBox
 from transbridge.ui.guidance.qt import GuidanceBanner
+from transbridge.ui.project_feedback import project_failure
 from transbridge.ui.shell.action_catalog import DEFAULT_ACTION_CATALOG, IntentId
 from transbridge.ui.shell.start_translation_progress import TranslationProgressBar
 from transbridge.ui.windowing import show_and_activate
@@ -505,13 +506,12 @@ class WorkbenchWidget(QWidget):
                 if view_token is not None:
                     context.finish_project_open(view_token)
             if not removed.is_success:
-                diagnostic = removed.diagnostics[0]
-                message = (
+                fallback = (
                     "移除未能完成，工程内容未改变。请查看日志中的错误详情。"
-                    if diagnostic.code == "ACTIVE_CONTENT_CHANGE_FAILED"
-                    else diagnostic.message
+                    if removed.diagnostics and removed.diagnostics[0].code == "ACTIVE_CONTENT_CHANGE_FAILED"
+                    else "无法确认移除结果，请重新打开工程核对来源列表。"
                 )
-                QMessageBox.warning(self, "移除失败", message)
+                QMessageBox.warning(self, "移除失败", project_failure(removed, fallback))
 
     def _refresh_removed_source(self, identity, source_id, *, view_token=None):
         context = self._ctx

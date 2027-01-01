@@ -2,6 +2,7 @@
 """Reuse unchanged report payloads while publishing small task status updates."""
 
 from datetime import UTC, datetime
+import logging
 from pathlib import Path
 
 from transbridge.application.translation.task_history import TaskHistoryStore
@@ -81,6 +82,7 @@ class TaskRecordPersistence:
                         record, candidates=recovery_result_rows(ledger), result_run_id=result_run_id, owner=owner
                     )
         except Exception as exc:
+            logging.getLogger(__name__).exception("Could not save AI task history %s", request.run_id)
             return record, str(exc)
         self._record = record
         self._rows = ledger.entries

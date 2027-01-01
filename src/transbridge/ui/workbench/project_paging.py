@@ -151,7 +151,7 @@ class WorkbenchProjectPaging(QObject):
         if self.collection is not None and not self.resident_ready and not self._closed.is_set():
             QTimer.singleShot(0, self._load_resident)
 
-    def _load_resident(self):
+    def _load_resident(self, *, retry=True):
         collection = self.collection
         if collection is None or self.resident_ready or self._closed.is_set() or self._resident_worker is not None:
             return
@@ -172,8 +172,10 @@ class WorkbenchProjectPaging(QObject):
                 self._resident, self._resident_revision = results[0], key[1]
                 self._clear_error()
                 self.request_query()
+            elif errors and retry:
+                self._load_resident(retry=False)
             elif errors:
-                self._error(errors[0])
+                self._error("无法加载全部词条，请重新打开工程。")
 
         worker.result.connect(results.append)
         worker.error.connect(errors.append)
@@ -395,7 +397,7 @@ class WorkbenchProjectPaging(QObject):
             self._rendering = False
         self._queue_viewport()
 
-    def _request_statistics(self):
+    def _request_statistics(self, *, retry=True):
         collection = self.collection
         if collection is None or self._closed.is_set() or self._statistics_worker is not None:
             return
@@ -419,8 +421,10 @@ class WorkbenchProjectPaging(QObject):
                 return
             if self._read_key() != key:
                 QTimer.singleShot(0, self._request_statistics)
+            elif errors and retry:
+                self._request_statistics(retry=False)
             elif errors:
-                self._error(errors[0])
+                self._error("无法读取当前来源的翻译统计。")
 
         worker.result.connect(received)
         worker.error.connect(errors.append)
@@ -451,8 +455,9 @@ class WorkbenchProjectPaging(QObject):
         self._resident = self.result = None
         self._callbacks.clear()
 
-    def _run(self, operation, accept, *, query_key=None, page_key=None):
+    def _run(self, operation, accept, *, query_key=None, page_key=None, retry=True):
         worker = ApiWorker(operation, route_http_errors=False)
+        cancelled = self._query_cancel
         self.worker = worker
         results, errors = [], []
 
@@ -463,13 +468,16 @@ class WorkbenchProjectPaging(QObject):
                 return
             key = self._query_key()
             stale_page = page_key is not None and page_key != self._read_key()
-            stale_query = query_key is not None and query_key != key
+            stale_query = query_key is not None and (query_key != key or cancelled.is_set())
             outcome = results[0] if results else None
             if not (stale_page or stale_query):
                 if outcome is not None:
                     accept(outcome)
-                elif errors:
-                    self._error(errors[0])
+                elif errors and retry and (page_key is None or not self.resident_ready):
+                    self._run(operation, accept, query_key=query_key, page_key=page_key, retry=False)
+                    return
+                elif errors and (page_key is None or not self.resident_ready):
+                    self._error("无法加载当前词条，请重新打开工程。")
             if outcome is not None or stale_page:
                 self._queue_viewport()
             force = bool(self._callbacks) or self.selection_needs_query()
@@ -485,9 +493,9 @@ class WorkbenchProjectPaging(QObject):
         worker.finished.connect(finished)
         worker.start()
 
-    def _error(self, error):
+    def _error(self, message):
         self._error_key = self._read_key()
-        self.error_changed.emit(f"无法加载当前工程的词条。若未自动恢复，请重新打开工程。\n{error}")
+        self.error_changed.emit(message)
 
     def _clear_error(self):
         self._error_key = None

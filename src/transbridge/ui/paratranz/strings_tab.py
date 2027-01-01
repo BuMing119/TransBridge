@@ -27,6 +27,7 @@ from transbridge.paratranz.api.paratranz_strings_api import ParatranzStringsAPI
 from transbridge.ui.foundation.adapters import DomainBrushes, ThemeView
 from transbridge.ui.foundation.components import SemanticState
 
+from ..paratranz_feedback import service_feedback
 from ..workers import ApiWorker, ParaTranzOperation, ParaTranzRequestConnection, get_http_error_bus
 from ._delete_confirmation import confirm_cloud_removal
 from ._strings_common import (
@@ -248,7 +249,7 @@ class StringsTab(QWidget):
             answer = QMessageBox.warning(
                 self,
                 "无法加载文件列表",
-                f"文件列表加载失败：{error}\n\n点击“重试”重新加载文件筛选；取消后仍可查询全部文件的词条。",
+                f"文件列表加载失败：{service_feedback(error)}\n\n点击“重试”重新加载文件筛选，取消后仍可查询全部文件的词条。",
                 QMessageBox.StandardButton.Retry | QMessageBox.StandardButton.Cancel,
                 QMessageBox.StandardButton.Cancel,
             )
@@ -358,7 +359,9 @@ class StringsTab(QWidget):
             if sip.isdeleted(self) or self._strings_gen != gen or not scope.matches(self._ctx.config):
                 return
             if self._feedback.login.isHidden() and not self._feedback.failed(error, query):
-                self._query_status.setText(f"第 {query['page']} 页加载失败：{error}\n请点击查询重试。")
+                self._query_status.set_summary(
+                    f"第 {query['page']} 页加载失败：{service_feedback(error)}", diagnostic=str(error)
+                )
 
         self._start_read(_fetch, cancel, _on_done, _on_error)
 
@@ -476,11 +479,15 @@ class StringsTab(QWidget):
     def _batch_set_stage(self):
         self._stage_actions.run(self._selected_records())
 
-    def _run_write_op(self, pid: int | None, op, *, error_title: str) -> None:
-        config = self._ctx.config
-        w = ApiWorker(ParaTranzOperation(config, lambda: op(ParatranzStringsAPI(token=config.token, config=config))))
+    def _run_write_op(self, pid: int | None, op, *, write_target: str) -> None:
+        config = copy(self._ctx.config)
+
+        def execute():
+            return op(ParatranzStringsAPI(token=config.token, config=config))
+
+        w = ApiWorker(ParaTranzOperation(self._ctx.config, execute, write_target=write_target))
         w.result.connect(lambda _: self.load_strings() if self._project_id == pid else None)
-        w.error.connect(lambda e: QMessageBox.critical(self, error_title, e) if self._project_id == pid else None)
+        w.error.connect(lambda e: QMessageBox.warning(self, "词条变更", e) if self._project_id == pid else None)
         self._start_worker(w)
 
     def _batch_delete(self):
@@ -494,7 +501,7 @@ class StringsTab(QWidget):
         if pid != self._project_id:
             self._query_status.setText("项目已切换，未删除此前选择的词条。请重新选择词条。")
             return
-        self._run_write_op(pid, lambda api: api.batch_strings(pid, "delete", ids), error_title="删除失败")
+        self._run_write_op(pid, lambda api: api.batch_strings(pid, "delete", ids), write_target="所选词条是否已删除")
 
     def _create_string(self):
         pid = self._project_id
@@ -505,4 +512,4 @@ class StringsTab(QWidget):
             self._query_status.setText("项目已切换，未在当前项目创建词条。请重新填写。")
             return
         data = dlg.get_data()
-        self._run_write_op(pid, lambda api: api.create_string(pid, data), error_title="创建失败")
+        self._run_write_op(pid, lambda api: api.create_string(pid, data), write_target="词条是否已创建")

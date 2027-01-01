@@ -200,7 +200,9 @@ def test_failed_switch_retains_exact_published_rows_and_exposes_failure(monkeypa
 
     assert controller.state.selected_revision == original
     assert controller.state.selected_profile_id == profile_id
-    assert controller.state.selection_error == "切换失败：文件只读"
+    assert "切换失败" in controller.state.selection_error
+    assert original.name in controller.state.detail
+    assert "文件只读" not in bar.detail.toolTip()
     assert preview.profile == original
     controller.deleteLater()
     bar.close()
@@ -243,6 +245,11 @@ def test_controller_creates_published_scheme_from_source_without_selecting_it() 
     )
 
     preview = controller.preview_source_import(source, policy=TerminologyProfileImportPolicy.USE_IMPORTED)
+    context.active_version_identity = ("project-a", "other")
+    with pytest.raises(RuntimeError, match="翻译版本已变化"):
+        controller.create_from_source_import("错误版本", preview)
+    assert not service.list_profiles("project-a")
+    context.active_version_identity = ("project-a", "variant-a")
     result = controller.create_from_source_import("白漫方案", preview)
     wait_profile(controller)
 

@@ -138,6 +138,17 @@ def test_large_logs_use_bounded_tail_read(tmp_path, monkeypatch):
     assert len(content) < 1200
 
 
+def test_viewer_does_not_expand_a_large_request_archive_on_every_refresh(tmp_path, monkeypatch):
+    from transbridge.ui.tools.ai_translator import llm_log_reader
+
+    channel = tmp_path / "proofread_call_001.log"
+    channel.write_text(f"[REQUEST ID] {'a' * 32}\n[RESPONSE FROM LLM]\n答复", encoding="utf-8")
+    (tmp_path / "events.jsonl").write_text("x" * 2048, encoding="utf-8")
+    monkeypatch.setattr(llm_log_reader, "read_requests", lambda _: pytest.fail("unbounded group read"))
+    text = llm_log_reader.read_log_tail(str(channel), 1024)
+    assert "events.jsonl" in text and text.endswith("答复")
+
+
 def test_manual_refresh_updates_scrolled_text_and_reopening_restarts_timer(viewer, tmp_path, qapp):
     current = tmp_path / "workflow.log"
     old = "".join(f"line {i}\n" for i in range(300))

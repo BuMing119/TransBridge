@@ -27,7 +27,7 @@ class DropReviewDialog(QDialog):
         super().__init__(parent)
         configure_dialog(self)
         self.setWindowTitle("检查拖放内容")
-        configure_accessible_widget(self, name="拖放候选计划", description="确认安全候选计划后再打开目标功能")
+        configure_accessible_widget(self, name="检查拖放内容", description="确认文件和操作后继续")
         self.setModal(True)
         self._resolution = DropResolution.cancelled()
         self._decision_pending = False
@@ -43,10 +43,9 @@ class DropReviewDialog(QDialog):
         ComponentStyle.apply_static(self._details, ComponentKind.LABEL)
 
         self._buttons = QDialogButtonBox(self)
-        self._confirm = self._buttons.addButton("打开候选计划", QDialogButtonBox.ButtonRole.AcceptRole)
+        self._confirm = self._buttons.addButton("继续", QDialogButtonBox.ButtonRole.AcceptRole)
         self._cancel = self._buttons.addButton("取消", QDialogButtonBox.ButtonRole.RejectRole)
-        self._confirm.setAccessibleName("确认并打开候选计划")
-        self._cancel.setAccessibleName("取消拖放候选计划")
+        self._confirm.setAccessibleName("确认并继续")
         self._confirm.setDefault(True)
         ComponentStyle.apply_static(self._confirm, ComponentKind.BUTTON)
         ComponentStyle.apply_state(self._confirm, SemanticState.PRIMARY)
@@ -70,18 +69,17 @@ class DropReviewDialog(QDialog):
         if resolution.status is DropResolutionStatus.CANDIDATE and candidate is not None:
             path = candidate.payload_mapping().get("path", "未提供")
             self._headline.setText(candidate.summary)
-            self._details.setText(f"对象：{path}\n下一步仅打开编辑或预检页面，取消不会改动文件。")
+            self._details.setText(f"文件：{path}\n取消不会改动文件。")
+            self._cancel.setText("取消")
             self._confirm.setEnabled(True)
             self._headline.setProperty("tbStatusId", "candidate")
             ComponentStyle.apply_state(self._headline, SemanticState.INFO)
             self._confirm.setFocus(Qt.FocusReason.OtherFocusReason)
         else:
             diagnostic = resolution.diagnostics[0] if resolution.diagnostics else None
-            self._headline.setText("无法提出安全的候选计划")
+            self._headline.setText("无法打开拖入的文件")
             self._details.setText(
-                "没有执行任何操作。"
-                if diagnostic is None
-                else f"{diagnostic.code}：{diagnostic.message}\n恢复方式：{diagnostic.recovery}"
+                "没有执行任何操作。" if diagnostic is None else f"{diagnostic.message}\n{diagnostic.recovery}"
             )
             self._confirm.setEnabled(False)
             self._headline.setProperty("tbStatusId", "unavailable")

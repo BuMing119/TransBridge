@@ -279,7 +279,7 @@ def test_import_dialog_rejects_target_changed_before_submit(project, toolbar):
 
     assert not toolbar.host.workers
     assert project.services.project_lifecycle.active.variant.snapshot() == before
-    assert any("MIGRATION_TARGET_CHANGED" in message for message in toolbar.host.messages)
+    assert any("已变化" in message and "MIGRATION_TARGET_CHANGED" not in message for message in toolbar.host.messages)
 
 
 def test_import_dialog_does_not_apply_old_source_to_another_variant(project, toolbar):
@@ -298,4 +298,4 @@ def test_import_dialog_does_not_apply_old_source_to_another_variant(project, too
 
     assert not toolbar.host.workers
     assert project.services.project_lifecycle.active.variant.snapshot() == before
-    assert any("MIGRATION_TARGET_CHANGED" in message for message in toolbar.host.messages)
+    assert any("已变化" in message and "MIGRATION_TARGET_CHANGED" not in message for message in toolbar.host.messages)

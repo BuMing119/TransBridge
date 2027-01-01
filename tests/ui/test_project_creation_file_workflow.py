@@ -71,7 +71,8 @@ def test_form_creates_and_installs_real_source_once(creation, tmp_path, monkeypa
         QMessageBox, "exec", lambda dialog: warnings.append(dialog.windowTitle()) or QMessageBox.StandardButton.Yes
     )
     controller.choose_source_path(str(path))
-    assert warnings == ([] if kind == "plugin.sse" else ["不安全导入"])
+    assert warnings == ([] if kind == "plugin.sse" else ["导入其他格式"])
+    assert not host.context.config.token
     view._draft_primary.click()
     view._draft_primary.click()
     assert len(host.workers) == 1
@@ -94,7 +95,7 @@ def test_plugin_named_xml_is_rejected_by_the_real_preparer(creation, tmp_path, m
     source = source_file(tmp_path, "xml.eet")
     path = source.with_suffix(".esp")
     source.rename(path)
-    monkeypatch.setattr(QMessageBox, "exec", lambda _dialog: pytest.fail("插件入口不应转入不安全导入"))
+    monkeypatch.setattr(QMessageBox, "exec", lambda _dialog: pytest.fail("插件入口不应转入其他格式导入"))
     controller.choose_source_path(str(path))
     view._draft_primary.click()
     deadline = time.monotonic() + 5
@@ -103,5 +104,8 @@ def test_plugin_named_xml_is_rejected_by_the_real_preparer(creation, tmp_path, m
         time.sleep(0.005)
     _APP.processEvents()
     assert controller.guided_project.state.phase is GuidedDraftPhase.FAILED
+    assert path.name in view._draft_error.text()
+    assert "基线" not in view._draft_error.text()
+    assert controller.guided_project.state.diagnostic_code not in view._draft_error.accessibleDescription()
     assert len(host.workers) == 1
     assert services.project_lifecycle.active is None

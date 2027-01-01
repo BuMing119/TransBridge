@@ -420,7 +420,38 @@ def test_legacy_card_refuses_missing_publication_context_without_running_writers
             card.do_batch_write(list(context.slots.values()))
         else:
             getattr(card, entrypoint)()
-        assert warnings and ("安全写回" in warnings[-1] or "来源快照" in warnings[-1])
+        assert len(warnings) == 1
+        assert "导出" in warnings[0]
+        assert ("来源或格式信息，请重新打开" if bound else "继续编辑译文") in warnings[0]
+        assert "尚未接入" not in warnings[0] and "快照" not in warnings[0]
+    finally:
+        card.close()
+
+
+def test_unbound_dsd_export_shows_the_same_guidance_as_regular_export(tmp_path, qapp, monkeypatch):
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, title, text: warnings.append((title, text)))
+    card = WriteCard(_context(tmp_path), lambda *_args, **_kwargs: pytest.fail("Legacy write worker must not run"))
+    try:
+        card.write()
+        card.export_dsd()
+        assert warnings == [("无法导出", "当前窗口无法导出文件，仍可继续编辑译文。")] * 2
+    finally:
+        card.close()
+
+
+def test_card_reports_failed_export_setup_without_exception_text(tmp_path, qapp, monkeypatch, caplog):
+    def fail(*_args, **_kwargs):
+        raise ValueError("invalid input descriptor")
+
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, title, text: warnings.append((title, text)))
+    card = WriteCard(_context(tmp_path), lambda *_args, **_kwargs: pytest.fail("Legacy write worker must not run"))
+    card.bind_operation_plan_facade(SimpleNamespace(begin_write=fail))
+    try:
+        card.write()
+        assert warnings == [("无法导出", "无法打开导出窗口，请检查来源文件和导出设置后重试。")]
+        assert "invalid input descriptor" in caplog.text
     finally:
         card.close()
 

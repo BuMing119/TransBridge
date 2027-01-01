@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-from dataclasses import replace
 import time
 from types import SimpleNamespace
 
 from PyQt6.QtWidgets import QApplication, QDialog
 import pytest
 
+from tests.entry_mutations import update_entry
 from transbridge.ai_translator.translation_entry_outcomes import TranslationEntryOutcome
 from transbridge.application.translation.task_scope import SourceTask
 from transbridge.converter.translation_entry import TranslationEntry
@@ -57,7 +57,7 @@ def test_unified_mixed_completion_distinguishes_rejecting_candidates_from_cancel
         time.sleep(0.001)
     assert not session.is_busy and ready and not errors
     detached = session.tasks[0]
-    detached.collection.add(replace(detached.translate_entries[0], translation="Translated", stage=2), overwrite=True)
+    update_entry(detached.collection, detached.translate_entries[0], translation="Translated", stage=2)
     monkeypatch.setattr(
         "transbridge.ui.tools.ai_translator._polish_preview_dialog._PolishPreviewDialog",
         lambda *_args, **_kwargs: SimpleNamespace(

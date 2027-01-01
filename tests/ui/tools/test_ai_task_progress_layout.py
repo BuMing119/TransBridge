@@ -15,6 +15,7 @@ qapp = fixtures.qapp
 
 
 def _project_progress(window):
+    window.run.state = "running"
     window.run.progress_view = SimpleNamespace(
         summary="项目名称首批 · 翻译名称",
         source_rows={
@@ -122,11 +123,12 @@ def test_many_sources_scroll_without_growing_beyond_six_visible_rows(layout_app,
 def test_legacy_rows_and_terminal_results_replace_stale_source_progress(layout_app, make_window):
     window, _, _ = make_window()
     _project_progress(window)
-    window.run.rows["first"] = ("处理结束", "成功 2 条，失败 1 条")
+    window.run.state = "partial"
+    window.run.rows["first"] = ("Finished", "成功 2 条，失败 1 条")
     window.run.rows["second"] = ("已取消", "未应用任何结果")
     window._refresh()
     assert [window.rows["first"].text(index) for index in range(1, 4)] == [
-        "处理结束",
+        "Finished",
         "—",
         "成功 2 条，失败 1 条",
     ]

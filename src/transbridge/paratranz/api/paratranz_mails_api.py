@@ -3,6 +3,8 @@ from transbridge.paratranz.paratranz_client import ParatranzClient
 
 
 class ParatranzMailsAPI(ParatranzClient):
+    _private_responses = True
+
     def list_mails(self, page: int = 1, page_size: int = 50, *, cancellation=None):
         """获取私信列表（分页）"""
         return self._request("GET", "/mails", params={"page": page, "pageSize": page_size}, cancellation=cancellation)
@@ -15,7 +17,13 @@ class ParatranzMailsAPI(ParatranzClient):
             to: 接收者用户 ID
             content: 私信内容（支持 Markdown）
         """
-        return self._request("POST", "/mails", json={"to": to, "content": content})
+        return self._request(
+            "POST",
+            "/mails",
+            json={"to": to, "content": content},
+            sensitive_values=(content,),
+            expected_statuses=(200, 201, 204),
+        )
 
     def get_conversation(self, user_id: int, *, before: int | None = None, limit: int | None = None, cancellation=None):
         """

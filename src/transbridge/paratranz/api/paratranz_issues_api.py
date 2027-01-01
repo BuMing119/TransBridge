@@ -62,7 +62,10 @@ class ParatranzIssuesAPI(ParatranzClient):
             content: 回复内容（支持 Markdown）
         """
         return self._request(
-            "POST", f"/projects/{project_id}/issues/{issue_id}", json={"op": "reply", "content": content}
+            "POST",
+            f"/projects/{project_id}/issues/{issue_id}",
+            json={"op": "reply", "content": content},
+            expected_statuses=(200, 201, 204),
         )
 
     def subscribe_issue(self, project_id: int, issue_id: int):

@@ -107,7 +107,7 @@ def test_available_supplement_hands_committed_view_to_recovery(batch, committed)
     result = (
         OperationResult.completed(SimpleNamespace(active_token=token))
         if committed
-        else OperationResult.failed(DomainError(ErrorCategory.CONFLICT, "SOURCE_INPUT_STALE", "来源已变化"))
+        else OperationResult.failed(DomainError(ErrorCategory.CONFLICT, "SOURCE_UPDATE_STALE", "stale preview"))
     )
 
     def commit(preview_token, context):
@@ -160,7 +160,7 @@ def test_available_supplement_hands_committed_view_to_recovery(batch, committed)
             ("finish", 7),
             ("discard", "preview"),
             ("ready", False),
-            ("error", "SOURCE_INPUT_STALE: 来源已变化"),
+            ("error", "来源已变化，请重新选择源文件并核对更新内容。"),
         ]
 
 

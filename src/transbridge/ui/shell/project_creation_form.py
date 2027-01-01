@@ -7,6 +7,7 @@ from PyQt6.QtCore import QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QCheckBox,
     QDialog,
     QFormLayout,
@@ -95,7 +96,7 @@ class ProjectCreationForm(QWidget):
     create_requested = pyqtSignal()
     back_requested = pyqtSignal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, *, gettext=str):
         super().__init__(parent)
         self._paths = ()
         self._translation_paths = ()
@@ -114,7 +115,8 @@ class ProjectCreationForm(QWidget):
         layout.setSpacing(10)
         header = QHBoxLayout()
         self.back = QPushButton(self)
-        self.back.setIcon(tabler_icon(self.back, "arrow-left", 20))
+        self._refresh_back_icon(QApplication.palette())
+        QApplication.instance().paletteChanged.connect(self._refresh_back_icon)
         self.back.setIconSize(QSize(20, 20))
         self.back.setFixedSize(36, 36)
         self.back.setAccessibleName("返回开始中心")
@@ -148,8 +150,8 @@ class ProjectCreationForm(QWidget):
         self.add_sources = QPushButton("添加插件…")
         self.add_sources.setToolTip("选择 ESP、ESM、ESL 插件作为工程来源")
         self.add_sources.clicked.connect(self.add_sources_requested)
-        self.add_incompatible = QPushButton("不安全导入")
-        self.add_incompatible.setToolTip("导入受支持的非插件来源，多项插件相关功能将不可用")
+        self.add_incompatible = QPushButton(gettext("导入其他格式…"))
+        self.add_incompatible.setToolTip(gettext("将 EET、SST、XML、JSON 或 Strings 文件作为工程来源"))
         self.add_incompatible.clicked.connect(self.add_incompatible_requested)
         self.remove_sources = QPushButton("移除选中")
         self.remove_sources.clicked.connect(self._remove_selected)
@@ -181,7 +183,7 @@ class ProjectCreationForm(QWidget):
         form.addRow("默认翻译版本", self.variant_edit)
         fields.addLayout(form)
 
-        self.with_translations = QCheckBox("同时导入已有译文（可选）")
+        self.with_translations = QCheckBox(gettext("同时导入已有译文"))
         self.with_translations.toggled.connect(self._translation_changed)
         fields.addWidget(self.with_translations)
         self.translation_fields = QWidget()
@@ -280,6 +282,9 @@ class ProjectCreationForm(QWidget):
             choice.addItem(text, value)
         return choice
 
+    def _refresh_back_icon(self, palette):
+        self.back.setIcon(tabler_icon(self.back, "arrow-left", 20, palette=palette))
+
     def _remove_selected(self):
         removed = {self.source_list.row(item) for item in self.source_list.selectedItems()}
         self.sources_changed.emit(tuple(path for index, path in enumerate(self._paths) if index not in removed))
@@ -369,7 +374,7 @@ class ProjectCreationForm(QWidget):
             self.strings_label.setEnabled(strings)
             self._sync_remove()
             self.summary.set_full_text(state.summary)
-            diagnostic = f"{state.diagnostic_code}: {state.diagnostic_message}" if state.diagnostic_code else ""
+            diagnostic = state.diagnostic_message if state.diagnostic_code else ""
             self.error.setText(diagnostic)
             self.error.setToolTip(diagnostic)
             update_accessible_state(self.error, diagnostic or "当前没有工程创建错误")

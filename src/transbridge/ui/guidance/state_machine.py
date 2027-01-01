@@ -74,14 +74,12 @@ _TEMPLATES = {
         "最近一次任务未完成。",
         GuidanceIntent(GuidanceIntentId.TASK_RETRY, "修复后重试"),
         (GuidanceIntent(GuidanceIntentId.TASK_OPEN_ACTIVITY, "查看错误、日志与结果"),),
-        ("重试会重新预检并创建新的 Run ID。",),
     ),
     GuidanceKind.PARTIAL_FAILURE: _StateTemplate(
         "处理未完成的项目",
         "任务只完成了部分对象，仍有失败项需要处理。",
         GuidanceIntent(GuidanceIntentId.TASK_RETRY, "仅重试失败项"),
         (GuidanceIntent(GuidanceIntentId.TASK_OPEN_ACTIVITY, "查看成功与失败对象"),),
-        ("重试失败项前会重新预检，并使用新的 Run ID。",),
     ),
 }
 
@@ -102,7 +100,7 @@ def build_guidance_state(projection: GuidanceProjection) -> GuidanceState:
     elif projection.kind in {GuidanceKind.FAILED, GuidanceKind.PARTIAL_FAILURE} and not projection.retry_available:
         primary = GuidanceIntent(GuidanceIntentId.TASK_OPEN_ACTIVITY, "查看失败详情")
         recovery = (GuidanceIntent(GuidanceIntentId.PROJECT_OPEN, "打开所属工程"),)
-        details = ("当前任务没有可验证的重试工厂，因此不会显示虚假的重试动作。",)
+        details = ()
 
     return GuidanceState(
         context_identity=projection.context_identity,

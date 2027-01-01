@@ -1,7 +1,7 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Explicit per-entry choices for durable AI candidates and overwritten text."""
 
-from PyQt6.QtCore import QAbstractTableModel, QModelIndex, Qt
+from PyQt6.QtCore import QAbstractTableModel, QItemSelection, QItemSelectionModel, QModelIndex, Qt
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QDialog,
@@ -26,7 +26,7 @@ from .task_widget_style import configure_task_button, configure_task_host, confi
 
 _REASONS = {
     "source_changed_or_missing": "原文、上下文已变化或词条已删除",
-    "decision_stale": "当前内容已再次修改，请刷新后重新选择",
+    "decision_stale": "当前内容已再次修改，请核对后重新选择",
     "translation_stage_conflict": "当前译文或状态与任务输入不同",
 }
 
@@ -88,6 +88,7 @@ class TaskMergeDialog(QDialog):
         self.review = TaskMergeReview(ctx, directory, task_id, self, store=store)
         layout = QVBoxLayout(self)
         self.status = QLabel("正在读取已保存的结果…")
+        self.status.setTextFormat(Qt.TextFormat.PlainText)
         self.status.setWordWrap(True)
         configure_task_title(self.status, "hint")
         layout.addWidget(self.status)
@@ -96,6 +97,8 @@ class TaskMergeDialog(QDialog):
         self.table = QTableView()
         self.table.setAccessibleName("待处理的已保存结果")
         self.model = MergeRowsModel(self.review)
+        self._selection_scope = None
+        self._displayed_rows = {}
         self.table.setModel(self.model)
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
@@ -138,6 +141,12 @@ class TaskMergeDialog(QDialog):
         refresh.clicked.connect(self.review.refresh)
         self.buttons.append(refresh)
         actions.addWidget(refresh)
+        self.retry_save = QPushButton("重试保存")
+        configure_task_button(self.retry_save, primary=True)
+        self.retry_save.setToolTip("仅补存任务记录，不会再次修改译文或调用模型。")
+        self.retry_save.setAccessibleDescription(self.retry_save.toolTip())
+        self.retry_save.clicked.connect(lambda: self.review.retry_save())
+        actions.addWidget(self.retry_save)
         actions.addStretch(1)
         close = QPushButton("关闭")
         configure_task_button(close)
@@ -158,21 +167,51 @@ class TaskMergeDialog(QDialog):
 
     def _refresh(self):
         self.status.setText(
-            "正在补记已处理的合入结果…"
+            "正在保存任务记录…"
             if self.busy and self.review.confirmation_finish_pending
             else self.review.error or "处理期间再次修改的词条会保留待处理。"
         )
         if self.busy:
             self._sync_actions()
             return
+        self._refresh_rows()
+        self._sync_actions()
+
+    def _refresh_rows(self):
+        review = self.review
+        scope = (review.task_id, review.identity) if review.ctx.active_version_identity == review.identity else None
+        selection = self.table.selectionModel()
+        current = selection.currentIndex()
+        current_key = self.model.keys[current.row()] if current.isValid() else None
+        selected = self.selected_keys() if scope and scope == self._selection_scope else set()
         self.model.reset()
         self._detail(QModelIndex(), QModelIndex())
-        self._sync_actions()
+        if selected:
+            restored = QItemSelection()
+            start = None
+            for index, key in enumerate(self.model.keys):
+                if key not in selected or self._displayed_rows.get(key) != review.rows[key]:
+                    if start is not None:
+                        restored.select(start, self.model.index(index - 1, self.model.columnCount() - 1))
+                        start = None
+                    continue
+                if start is None:
+                    start = self.model.index(index, 0)
+                if key == current_key:
+                    selection.setCurrentIndex(self.model.index(index, 0), QItemSelectionModel.SelectionFlag.NoUpdate)
+            if start is not None:
+                restored.select(start, self.model.index(self.model.rowCount() - 1, self.model.columnCount() - 1))
+            selection.select(restored, QItemSelectionModel.SelectionFlag.ClearAndSelect)
+        self._selection_scope, self._displayed_rows = scope, review.rows
 
     def _sync_actions(self):
         keys = self.selected_keys()
         available = not self.busy and not self.review.shutting_down
-        can_resolve = bool(keys) and available and self.review.ctx.active_version_identity == self.review.identity
+        pending = self.review.confirmation_finish_pending
+        self.retry_save.setVisible(pending)
+        self.retry_save.setEnabled(available and pending)
+        available = available and not pending
+        can_resolve = bool(keys) and available and self.review.can_resolve
         count = len(keys)
         scope_label = f"对照区显示当前行，操作将作用于所选 {count} 项" if count > 1 else None
         self.selection_bar.update_selection(count, label=scope_label)
@@ -223,7 +262,7 @@ class TaskMergeDialog(QDialog):
             self.status.setText("正在处理任务结果，请等待处理完成后关闭。")
             return False
         if self.review.confirmation_finish_pending and not self.review.shutting_down:
-            self.review.finish_before_close(after_finish)
+            self.review.retry_save(on_success=after_finish)
             return False
         self.review.close()
         return True

@@ -277,7 +277,7 @@ def test_invalid_internal_profile_file_keeps_builtin_window_modes_available(tmp_
 
     controls.mode_custom.click()
     assert not controls.start_btn.isEnabled()
-    assert "schema_version" in controls.custom_profile_status_label.text()
-    assert "请导入有效配置" in controls.custom_profile_status_label.text()
+    assert "schema_version" not in controls.custom_profile_status_label.text()
+    assert "请新建或导入有效配置" in controls.custom_profile_status_label.text()
     window.close()
     app.processEvents()

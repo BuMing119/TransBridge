@@ -20,6 +20,9 @@ from transbridge.ui.context import CollectionSlot
 from transbridge.ui.main_window import MainWindow
 from transbridge.ui.project_view_binding import prepare_project_view
 
+_DIRECT_TRANSLATION = r"^Direct TranslationEntry\.translation mutation is deprecated"
+_DIRECT_STAGE = r"^Direct TranslationEntry\.stage mutation is deprecated"
+
 
 def _count_content_reads(monkeypatch):
     reads = []
@@ -63,7 +66,7 @@ def test_two_clean_saves_reuse_delivery_without_visiting_any_of_2000_rows(view_f
     assert saved == [(host._runtime_context, True)] * 2
     assert visits == reads == []
 
-    with pytest.warns(DeprecationWarning):
+    with pytest.warns(DeprecationWarning, match=_DIRECT_TRANSLATION):
         entries[911].translation = "unsubmitted"
     rejected = MainWindow._save_current_project(host)
     assert not rejected.is_success
@@ -78,14 +81,14 @@ def test_one_mutable_entry_invalidates_every_owner_and_reversion_becomes_clean(v
     entry = view.entries[0]
     assert not view.context.authoritative_projection_diverged()
     reads = _count_content_reads(monkeypatch)
-    with pytest.warns(DeprecationWarning):
+    with pytest.warns(DeprecationWarning, match=_DIRECT_STAGE):
         entry.stage = 9
     assert view.context.authoritative_projection_diverged()
     assert reads == [entry.identity, entry.identity]
     reads.clear()
     assert view.context.authoritative_projection_diverged()
     assert reads == []
-    with pytest.warns(DeprecationWarning):
+    with pytest.warns(DeprecationWarning, match=_DIRECT_STAGE):
         entry.stage = 3
     assert not view.context.authoritative_projection_diverged()
     assert reads == [entry.identity, entry.identity]
@@ -105,7 +108,9 @@ def test_same_collection_public_add_remove_and_replace_are_not_hidden(view_facto
     assert view.context.authoritative_projection_diverged()
     collection.remove(extra.identity)
     assert not view.context.authoritative_projection_diverged()
-    with pytest.warns(DeprecationWarning):
+    with pytest.warns(
+        DeprecationWarning, match=r"^TranslationEntryCollection\.add\(overwrite=True\) is a compatibility"
+    ):
         collection.add(replace(entry, translation="draft"))
     assert view.context.authoritative_projection_diverged()
 
@@ -137,7 +142,7 @@ def test_lagging_reader_scans_once_after_bounded_journal_overflow(view_factory, 
     entry = view.entries[1]
     collection = view.context.slots["1"].collection
     assert not view.context.authoritative_projection_diverged()
-    with pytest.warns(DeprecationWarning):
+    with pytest.warns(DeprecationWarning, match=_DIRECT_TRANSLATION):
         for index in range(JOURNAL_LIMIT + 5):
             entry.translation = str(index)
         entry.translation = ""
@@ -156,11 +161,11 @@ def test_entry_copies_do_not_inherit_collection_subscriptions(clone):
     collection = TranslationEntryCollection((entry,))
     version = collection.change_journal.version
     detached = clone(entry)
-    with pytest.warns(DeprecationWarning):
+    with pytest.warns(DeprecationWarning, match=_DIRECT_TRANSLATION):
         detached.translation = "detached"
     assert collection.change_journal.version == version
     copied_collection = TranslationEntryCollection((detached,))
-    with pytest.warns(DeprecationWarning):
+    with pytest.warns(DeprecationWarning, match=_DIRECT_STAGE):
         detached.stage = 3
     assert collection.change_journal.version == version
     assert copied_collection.change_journal.version > 1
@@ -174,7 +179,7 @@ def test_weak_entry_subscriptions_do_not_keep_a_collection_or_journal_alive():
     del collection
     gc.collect()
     assert owner() is journal() is None
-    with pytest.warns(DeprecationWarning):
+    with pytest.warns(DeprecationWarning, match=_DIRECT_TRANSLATION):
         entry.translation = "still usable"
 
 
@@ -204,7 +209,7 @@ def test_new_collection_subscribing_while_a_setter_waits_cannot_cache_a_stale_cl
     worker = Thread(target=mutate)
     snapshot = _snapshot((entry,))
     consistency = projection_consistency.ProjectionConsistency()
-    with pytest.warns(DeprecationWarning):
+    with pytest.warns(DeprecationWarning, match=_DIRECT_TRANSLATION):
         worker.start()
         try:
             assert entered.wait(1)
@@ -239,7 +244,7 @@ def test_an_edit_during_a_background_check_is_observed_before_it_returns(view_fa
     with ThreadPoolExecutor(max_workers=1) as pool:
         check = pool.submit(view.context.authoritative_projection_diverged)
         assert compared.wait(1)
-        with pytest.warns(DeprecationWarning):
+        with pytest.warns(DeprecationWarning, match=_DIRECT_TRANSLATION):
             view.entries[0].translation = "draft while checking"
         release.set()
         assert check.result(timeout=1)
@@ -281,7 +286,7 @@ def test_install_rechecks_edits_made_after_worker_preparation(view_factory, monk
         dict(ref.metadata)["nested"]["values"].append(2)
         assert journal.version == version
     else:
-        with pytest.warns(DeprecationWarning):
+        with pytest.warns(DeprecationWarning, match=_DIRECT_TRANSLATION):
             edited.translation = "unsubmitted"
         assert journal.version > version
 
@@ -296,7 +301,7 @@ def test_install_rechecks_edits_made_after_worker_preparation(view_factory, monk
     if nested:
         dict(ref.metadata)["nested"]["values"].pop()
     else:
-        with pytest.warns(DeprecationWarning):
+        with pytest.warns(DeprecationWarning, match=_DIRECT_TRANSLATION):
             edited.translation = ""
     assert not view.context.authoritative_projection_diverged()
 

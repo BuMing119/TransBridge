@@ -13,6 +13,7 @@ from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtWidgets import QApplication
 import pytest
 
+from tests.entry_mutations import update_entry
 from tests.ui.tools.ai_runtime_support import frozen_ai_request
 from tests.ui.tools.test_ai_task_session import _Context, _Persistence
 from transbridge.ai_translator.translation_entry_outcomes import TranslationEntryOutcome
@@ -543,7 +544,7 @@ def test_changed_live_inputs_or_preferences_do_not_block_frozen_task_actions(mak
     worker.publish(_outcome(worker))
     _settle(window)
     if change == "input":
-        window.session._ctx.collection.get(_key("translated")).original = "用户修改原文"
+        update_entry(window.session._ctx.collection, _key("translated"), original="用户修改原文")
     else:
         preferences["model"] = "different-model"
     if operation == "apply":

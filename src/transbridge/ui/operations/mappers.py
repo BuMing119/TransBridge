@@ -6,6 +6,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .write_retry import WriteScope
 
 from transbridge.application.preflight.operation import (
     DomainPreflightPort as DomainPreflightPort,
@@ -44,6 +48,7 @@ class OperationPlanDraft:
     expected_side_effects: tuple[str, ...] = ()
     is_batch: bool = False
     text_encoding_summary: str = ""
+    write_scope: WriteScope | None = None
 
     def __post_init__(self) -> None:
         if not self.target.strip() or not self.target_revision.strip() or not self.input_fingerprint.strip():

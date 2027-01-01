@@ -10,7 +10,13 @@ from PyQt6.QtWidgets import QApplication
 import pytest
 
 from tests.ui.operations.test_production_facade import _Clock, _Ids
-from transbridge.application.contracts import Diagnostic, OperationCounts, OperationOutcome, OperationResult
+from transbridge.application.contracts import (
+    Diagnostic,
+    DiagnosticSeverity,
+    OperationCounts,
+    OperationOutcome,
+    OperationResult,
+)
 from transbridge.application.io.operation_write import _operation_result
 from transbridge.application.tasks import CallbackThreadBackend, OwnerRef, TaskRuntime
 from transbridge.application.tasks.activity import activity_from_snapshot
@@ -64,10 +70,11 @@ def test_partial_publication_never_claims_the_file_is_complete(qapp):
             message="artifact durability uncertain (OSError)",
             manifest=None,
             backup_path="output.backup.esp",
+            retained_staging_path=None,
         ),
         "write",
     )
-    assert result.value["outcomes"][0]["status"] == "failed"
+    assert result.value["outcomes"][0]["status"] == "unknown"
     dialog, activity = _render(result)
     panel = TaskCenterPanel()
     try:
@@ -88,7 +95,7 @@ def test_partial_publication_never_claims_the_file_is_complete(qapp):
         panel.close()
 
 
-def test_batch_retry_explains_full_scope_and_preserves_recovery(qapp):
+def test_batch_result_preserves_recovery_without_recommending_full_replay(qapp):
     result = OperationResult.partial(
         {
             "outcomes": (
@@ -107,15 +114,69 @@ def test_batch_retry_explains_full_scope_and_preserves_recovery(qapp):
     dialog, _ = _render(result, batch=True)
     try:
         text = dialog._checks.text()
-        assert "已完成 1 个文件，未完整完成 1 个" in text
-        assert "全部文件，包括已完成的文件" in text
-        assert "关闭后逐个写回" in text
+        assert "已完成 1 个文件，未能导出 1 个" in text
+        assert "全部文件，包括已完成的文件" not in text
+        assert "关闭后逐个写回" not in text and "预检" not in text
         assert "恢复旧文件失败" in text and "recovery/bad" in text
         assert text.count("good.esp") == 1
-        assert "bad.esp：未完整完成" in text
+        assert "bad.esp：未能导出" in text
         assert "ROLLBACK_FAILED" in dialog._details.toPlainText()
     finally:
         dialog.close()
+
+
+@pytest.mark.parametrize("outcome", (OperationOutcome.COMPLETED, OperationOutcome.PARTIAL))
+def test_diagnostics_are_opt_in_and_business_paths_are_unchanged(qapp, outcome):
+    path = "D:/token/password-FAILED-12345678.esp"
+    failed = outcome is OperationOutcome.PARTIAL
+    result = OperationResult(
+        outcome,
+        artifact_refs=(path,),
+        counts=OperationCounts(succeeded=1, failed=int(failed)),
+        diagnostics=(
+            Diagnostic(
+                "DETAIL_34",
+                "InternalError: raw payload",
+                severity=DiagnosticSeverity.ERROR if failed else DiagnosticSeverity.WARNING,
+            ),
+        ),
+    )
+    dialog, activity = _render(result)
+    try:
+        assert path in dialog._checks.text()
+        ordinary = dialog._checks.text() + dialog._checks.accessibleDescription() + dialog._checks.toolTip()
+        assert not dialog._details.isVisible()
+        dialog._details_button.click()
+        for value in (activity.run_id, "DETAIL_34", "InternalError: raw payload"):
+            assert value not in ordinary
+            assert value in dialog._details.toPlainText()
+    finally:
+        dialog.close()
+
+
+def test_window_and_queued_worker_terminal_delivery_notify_once(qapp):
+    result = OperationResult(
+        OperationOutcome.FAILED,
+        diagnostics=(Diagnostic("WRITE_DENIED", "PermissionError"),),
+        counts=OperationCounts(failed=1),
+    )
+    dialog, activity = _render(result)
+    panel = TaskCenterPanel()
+    try:
+        dialog.set_execution_running(True)
+        published = []
+        dialog.execution_status_changed.connect(lambda status, text: published.append((status, text)))
+        dialog.execution_result_changed.emit(activity, result)
+        dialog.render_execution(activity, result)
+        panel.render_activity(activity)
+        qapp.processEvents()
+        assert published == [("failed", dialog._checks.text())]
+        assert "PermissionError" not in published[0][1]
+        assert panel._current.count() == 1 and panel._current.item(0).text().endswith("失败")
+        assert panel._reason.property("tbStatusId") != "error"
+    finally:
+        dialog.close()
+        panel.close()
 
 
 def test_completed_task_center_state_is_localized_and_not_partial(qapp):

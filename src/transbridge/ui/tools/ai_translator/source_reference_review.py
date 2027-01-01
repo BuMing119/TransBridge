@@ -7,6 +7,7 @@ from transbridge.ai_translator.translation_entry_outcomes import TranslationEntr
 from transbridge.application.contracts import RequestContext
 from transbridge.application.io.identity import Provenance
 from transbridge.application.io.mutation import ChangeSet, EntryPatch, MutationStatus
+from transbridge.application.security.diagnostic_logging import diagnostic_credentials
 from transbridge.application.translation.entry_alias import ai_entry_id, ai_entry_key
 from transbridge.application.translation.postprocess import PostProcessCandidate
 from transbridge.application.translation.proofread_stage import ProofreadStage
@@ -77,12 +78,16 @@ def review_source_references(executor, task, references, evidence):
         entry.identity: references[ai_entry_key(entry)] for entry in task.entries if ai_entry_key(entry) in references
     }
     run_directory = getattr(executor.request, "recovery_directory", None)
-    store = WorkflowLogStore(
-        task.esp_path,
-        workflow="reference_review",
-        max_concurrent=executor.config.max_concurrent,
-        log_base=None if run_directory is None else run_directory / "logs",
-    )
+    with diagnostic_credentials(getattr(executor.config, "api_key", "")):
+        store = WorkflowLogStore(
+            task.esp_path,
+            workflow="补充校对",
+            run_id=run_id,
+            source_key=task.key,
+            max_concurrent=executor.config.max_concurrent,
+            log_base=None if run_directory is None else run_directory / "logs",
+        )
+    store.status = "failed"
     try:
         client = WorkflowLoggingLLMClient(
             LimitedLLMClient(
@@ -117,6 +122,7 @@ def review_source_references(executor, task, references, evidence):
         while not executor.stop.is_set() and not executor.pause.wait(0.05):
             pass
         if executor.stop.is_set():
+            store.status = "cancelled"
             return {}
         accepted = tuple(item for item in outcome.candidates if item.accepted)
         executor.progress(task.key, "term_closure_finalize", 0, len(accepted), "正在核对并写入补充校对结果")
@@ -162,6 +168,11 @@ def review_source_references(executor, task, references, evidence):
         for diagnostic in outcome.diagnostics:
             executor.log(task.key, f"综合校对：{diagnostic.message}")
         executor.progress(task.key, "term_closure_finalize", len(accepted), len(accepted), "补充校对结果已写入任务草稿")
+        store.status = "completed" if len(accepted) == len(candidates) else "partial"
+        if store.group is not None:
+            from .workflow_outcomes import log_translations
+
+            log_translations(store.group, result.values())
         return result
     finally:
         store.close()

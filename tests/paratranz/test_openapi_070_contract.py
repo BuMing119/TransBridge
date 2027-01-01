@@ -11,6 +11,7 @@ import pytest
 import requests
 from requests.adapters import BaseAdapter
 
+from transbridge.application.ports.paratranz import ExternalServiceError
 from transbridge.paratranz.api import (
     ParatranzFileLabelsAPI,
     ParatranzFilesAPI,
@@ -72,6 +73,58 @@ def _assert_request(wire, method, path, *, params=None, payload=None):
         assert json.loads(request.body) == payload
     else:
         assert request.body is None
+
+
+@pytest.mark.parametrize("operation", ["send", "list", "conversation"])
+def test_mail_errors_exclude_all_remote_echoes(wire_api, operation):
+    private = "private content"
+    body = json.dumps({"id": private, "code": private, "message": private}).encode()
+    api, wire = wire_api(ParatranzMailsAPI, responses=[(403, body, {"X-Request-ID": private})])
+    with pytest.raises(ExternalServiceError) as caught:
+        if operation == "send":
+            api.send_mail(14, private)
+        elif operation == "conversation":
+            api.get_conversation(14)
+        else:
+            api.list_mails()
+    assert len(wire.requests) == 1
+    assert caught.value.status == 403
+    assert private not in str(caught.value)
+
+
+@pytest.mark.parametrize("operation", ["mail", "reply", "delete", "edit"])
+@pytest.mark.parametrize("status", [307, 503])
+def test_unconfirmed_writes_do_not_replay_after_failure_or_redirect(wire_api, operation, status):
+    cls = {
+        "mail": ParatranzMailsAPI,
+        "reply": ParatranzIssuesAPI,
+        "delete": ParatranzFilesAPI,
+        "edit": ParatranzIssuesAPI,
+    }
+    api, wire = wire_api(cls[operation], responses=[(status, b"", {"Location": "/api/other"}), (200, b"{}", {})])
+    with pytest.raises(ExternalServiceError) as caught:
+        if operation == "mail":
+            api.send_mail(14, "private")
+        elif operation == "reply":
+            api.reply_issue(9, 17, "reply")
+        elif operation == "delete":
+            api.delete_file(9, 17)
+        else:
+            api.update_issue(9, 17, {"status": 1})
+    assert caught.value.status == status
+    assert len(wire.requests) == 1
+
+
+@pytest.mark.parametrize("cls", [ParatranzMailsAPI, ParatranzIssuesAPI])
+def test_accepted_for_processing_is_not_confirmation_of_delivery(wire_api, cls):
+    api, wire = wire_api(cls, payload={"id": 13}, status=202)
+    with pytest.raises(ExternalServiceError) as caught:
+        if cls is ParatranzMailsAPI:
+            api.send_mail(14, "private")
+        else:
+            api.reply_issue(9, 17, "reply")
+    assert caught.value.status == 202
+    assert len(wire.requests) == 1
 
 
 @pytest.mark.parametrize(

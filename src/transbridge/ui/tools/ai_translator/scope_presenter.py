@@ -173,7 +173,7 @@ class ScopePresenter:
         if not overwrite:
             candidates = [entry for entry in candidates if not entry.translation or entry.stage == 0]
         if not candidates:
-            return ScopeEstimate("standard", "预计：0 条（无匹配条目，请调整作用域）")
+            return ScopeEstimate("standard", "预计：0 条（无匹配条目，请调整处理范围）")
         from transbridge.ai_translator.batch_planner import BatchPlanner
 
         plan = BatchPlanner(max_tokens_per_batch=max_tokens, model=model).plan(candidates)

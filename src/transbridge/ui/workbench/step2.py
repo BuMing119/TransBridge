@@ -223,9 +223,7 @@ class Step2PreviewWidget(QWidget):
         table_layout.addWidget(self._progress)
         table_layout.addWidget(self._table, stretch=1)
         outer.addWidget(self._table_surface, stretch=1)
-        self._inline_edits = InlineEditController(
-            self._ctx, self._table, refresh_entry=self._refresh_changed_entry, parent=self
-        )
+        self._inline_edits = InlineEditController(self._ctx, self._table, parent=self)
         outer.addWidget(self._inline_edits.view)
 
         # 底部计数与编辑快捷键提示。模型包含全部条目，视图只绘制可见行。
@@ -615,7 +613,6 @@ class Step2PreviewWidget(QWidget):
             parent=self,
             clicked_entry=entry,
             reset=reset,
-            after_reset=self._refresh_after_reset,
             terminology_active=self._table.terminology_profile_active,
             label_options=self._labels.menu_options(reset.scope, self._entries),
             on_stage_change=lambda stage: self._on_stage_change(
@@ -623,15 +620,6 @@ class Step2PreviewWidget(QWidget):
             ),
             on_dictionary_lookup=self.dictionary_lookup_requested.emit,
         )
-
-    def _refresh_stage_summary(self) -> None:
-        self._summary = StatisticsSummary.from_entries(self._entries)
-        self._summary_view.set_summary(self._summary)
-        self._build_stage_tags()
-
-    def _refresh_after_reset(self) -> None:
-        self._refresh_stage_summary()
-        self._populate_table()
 
     def _on_bulk_stage_change(self, stage_val: int) -> None:
         def apply() -> None:
@@ -668,52 +656,14 @@ class Step2PreviewWidget(QWidget):
             selected_ids=selected_ids,
             parent=self,
         )
-        changes = action.run()
-        if not changes:
+        if not action.commit() or self._paging.collection is None or self._paging.query_ready:
             return
-        if len(changes) == 1:
-            change = changes[0]
-            self._refresh_changed_entry(
-                change.entry,
-                preferred_row=self._table.find_entry_row(preferred_row, entry_label_key(change.entry)),
-                old_stage=change.previous_stage,
-            )
-            return
-        self._refresh_stage_summary()
-        if any(
-            self._filters_view.stage_membership_changed(change.previous_stage, change.entry.stage) for change in changes
-        ):
-            self._populate_table()
-            return
-        for change in changes:
-            self._table.update_rendered_entry(change.entry)
-        self._update_count_label()
-        self._update_workflow_actions()
-
-    def _refresh_changed_entry(
-        self,
-        entry: TranslationEntry,
-        *,
-        preferred_row: int,
-        old_stage: int,
-        translation_filter_may_change: bool = False,
-    ) -> None:
-        """Refresh counters and one row; re-filter only when membership may change."""
-
-        self._refresh_stage_summary()
-        stage_membership_changed = self._filters_view.stage_membership_changed(old_stage, entry.stage)
-        needs_refilter = stage_membership_changed or (
-            translation_filter_may_change
-            and bool(
-                self._filters_view.search_translation.text().strip() or self._filters_view.search_all.text().strip()
-            )
-        )
-        if needs_refilter:
-            self._populate_table()
-            return
-        self._table.update_rendered_entry(entry, preferred_row)
-        self._update_count_label()
-        self._update_workflow_actions()
+        # Keep visible rows current while the filtered page is being recomputed.
+        first, last = self._table.viewport_rows()
+        rows = (*range(first, last + 1), preferred_row)
+        keys = (item.identity for row in rows if row >= 0 and (item := self._table.entry_at_row(row)) is not None)
+        for change in action.current_changes(keys=keys):
+            self._table.update_rendered_entry(change.entry, preferred_row=preferred_row)
 
     def _reload_projected_labels(self) -> None:
         self._labels.load_project()

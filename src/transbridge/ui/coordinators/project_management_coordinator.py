@@ -8,6 +8,8 @@ from uuid import uuid4
 
 from PyQt6.QtWidgets import QInputDialog, QMessageBox
 
+from transbridge.ui.project_feedback import project_failure
+
 
 class ProjectManagementCoordinator:
     def __init__(self, host) -> None:
@@ -92,9 +94,7 @@ class ProjectManagementCoordinator:
         self._host.show_message(f"本地工程“{name}”已删除；外部源文件已保留。")
 
     def _show_failure(self, title: str, result) -> None:
-        detail = "\n".join(f"{item.code}: {item.message}" for item in result.diagnostics)
-        self._host.show_message(detail)
-        QMessageBox.warning(self._host, title, detail)
+        QMessageBox.warning(self._host, title, project_failure(result, "无法确认工程的最新状态，请检查本地工程列表。"))
 
 
 __all__ = ["ProjectManagementCoordinator"]

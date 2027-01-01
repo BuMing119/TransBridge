@@ -11,6 +11,8 @@ import threading
 import time
 from typing import TextIO
 
+from transbridge.application.local_logs.protection import plain_file
+
 _logger = logging.getLogger(__name__)
 
 
@@ -34,6 +36,7 @@ class WorkflowLogWriter:
         directory: Path,
         *,
         max_open_files: int,
+        exclusive: bool = False,
         max_pending_bytes: int = 4 * 1024 * 1024,
         flush_bytes: int = 64 * 1024,
         flush_interval: float = 0.1,
@@ -43,6 +46,7 @@ class WorkflowLogWriter:
         if max_pending_bytes < 4:
             raise ValueError("log writer must have room for a UTF-8 character")
         self._directory = directory
+        self._exclusive = exclusive
         self._max_open_files = max_open_files
         self._max_pending_bytes = max_pending_bytes
         self._flush_bytes = min(flush_bytes, max_pending_bytes)
@@ -67,6 +71,13 @@ class WorkflowLogWriter:
     def pending_bytes(self) -> int:
         with self._condition:
             return self._pending_bytes
+
+    @property
+    def written_files(self) -> list[str]:
+        """Return only channels opened by this writer, after its close barrier."""
+        if not self._finished.is_set():
+            raise RuntimeError("Wait for the workflow log writer to close")
+        return sorted(f"{channel}.log" for channel in self._written)
 
     def write(self, channel: str, text: str) -> None:
         # Serialize one write's fragments without keeping the queue lock while
@@ -193,14 +204,19 @@ class WorkflowLogWriter:
                 if len(self._handles) >= self._max_open_files:
                     _, oldest = self._handles.popitem(last=False)
                     oldest.close()
-                handle = (self._directory / f"{channel}.log").open(
-                    "a" if channel in self._written else "w", encoding="utf-8"
-                )
+                path = self._directory / f"{channel}.log"
+                if channel in self._written:
+                    if self._exclusive:
+                        plain_file(path)
+                    mode = "a"
+                else:
+                    mode = "x" if self._exclusive else "w"
+                handle = path.open(mode, encoding="utf-8", newline="")
                 self._handles[channel] = handle
-                self._written.add(channel)
             self._handles.move_to_end(channel)
             handle.write("".join(parts))
             handle.flush()
+            self._written.add(channel)
         with self._condition:
             self._pending_bytes -= size
             self._condition.notify_all()

@@ -132,7 +132,7 @@ class MembersTab(QWidget):
         w = ApiWorker(ParaTranzOperation(config, _fetch))
         w.result.connect(_on_done)
         w.error.connect(
-            lambda e: QMessageBox.warning(self, "加载失败", f"{e}\n\n点击“刷新”重试。") if self._gen == gen else None
+            lambda e: QMessageBox.warning(self, "加载失败", f"{e}\n可用“刷新”重新加载。") if self._gen == gen else None
         )
         w.start()
         self._workers.append(w)
@@ -219,10 +219,10 @@ class MembersTab(QWidget):
             api = ParatranzMembersAPI(token=config.token, config=config)
             return api.add_member(pid, uid, perm)
 
-        w = ApiWorker(ParaTranzOperation(config, _add))
+        w = ApiWorker(ParaTranzOperation(config, _add, write_target="成员是否已添加"))
         w.result.connect(lambda _: self.load_members() if self._context_gen == context_gen else None)
         w.error.connect(
-            lambda e: QMessageBox.critical(self, "添加失败", e) if self._context_gen == context_gen else None
+            lambda e: QMessageBox.warning(self, "添加成员", e) if self._context_gen == context_gen else None
         )
         w.start()
         self._workers.append(w)
@@ -249,10 +249,10 @@ class MembersTab(QWidget):
             api = ParatranzMembersAPI(token=config.token, config=config)
             return api.delete_member(pid, member_id)
 
-        w = ApiWorker(ParaTranzOperation(config, _remove))
+        w = ApiWorker(ParaTranzOperation(config, _remove, write_target="成员是否已移除"))
         w.result.connect(lambda _: self.load_members() if self._context_gen == context_gen else None)
         w.error.connect(
-            lambda e: QMessageBox.critical(self, "移除失败", e) if self._context_gen == context_gen else None
+            lambda e: QMessageBox.warning(self, "移除成员", e) if self._context_gen == context_gen else None
         )
         w.start()
         self._workers.append(w)

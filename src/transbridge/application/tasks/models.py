@@ -95,6 +95,8 @@ class JobSpec:
     config_digest: str | None = None
     capabilities: JobCapabilities = field(default_factory=JobCapabilities)
     metadata: tuple[tuple[str, str], ...] = ()
+    # A live task can have a more specific name than its public and persisted summary.
+    activity_title: str = field(default="", repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not self.job_type.strip():

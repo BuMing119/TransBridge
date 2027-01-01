@@ -83,6 +83,27 @@ def _process_until(predicate, timeout: float = 2.0) -> None:
     assert predicate()
 
 
+def test_model_list_and_download_errors_are_inline_without_exception_details(tmp_path, monkeypatch):
+    app = _app()
+    store = _FakeStore(tmp_path)
+    dialog = EmbeddingModelManagerDialog(store)
+
+    def fail(*args, **kwargs):
+        raise OSError("private-canary")
+
+    monkeypatch.setattr(store, "download", fail)
+    dialog._download_button.click()
+    _process_until(lambda: dialog._worker is None)
+    assert "下载失败" in dialog._status.text() and "canary" not in dialog._status.text()
+    assert dialog._download_button.isEnabled()
+    monkeypatch.setattr(store, "list_models", fail)
+    dialog.refresh_models()
+    assert "无法读取模型列表" in dialog._status.text() and "canary" not in dialog._status.text()
+    assert not dialog._download_button.isEnabled()
+    dialog.close()
+    app.processEvents()
+
+
 def test_local_guide_explains_degraded_behavior_and_reject_means_disable() -> None:
     app = _app()
     dialog = LocalEmbeddingGuideDialog()

@@ -322,8 +322,8 @@ def test_model_manager_reports_an_invalid_catalog_without_opening_dialog() -> No
     ):
         assert controller.manage_models() is False
 
-    assert "配置无效" in critical.call_args.args[2]
-    assert "bad catalog" in critical.call_args.args[2]
+    assert "请检查目录设置和访问权限" in critical.call_args.args[2]
+    assert "bad catalog" not in critical.call_args.args[2]
     parent.close()
     app.processEvents()
 

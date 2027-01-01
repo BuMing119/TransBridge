@@ -111,7 +111,7 @@ def test_collection_revision_context_and_close_isolate_in_flight_results(change)
     assert not coordinator.projection
     if change == "context":
         assert not coordinator.pending
-        assert "上下文已变化" in coordinator.message
+        assert "翻译版本已变化" in coordinator.message and "请刷新" not in coordinator.message
     if change == "collection":
         wait_until(lambda: len(pool.calls) == 2)
         pool.calls[1].run()
@@ -136,7 +136,10 @@ def test_worker_failure_is_visible_and_retry_can_finish(monkeypatch):
     monkeypatch.setattr(ProfileEntryProjector, "project_input", fail)
     pool.calls[0].run()
     wait_until(lambda: not coordinator.pending)
-    assert "broken input" in coordinator.message
+    assert "broken input" not in coordinator.message
+    assert "预览失败" in coordinator.message and not coordinator.write_ready
+    with pytest.raises(RuntimeError, match="预览失败"):
+        coordinator.capture_projector()
     assert not coordinator.projection
     monkeypatch.setattr(ProfileEntryProjector, "project_input", original)
     coordinator.set_profile(profile)
@@ -275,6 +278,6 @@ def test_real_app_context_revision_change_rejects_frozen_old_text(monkeypatch, w
         coordinator._capture_batch()
     assert not coordinator.pending
     assert not coordinator.projection
-    assert changed and "上下文已变化" in changed[-1]
+    assert changed and "翻译版本已变化" in changed[-1] and "请刷新" not in changed[-1]
     owner.close()
     context.close_projection()

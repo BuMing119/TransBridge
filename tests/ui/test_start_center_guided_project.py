@@ -137,7 +137,7 @@ def test_guided_create_chains_commit_after_async_prepare() -> None:
 def test_guided_create_only_exposes_prepare_diagnostic_when_validation_fails() -> None:
     commands = _Commands()
     commands.prepare_create = lambda _request, _context: OperationResult.failed(
-        DomainError(ErrorCategory.PREREQUISITE, "PROJECT_SOURCE_PARSE_FAILED", "插件无法解析。")
+        DomainError(ErrorCategory.PREREQUISITE, "PROJECT_SOURCE_PARSE_FAILED", "private parser detail")
     )
     coordinator = GuidedProjectCoordinator(commands, "gui-context")
     coordinator.begin("D:/mods/broken.esp")
@@ -147,7 +147,7 @@ def test_guided_create_only_exposes_prepare_diagnostic_when_validation_fails() -
     assert commands.committed == []
     assert coordinator.state.phase is GuidedDraftPhase.FAILED
     assert coordinator.state.diagnostic_code == "PROJECT_SOURCE_PARSE_FAILED"
-    assert coordinator.state.diagnostic_message == "插件无法解析。"
+    assert coordinator.state.diagnostic_message == "无法解析来源文件，请检查文件是否完整、格式是否正确。"
 
 
 def test_draft_primary_button_is_always_one_confirm_action() -> None:
@@ -219,6 +219,7 @@ def test_edit_after_preview_discards_token_and_preserves_draft_after_failure() -
     assert coordinator.state.phase is GuidedDraftPhase.FAILED
     assert coordinator.state.project_name == "Empty"
     assert coordinator.state.diagnostic_code == "PROJECT_NAME_CONFLICT"
+    assert "更改工程名称" in coordinator.state.diagnostic_message
 
 
 def test_commit_failure_requires_a_fresh_preview_but_keeps_editable_input() -> None:
@@ -578,6 +579,7 @@ def test_returning_to_landing_keeps_restore_error_until_another_project_opens() 
     controller.show_recovery_failed("PROJECT_MISSING", "工程已移动")
     controller.resume_landing()
     assert "工程已移动" in view._status_label.accessibleDescription()
+    assert "PROJECT_MISSING" not in view._status_label.accessibleDescription()
     context.project_name = "另一份工程"
     context.active_project_id = "other"
     controller.resume_landing()
@@ -648,7 +650,7 @@ def test_start_center_controller_reports_new_window_launch_failure() -> None:
 
     view.open_recent_in_new_window_requested.emit("D:/other.json")
 
-    assert messages == ["PROJECT_WINDOW_LAUNCH_FAILED: 操作系统未能启动新窗口。"]
+    assert messages == ["无法在新窗口打开工程。可以在当前窗口选择“打开已有工程…”。"]
     view.close()
 
 
@@ -667,7 +669,7 @@ def test_creation_capability_remains_disabled_after_landing_rerender() -> None:
     assert not view.choose_plugin_button.isEnabled()
     assert not view._empty_button.isEnabled()
     assert view._open_button.isEnabled()
-    assert view.choose_plugin_button.toolTip() == "建项服务不可用"
+    assert view.choose_plugin_button.toolTip() == "当前无法新建工程。"
     view.close()
 
 

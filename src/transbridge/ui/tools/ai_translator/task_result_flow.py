@@ -3,9 +3,19 @@
 
 from __future__ import annotations
 
+from enum import Enum, auto
+import logging
+
 from transbridge.application.translation.result_merge import ResultMergePlan
 
 from .task_result_preparation import prepare_application, prepare_merge_receipt, prepare_outcomes
+
+
+class ApplicationFailure(Enum):
+    PREPARING = auto()
+    SAVING_RESULTS = auto()
+    UNCONFIRMED = auto()
+    FINALIZING = auto()
 
 
 class TaskResultFlow:
@@ -203,7 +213,7 @@ class TaskResultFlow:
             run.result_preparation.start(
                 lambda: save_recovery_results(run.recovery.store, run.recovery.record["task_id"], ledger),
                 on_success=durable,
-                on_error=run._apply_failed,
+                on_error=lambda error: run._apply_failed(error, ApplicationFailure.SAVING_RESULTS),
             )
         else:
             durable(None)
@@ -220,7 +230,7 @@ class TaskResultFlow:
                 run.completion.applied(selected, prepared=True)
                 return
             options = dict(
-                on_success=lambda result: self.applied(selected, result),
+                on_success=self.applied,
                 on_error=run._apply_failed,
                 validate=run._require_current,
             )
@@ -231,25 +241,32 @@ class TaskResultFlow:
         run._record()
         run.changed.emit()
 
-    def applied(self, selected, result=None):
+    def applied(self, result):
         run = self.run
+
+        def unconfirmed(error):
+            run._apply_failed(error, ApplicationFailure.UNCONFIRMED)
+
         if not isinstance(result, ResultMergePlan):
-            raise TypeError("合入未返回有效回执；任务成果已保留。")
-        ledger = run.entries.freeze()
+            unconfirmed("Missing or invalid merge receipt")
+            return
 
         def delivered(value):
             run.entries = value
             try:
                 run.completion.applied(selected, prepared=True)
             except Exception as exc:
-                run._apply_failed(str(exc))
-
-        selected = {row.entry_key for row in result.applied} | set(result.unchanged_keys)
+                run._apply_failed(str(exc), ApplicationFailure.FINALIZING)
 
         def prepare():
             return prepare_merge_receipt(ledger, result)
 
-        run.result_preparation.start(prepare, on_success=delivered, on_error=run._apply_failed)
+        try:
+            ledger = run.entries.freeze()
+            selected = {row.entry_key for row in result.applied} | set(result.unchanged_keys)
+            run.result_preparation.start(prepare, on_success=delivered, on_error=unconfirmed)
+        except Exception as exc:
+            unconfirmed(str(exc))
 
     def retry(self):
         run = self.run
@@ -272,9 +289,10 @@ class TaskResultFlow:
                 self.start(tasks)
 
             run.session.retry_entries_async(keys, on_success=ready, on_error=run._prepare_failed)
-        except Exception as exc:
+        except Exception:
+            logging.getLogger(__name__).exception("Could not retry AI task %s", run.request.run_id)
             run.preparing = False
-            run.status = f"无法重试：{exc}"
+            run.status = "未能开始重试，请核对工程版本和当前任务状态。"
             run.state = "error"
             run.logged.emit("重试未能开始")
             run._record()

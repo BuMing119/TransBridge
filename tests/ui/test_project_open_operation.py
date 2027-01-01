@@ -12,6 +12,7 @@ from PyQt6.QtCore import QThread, QTimer
 from PyQt6.QtWidgets import QApplication
 import pytest
 
+from tests.ui.test_project_creation_reuse import _until, shared_plugin_window as _shared_plugin_window
 from transbridge.application.contracts import DomainError, ErrorCategory, OperationResult
 from transbridge.application.projections import ProjectionSnapshot, ProjectionStore
 from transbridge.application.projects import DirtyDecision
@@ -21,6 +22,7 @@ from transbridge.ui.coordinators import project_open_operation as operation_modu
 from transbridge.ui.projection_types import CollectionSlot
 
 _APP = QApplication.instance() or QApplication([])
+shared_plugin_window = _shared_plugin_window
 
 
 def _wait_until(predicate, timeout=3):
@@ -311,13 +313,153 @@ def test_worker_start_failure_restores_previous_view_and_releases_token(opening,
     assert opening.host.failures[0][0] == "PROJECT_OPEN_FAILED"
 
 
-def test_save_failure_stops_open_before_reading_the_target_sources(opening):
+def test_late_install_cannot_disable_a_newer_valid_workbench(opening):
+    case = opening
+    case.release.set()
+    assert case.start()
+    assert case.operation.worker.wait(2000)
+    context = case.context
+    assert context.finish_project_open(case.operation.token)
+    token = context.begin_project_open()
+    snapshot = _snapshot("latest")
+    case.store.rebuild(snapshot)
+    assert context.install_project_open(token, snapshot, (("latest", case.old_slot),))
+    assert context.finish_project_open(token)
+    case.host.workbench.setEnabled(True)
+    _wait_until(lambda: case.host.project_open_worker is None)
+    assert context.project_name == "latest" and context.active_key == "latest"
+    assert not context.project_view_failed and case.host.workbench.enabled
+    assert not case.host.failures and not case.host.successes
+
+
+def test_late_callback_can_repair_a_newer_empty_failed_view_without_replaying_open(shared_plugin_window, monkeypatch):
+    case = shared_plugin_window
+    window, context = case.window, case.window.context
+    path = case.services.projects.path_for(case.services.project_lifecycle.active.project_ref)
+    window.project_coordinator.open_project_path(path)
+    assert window.project_open_worker.wait(5000)
+    assert context.finish_project_open(context.project_open_generation)
+    newer = context.begin_project_open()
+    for key in tuple(context.slots):
+        context.remove_slot(key)
+    context.project_view_failed = True
+    assert context.finish_project_open(newer)
+    activations = []
+    monkeypatch.setattr(window.current_project_opener, "activate", lambda *args, **_: activations.append(args))
+    _until(lambda: window.project_open_worker is None)
+    assert not activations and not context.project_view_failed and window.workbench.isEnabled()
+    assert next(iter(context.collection)).translation == "Project A translation"
+
+
+@pytest.mark.parametrize("permanent", [False, True])
+def test_paged_install_reloads_once_without_reactivating(shared_plugin_window, monkeypatch, permanent):
+    case = shared_plugin_window
+    window = case.window
+    opener = window.current_project_opener
+    activate = opener.activate
+    install = window.context.install_project_open
+    activations, installs, failures = [], [], []
+
+    def observe(*args, **kwargs):
+        activations.append(args)
+        return activate(*args, **kwargs)
+
+    def race(*args, **kwargs):
+        installs.append(args[0])
+        if permanent or len(installs) == 1:
+            return False
+        return install(*args, **kwargs)
+
+    monkeypatch.setattr(opener, "activate", observe)
+    monkeypatch.setattr(window.context, "install_project_open", race)
+    monkeypatch.setattr(operation_module.QMessageBox, "warning", lambda *args: failures.append(args))
+    path = case.services.projects.path_for(case.services.project_lifecycle.active.project_ref)
+    window.project_coordinator.open_project_path(path)
+    _until(lambda: window.project_open_worker is None)
+    assert len(activations) == 1 and len(installs) == 2
+    assert window.context.project_view_failed is permanent
+    assert window.workbench.isEnabled() is not permanent
+    assert len(failures) == int(permanent)
+    assert next(iter(window.context.collection)).translation == "Project A translation"
+
+
+def test_restore_committed_variant_is_read_only_even_with_new_edits(shared_plugin_window, monkeypatch):
+    window = shared_plugin_window.window
+    entry = next(iter(window.context.collection))
+    assert window.context.update_projected_entry(entry.identity, translation="unsaved draft", stage=1).is_success
+    activations, completed = [], []
+    opener = window.current_project_opener
+    activate = opener.activate
+
+    def observe(*args, **kwargs):
+        activations.append(args)
+        return activate(*args, **kwargs)
+
+    monkeypatch.setattr(opener, "activate", observe)
+    monkeypatch.setattr(operation_module.QMessageBox, "warning", lambda *_: None)
+    window.project_coordinator.restore_active_sources(on_restored=lambda: completed.append(True))
+    _until(lambda: window.project_open_worker is None)
+    assert not activations and completed == [True]
+    assert window.context.dirty
+    assert next(iter(window.context.collection)).translation == "unsaved draft"
+
+
+@pytest.mark.parametrize("shared_plugin_window", [False], indirect=True)
+def test_created_project_recovers_from_failed_hydration_without_creating_again(shared_plugin_window, monkeypatch):
+    case = shared_plugin_window
+    window = case.window
+    guided = window.start_center_controller.guided_project
+
+    def fail(*_args):
+        raise ValueError("private technical reason")
+
+    monkeypatch.setattr("transbridge.ui.coordinators.project_creation_operation.prepare_project_slots", fail)
+    guided.begin_sources((str(case.plugin),))
+    guided.set_project_name("Recovered")
+    window.start_center._draft_primary.click()
+    _until(lambda: not guided.state.in_flight and window.project_open_worker is None)
+    assert len(case.services.project_catalog.list_projects().projects) == 1
+    assert not window.context.project_view_failed
+    assert window.context.project_name == "Recovered"
+    assert next(iter(window.context.collection)).original == "Original"
+
+
+@pytest.mark.parametrize("permanent", [False, True])
+def test_paged_read_retries_once_preserving_current_translation(shared_plugin_window, monkeypatch, permanent):
+    from transbridge.ui.workbench import project_paging
+
+    window = shared_plugin_window.window
+    paging = window.workbench.preview._paging
+    _until(lambda: paging.resident_ready)
+    read = project_paging.load_resident_rows
+    reads, feedback = [], []
+
+    def fail(rows, cancelled):
+        reads.append(True)
+        if permanent or len(reads) == 1:
+            raise OSError("private page data")
+        return read(rows, cancelled)
+
+    monkeypatch.setattr(project_paging, "load_resident_rows", fail)
+    paging.error_changed.connect(feedback.append)
+    paging.refresh(None)
+    paging.refresh(window.context.collection)
+    _until(lambda: paging.resident_ready or any(feedback))
+    assert len(reads) == 2
+    assert paging.resident_ready is not permanent
+    assert len(list(filter(None, feedback))) == int(permanent)
+    assert "private page data" not in "".join(feedback)
+    assert next(iter(window.context.collection)).translation == "Project A translation"
+
+
+@pytest.mark.parametrize("with_diagnostic", [True, False])
+def test_save_failure_stops_open_before_reading_the_target_sources(opening, with_diagnostic):
     case = opening
     saves = []
 
     def save(context, *, expected_active_signature):
         saves.append((context, expected_active_signature))
-        return _failure()
+        return _failure() if with_diagnostic else SimpleNamespace(is_success=False, diagnostics=())
 
     case.host.project_commands = SimpleNamespace(save=save)
     assert case.operation.start(
@@ -333,4 +475,5 @@ def test_save_failure_stops_open_before_reading_the_target_sources(opening):
     assert case.context.active_slot is case.old_slot
     assert not case.context.project_opening
     assert not case.host.current_project_opener.committed
-    assert case.host.failures[0] == ("UNAVAILABLE", "source unavailable")
+    code = "UNAVAILABLE" if with_diagnostic else "PROJECT_OPEN_FAILED"
+    assert case.host.failures[0] == (code, "当前工程未能保存，尚未切换。请先重试保存。")

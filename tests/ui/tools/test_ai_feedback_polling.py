@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from PyQt6.QtCore import pyqtSignal
 import pytest
 
+from tests.entry_mutations import update_entries
 from tests.ui.tools import test_unified_task_progress as support
 from transbridge.ai_translator.translation_entry_outcomes import TranslationEntryOutcome
 from transbridge.application.translation.ai_request_budget import AiRequestBudgetSnapshot
@@ -96,8 +97,7 @@ def test_finished_drains_last_values_once_and_preserves_save_and_cancel(make_win
     worker.completed.connect(lambda outcomes: seen.append("completed"))
     outcomes = []
     for task in session.tasks:
-        for entry in task.collection:
-            entry.translation = "保存的合成译文"
+        edited = update_entries(task.collection, ((entry, {"translation": "保存的合成译文"}) for entry in task.entries))
         outcomes.append(
             SourceOutcome(
                 task,
@@ -106,7 +106,7 @@ def test_finished_drains_last_values_once_and_preserves_save_and_cancel(make_win
                         entry.identity: TranslationEntryOutcome(
                             entry.identity, "succeeded", entry.translation, entry.stage
                         )
-                        for entry in task.entries
+                        for entry in edited
                     }
                 ),
             )

@@ -149,14 +149,14 @@ class MessageToast(QFrame):
         index = self.history.currentIndex()
         if not 0 <= index < len(self._failures):
             return
-        retry = self._failures[index].retry
-        if retry is not None:
+        failure = self._failures[index]
+        if failure.retry is not None:
             self._dismiss()
             try:
-                retry()
-            except Exception as exc:  # GUI callback boundary; preserve the original error in logs.
+                failure.retry()
+            except Exception:
                 logging.getLogger(__name__).exception("Notification recovery failed")
-                self.show_message(f"重试失败：{exc}", error=True)
+                self.show_message(f"无法确认重试结果，请先核对当前内容。\n{failure.message}", error=True)
 
     def eventFilter(self, watched, event) -> bool:  # noqa: N802 - Qt override
         if watched is self.parentWidget() and event.type() in {QEvent.Type.Resize, QEvent.Type.Show}:

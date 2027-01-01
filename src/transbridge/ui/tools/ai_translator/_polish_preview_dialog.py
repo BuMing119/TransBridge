@@ -76,6 +76,8 @@ class _PolishPreviewDialog(QDialog):
         toolbar.addWidget(self._reject_all_btn)
         toolbar.addStretch()
         self._stats_lbl = QLabel()
+        self._stats_lbl.setWordWrap(True)
+        self._stats_lbl.setTextFormat(Qt.TextFormat.PlainText)
         toolbar.addWidget(self._stats_lbl)
         layout.addLayout(toolbar)
         self._table = QTableView()
@@ -142,9 +144,11 @@ class _PolishPreviewDialog(QDialog):
         self._details.show()
 
     @pyqtSlot(str)
-    def _failed(self, error):
+    def _failed(self, _error):
         self._loading = False
-        self._stats_lbl.setText(f"无法整理润色结果：{error}")
+        self._set_actions_enabled(False)
+        self._stats_lbl.setText("无法整理润色结果，尚未应用任何改动。")
+        self._stats_lbl.setAccessibleDescription(self._stats_lbl.text())
 
     def _set_actions_enabled(self, enabled):
         for button in (self._accept_all_btn, self._reject_all_btn, self._apply_btn):

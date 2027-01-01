@@ -1,7 +1,11 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Coordinate durable completion and user notifications after result publication."""
 
+import logging
+
 from PyQt6.QtCore import QObject, QTimer
+
+from .task_result_flow import ApplicationFailure
 
 
 class TaskCompletion(QObject):
@@ -77,7 +81,12 @@ class TaskCompletion(QObject):
             self.notify()
 
         def failed(error):
-            run.save_status = f"项目保存失败：{error}"
+            logging.getLogger(__name__).error("Project save failed for AI task %s: %s", run.request.run_id, error)
+            run.save_status = (
+                "项目已保存，请核对已合并的译文。"
+                if run.session.project_saved or getattr(run.session, "project_write_confirmed", False)
+                else "项目保存失败，请核对工程版本、磁盘空间和写入权限。"
+            )
             run._record()
             run.changed.emit()
             self.notify(error=str(error))
@@ -87,11 +96,39 @@ class TaskCompletion(QObject):
             options["background_validate"] = run.result_flow._validate_background
             run.session.save_translation(**options)
         except Exception as exc:
+            logging.getLogger(__name__).exception("Could not start project save for AI task %s", run.request.run_id)
             failed(str(exc))
 
+    @property
+    def has_record_error(self):
+        run = self.run
+        return bool(
+            run.records.error or run.recovery.can_retry_save or getattr(run.session, "pending_merge_record", None)
+        )
+
+    @property
+    def record_message(self):
+        run = self.run
+        if pending := getattr(run.session, "pending_merge_record", None):
+            return pending.message
+        if run.entries.index.summary.applied:
+            return "译文已合并，但任务记录未能保存。"
+        return "任务记录未能保存。"
+
     def retry_record(self):
+        run = self.run
+        if run.busy or run.shutting_down or not self.has_record_error:
+            return
         self._last_notice = None
-        self.run.records.retry()
+        if run.records.error:
+            run.records.retry()
+        run.recovery.retry_save()
+        if pending := getattr(run.session, "pending_merge_record", None):
+
+            def saved(_):
+                run.session.pending_merge_record = None
+
+            run.result_preparation.start(pending.save, on_success=saved, on_error=lambda _: run.changed.emit())
         self.notify(error=self.save_error)
 
     def notify(self, *, error="", refresh_only=False):
@@ -112,44 +149,61 @@ class TaskCompletion(QObject):
         run.changed.emit()
         if pending is None or pending[0] != run._attempt or run.shutting_down:
             return
-        notice = self.current_notice()
-        signature = (run._attempt, notice)
+        signature = (
+            run._attempt,
+            run.state,
+            run.session.project_saved,
+            run.entries.index.summary,
+            bool(self.save_error),
+            self.has_record_error,
+        )
         if signature != self._last_notice:
             self._last_notice = signature
-            run.completion_notice.emit(dict(notice, refresh_only=pending[2]))
+            run.completion_notice.emit(dict(self.current_notice(), refresh_only=pending[2]))
 
     def current_notice(self):
         run = self.run
         summary = run.entries.index.summary
         lines = []
         error = self.save_error
+        confirmed = getattr(run.session, "project_write_confirmed", False)
         if run.state in {"error", "failed"}:
-            title = "任务未启动" if run.state == "error" else "应用结果失败"
+            title = (
+                "任务未启动"
+                if run.state == "error"
+                else {
+                    ApplicationFailure.UNCONFIRMED: "合并结果待核对",
+                    ApplicationFailure.FINALIZING: "任务未能正常结束",
+                }.get(run.application_failure, "应用结果失败")
+            )
             lines.append(run.status)
         elif run.cancelled:
             title = "任务已取消"
         elif error:
-            title = "项目已保存，请检查任务成果" if run.session.project_saved else "项目保存失败"
-            lines.append(error)
+            title = "项目已保存，请检查任务成果" if run.session.project_saved or confirmed else "项目保存失败"
         elif summary.failed or summary.unapplied:
             title = "任务处理结束"
         else:
             title = "AI 任务已完成"
+        if error:
+            lines.append(run.save_status)
         if summary.applied:
             saved = "，项目已保存" if run.session.project_saved else "，项目尚未保存"
+            if confirmed and not run.session.project_saved:
+                saved = "，请核对后续编辑是否替换了部分结果"
             lines.append(f"已应用 {summary.applied:,} 条{saved}。")
         if summary.failed:
             lines.append(f"失败 {summary.failed:,} 条。")
-        if summary.unapplied:
+        if summary.unapplied and not run.merge_unconfirmed:
             lines.append(f"待合入 {summary.unapplied:,} 条。")
         if summary.review:
             lines.append(f"有疑问 {summary.review:,} 条。")
         if summary.rejected:
             lines.append(f"未采纳 {summary.rejected:,} 条。")
-        if run.records.error:
-            lines.append("任务记录保存失败。")
+        if self.has_record_error:
+            lines.append(self.record_message)
         return {
             "title": title,
             "text": "\n".join(lines) or "没有应用新结果。",
-            "error": bool(error or run.records.error or run.state in {"error", "failed"}),
+            "error": bool(error or self.has_record_error or run.state in {"error", "failed"}),
         }

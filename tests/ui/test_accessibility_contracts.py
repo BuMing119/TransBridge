@@ -187,9 +187,9 @@ def test_task_center_escape_never_stops_task_and_stop_description_names_object_a
 
     assert cancelled == []
     assert "AI 翻译 · Demo" in panel._cancel.accessibleDescription()
-    assert "保留已完成结果" in panel._cancel.accessibleDescription()
+    assert "核对已处理的内容" in panel._cancel.accessibleDescription()
     assert panel._reason.message == "AI 翻译 · Demo · 运行中"
-    assert state.run_id in panel._current.item(0).toolTip()
+    assert state.run_id not in panel._current.item(0).toolTip()
     panel.show_error("无法读取任务记录，请重试。")
     assert not panel._reason.isHidden()
     assert "请重试" in panel._reason.message
@@ -210,8 +210,9 @@ def test_safe_drop_review_enter_confirms_candidate_and_escape_dismisses_without_
     _APP.processEvents()
 
     assert dialog.focusWidget() is dialog._confirm
-    assert "对象：" in dialog._details.text()
-    assert dialog._details.text().endswith("\n下一步仅打开编辑或预检页面，取消不会改动文件。")
+    assert str(source) in dialog._details.text()
+    assert dialog._details.text().endswith("\n取消不会改动文件。")
+    assert "预检" not in dialog._details.accessibleDescription()
     QTest.keyClick(dialog, Qt.Key.Key_Return)
     dialog.accept()
 

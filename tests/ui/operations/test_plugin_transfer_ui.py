@@ -135,7 +135,7 @@ def test_transfer_preflight_is_deferred_and_submit_reuses_frozen_check(transfer_
     case.workers[-1].complete()
     assert len(parsed_paths) == 1
     assert dialog._confirm_button.isEnabled(), dialog._checks.text()
-    assert dialog._checks.text() == "✓ 预检通过"
+    assert dialog._checks.text() == "✓ 检查通过"
     assert not dialog._transfer_summary.isVisible()
     assert not dialog._checks_scroll.isVisible()
     assert "hydration" not in dialog._summary.text()

@@ -10,6 +10,8 @@ import logging
 from transbridge.application.io.identity import SourceNamespace
 from transbridge.application.ports.paratranz import ExternalServiceCategory, ExternalServiceError, ParaTranzEntry
 from transbridge.application.sync.models import RemoteEntrySnapshot
+from transbridge.application.sync_log.download import downloaded
+from transbridge.application.sync_log.scope import event, failure, file_rows
 
 from .artifact_file_reads import ARTIFACT_FILE_THRESHOLD, ArtifactFileReads
 from .download_paths import (
@@ -246,7 +248,12 @@ def _read_source_files(gateway, project_id, scope, scopes, inventory, cancellati
             key = (path, file_id)
             if key not in cache:
                 rows = _read_file(gateway, project_id, path, file_id, inventory, scope, scopes, relocate)
-                cache[key] = _file_entries(rows, file_id, scope.namespace, project_id)
+                try:
+                    cache[key] = _file_entries(rows, file_id, scope.namespace, project_id)
+                except (TypeError, ValueError):
+                    file_rows("rejected_rows", rows, file_id, source_id=scope.source_id, path=path)
+                    raise
+                downloaded(scope.source_id, path, file_id, rows, cache[key])
             entries = cache[key]
             for entry in entries:
                 if entry.external_ref is not None:
@@ -260,6 +267,7 @@ def _read_source_files(gateway, project_id, scope, scopes, inventory, cancellati
         except _SourceInventoryRefreshed:
             raise
         except Exception as exc:
+            event("download_file_error", source_id=scope.source_id, path=path, file_id=file_id, **failure(exc))
             _check_cancelled(cancellation)
             if _global_failure(exc):
                 raise

@@ -7,29 +7,35 @@ import pytest
 
 from tests.ui.tools import test_unified_task_progress as support
 from transbridge.ai_translator.activity import ActivityKind, ActivityMessage, batch_message
+from transbridge.ui.tools.ai_translator.source_execution import SourceExecutor
 from transbridge.ui.tools.ai_translator.task_activity import ActivityBatch, concise_event
 from transbridge.ui.tools.ai_translator.task_activity_panel import TaskActivityPanel
 from transbridge.ui.tools.ai_translator.task_feedback import TaskFeedback
+from transbridge.ui.tools.ai_translator.workflow_log_store import WorkflowLogStore
 
 qapp = support.qapp
 
 
 @pytest.mark.parametrize(
-    ("message", "kind", "expected"),
+    ("message", "kind"),
     [
-        ("[3] ❌ API 调用失败（12 条）: timeout https://private/key", ActivityKind.ERROR, "12 条模型请求失败"),
-        ("⚠ QualityGate 批次异常: secret", ActivityKind.WARNING, "本批校对未完成"),
-        ("[3] ↩ 6/12 条未获译文，对半拆分重试", ActivityKind.RETRY, "6/12 条未获译文"),
-        ("[3] ❌ 流式暂存结果未能持久化，将在后续运行中重试", ActivityKind.ERROR, "请检查磁盘"),
-        ("恢复记录保存失败：D:/private/data；请勿依赖退出恢复。", ActivityKind.ERROR, "暂时不要退出"),
+        ("❌ 失败与重试", ActivityKind.STAGE),
+        ("✅ 已完成", ActivityKind.ERROR),
+        ("Saved", ActivityKind.WARNING),
+        ("[3] ⚠ 模型请求失败", ActivityKind.RETRY),
     ],
 )
-def test_failures_and_fractional_retries_survive_without_exposing_diagnostics(message, kind, expected):
-    event = concise_event(message)
-    assert event is not None and event.kind == kind
-    assert expected in event and "private" not in event and "secret" not in event
-    if message.startswith("[3]"):
-        assert event.batch == 3
+def test_activity_kind_is_independent_of_language_icons_and_batch_prefixes(message, kind):
+    event = concise_event(ActivityMessage(message, kind, batch=6))
+    assert event is not None and event.kind == kind and event.batch == 6
+    assert event == message
+
+
+def test_legacy_messages_have_no_authority_over_event_kind_or_batch():
+    event = concise_event("[3] ❌ 失败，准备重试")
+    assert event.kind is ActivityKind.STAGE and event.batch is None
+    assert concise_event("[3] ❌ API 调用失败（12 条）: timeout https://private/key") is None
+    assert concise_event("恢复记录保存失败：D:/private/data") is None
 
 
 @pytest.mark.parametrize(
@@ -47,6 +53,22 @@ def test_kind_time_and_batch_survive_repeated_boundary_normalization():
     assert (normalized.kind, normalized.batch, normalized.occurred_at) == (event.kind, 7, event.occurred_at)
     assert isinstance(normalized, str)
     assert concise_event(batch_message(1, ActivityMessage("匹配耗时", ActivityKind.DETAIL))) is None
+
+
+def test_source_activity_retains_protected_detail_only_in_workflow_log(tmp_path):
+    events = []
+    executor = SimpleNamespace(config=SimpleNamespace(api_key="test-key-123456"), log=lambda *args: events.append(args))
+    store = WorkflowLogStore(None, workflow="测试", log_dir=tmp_path)
+    detail = ActivityMessage("private test-key-123456\nAuthorization: Bearer fake-123456", ActivityKind.DETAIL)
+    warning = ActivityMessage("Stage retained", ActivityKind.WARNING)
+    try:
+        SourceExecutor._activity(executor, "a", store, batch_message(3, detail))
+        SourceExecutor._activity(executor, "a", store, batch_message(3, warning))
+    finally:
+        store.close()
+    text = (tmp_path / "workflow.log").read_text(encoding="utf-8")
+    assert "[3] private" in text and "123456" not in text
+    assert events == [("a", warning)] and events[0][1].kind is ActivityKind.WARNING and events[0][1].batch == 3
 
 
 def test_compact_activity_groups_repeats_and_keeps_source_and_batch(qapp):

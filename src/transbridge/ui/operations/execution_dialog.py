@@ -27,7 +27,11 @@ class ExecutionPlanDialog(OperationPlanDialog):
         super().__init__(plan, parent)
         self._close_button = self.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Cancel)
         self._close_button.setText("取消")
-        self._checks.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self._checks.setAccessibleName(f"{self.operation_label}状态")
+        self._checks_scroll.setAccessibleName(f"{self.operation_label}结果")
+        self._checks.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse | Qt.TextInteractionFlag.TextSelectableByKeyboard
+        )
         self._checks_scroll.setFixedHeight(180)
         self._details_button = QToolButton(self)
         ComponentStyle.apply_static(self._details_button, ComponentKind.BUTTON)

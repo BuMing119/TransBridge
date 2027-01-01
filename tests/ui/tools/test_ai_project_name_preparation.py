@@ -183,7 +183,7 @@ def test_name_preparation_keeps_logs_in_its_task_run_directory(name_run):
     run.executor.prepare_names((task,))
 
     assert run.provider.counts() == {"Whiterun": 1}
-    (logs,) = (directory / "logs").glob("*_project_names_*")
+    (logs,) = (directory / "logs" / "translation").glob("*_名称准备_*")
     assert logs.is_dir() and any(logs.iterdir())
     assert not (run.root / "log").exists()
 

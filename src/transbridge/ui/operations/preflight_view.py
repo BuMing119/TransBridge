@@ -20,6 +20,7 @@ class OperationObjectStatus(StrEnum):
     FAILED = "failed"
     SKIPPED = "skipped"
     CANCELLED = "cancelled"
+    UNKNOWN = "unknown"
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,7 +45,5 @@ class OperationResultActionState:
     @property
     def failed_refs(self) -> tuple[str, ...]:
         return tuple(
-            item.object_ref
-            for item in self.objects
-            if item.status in {OperationObjectStatus.FAILED, OperationObjectStatus.CANCELLED}
+            item.object_ref for item in self.objects if item.status is OperationObjectStatus.FAILED and item.retryable
         )

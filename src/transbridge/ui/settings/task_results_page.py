@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from PyQt6.QtWidgets import QComboBox, QFormLayout, QLabel, QWidget
 
 from transbridge.application.translation.result_merge import ResultConflictPolicy
@@ -26,8 +28,9 @@ class TaskResultsSettingsPage(QWidget):
         layout.addRow("下载", self.download_policy)
         try:
             self._loaded = repository.load()
-        except Exception as exc:
-            error = QLabel(f"无法读取冲突设置：{exc}。重新打开设置后再试。", self)
+        except Exception:
+            logging.getLogger(__name__).exception("Could not load result conflict preferences")
+            error = QLabel("无法读取冲突处理设置。请检查设置文件的读取权限，再重新打开设置。", self)
             error.setWordWrap(True)
             layout.addRow(error)
             self.ai_policy.setEnabled(False)

@@ -65,7 +65,7 @@ def synchronize_translation(context, entry_key, text, drafts, parent, *, project
             (source, *(item.draft for item in selected)),
             projection=projection,
         )
-    except Exception as exc:
+    except Exception:
         logging.getLogger(__name__).exception("Matching entry synchronization failed")
-        error = str(exc)
+        error = "请核对其他词条后再试。"
     return None if error is None else f"当前词条已应用，但批量同步失败：{error}"

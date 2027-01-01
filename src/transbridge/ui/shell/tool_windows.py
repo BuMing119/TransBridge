@@ -74,9 +74,9 @@ class ToolWindows:
             if on_verified is not None and is_current():
                 on_verified(config, user)
 
-        def failed(error) -> None:
+        def failed(_error) -> None:
             if is_current():
-                self._host.show_message(f"获取用户信息失败，请检查 ParaTranz 连接设置：{error}")
+                self._host.show_message("无法获取用户信息，请在“通用设置 → ParaTranz”中验证连接。")
 
         # Apply the same connection check to authentication failures as to successful replies.
         worker = ApiWorker(_fetch_current_user, snapshot, route_http_errors=False)
@@ -100,7 +100,8 @@ class ToolWindows:
     ) -> None:
         foundation = getattr(self._host, "ui_foundation", None)
         if foundation is None:
-            self._host.show_message("通用设置当前不可用，请稍后重试。")
+            _logger.error("Settings could not open because the UI foundation is missing")
+            self._host.show_message("当前无法打开通用设置。")
             if on_verification_finished is not None:
                 on_verification_finished()
             return
@@ -110,11 +111,15 @@ class ToolWindows:
         context = getattr(self._host, "context", None)
         paratranz_config = None if context is None else context.config
         runtime = getattr(self._host, "app_runtime", None)
-        task_result_preferences = (
-            runtime.use_cases.resolve("task_result_preferences")
-            if runtime is not None and "task_result_preferences" in runtime.use_cases.names()
-            else None
-        )
+        task_result_preferences = None
+        warnings = []
+        if runtime is not None:
+            try:
+                task_result_preferences = runtime.use_cases.resolve("task_result_preferences")
+            except Exception:
+                _logger.exception("Could not load the task_result_preferences use case")
+            if task_result_preferences is None:
+                warnings.append("无法打开结果与冲突设置。")
         text_encoding_defaults = getattr(context, "text_encoding_defaults", None)
 
         saved_connection = None
@@ -125,6 +130,12 @@ class ToolWindows:
                 context.config = config
                 saved_connection = config
 
+        try:
+            llm_config = LLMConfig.load_from_file()
+        except Exception:
+            _logger.exception("Could not load AI settings")
+            llm_config = None
+            warnings.append("无法读取 AI 设置。")
         dialog = SettingsDialog(
             foundation.theme,
             foundation.config,
@@ -132,7 +143,7 @@ class ToolWindows:
             registry=foundation.registry,
             locale_service=foundation.locale,
             initial_section=initial_section,
-            llm_config=LLMConfig.load_from_file(),
+            llm_config=llm_config,
             paratranz_config=paratranz_config,
             reload_llm=LLMConfig.load_from_file,
             on_paratranz_saved=paratranz_saved,
@@ -140,6 +151,7 @@ class ToolWindows:
             text_encoding_defaults=text_encoding_defaults,
             storage_blocker=self._storage_migration_blocker,
             app_context=context,
+            section_warning="".join(warnings),
         )
         result = dialog.exec()
         if (destination := getattr(dialog, "storage_destination", None)) is not None:
@@ -181,7 +193,7 @@ class ToolWindows:
 
     def show_user(self) -> None:
         if not self._host.context.current_user:
-            self._host.show_message("请先配置 API Token")
+            self.show_config()
             return
         from transbridge.ui.paratranz.user_dialog import UserInfoDialog
 
@@ -190,11 +202,11 @@ class ToolWindows:
 
     def show_mails(self) -> None:
         if not self._host.context.current_user:
-            self._host.show_message("请先配置 API Token")
+            self.show_config()
             return
         from transbridge.ui.paratranz.mails_dialog import MailsDialog
 
-        MailsDialog(self._host.context, self._host).exec()
+        MailsDialog.for_account(self._host.context, self._host).exec()
 
     def open_ai_translator(self, *, source_keys=None, scope_preset=None) -> None:
         runtime = getattr(self._host, "app_runtime", None)
@@ -295,7 +307,8 @@ class ToolWindows:
 
     def open_history_search(self, query: str | None = None) -> None:
         if not self._has_history_search_runtime():
-            self._host.show_message("历史搜索当前不可用，请从完整桌面入口启动。")
+            _logger.error("History search requires history_search and history_search_tasks with a request context")
+            self._host.show_message("无法打开历史搜索。仍可使用词典查询。")
             return
         window_id, window = self._create_unified_search_window(
             initial_tab="history",

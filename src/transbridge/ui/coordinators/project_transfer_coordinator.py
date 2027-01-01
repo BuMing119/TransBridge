@@ -4,12 +4,17 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import datetime
+import logging
 from uuid import uuid4
 
 from PyQt6.QtCore import QObject, Qt, pyqtSignal
 from PyQt6.QtWidgets import QDialog, QFileDialog, QInputDialog, QMessageBox
 
+from transbridge.application.projects.lifecycle import SNAPSHOT_SAVE_UNCONFIRMED
+from transbridge.persistence.project_store.format import UnsupportedProjectFormat
 from transbridge.ui.foundation.components.review import style_dialog_buttons
+from transbridge.ui.project_feedback import project_failure
 from transbridge.ui.project_package_dialogs import ImportedProjectDialog, choose_project_package
 
 
@@ -90,7 +95,7 @@ class ProjectTransferCoordinator(QObject):
         return self._host.start_foreground_task(
             lambda: self._host.project_commands.save_snapshot(name.strip(), context),
             message="正在保存快照…",
-            on_result=lambda result: self._finish(result, "快照已保存"),
+            on_result=lambda result: self._finish(result, "快照已保存", fallback=SNAPSHOT_SAVE_UNCONFIRMED),
             on_finished=on_finished,
         )
 
@@ -155,9 +160,9 @@ class ProjectTransferCoordinator(QObject):
             if view_token is not None:
                 view.finish_project_open(view_token)
 
-        def failed(message):
+        def failed(_message):
             release()
-            QMessageBox.warning(self._host, "快照操作失败", message)
+            QMessageBox.warning(self._host, "无法完成历史还原", "请核对当前版本的内容和历史还原点。")
             if on_finished is not None:
                 on_finished()
 
@@ -173,8 +178,19 @@ class ProjectTransferCoordinator(QObject):
             options = {} if on_finished is None else {"on_finished": lambda _success: on_finished()}
             self._host.project_coordinator.refresh_committed_sources(token, context, view_token=view_token, **options)
 
+        def restore():
+            # Display names are scoped to this version. The restore still uses the selected snapshot identity.
+            names = {snapshot.name for snapshot in service.list(context)}
+            base = f"恢复前-{datetime.now():%Y-%m-%d %H:%M:%S}"
+            name = base
+            number = 1
+            while name in names:
+                number += 1
+                name = f"{base}（{number}）"
+            return service.restore(identity, context, backup_name=name)
+
         return self._host.start_foreground_task(
-            lambda: service.restore(identity, context, backup_name=f"恢复前-{context.run_id}"),
+            restore,
             message="正在加载快照…",
             before_start=begin,
             on_result=finished,
@@ -227,12 +243,22 @@ class ProjectTransferCoordinator(QObject):
         if not path:
             return
         if self._host.runtime_context is None:
-            self._host.show_message("工程包导入服务不可用。")
+            self._host.show_message("暂时无法导入工程包。")
             return
         context = replace(self._host.runtime_context, project_id=None, variant_id=None, run_id=uuid4().hex)
 
+        def inspect_package():
+            try:
+                return self._service("project_archive").inspect_import_conflicts(path, context)
+            except UnsupportedProjectFormat:
+                logging.getLogger(__name__).exception("Invalid or unsupported project package")
+                return None
+
         def choose_strategy(inspection) -> None:
             if self._is_closing():
+                return
+            if inspection is None:
+                self._host.show_message("无法读取工程包，请检查文件是否完整、格式是否受支持。", error=True)
                 return
             requested_name = inspection.name
             copy_on_conflict = False
@@ -270,7 +296,7 @@ class ProjectTransferCoordinator(QObject):
             )
 
         self._host.start_foreground_task(
-            lambda: self._service("project_archive").inspect_import_conflicts(path, context),
+            inspect_package,
             message="正在检查项目包…",
             on_result=choose_strategy,
         )
@@ -297,9 +323,9 @@ class ProjectTransferCoordinator(QObject):
         else:
             self._host.show_message("项目包已导入，可稍后从本地工程列表打开。")
 
-    def _finish(self, result, message):
+    def _finish(self, result, message, *, fallback="请核对当前版本的内容和历史还原点。"):
         if result.is_success:
             self._host.show_message(message)
         else:
-            detail = "\n".join(f"{item.code}: {item.message}" for item in result.diagnostics)
-            QMessageBox.warning(self._host, "快照操作失败", detail)
+            detail = project_failure(result, fallback)
+            QMessageBox.warning(self._host, "历史还原点操作未完成", detail)

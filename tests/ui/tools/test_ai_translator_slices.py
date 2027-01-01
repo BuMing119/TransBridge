@@ -216,16 +216,8 @@ def test_result_presenter_separates_pending_from_failed_polish_results() -> None
 
 
 def test_result_presenter_commits_only_accepted_polish_results() -> None:
-    class Collection:
-        def __init__(self) -> None:
-            self.updated: list[Entry] = []
-
-        def add(self, entry: Entry, *, overwrite: bool) -> None:
-            assert overwrite is True
-            self.updated.append(entry)
-
-    collection = Collection()
-    entries = [Entry("accepted", translation="old"), Entry("rejected", translation="old")]
+    entries = [TranslationEntry(key, key, "source", "old", 1, None) for key in ("accepted", "rejected")]
+    collection = TranslationEntryCollection(entries)
 
     summary = ResultPresenter().apply_decisions(
         collection,
@@ -238,18 +230,12 @@ def test_result_presenter_commits_only_accepted_polish_results() -> None:
     assert summary.accepted_entry_ids == ("accepted",)
     assert summary.rejected_entry_ids == ("rejected",)
     assert summary.failed_entry_ids == ()
-    assert [(entry.id, entry.translation) for entry in collection.updated] == [("accepted", "new")]
+    assert [(entry.id, entry.translation) for entry in collection] == [("accepted", "new"), ("rejected", "old")]
+    assert collection.get(entries[0].identity).revision == entries[0].revision.next()
+    assert collection.get(entries[1].identity) is entries[1]
 
 
 def test_result_presenter_preserves_v2_identity_envelope() -> None:
-    class Collection:
-        def __init__(self) -> None:
-            self.updated = []
-
-        def add(self, entry, *, overwrite: bool) -> None:
-            self.updated.append((entry, overwrite))
-
-    collection = Collection()
     entry = TranslationEntry(
         id="legacy",
         key="key",
@@ -259,11 +245,13 @@ def test_result_presenter_preserves_v2_identity_envelope() -> None:
         context="NPC_:FULL",
         metadata=(("owner", "test"),),
     )
+    collection = TranslationEntryCollection([entry])
 
     ResultPresenter().apply_decisions(collection, [entry], {entry.id: "new"})
 
-    updated, overwrite = collection.updated[0]
-    assert overwrite is True
+    updated = collection.get(entry.identity)
+    assert updated.revision == entry.revision.next()
+    assert updated.provenance[-1].actor == "ai-review"
     assert updated.translation == "new"
     assert updated.identity == entry.identity
     assert updated.metadata == entry.metadata

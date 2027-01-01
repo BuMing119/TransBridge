@@ -133,7 +133,10 @@ class AiTaskProgressWindow(QWidget):
             buttons.addWidget(button)
             setattr(self, name, button)
         layout.addLayout(buttons)
-        self.retry_record_button = QPushButton("重试保存任务记录")
+        self.retry_record_button = QPushButton("重试保存")
+        configure_task_button(self.retry_record_button)
+        self.retry_record_button.setToolTip("仅补存任务记录，不会再次合并译文或调用模型。")
+        self.retry_record_button.setAccessibleDescription(self.retry_record_button.toolTip())
         self.retry_record_button.clicked.connect(self.run.completion.retry_record)
         layout.addWidget(self.retry_record_button)
         self._theme = AiThemeBinding(self, theme_view, lambda _: self.sources.updateGeometry())
@@ -157,12 +160,13 @@ class AiTaskProgressWindow(QWidget):
         self.status.setText(run.status)
         self.result_summary.setText(run.result_summary)
         self.result_summary.setVisible(bool(run.result_summary))
-        self.record_status.setText(run.records.status)
-        self.record_status.setVisible(bool(run.records.status) and (bool(run.records.error) or not run.running))
+        record_error = run.completion.has_record_error
+        self.record_status.setText(run.completion.record_message if record_error else run.records.status)
+        self.record_status.setVisible(record_error or (bool(run.records.status) and not run.running))
         self.save_status.setText(run.save_status)
         self.save_status.setVisible(bool(run.save_status))
-        self.retry_record_button.setVisible(bool(run.records.error))
-        self.retry_record_button.setEnabled(not run.records.busy)
+        self.retry_record_button.setVisible(record_error)
+        self.retry_record_button.setEnabled(record_error and not run.busy and not run.shutting_down)
         current, total, pattern = run.progress
         self.bar.setRange(0, total)
         self.bar.setValue(current)
@@ -194,7 +198,7 @@ class AiTaskProgressWindow(QWidget):
         row = source_rows.get(single)
         if single is not None and self.run.state == "running" and self.run.pause_state == "running":
             label = self.rows[single].text(0)
-            if row and summary == row.phase:
+            if row and getattr(view, "show_single_phase", False):
                 self.status.setText(f"{label} · {row.phase}")
                 summary = row.detail
             else:
@@ -206,12 +210,11 @@ class AiTaskProgressWindow(QWidget):
         self.project_summary.setVisible(bool(summary))
         self.progress_count.setText(self.bar.text())
         self.progress_count.setVisible(show_bar and self.bar.maximum() > 0)
-        final_phases = {"处理结束", "已完成", "已取消", "未处理", "失败", "已失败"}
         for key, (phase, detail) in self.run.rows.items():
             progress = "—"
             fraction = None
             source = source_rows.get(key)
-            if source is not None and phase not in final_phases:
+            if source is not None and self.run.state == "running":
                 phase, detail = source.phase, source.detail
                 progress = getattr(source, "count_text", "") or (
                     f"{source.current:,} / {source.total:,}" if source.total > 0 else "—"
@@ -249,8 +252,8 @@ class AiTaskProgressWindow(QWidget):
             primary = self.save_button
         elif run.can_retry:
             primary = self.retry_button
-        elif run.records.error:
-            primary = self.retry_record_button if not run.records.busy else None
+        elif run.completion.has_record_error:
+            primary = self.retry_record_button if self.retry_record_button.isEnabled() else None
         elif run.state == "error":
             primary = self.stop_button
         elif run.records.record is not None:
@@ -316,11 +319,15 @@ class AiTaskProgressWindow(QWidget):
         record = self.run.records.record
         if record is None:
             return
+        if self.run.merge_unconfirmed:
+            record = dict(record, application_label=self.run.status)
         dialog = TaskResultDialog(
             record,
             source_key=self._selected_key(),
             theme_view=self._theme_view,
-            review_results=self._open_merge_review if self.run.recovery.record is not None else None,
+            review_results=self._open_merge_review
+            if self.run.recovery.record is not None and not self.run.merge_unconfirmed
+            else None,
         )
         self._dialogs.append(dialog)
         show_and_activate(dialog)
@@ -329,7 +336,7 @@ class AiTaskProgressWindow(QWidget):
         from .task_merge_dialog import TaskMergeDialog
 
         record = self.run.recovery.record
-        if record is None or self.run.running:
+        if record is None or self.run.running or self.run.merge_unconfirmed:
             return
         dialog = TaskMergeDialog(
             self.session._ctx,

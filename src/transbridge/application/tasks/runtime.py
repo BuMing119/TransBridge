@@ -261,7 +261,9 @@ class TaskRuntime:
             self._commit_permits[nonce] = (record.ref.run_id, record.owner, record.revision)
             return CommitPermit(record.ref.run_id, record.owner, record.revision, nonce)
 
-    def try_commit(self, permit: CommitPermit, mutation: Callable[[], None]) -> CommitResult:
+    def try_commit(
+        self, permit: CommitPermit, mutation: Callable[[], None], *, independent_member: bool = False
+    ) -> CommitResult:
         """Run a formal mutation under the same lock as cancellation arbitration.
 
         A successful mutation advances the revision, making the permit one-shot. A
@@ -299,14 +301,18 @@ class TaskRuntime:
                     mutation()
                 except BaseException as exc:  # noqa: BLE001 - consume permit and fail closed
                     previous = record.state
-                    record.state = JobState.FAILED
+                    # A batch publisher owns each file's failure receipt. Consume
+                    # its permit and return the exception without ending sibling writes.
+                    member_error = independent_member and isinstance(exc, Exception)
+                    if not member_error:
+                        record.state = JobState.FAILED
                     record.revision += 1
                     record.sequence += 1
                     record.updated_at = self._clock.now()
                     self._discard_permits(record.ref.run_id)
                     self._state_changed.notify_all()
                     event = JobEvent(
-                        event_type=JobEventType.FINISHED,
+                        event_type=JobEventType.DIAGNOSTIC if member_error else JobEventType.FINISHED,
                         snapshot=self._snapshot(record),
                         sequence=record.sequence,
                         revision=record.revision,

@@ -76,9 +76,9 @@ def prepare_parse_migrations(
             collection = candidate
             applied += count
             completed.add(field)
-        except Exception as exc:  # noqa: BLE001 - retain the source failure and continue other selected migrations
+        except Exception:  # noqa: BLE001 - retain the source failure and continue other selected migrations
             logger.exception("Parse migration failed: %s (%s)", label, path)
-            failures.append(f"{label}（{path}）：{exc}")
+            failures.append(f"请检查 {label} 的内容和格式：{path}")
     return ParseMigrationResult(collection, applied, frozenset(completed), tuple(failures))
 
 

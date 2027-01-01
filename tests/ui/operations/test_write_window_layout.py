@@ -143,7 +143,10 @@ def test_write_geometry_stays_stable_through_overwrite_and_execution(dialog, lay
     dialog.render_execution(SimpleNamespace(is_terminal=True, state=status, run_id="run"), result)
     assert_stable()
     assert dialog._checks.isVisible()
-    assert dialog._checks_scroll.verticalScrollBar().maximum() > 0
+    if failed:
+        assert _LONG_PATH not in dialog._checks.text()
+    else:
+        assert dialog._checks_scroll.verticalScrollBar().maximum() > 0
     assert dialog._progress.isVisible() is not failed
     dialog._details_button.click()
     assert_stable()

@@ -103,5 +103,5 @@ class HistoryPager(QWidget):
 
     def show_error(self, page: int, message: str, *, paginated: bool = True) -> None:
         self.show_result(page, 0, paginated=paginated)
-        self.status.setText(f"第 {page} 页加载失败，请点击查询或刷新重试。\n{message}")
+        self.status.setText(f"第 {page} 页加载失败。{message}\n可点击查询或刷新重试。")
         self.status.setToolTip(message)

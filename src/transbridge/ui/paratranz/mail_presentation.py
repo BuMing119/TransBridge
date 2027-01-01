@@ -6,9 +6,52 @@ from html.parser import HTMLParser
 
 from PyQt6.QtCore import Qt, QUrl
 from PyQt6.QtGui import QTextDocumentFragment
-from PyQt6.QtWidgets import QLabel
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QWidget
 
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
+
+
+def _user_name(user_obj, fallback_id) -> str:
+    """从嵌套的 user 对象中提取显示名，优先 nickname，次选 username。"""
+    if isinstance(user_obj, dict) and user_obj:
+        name = user_obj.get("nickname") or user_obj.get("username")
+        if name:
+            return str(name)
+    return str(fallback_id)
+
+
+def mail_contacts(mails, my_uid):
+    # 以对方用户为维度聚合为对话列表
+    seen: dict[int, dict] = {}
+    for mail in mails:
+        from_id = mail.get("from")
+        to_id = mail.get("to")
+        other_id = mail.get("uid", to_id if from_id == my_uid else from_id)
+        if type(other_id) is not int or other_id <= 0:
+            continue
+
+        # 尝试从嵌套 user 对象取显示名
+        if from_id == my_uid:
+            other_user = mail.get("toUser") or mail.get("to_user") or {}
+        else:
+            other_user = mail.get("fromUser") or mail.get("from_user") or {}
+        other_name = _user_name(mail.get("user") or other_user, other_id)
+
+        if other_id not in seen:
+            seen[other_id] = {"uid": other_id, "name": other_name, "last": mail}
+        else:
+            if mail.get("createdAt", "") > seen[other_id]["last"].get("createdAt", ""):
+                seen[other_id]["last"] = mail
+            # 用更好的名字覆盖（非纯数字）
+            if other_name != str(other_id):
+                seen[other_id]["name"] = other_name
+
+    # 按最后消息时间降序排列（最新对话靠上）
+    return sorted(
+        seen.values(),
+        key=lambda info: info["last"].get("createdAt", ""),
+        reverse=True,
+    )
 
 
 class _MailMarkup(HTMLParser):
@@ -46,6 +89,17 @@ class _MailMarkup(HTMLParser):
     def handle_data(self, data: str) -> None:
         if not self.hidden_depth:
             self.parts.append(escape(data))
+
+
+def mail_row(message: dict, *, outgoing: bool) -> QWidget:
+    wrapper = QWidget()
+    row = QHBoxLayout(wrapper)
+    if outgoing:
+        row.addStretch()
+    row.addWidget(mail_bubble(message, outgoing=outgoing))
+    if not outgoing:
+        row.addStretch()
+    return wrapper
 
 
 def mail_bubble(message: dict, *, outgoing: bool) -> QLabel:

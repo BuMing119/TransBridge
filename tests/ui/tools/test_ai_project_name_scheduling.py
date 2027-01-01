@@ -28,9 +28,9 @@ def _executor():
     )
 
 
-def _task(index):
+def _task(index, *, context="WEAP:FULL"):
     key = str(index)
-    entry = TranslationEntry(key, key, f"Name {index}", "", 0, "WEAP:FULL")
+    entry = TranslationEntry(key, key, f"Name {index}", "", 0, context)
     return SourceTask(key, key, f"{key}.esp", TranslationEntryCollection([entry]), (entry,), ())
 
 
@@ -162,8 +162,7 @@ def test_statistics_precede_term_loading_and_name_acceptance_does_not_rematch_re
 
 def test_no_names_does_not_load_terminology(monkeypatch):
     executor = _executor()
-    task = _task(0)
-    task.translate_entries[0].context = "BOOK:DESC"
+    task = _task(0, context="BOOK:DESC")
 
     def unexpected(*_):
         raise AssertionError("a task without names must not open the name term database")

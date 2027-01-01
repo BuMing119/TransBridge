@@ -1,6 +1,7 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Cancellable worker for one local embedding model download."""
 
+import logging
 from pathlib import Path
 from threading import Event
 from typing import Any
@@ -43,7 +44,9 @@ class EmbeddingDownloadWorker(QThread):
                 progress=self._report_progress,
                 cancelled=self._cancelled.is_set,
             )
-        except Exception as exc:  # UI boundary: display the store's actionable error.
+        except Exception as exc:
+            if not self.cancel_requested:
+                logging.getLogger(__name__).exception("Could not download embedding model")
             self.failed.emit(str(exc))
             return
         self.succeeded.emit(Path(path))

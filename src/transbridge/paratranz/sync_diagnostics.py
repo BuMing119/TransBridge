@@ -15,9 +15,11 @@ import logging
 from uuid import uuid4
 
 from transbridge.application.io.identity import EntryKey, ExternalEntryRef
+from transbridge.application.security.diagnostic_logging import protect_credential_echo
 from transbridge.application.security.redaction import SecretRedactor
 from transbridge.application.sync.download_review import DownloadCandidate, DownloadReviewRow
 from transbridge.application.sync.models import LocalEntrySnapshot, SyncAction, SyncOperation, SyncPlan, SyncPlanItem
+from transbridge.application.sync_log.download import sync_check
 
 from .sync_diagnostic_reasons import explain_sync_reason
 
@@ -31,6 +33,7 @@ def log_sync_diagnostics(
     project_id: int,
     local_count: int,
     stale_decisions: bool = False,
+    source=None,
 ) -> str:
     """Log one check summary and every unresolved plan item at INFO level.
 
@@ -38,6 +41,7 @@ def log_sync_diagnostics(
     refer to plan items; duplicate local occurrences are recorded separately.
     """
     check_id = f"sync-check-{uuid4().hex}"
+    sync_check(plan, project_id, check_id, source, stale_decisions)
     if not _logger.isEnabledFor(logging.INFO):
         return check_id
     unresolved = tuple(item for item in plan.items if item.action is SyncAction.CONFLICT)
@@ -201,7 +205,7 @@ def _digest(value: str) -> str:
 def _context(value: str) -> dict:
     # Redact the complete value before truncating: otherwise the preview could
     # cut a credential into a fragment that no longer matches redaction rules.
-    safe = SecretRedactor.default().redact_text(value)
+    safe = SecretRedactor.default().redact_text(protect_credential_echo(value))
     return {
         "context": safe[:_CONTEXT_PREVIEW_LIMIT],
         "context_sha256": _digest(value),
@@ -218,5 +222,5 @@ def _emit(payload: dict) -> None:
     # Redact structured field values first: final-text redaction must not consume
     # JSON quote delimiters around a context such as "token=...".
     safe = SecretRedactor.default().redact(payload)
-    message = json.dumps(safe, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    message = protect_credential_echo(json.dumps(safe, ensure_ascii=False, separators=(",", ":"), allow_nan=False))
     _logger.info(message.replace("\u0085", "\\u0085").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"))

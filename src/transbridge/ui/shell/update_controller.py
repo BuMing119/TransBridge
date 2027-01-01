@@ -18,7 +18,7 @@ from transbridge.application.update_service import ReleaseInfo, check_latest, do
 from transbridge.ui.workers import ApiWorker
 
 from .update_dialog import UpdateDialog, UpdateState
-from .update_handoff import launch_after_exit
+from .update_handoff import INSTALL_NOTICES, launch_after_exit
 
 logger = logging.getLogger(__name__)
 
@@ -61,20 +61,19 @@ class UpdateController(QObject):
         if not error_file.is_file():
             return
         try:
-            message = (
-                error_file.read_text(encoding="utf-8-sig")[:1000]
-                if error_file.stat().st_size <= 4096
-                else "安装程序未能完成。"
-            )
+            with error_file.open(encoding="utf-8-sig", errors="replace") as stream:
+                outcome = stream.read(64).strip()
             error_file.unlink()
         except OSError:
             logger.exception("Could not read the previous update result")
             return
-        QMessageBox.warning(
-            self._host,
-            "上次更新未完成",
-            f"{message or '安装程序未能完成。'}\n\n可重新点击“检查更新”，或从更新缓存目录手动运行安装包。",
-        )
+        if outcome == "cancelled":
+            return
+        message = INSTALL_NOTICES.get(outcome, "无法确认上次更新结果。请点击“检查更新”核对当前版本。")
+        log_file = error_file.parent / "install.log"
+        if log_file.is_file():
+            message += f"\n\n安装日志：{log_file}"
+        QMessageBox.warning(self._host, "上次更新结果", message)
 
     def check_automatically(self) -> None:
         if not self._checked_once:
@@ -155,7 +154,7 @@ class UpdateController(QObject):
         if self._navigation is not None:
             self._navigation.set_update_checking(False)
         if manual and not self._host.close_pending:
-            QMessageBox.warning(self._host, "检查更新失败", message)
+            QMessageBox.warning(self._host, "检查更新失败", "无法获取新版本信息。请检查网络连接，或稍后重试。")
 
     def _offer_release(self, release: ReleaseInfo) -> None:
         if self._host.close_pending:
@@ -218,7 +217,7 @@ class UpdateController(QObject):
             if self._cancel_download.is_set():
                 self._dialog.show_cancelled()
             else:
-                self._dialog.show_error(message)
+                self._dialog.show_error("未能下载并验证安装包。请检查网络连接和剩余磁盘空间后重试。")
 
     def _on_download_ready(self, installer: Path) -> None:
         if self._cancel_download.is_set() or self._host.close_pending:
@@ -287,14 +286,13 @@ class UpdateController(QObject):
             launch_after_exit(
                 installer, sha256=release.sha256, previous_pid=os.getpid(), application=Path(sys.executable)
             )
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError):
             logger.exception("Could not launch verified update installer: %s", installer)
-            message = f"无法启动更新安装程序：{exc}。请重新检查更新或手动运行已下载的安装包。"
             try:
-                (installer.parent / "last-update-error.txt").write_text(message, encoding="utf-8")
+                (installer.parent / "last-update-error.txt").write_text("launch", encoding="utf-8")
             except OSError:
                 logger.exception("Could not record update launch failure")
-            QMessageBox.warning(self._host, "更新未完成", message)
+            QMessageBox.warning(self._host, "更新未完成", INSTALL_NOTICES["launch"])
 
     def _release_worker(self, worker: ApiWorker) -> None:
         install_ready = False

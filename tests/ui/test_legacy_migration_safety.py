@@ -10,6 +10,7 @@ import pytest
 
 from tests.plugin_fixtures import write_plugin
 from tests.smart_assistant.tools import test_source_import_authority as source_fixtures
+from tests.ui.test_project_export_records import records as records_fixture
 from transbridge.application.io import legacy_migration
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
@@ -19,6 +20,7 @@ from transbridge.ui.coordinators.parse_coordinator import ParseCoordinator
 from transbridge.ui.projection_types import CollectionSlot
 
 project = source_fixtures.project
+records = records_fixture
 _APP = QApplication.instance() or QApplication([])
 
 
@@ -54,6 +56,13 @@ def _finish(host):
     _APP.processEvents()
     assert host.messages
     assert all(not worker.isRunning() for worker in host.workers)
+
+
+def _assert_rejected(host, records, code, guidance):
+    (rejection,) = records("project", "rejected")
+    assert rejection["code"] == code
+    assert any("迁移失败" in text and guidance in text for text in host.messages)
+    assert all(code not in text and "迁移完成" not in text for text in host.messages)
 
 
 def _source(project):
@@ -116,7 +125,7 @@ def test_xml_import_prepares_detached_and_commits_once(project, monkeypatch, kin
 
 
 @pytest.mark.parametrize("change", ["variant", "project_edit", "direct_edit"])
-def test_stale_xml_draft_never_overwrites_current_state(project, monkeypatch, change):
+def test_stale_xml_draft_never_overwrites_current_state(project, monkeypatch, change, records):
     entry = _source(project)
     assert project.ctx.project_commands.save(project.request).is_success
     source = _xml(project.root / "translated.xml")
@@ -142,7 +151,10 @@ def test_stale_xml_draft_never_overwrites_current_state(project, monkeypatch, ch
                 {entry.identity: ("用户编辑", 1)}, project.ctx.runtime_context
             ).is_success
         else:
-            entry.translation = "用户直接编辑"
+            with pytest.warns(
+                DeprecationWarning, match=r"^Direct TranslationEntry\.translation mutation is deprecated"
+            ):
+                entry.translation = "用户直接编辑"
         before = project.services.project_lifecycle.active.variant.snapshot()
         current = tuple(item.snapshot() for item in project.ctx.collection)
     finally:
@@ -151,11 +163,10 @@ def test_stale_xml_draft_never_overwrites_current_state(project, monkeypatch, ch
     assert project.services.project_lifecycle.active.variant.snapshot() == before
     assert tuple(item.snapshot() for item in project.ctx.collection) == current
     assert old_slot.eet_path is None
-    assert any("MIGRATION_TARGET_CHANGED" in text for text in host.messages)
-    assert not any("迁移完成" in text for text in host.messages)
+    _assert_rejected(host, records, "MIGRATION_TARGET_CHANGED", "已变化")
 
 
-def test_failed_second_xml_source_does_not_publish_first_source(project):
+def test_failed_second_xml_source_does_not_publish_first_source(project, records):
     entry = _source(project)
     good = _xml(project.root / "translated.xml")
     bad = project.root / "bad.xml"
@@ -170,11 +181,11 @@ def test_failed_second_xml_source_does_not_publish_first_source(project):
     assert project.services.project_lifecycle.active.variant.snapshot() == before
     assert not project.ctx.collection.get(entry.identity).translation
     assert slot.eet_path is None and slot.xt_path is None
-    assert any("MIGRATION_LEGACY_SOURCE_INVALID" in text for text in host.messages)
+    _assert_rejected(host, records, "MIGRATION_LEGACY_SOURCE_INVALID", "请检查译文文件")
 
 
 @pytest.mark.parametrize("failure", ["rejected", "exception"])
-def test_rejected_xml_commit_leaves_projection_and_paths_unchanged(project, monkeypatch, failure):
+def test_rejected_xml_commit_leaves_projection_and_paths_unchanged(project, monkeypatch, failure, records):
     entry = _source(project)
     source = _xml(project.root / "translated.xml")
     host, coordinator = _host(project.ctx)
@@ -198,10 +209,14 @@ def test_rejected_xml_commit_leaves_projection_and_paths_unchanged(project, monk
     assert slot.collection is collection
     assert not collection.get(entry.identity).translation
     assert slot.eet_path is None
-    assert any("迁移失败" in text and "commit unavailable" in text for text in host.messages)
+    if failure == "exception":
+        _assert_rejected(host, records, "OSError", "请先核对当前译文")
+    else:
+        _assert_rejected(host, records, "COMMIT_REJECTED", "请检查当前工程版本和译文")
+    assert all("commit unavailable" not in text for text in host.messages)
 
 
-def test_strings_apply_all_rejects_whole_draft_if_one_file_is_invalid(tmp_path):
+def test_strings_apply_all_rejects_whole_draft_if_one_file_is_invalid(tmp_path, records):
     def slot(stem):
         entry = TranslationEntry(stem, stem, "Hello", "", 0, "NPC_:FULL", string_id=7)
         return CollectionSlot(stem, TranslationEntryCollection([entry]), esp_path=f"{stem}.esp")
@@ -224,7 +239,7 @@ def test_strings_apply_all_rejects_whole_draft_if_one_file_is_invalid(tmp_path):
     assert not next(iter(first.collection)).translation
     assert not next(iter(second.collection)).translation
     assert first.strings_lookup is None and first.strings_path is None
-    assert any("MIGRATION_STRINGS_INVALID" in text for text in host.messages)
+    _assert_rejected(host, records, "MIGRATION_STRINGS_INVALID", "无法读取 Strings 译文")
 
 
 def test_successful_strings_lookup_is_published_even_without_new_translation(tmp_path):
@@ -257,9 +272,8 @@ def test_identical_xml_translation_registers_source_without_redundant_commit(pro
     assert project.ctx.project_commands.replace_entry_states(
         {entry.identity: ("你好", 1)}, project.ctx.runtime_context
     ).is_success
-    # Refresh the facade after the authoritative edit, as the production UI does.
-    project.ctx.collection.get(entry.identity).translation = "你好"
-    project.ctx.collection.get(entry.identity).stage = 1
+    projected = project.ctx.collection.get(entry.identity)
+    assert (projected.translation, projected.stage) == ("你好", 1)
     source = _xml(project.root / "translated.xml")
     slot = project.ctx.active_slot
     before = project.services.project_lifecycle.active.variant.snapshot()

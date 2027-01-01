@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from transbridge.application.translation.entry_alias import ai_entry_id
 
+from ..activity import ActivityKind, ActivityMessage
 from ..term_database import shared_term_pool_for
 from ..term_validation import valid_term_pair
 
@@ -77,16 +78,17 @@ class TranslationRunTerms:
                     pause_event=pause_event,
                 )
             except Exception as exc:
-                message = f"术语抽取失败，已跳过：{exc}"
+                log(ActivityMessage(f"术语抽取失败，已跳过：{exc}", ActivityKind.DETAIL))
+                message = "未能从已有译文提取术语，将继续使用现有术语库。"
                 _term_progress(term_progress[1], term_progress[1], message)
-                log(f"⚠ 存量译文术语初始化失败，继续使用已有术语库: {exc}")
+                log(ActivityMessage(message, ActivityKind.WARNING))
             else:
                 if seed_result.cancelled:
                     log("⏹ 存量译文术语初始化已停止")
                     return seed_result
                 if seed_result.error:
-                    failure_message = f"术语抽取失败，已停止后续批次：{seed_result.error}"
-                    log(f"⚠ {failure_message}；继续使用名称术语和已有术语库")
+                    log(ActivityMessage(f"术语抽取失败：{seed_result.error}", ActivityKind.DETAIL))
+                    log(ActivityMessage("术语抽取已中止，将继续使用名称术语和已有术语库。", ActivityKind.WARNING))
                 message = (
                     "  存量译文术语: "
                     f"名称 {seed_result.direct_added}，"

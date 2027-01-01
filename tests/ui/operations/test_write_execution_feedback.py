@@ -155,11 +155,12 @@ def test_write_reports_terminal_result_with_real_runtime(write_case, qapp, monke
         assert "导出完成" in subject._checks.text()
         assert "预检" not in subject._checks.text()
     else:
-        assert "如需重试，请再次点击导出文件" in subject._checks.text()
+        assert "如需重试" not in subject._checks.text()
     if outcome in {"completed", "partial"}:
         assert str(case.target) in subject._checks.text()
     if outcome in {"failed", "partial"}:
-        assert message in subject._checks.text()
+        assert message not in subject._checks.text()
+        assert message in subject._details.toPlainText()
         assert results[outcome].diagnostics[0].code not in subject._checks.text()
         assert results[outcome].diagnostics[0].code in subject._details.toPlainText()
         assert not subject._details.isVisible()

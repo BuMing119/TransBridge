@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 
 from PyQt6.QtCore import Qt
@@ -30,6 +31,8 @@ from transbridge.ui.foundation.components.review import wrap_review_table
 
 from ._theme_support import AiThemeBinding
 from .task_widget_style import configure_task_button, configure_task_host
+
+logger = logging.getLogger(__name__)
 
 
 def _format_size(size: int) -> str:
@@ -106,7 +109,13 @@ class _ReportHistoryDialog(QDialog):
         selected_paths = {
             self._reports[item.row()]["path"] for item in self._table.selectedItems() if item.row() < len(self._reports)
         }
-        self._reports = list_exported_reports()
+        try:
+            reports = list_exported_reports()
+        except OSError:
+            logger.exception("Could not list exported AI reports")
+            QMessageBox.warning(self, "无法读取报告列表", "请检查报告目录的访问权限，再重新打开历史报告。")
+            return
+        self._reports = reports
         self._table.setRowCount(0)
         self._btn_delete.setEnabled(False)
         if not self._reports:
@@ -134,9 +143,21 @@ class _ReportHistoryDialog(QDialog):
 
     def _on_double_click(self, row: int, col: int):
         if 0 <= row < len(self._reports):
-            path = self._reports[row]["path"]
-            if os.path.exists(path):
-                os.startfile(path)
+            self._open_report(self._reports[row])
+
+    def _open_report(self, report, *, directory=False):
+        path = report["path"]
+        target = "报告目录" if directory else "报告"
+        try:
+            os.startfile(os.path.dirname(path) if directory else path)
+        except FileNotFoundError:
+            logger.exception("Exported AI report or directory no longer exists")
+            self._populate()
+            QMessageBox.warning(self, f"找不到{target}", "请检查文件是否已移动或删除。")
+        except OSError:
+            logger.exception("Cannot open exported AI report or directory")
+            message = "请检查目录访问权限。" if directory else "请检查文件访问权限和打开电子表格的默认应用。"
+            QMessageBox.warning(self, f"无法打开{target}", message)
 
     def _on_context_menu(self, pos):
         row = self._table.currentRow()
@@ -152,8 +173,7 @@ class _ReportHistoryDialog(QDialog):
         if action == open_action:
             self._on_double_click(row, 0)
         elif action == open_dir_action:
-            path = self._reports[row]["path"]
-            os.startfile(os.path.dirname(path))
+            self._open_report(self._reports[row], directory=True)
         elif action == delete_action:
             self._delete_row(row)
 
@@ -191,12 +211,20 @@ class _ReportHistoryDialog(QDialog):
         self._delete_reports([report])
 
     def _delete_reports(self, reports):
-        failures = []
+        failed = missing = 0
         for report in reports:
             try:
                 os.remove(report["path"])
-            except OSError as exc:
-                failures.append(f"{report['path']}\n{exc}")
+            except FileNotFoundError:
+                missing += 1
+                logger.info("Exported AI report already removed: %s", report["filename"])
+            except OSError:
+                failed += 1
+                logger.exception("Could not delete exported AI report %s", report["filename"])
         self._populate()
-        if failures:
-            QMessageBox.warning(self, "删除失败", "以下报告未删除，可处理原因后重试：\n\n" + "\n\n".join(failures))
+        if failed:
+            deleted = len(reports) - failed - missing
+            message = f"已删除 {deleted} 份报告，{failed} 份未能删除。"
+            if missing:
+                message += f"另有 {missing} 份文件已不存在。"
+            QMessageBox.warning(self, "报告未全部删除", message + "请关闭占用报告的程序，检查写入权限后重试。")

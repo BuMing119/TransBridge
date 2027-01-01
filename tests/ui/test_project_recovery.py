@@ -9,7 +9,7 @@ from types import SimpleNamespace
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QApplication, QWidget
+from PyQt6.QtWidgets import QApplication, QPlainTextEdit, QWidget
 
 from transbridge.application.contracts import Diagnostic, DiagnosticSeverity, OperationResult
 from transbridge.application.io import EntryKey, SourceNamespace
@@ -49,6 +49,7 @@ def _recovery():
 def test_recovery_table_is_read_only_and_copies_exact_saved_state():
     recovery = _recovery()
     dialog = ProjectRecoveryDialog(recovery)
+    assert all("RESOURCE_NOT_FOUND" not in field.toPlainText() for field in dialog.findChildren(QPlainTextEdit))
     model = dialog.table.model()
     assert model.rowCount() == 2
     assert not model.flags(model.index(0, 2)) & Qt.ItemFlag.ItemIsEditable

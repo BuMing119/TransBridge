@@ -45,12 +45,13 @@ class ImmediateCommitGuard:
 class TaskRuntimeCommitGuard:
     """Adapter that executes replace under TaskRuntime cancellation arbitration."""
 
-    def __init__(self, runtime: TaskRuntime, permit: CommitPermit) -> None:
+    def __init__(self, runtime: TaskRuntime, permit: CommitPermit, *, independent_member: bool = False) -> None:
         self._runtime = runtime
         self._permit = permit
+        self._independent_member = independent_member
 
     def commit(self, run_id: str, mutation: Callable[[], None]) -> CommitDecision:
         if run_id != self._permit.run_id:
             return CommitDecision(False, "run_id_mismatch")
-        result = self._runtime.try_commit(self._permit, mutation)
+        result = self._runtime.try_commit(self._permit, mutation, independent_member=self._independent_member)
         return CommitDecision(result.accepted, result.reason)

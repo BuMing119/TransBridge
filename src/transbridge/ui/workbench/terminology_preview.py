@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import logging
 from threading import Event
 from time import perf_counter
 from types import MappingProxyType
@@ -16,6 +17,8 @@ from transbridge.application.terminology_profiles.projection import TerminologyP
 from transbridge.application.terminology_profiles.transition_projection import same_profile_revision
 
 from .terminology_alignment_worker import AlignmentConsentRequired, AlignmentPreviewCall, PreviewAlignmentCancellation
+
+logger = logging.getLogger(__name__)
 
 
 def profile_snapshot_key(profile, base, source_profile=None):
@@ -186,7 +189,7 @@ class TerminologyPreviewCoordinator(QObject):
         if self.alignment_message:
             return self.alignment_message
         if self.error:
-            return f"译名方案预览失败：{self.error}。当前保留项目译文，请重新选择方案重试。"
+            return self.error
         return "正在生成译名方案预览；暂时显示项目译文。" if self.pending else ""
 
     def set_profile(self, profile, base=None, *, source_profile=None):
@@ -264,6 +267,8 @@ class TerminologyPreviewCoordinator(QObject):
         return not self.pending and not self.error and self._is_current()
 
     def capture_projector(self):
+        if self.error:
+            raise RuntimeError(self.message)
         if self.pending or not self._is_current():
             raise RuntimeError("译名方案预览尚未完成或正文已变化，请等待预览完成后再保存或导出。")
         return TerminologyProfileProjector(resolver=self._alignment_resolver)
@@ -305,12 +310,15 @@ class TerminologyPreviewCoordinator(QObject):
         self._cancelled.set()
         self._timer.stop()
         self._chunks = []
+        self._capture_entries = self._deferred_alignment = ()
+        self._prepared = None
+        self.projection = MappingProxyType({})
         self.pending = False
         self.alignment_running = False
         self.alignment_message = ""
         self._alignment_resolver = None
         if not self._closed.is_set():
-            self.error = "条目上下文已变化，请刷新当前列表或重新选择译名方案"
+            self.error = "正文或翻译版本已变化，旧预览已取消。请核对当前译名方案。"
             self.changed.emit()
 
     def _capture_batch(self):
@@ -384,12 +392,14 @@ class TerminologyPreviewCoordinator(QObject):
         self.changed.emit()
 
     def _failed(self, error):
+        logger.warning("Terminology preview failed", exc_info=error)
         self._cancelled.set()
         self._chunks = []
+        self._capture_entries = self._deferred_alignment = ()
         self.pending = False
         self.alignment_running = False
         self.alignment_message = ""
-        self.error = str(error)
+        self.error = "译名方案预览失败，请核对当前词条并重新选择方案。"
         self.changed.emit()
 
     def _alignment_progress(self, generation, completed, total):
@@ -409,12 +419,17 @@ class TerminologyPreviewCoordinator(QObject):
             return
         self.pending = self.alignment_running = False
         if isinstance(error, AlignmentConsentRequired):
-            self.alignment_message = str(error)
+            self.alignment_message = "部分术语位置无法确定，请选择是否启用 AI 定位。"
             self.changed.emit()
             self.alignment_consent_required.emit()
             return
         if error is not None:
-            self.alignment_message = f"AI 定位未完成：{error}。保留此前完整预览，可重试。"
+            logger.warning("Terminology alignment failed", exc_info=error)
+            self.alignment_message = (
+                "AI 定位未完成，保留此前完整预览。请检查 AI 服务设置和网络连接。"
+                if self.alignment_uses_model
+                else "无法读取已保存的术语位置，保留此前完整预览。"
+            )
         else:
             self._alignment_resolver, projection = result
             self.projection = MappingProxyType(dict(projection))

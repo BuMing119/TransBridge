@@ -1,9 +1,12 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Save a temporary naming-scheme preview as an independently editable Variant."""
 
+import logging
+
 from PyQt6.QtWidgets import QInputDialog, QMessageBox
 
 from transbridge.config.dictionary_preferences import dictionary_preferences
+from transbridge.ui.project_feedback import project_failure
 
 
 class ProfileVariantSaveCoordinator:
@@ -22,8 +25,9 @@ class ProfileVariantSaveCoordinator:
             return False
         try:
             projection = controller.capture_write_projection()
-        except RuntimeError as exc:
-            self._host.show_message(str(exc))
+        except RuntimeError:
+            logging.getLogger(__name__).exception("Could not capture the translation profile preview")
+            self._host.show_message("暂时无法保存译名方案，请核对当前翻译版本并重新预览。")
             return True
         identity = (projection.project_id, projection.variant_id)
 
@@ -105,9 +109,7 @@ class ProfileVariantSaveCoordinator:
         )
 
     def _failed(self, result):
-        diagnostic = result.diagnostics[0]
-        self._host.show_message(f"{diagnostic.code}: {diagnostic.message}")
-        QMessageBox.warning(self._host, "方案译文保存失败", diagnostic.message)
+        QMessageBox.warning(self._host, "方案译文保存失败", project_failure(result, "请核对目标翻译版本的译文。"))
 
     def _finished(self, result, name, project_id, source_key):
         if not result.is_success:

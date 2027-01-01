@@ -47,6 +47,7 @@ class OperationPreflightResult:
     expected_side_effects: tuple[str, ...]
     confirmation_token: ConfirmationToken | None = None
     estimated_impact: tuple[tuple[str, int], ...] = ()
+    target_fingerprints: tuple[tuple[str, object], ...] = ()
 
     def __post_init__(self) -> None:
         if len(self.request_digest) != 64 or not self.target_revision.strip():
@@ -71,6 +72,7 @@ class DomainPreflightPort(Protocol):
 class DomainPreflightResult:
     checks: tuple[PreflightCheckState, ...]
     estimated_impact: tuple[tuple[str, int], ...] = ()
+    target_fingerprints: tuple[tuple[str, object], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +116,7 @@ class OperationPreflightService:
             (*self._shared_checks(facts), *specific, *domain_checks),
             facts.expected_side_effects,
             estimated_impact=estimated_impact,
+            target_fingerprints=domain.target_fingerprints if isinstance(domain, DomainPreflightResult) else (),
         )
 
     @staticmethod

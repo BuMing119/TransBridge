@@ -8,6 +8,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 import pytest
 
+from transbridge.application.contracts import Diagnostic
 from transbridge.application.ports.paratranz import ParaTranzProject
 from transbridge.application.projects import ParaTranzTargetSource, ParaTranzTargetStatus, ResolvedParaTranzTarget
 import transbridge.ui.workbench.remote_target_dialog as remote_target_dialog
@@ -346,10 +347,8 @@ def test_binding_actions_require_available_local_project(binding_view, monkeypat
     assert operations == []
 
 
-def test_inline_binding_and_overflow_clear_use_existing_local_commands_once(binding_view, monkeypatch):
-    context, view, operations = binding_view
-    signals = []
-    view.binding_changed.connect(lambda: signals.append(True))
+@pytest.fixture
+def verified_picker(monkeypatch):
     monkeypatch.setattr(
         remote_target_view,
         "ParaTranzTargetDialog",
@@ -360,6 +359,12 @@ def test_inline_binding_and_overflow_clear_use_existing_local_commands_once(bind
             binding_selection=kwargs["binding_selection"],
         ),
     )
+
+
+def test_inline_binding_and_overflow_clear_use_existing_local_commands_once(binding_view, verified_picker):
+    context, view, operations = binding_view
+    signals = []
+    view.binding_changed.connect(lambda: signals.append(True))
     view._choose.click()
     assert len(operations) == 1
     binding = operations[0]
@@ -370,6 +375,46 @@ def test_inline_binding_and_overflow_clear_use_existing_local_commands_once(bind
     view._more.menu().actions()[0].trigger()
     assert operations == [binding, "clear"]
     assert signals == [True, True]
+
+
+@pytest.mark.parametrize("action", ["choose_target", "clear_target"])
+@pytest.mark.parametrize("failure", [RuntimeError, ValueError, "UNKNOWN", "PERMISSION_DENIED"])
+def test_binding_failure_reports_only_reviewed_guidance(
+    binding_view, verified_picker, monkeypatch, caplog, action, failure
+):
+    context, view, _ = binding_view
+    errors = []
+    monkeypatch.setattr(remote_target_view.QMessageBox, "critical", lambda *args: errors.append(args[-1]))
+    view.binding_changed.connect(lambda: errors.append("unexpected success"))
+
+    def failed(*_args):
+        if isinstance(failure, str):
+            return SimpleNamespace(is_success=False, diagnostics=(Diagnostic(failure, "internal detail"),))
+        raise failure("internal detail")
+
+    context.set_paratranz_binding = context.clear_paratranz_binding = failed
+    getattr(view, action)()
+    expected = "权限" if failure == "PERMISSION_DENIED" else "同步目标"
+    assert len(errors) == 1 and expected in errors[0] and "internal detail" not in errors[0]
+    assert "internal detail" in caplog.text
+
+
+@pytest.mark.parametrize("invalid", ["endpoint", "account"])
+def test_picker_distinguishes_invalid_configuration_from_account_change(binding_view, monkeypatch, caplog, invalid):
+    context, view, operations = binding_view
+    warnings = []
+    monkeypatch.setattr(remote_target_view.QMessageBox, "warning", lambda *args: warnings.append(args[-1]))
+    if invalid == "endpoint":
+        context.config.base_url = ""
+    else:
+        context.current_user = {"id": 8}
+    view.choose_target()
+    assert not operations
+    if invalid == "endpoint":
+        assert warnings == ["请检查 ParaTranz 连接设置后再选择同步目标。"]
+        assert "endpoint must not be empty" in caplog.text
+    else:
+        assert warnings == ["ParaTranz 当前账号和连接账号不一致，请重新验证连接。"]
 
 
 def test_open_binding_menu_closes_when_local_project_changes(binding_view, qapp):

@@ -13,11 +13,11 @@ from transbridge.application.translation.task_recovery import TaskRecoveryStore
 from transbridge.application.translation.task_scope import SourceTask
 
 from .task_recovery_persistence import SUPPORTED_STATES, RecoveryInitialization, RecoverySource, RecoveryUpdate
+from .task_source_selection import require_recoverable_task
 
 
 def configure_recovery(window, record, restart=False):
-    if record.get("origin") == "smart-assistant" or record.get("results_only"):
-        raise ValueError("助手任务只恢复已保存成果，请使用 get_task_result 查询、merge_task_result 合入。")
+    require_recoverable_task(record)
     from PyQt6.QtCore import Qt
     from PyQt6.QtWidgets import QLabel
 
@@ -33,7 +33,7 @@ def configure_recovery(window, record, restart=False):
     if not restart and not record.get("legacy") and "execution_config" in record:
         restored = window._config_presenter.restore_task_config(record["execution_config"], mode)
         if execution_signature(restored) != record["config_digest"]:
-            raise ValueError("原任务配置快照与签名不匹配，请重新开始。")
+            raise ValueError("原任务设置无法恢复，请重新开始。")
     for name in ("translate", "polish", "mixed", "custom"):
         getattr(controls, f"mode_{name}").setEnabled(False)
     for control in (view.sources_panel, view._scope_filter_box, controls.scope_stack):
@@ -92,9 +92,9 @@ def open_recovery(window, record, *, restart=False):
         # A continuation now starts asynchronously. TaskLaunch owns its window
         # until successful publication; closing here would cancel preparation.
         handed_off = True
-    except Exception as exc:
+    except Exception:
         logging.getLogger(__name__).exception("AI task recovery could not open")
-        QMessageBox.warning(window, "AI 任务未启动", str(exc))
+        QMessageBox.warning(window, "AI 任务未启动", "无法恢复原任务。请在任务历史中核对工程版本和已保存的结果。")
     finally:
         if not handed_off:
             window.close()
@@ -148,6 +148,7 @@ class TaskRecoveryBinding(QObject):
         self._initialization_failed = False
         self._sequence = 0
         self._saved_entries = None
+        self._last_update = None
         self._prepare_callbacks = None
         self.supported = bool(
             session.project_dir is not None
@@ -241,12 +242,32 @@ class TaskRecoveryBinding(QObject):
         if self._initialized and self.worker is None:
             self._start_pending()
 
-    def _start_pending(self):
+    @property
+    def can_retry_save(self):
+        return bool(self.error and self._last_update is not None and not self.busy)
+
+    def retry_save(self):
+        if self.can_retry_save:
+            self.pending = self._last_update
+            self._start_pending(auto_retry=False)
+
+    def _start_pending(self, *, auto_retry=True):
         if self.pending is None or self.worker is not None:
             return
         update, self.pending = self.pending, None
+        self._last_update = update
         store, task_id = self.store, self._task_id
-        self._start(lambda: update.execute(store, task_id), sequence=update.sequence)
+
+        def save():
+            try:
+                return update.execute(store, task_id)
+            except Exception:
+                if not auto_retry or not update.entries.applied_keys:
+                    raise
+                logging.getLogger(__name__).warning("Retrying recovery record for %s", task_id, exc_info=True)
+            return update.execute(store, task_id)
+
+        self._start(save, sequence=update.sequence)
 
     def _start(self, operation, *, initialization=False, sequence=0):
         from transbridge.ui.workers import ApiWorker
@@ -283,7 +304,7 @@ class TaskRecoveryBinding(QObject):
             callbacks = None
             if error is None and sequence == self._sequence:
                 self.record = {**self.record, **value}
-        if error is not None:
+        if error is not None and (initialization or sequence == self._sequence):
             self.error = str(error)
             self.failed.emit(self.error)
         if callbacks is not None:

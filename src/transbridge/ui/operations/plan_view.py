@@ -50,7 +50,7 @@ class OperationPlanViewState:
     warnings: tuple[str, ...] = ()
     request_digest: str = ""
     submit_enabled: bool = False
-    submit_disabled_reason: str = "请先运行预检"
+    submit_disabled_reason: str = "请先检查文件和输出位置。"
     is_batch: bool = False
     text_encoding_summary: str = ""
 

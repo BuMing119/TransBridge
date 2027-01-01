@@ -9,6 +9,7 @@ from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication
 import pytest
 
+from tests.entry_mutations import update_entries, update_entry
 from tests.ui.tools import test_ai_task_session as support
 from tests.ui.tools.test_ai_task_session import _capture, _wait
 from transbridge.application.io.identity import EntryKey, SourceNamespace
@@ -42,7 +43,7 @@ def qapp():
 
 def _start(session, **kwargs):
     entry = session.tasks[0].entries[0]
-    entry.translation = "后台准备的新译文"
+    update_entry(session.tasks[0].collection, entry, translation="后台准备的新译文")
     success, errors = [], []
     session.apply_entries_async(
         {entry.identity}, on_success=kwargs.pop("on_success", success.append), on_error=errors.append, **kwargs
@@ -80,6 +81,55 @@ def test_merge_and_evidence_io_are_background_callbacks_are_gui_and_can_save(qap
     assert session.merge_evidence_writer.load()[0]["applied_keys"] == [session.tasks[0].entries[0].identity.to_dict()]
 
 
+@pytest.mark.parametrize("response", [None, support.OperationResult.completed(None)])
+def test_lost_receipt_after_project_mutation_blocks_second_merge(qapp, session, monkeypatch, response):
+    _capture(qapp, session)
+    commands = session._ctx.project_commands
+    merge = commands.merge_entry_states
+
+    def without_receipt(*args, **kwargs):
+        merge(*args, **kwargs)
+        return response
+
+    monkeypatch.setattr(commands, "merge_entry_states", without_receipt)
+    success, errors = _start(session)
+    _wait(qapp, session)
+    assert not success and errors and session.merge_unconfirmed
+    assert not session.applied_keys and not session.can_save
+    assert next(iter(session._ctx.collection)).translation == "后台准备的新译文"
+    with pytest.raises(RuntimeError, match="核对工程中的译文"):
+        _start(session)
+    assert [kind for kind, _ in session.port_calls] == ["merge"]
+
+
+@pytest.mark.parametrize("failure_point", ["retry_receipts", "acknowledge"])
+def test_post_merge_evidence_failure_keeps_receipt_and_does_not_repeat_merge(
+    qapp, session, monkeypatch, tmp_path, failure_point
+):
+    _capture(qapp, session)
+    writer = session.merge_evidence_writer = support._Evidence(tmp_path)
+    calls = []
+
+    def fail(*_args):
+        calls.append(get_ident())
+        raise PermissionError("private diagnostic")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(writer, failure_point, fail)
+        success, errors = _start(session)
+        _wait(qapp, session)
+        assert success and not errors and len(calls) == 2 and get_ident() not in calls
+        assert session.pending_merge_record.message == "译文已合并，但任务记录未能保存。"
+        assert session.applied_keys
+        saved = []
+        session.save_translation(on_success=saved.append, on_error=errors.append)
+        _wait(qapp, session)
+        assert saved and not errors and len(calls) == 2
+    session.pending_merge_record.save()
+    assert [kind for kind, _ in session.port_calls] == ["merge", "save"]
+    assert not writer.error and len(writer.load()[0]["applied_keys"]) == 1
+
+
 @pytest.mark.parametrize("change", ["revision", "entry"])
 def test_changes_during_merge_use_actual_per_entry_result(qapp, session, tmp_path, change):
     _capture(qapp, session)
@@ -96,7 +146,7 @@ def test_changes_during_merge_use_actual_per_entry_result(qapp, session, tmp_pat
     if change == "revision":
         session._ctx.variant_revision += 1
     elif change == "entry":
-        next(iter(session._ctx.collection)).translation = "用户编辑"
+        update_entry(session._ctx.collection, next(iter(session._ctx.collection)), translation="用户编辑")
     release.set()
     _wait(qapp, session)
     assert success and not errors
@@ -184,7 +234,7 @@ def test_commit_failure_never_publishes_or_marks_results_applied(qapp, session, 
 def test_draft_values_are_captured_before_async_dispatch(qapp, session):
     _capture(qapp, session)
     success, errors = _start(session)
-    session.tasks[0].entries[0].translation = "之后修改的草稿"
+    update_entry(session.tasks[0].collection, session.tasks[0].entries[0], translation="之后修改的草稿")
     _wait(qapp, session)
     assert success and not errors
     assert next(iter(session._ctx.collection)).translation == "后台准备的新译文"
@@ -198,7 +248,7 @@ def test_fixed_baseline_remains_detached_after_publication_without_global_gate(q
     assert success and not errors
     entry = next(iter(session._ctx.collection))
     if field == "translation":
-        entry.translation = "后续用户修改"
+        update_entry(session._ctx.collection, entry, translation="后续用户修改")
     else:
         entry.metadata[0][1]["value"].append(9)
     session.require_current()
@@ -225,8 +275,8 @@ def test_large_async_session_reports_preparation_and_gui_latency(qapp, monkeypat
     task = SourceTask("first", "synthetic", None, collection, entries, ())
     current = task_session.TaskSession(context, (task,), SimpleNamespace(mode="translate", run_id="benchmark"))
     current._captured = True
-    for entry in current.tasks[0].entries:
-        entry.translation = "合成测试译文"
+    draft = current.tasks[0]
+    update_entries(draft.collection, ((entry, {"translation": "合成测试译文"}) for entry in draft.entries))
     original_prepare = context.project_commands.merge_entry_states
 
     def timed_prepare(*args, **kwargs):
@@ -306,7 +356,7 @@ def test_unchanged_receipt_uses_frozen_candidate_after_later_draft_edit(qapp, se
     candidate = session.tasks[0].entries[0]
     success, errors = [], []
     session.apply_entries_async({candidate.identity}, on_success=success.append, on_error=errors.append)
-    candidate.translation = "dispatch之后改变草稿"
+    update_entry(session.tasks[0].collection, candidate, translation="dispatch之后改变草稿")
     _wait(qapp, session)
     assert success and not errors and success[0].unchanged_keys == (candidate.identity,)
     assert next(iter(session._ctx.collection)).translation == ""

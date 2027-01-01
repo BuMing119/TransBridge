@@ -2,9 +2,15 @@
 
 from types import SimpleNamespace
 
+from PyQt6.QtTest import QSignalSpy
+from PyQt6.QtWidgets import QWidget
+import pytest
+
 from tests.ui.responsive_layout_support import themed_layout_app as themed_layout_app
 from tests.ui.test_paratranz_secondary_state import views as views
+from transbridge.application.ports.paratranz import ExternalServiceCategory, ExternalServiceError
 from transbridge.ui.paratranz import issues_tab, mails_dialog
+from transbridge.ui.workers import ApiWorker, get_http_error_bus
 
 
 def test_discussion_uses_page_count_and_resets_when_status_changes(views, monkeypatch):  # noqa: F811 - imported fixture
@@ -146,3 +152,177 @@ def test_conversation_ignores_an_older_page_after_switching_recipient(views):  #
     assert view._current_uid == 20
     assert view._msg_layout.count() == 1
     assert not view._more_messages_btn.isEnabled()
+
+
+@pytest.mark.parametrize("kind", ["mails", "issues"])
+def test_disconnect_after_post_never_replays_or_infers_success_from_body(views, monkeypatch, caplog, kind):  # noqa: F811
+    context, make, notices = views
+    posts = []
+    reads = []
+    body = "private body 76351"
+
+    def post(*args):
+        posts.append(args)
+        raise ExternalServiceError(ExternalServiceCategory.TIMEOUT, f"server echoed {body}") from RuntimeError(body)
+
+    def read(*args, **kwargs):
+        reads.append(args)
+        if len(reads) == 1:
+            raise ExternalServiceError(ExternalServiceCategory.TRANSPORT, body)
+        if len(reads) == 2:
+            return {"id": 999, "invalid": body}
+        return [{"from": 1, "content": body}] if kind == "mails" else {"activities": [{"content": body}]}
+
+    view = make(kind)
+    if kind == "mails":
+        view._workers[-1].result.emit([{"uid": 12}])
+        view._conv_list.setCurrentRow(0)
+        editor, send = view._send_input, view._send_btn
+        api = SimpleNamespace(send_mail=post, get_conversation=read, close=lambda: None)
+        monkeypatch.setattr(mails_dialog, "ParatranzMailsAPI", lambda **kwargs: api)
+        monkeypatch.setattr(mails_dialog, "ApiWorker", ApiWorker)
+    else:
+        context.select({"id": 5})
+        view._workers[-1].result.emit([{"id": 12}])
+        view._list.setCurrentRow(0)
+        editor, send = view._reply_input, view._reply_btn
+        api = SimpleNamespace(reply_issue=post, get_issue=read, close=lambda: None)
+        monkeypatch.setattr(issues_tab, "ParatranzIssuesAPI", lambda **kwargs: api)
+        monkeypatch.setattr(issues_tab, "ApiWorker", ApiWorker)
+    monkeypatch.setattr(ApiWorker, "start", ApiWorker.run)
+    editor.setPlainText(body)
+    send.click()
+    send.click()
+    assert len(posts) == 1 and not notices
+    assert "还不能确认" in view._review.status.text()
+    assert not send.isEnabled()
+    view._review.check.click()
+    assert editor.toPlainText() == body and view._review.isVisible()
+    view._review.check.click()
+    assert editor.toPlainText() == body and view._review.isVisible()
+    status = view._conversation_status.text() if kind == "mails" else view._replies_view.toPlainText()
+    assert "未能读取" in status and body not in status
+    view._review.check.click()
+    assert len(reads) == 3 and len(posts) == 1 and not send.isEnabled()
+    assert editor.toPlainText() == body and view._review.isVisible()
+    if kind == "mails":
+        assert body not in caplog.text
+    view._review.checked.click()
+    assert send.isEnabled() and len(posts) == 1
+
+
+@pytest.mark.parametrize("kind", ["mails", "issues"])
+def test_late_send_on_previous_account_cannot_clear_draft_or_fetch_as_new_account(views, monkeypatch, kind):  # noqa: F811
+    context, make, notices = views
+    view = make(kind)
+    tokens = []
+
+    def make_api(*, token, config):
+        tokens.append((token, config.token))
+        return SimpleNamespace(send_mail=lambda *_: {}, reply_issue=lambda *_: {}, close=lambda: None)
+
+    if kind == "mails":
+        view._workers[-1].result.emit([{"uid": 12}])
+        view._conv_list.setCurrentRow(0)
+        editor, send = view._send_input, view._send_btn
+        monkeypatch.setattr(mails_dialog, "ParatranzMailsAPI", make_api)
+    else:
+        context.select({"id": 5})
+        view._workers[-1].result.emit([{"id": 12}])
+        view._list.setCurrentRow(0)
+        editor, send = view._reply_input, view._reply_btn
+        monkeypatch.setattr(issues_tab, "ParatranzIssuesAPI", make_api)
+    editor.setPlainText("original")
+    send.click()
+    worker = view._workers[-1]
+    context.current_user = {"id": 2}
+    context.config.token = "second"
+    worker.result.emit(worker.callback())
+    assert tokens == [("fixture", "fixture")]
+    assert editor.toPlainText() == "original" and not notices and view._workers[-1] is worker
+    view.close()
+    worker.exception.emit(TimeoutError("late"))
+    assert not notices and view._workers[-1] is worker
+
+
+@pytest.mark.parametrize("kind", ["mails", "issues"])
+def test_unconfirmed_draft_visible_only_for_original_account(views, kind):  # noqa: F811
+    context, make, notices = views
+    view = make(kind)
+    if kind == "mails":
+        view._workers[-1].result.emit([{"uid": 12}])
+        view._conv_list.setCurrentRow(0)
+        editor, send = view._send_input, view._send_btn
+    else:
+        context.select({"id": 5})
+        view._workers[-1].result.emit([{"id": 12}])
+        view._list.setCurrentRow(0)
+        editor, send = view._reply_input, view._reply_btn
+    editor.setPlainText("original")
+    send.click()
+    worker = view._workers[-1]
+    context.current_user = {"id": 2}
+    context.config.token = "second"
+    context.user_changed.emit(context.current_user)
+    if kind == "issues":
+        view._workers[-1].result.emit([{"id": 12}])
+        view._list.setCurrentRow(0)
+    worker.exception.emit(TimeoutError("late"))
+    assert not notices and not editor.toPlainText() and not view._review.isVisible()
+    context.current_user = {"id": 1}
+    context.config.token = "renewed"
+    context.user_changed.emit(context.current_user)
+    if kind == "issues":
+        view._workers[-1].result.emit([{"id": 12}])
+        view._list.setCurrentRow(0)
+    assert editor.toPlainText() == "original" and not send.isEnabled() and view._review.isVisible()
+
+
+def test_closed_mail_keeps_pending_draft_only_for_same_window_and_account(views):  # noqa: F811
+    context, _make, notices = views
+    host = QWidget()
+    view = mails_dialog.MailsDialog.for_account(context, host)
+    view.show()
+    view._workers[-1].result.emit([{"uid": 12}])
+    view._conv_list.setCurrentRow(0)
+    view._send_input.setPlainText("still mine")
+    view._send_btn.click()
+    worker = view._workers[-1]
+    view.reject()
+    worker.exception.emit(TimeoutError("late"))
+    assert not notices and view._workers[-1] is worker
+    context.current_user = {"id": 2}
+    other = mails_dialog.MailsDialog.for_account(context, host)
+    assert other is not view and not other._send_input.toPlainText()
+    context.current_user = {"id": 1}
+    restored = mails_dialog.MailsDialog.for_account(context, host)
+    restored.show()
+    assert restored._send_input.toPlainText() == "still mine"
+    assert restored._review.isVisible() and not restored._send_btn.isEnabled()
+    restored.reject()
+    host.deleteLater()
+
+
+def test_mail_expired_login_uses_existing_action_and_keeps_draft(views, monkeypatch):  # noqa: F811
+    context, make, notices = views
+    view = make("mails")
+    view._workers[-1].result.emit([{"uid": 12}])
+    view._conv_list.setCurrentRow(0)
+    calls = []
+
+    def reject(uid, _content):
+        calls.append(uid)
+        raise ExternalServiceError(ExternalServiceCategory.AUTHENTICATION, "expired", status=401)
+
+    monkeypatch.setattr(mails_dialog, "ApiWorker", ApiWorker)
+    monkeypatch.setattr(ApiWorker, "start", ApiWorker.run)
+    monkeypatch.setattr(
+        mails_dialog, "ParatranzMailsAPI", lambda **kwargs: SimpleNamespace(send_mail=reject, close=lambda: None)
+    )
+    login = QSignalSpy(get_http_error_bus().relogin_requested)
+    view._send_input.setPlainText("unsent")
+    view._send_btn.click()
+    assert view._login_btn.isVisible() and not notices and not len(login)
+    view._login_btn.click()
+    assert len(login) == 1 and login[0][0] is context
+    assert calls == [12] and view._send_input.toPlainText() == "unsent"

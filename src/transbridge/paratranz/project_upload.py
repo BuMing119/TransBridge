@@ -21,6 +21,7 @@ from transbridge.application.file_upload_execution import comparison_plan
 from transbridge.application.io.identity import SourceNamespace
 from transbridge.application.projects.remote_binding import normalize_paratranz_endpoint
 from transbridge.application.projects.source_content import source_content_identity
+from transbridge.application.sync_log.upload import file_comparison, upload_log
 from transbridge.application.upload_policy import POLICY_FILENAME
 from transbridge.paratranz.file_transport import UploadCancellation
 from transbridge.paratranz.project_policy import ProjectUploadGateway, publish_policy, read_access
@@ -308,6 +309,13 @@ class CategorizedUploadSession:
         """Read the same file identities and differences, without starting a remote export or publishing."""
         self._check_target()
         files = self._selected_files(selection, cancel)
+        with (
+            self._diagnostic_scope("comparison"),
+            upload_log(self.target.project_id, files, selection.translation_mode, operation="upload_comparison"),
+        ):
+            return self._compare(files, selection, cancel)
+
+    def _compare(self, files, selection, cancel):
         gateway = self.gateway_factory(self.config, cancel=cancel)
         try:
             inventory = UploadInventory(gateway.inventory(self.target.project_id))
@@ -317,7 +325,10 @@ class CategorizedUploadSession:
                 UploadCancellation(cancel).raise_if_cancelled()
                 path, file_id = inventory.resolve(file.path)
                 records = wire_records(file)
-                changes = comparison_plan(self.target.project_id, file_id, records, gateway, selection.translation_mode)
+                with file_comparison(file.path, file_id, records, remote_path=path):
+                    changes = comparison_plan(
+                        self.target.project_id, file_id, records, gateway, selection.translation_mode
+                    )
                 differences.append({
                     "source_id": file.source_id,
                     "file_key": file_key(file),

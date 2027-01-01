@@ -115,12 +115,15 @@ class OperationPlanFacade:
         dialog_factory=OperationPlanDialog,
         dialog_factories: Mapping[OperationKind, Callable[[object, object, object | None], object]] | None = None,
         execution_result_reader: Callable[[JobRef, OwnerRef], OperationResult | None] | None = None,
+        operation_tasks=None,
         parent=None,
         write_encodings=None,
     ) -> None:
         self._runtime = runtime
         self._runtime_context = runtime_context
         self._execution_result_reader = execution_result_reader
+        self._operation_tasks = operation_tasks
+        self._retry_windows = {}
         self._dialog_parent = parent
         self._write_encodings = write_encodings
         self._upload_launcher = upload_launcher
@@ -306,6 +309,29 @@ class OperationPlanFacade:
             return None
         return self._execution_result_reader(ref, actor)
 
+    def can_retry_write(self, ref: JobRef, actor: OwnerRef) -> bool:
+        if self._operation_tasks is None or ref.run_id in self._retry_windows:
+            return False
+        state = self._operation_tasks.result_state(ref, actor)
+        return state is not None and state.kind is OperationKind.WRITE and state.retry_failed_enabled
+
+    def retry_write(self, ref: JobRef, actor: OwnerRef):
+        if not self.can_retry_write(ref, actor):
+            return None
+        draft = self._operation_tasks.prepare_failed_subset(ref, actor)
+        scope = replace(draft.write_scope, previous=ref)
+        dialog = self._coordinator.begin_retry(scope.context, replace(draft, write_scope=scope))
+        self._retry_windows[ref.run_id] = dialog
+
+        def release(*_args):
+            if self._retry_windows.get(ref.run_id) is dialog:
+                self._retry_windows.pop(ref.run_id, None)
+
+        dialog.finished.connect(release)
+        dialog.destroyed.connect(release)
+        dialog.start_retry()
+        return dialog
+
     def submit(
         self,
         kind: OperationKind,
@@ -362,6 +388,8 @@ class OperationPlanFacade:
     def _observe_execution(self, ref, owner_id: str, dialog) -> None:
         with self._lock:
             owner = self._owners[owner_id]
+        if hasattr(dialog, "bind_write_actions"):
+            dialog.bind_write_actions(self, ref, owner)
         run_id = ref.run_id or ref.job_id
         metadata = dict(self._runtime.tasks.get(ref, owner).specification.metadata)
         await_receipt = metadata.get("await_result_receipt") == "true"

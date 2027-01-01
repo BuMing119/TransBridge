@@ -122,3 +122,25 @@ def test_connection_validation_failure_restores_button_without_network(monkeypat
         assert button.isEnabled()
     finally:
         controller.close()
+
+
+def test_connection_error_classified_before_crossing_worker_boundary(monkeypatch):
+    class Unauthorized(RuntimeError):
+        status_code = 401
+
+    def deny(*_args, **_kwargs):
+        raise Unauthorized('{"api_key": "private-key", "run_id": "private-run"}')
+
+    monkeypatch.setattr("transbridge.infra.llm_client.create_llm_client", lambda _: SimpleNamespace(chat=deny))
+    results = []
+    controller, button = _controller(LLMConfig(api_key="offline-key", model="model"), results)
+    try:
+        assert controller.start()
+        _wait(lambda: not controller.is_running)
+        assert button.isEnabled() and len(results) == 1
+        assert results[0].level == "critical" and results[0].failure == "credentials"
+        assert results[0].message == "所选模型的密钥未通过验证，请在设置中检查。"
+        controller._on_error("untrusted detail")
+        assert "untrusted" not in results[1].message
+    finally:
+        controller.close()

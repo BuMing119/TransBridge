@@ -27,6 +27,7 @@ from transbridge.application.io.plugin_transfer import (
     PluginTransferWorkload,
 )
 from transbridge.application.io.publish import ConflictPolicy as PublishConflictPolicy
+from transbridge.application.preflight.operation import DomainPreflightResult
 from transbridge.application.tasks import OwnerRef, TaskRuntime
 from transbridge.config.text_encoding import TextEncodings
 
@@ -45,6 +46,7 @@ from .write_batch import (
 )
 from .write_json_export import json_export_plan, native_export_plan, with_json_choices
 from .write_plan import single_write_plan
+from .write_retry import WriteScope, edit_retry, submit_batch, target_fingerprints
 from .write_schemes import SchemeExportRequest, edit_scheme_export, expand_scheme_export, scheme_export_plan
 
 
@@ -52,6 +54,14 @@ def build_write_feature(context_factory, operation_tasks, write_preflights, *, t
     write_cache: dict[int, object] = {}
     cache_lock = RLock()
     transfer_preflights = PluginTransferPreflightService(write_preflights=write_preflights)
+
+    def checked_outputs(value):
+        checks = write_checks(value)
+        with cache_lock:
+            checked = write_cache.get(id(value))
+            if isinstance(checked, OperationPlanDraft):
+                checked = write_cache.get(id(checked.request))
+        return DomainPreflightResult(checks, target_fingerprints=target_fingerprints(checked))
 
     def write_checks(value: object) -> tuple[PreflightCheckState, ...]:
         if isinstance(value, SchemeExportRequest):
@@ -155,7 +165,8 @@ def build_write_feature(context_factory, operation_tasks, write_preflights, *, t
         plan = create_native_write(context, batch, native_values)
         plan = json_export_plan(plan, tuple(values.items())) if json_output else with_json_choices(plan)
         source = values.get("export_schemes")
-        return scheme_export_plan(plan, source) if source is not None and source.choices else plan
+        plan = scheme_export_plan(plan, source) if source is not None and source.choices else plan
+        return replace(plan, write_scope=WriteScope.capture(context, context_factory))
 
     def create_native_write(context, batch: bool, values):
         request_context = context_factory(context)
@@ -212,6 +223,7 @@ def build_write_feature(context_factory, operation_tasks, write_preflights, *, t
                             overwrite=overwrite,
                             pack_bsa=pack_bsa,
                             entry_projection=values.get("entry_projection"),
+                            reference_path=getattr(slot, "reference_path", ""),
                         )
                     )
                 except (TypeError, ValueError) as exc:
@@ -251,10 +263,16 @@ def build_write_feature(context_factory, operation_tasks, write_preflights, *, t
             overwrite=overwrite,
             pack_bsa=pack_bsa,
             entry_projection=values.get("entry_projection"),
+            reference_path=getattr(slot, "reference_path", ""),
         )
         return single_write_plan(request, plugin_path, values)
 
     def edit_write(draft, fields):
+        if draft.write_scope is not None and draft.write_scope.previous is not None:
+            return edit_retry(draft, fields)
+        return replace(edit_options(draft, fields), write_scope=draft.write_scope)
+
+    def edit_options(draft, fields):
         if isinstance(draft.request, SchemeExportRequest):
             return edit_scheme_export(draft.request, fields, edit_write)
         edits = dict(fields)
@@ -302,19 +320,25 @@ def build_write_feature(context_factory, operation_tasks, write_preflights, *, t
         return single_write_plan(edited, plugin_path, edits, directory)
 
     def submit_write(draft, preflight, owner: OwnerRef, tasks: TaskRuntime):
+        if draft.write_scope is not None and not draft.write_scope.current():
+            raise OperationCompositionError("工程版本或来源已变化，请重新选择要导出的文件。")
         if isinstance(draft.request, SchemeExportRequest):
             with cache_lock:
                 expanded = write_cache.pop(id(draft.request), None)
             if expanded is None:
                 raise OperationCompositionError("多方案导出检查已失效，请重新导出。")
-            return submit_write(expanded, preflight, owner, tasks)
+            return submit_write(replace(expanded, write_scope=draft.write_scope), preflight, owner, tasks)
         if isinstance(draft, OperationPlanDraft) and isinstance(draft.request, JsonExportDraft):
             request = draft.request
             with cache_lock:
                 checked = write_cache.pop(id(request), None)
             if checked is None or not checked.ready:
                 raise OperationCompositionError("JSON 导出检查已失效，请重试导出。")
-            return operation_tasks.submit(
+            return submit_batch(
+                operation_tasks,
+                owner,
+                draft,
+                preflight,
                 OperationTaskRequest(
                     OperationKind.WRITE,
                     preflight.request_digest,
@@ -324,14 +348,14 @@ def build_write_feature(context_factory, operation_tasks, write_preflights, *, t
                     True,
                     tuple(source.target_path for source in request.sources),
                 ),
-                owner,
+                checked,
             )
         if isinstance(draft, OperationPlanDraft) and isinstance(draft.request, PluginTransferDraft):
             request = draft.request
             with cache_lock:
                 checked = write_cache.pop(id(request), None)
             if checked is None or not checked.ready:
-                raise OperationCompositionError("套用预检已失效，请重新运行预检")
+                raise OperationCompositionError("所选插件的检查已失效，请重新导出。")
             return operation_tasks.submit(
                 OperationTaskRequest(
                     OperationKind.WRITE,
@@ -341,6 +365,7 @@ def build_write_feature(context_factory, operation_tasks, write_preflights, *, t
                     PluginTransferWorkload(checked),
                     True,
                     (request.write.target_path,),
+                    independent_members=True,
                 ),
                 owner,
             )
@@ -349,7 +374,7 @@ def build_write_feature(context_factory, operation_tasks, write_preflights, *, t
             with cache_lock:
                 checked_batch = write_cache.pop(id(request), None)
             if checked_batch is None:
-                raise OperationCompositionError("批量写回预检在提交前已失效")
+                raise OperationCompositionError("文件检查已失效，请重新导出。")
             conflicts = tuple(
                 item.reason
                 for item in preflight.checks
@@ -360,23 +385,27 @@ def build_write_feature(context_factory, operation_tasks, write_preflights, *, t
             # Confirmation runs on the GUI thread. Reuse the worker's frozen
             # projection; each workload checks input/target identity and the
             # publisher checks fingerprints again before committing any file.
-            return operation_tasks.submit(
+            return submit_batch(
+                operation_tasks,
+                owner,
+                draft,
+                preflight,
                 OperationTaskRequest(
                     OperationKind.WRITE,
                     preflight.request_digest,
                     ":".join(item.source_snapshot.sha256 for item in request.drafts),
-                    f"批量写回 {len(checked_batch)} 个来源",
+                    f"批量导出 {len(checked_batch)} 个文件",
                     _HydratedWriteBatchWorkload(checked_batch),
                     True,
                     tuple(item.target_path for item in request.drafts),
                 ),
-                owner,
+                checked_batch,
             )
         request = _operation_request(draft, HydratedWriteDraft)
         with cache_lock:
             checked = write_cache.pop(id(request), None)
         if checked is None or not checked.ready:
-            raise OperationCompositionError("写回预检在提交前已失效")
+            raise OperationCompositionError("文件检查已失效，请重新导出。")
         workload = HydratedWriteWorkload(checked)
         return operation_tasks.submit(
             OperationTaskRequest(
@@ -387,6 +416,7 @@ def build_write_feature(context_factory, operation_tasks, write_preflights, *, t
                 workload,
                 True,
                 (request.target_path,),
+                independent_members=True,
             ),
             owner,
         )
@@ -414,7 +444,7 @@ def build_write_feature(context_factory, operation_tasks, write_preflights, *, t
 
     return OperationFeatureAdapter(
         OperationKind.WRITE,
-        WriteOperationMapper(write_checks),
+        WriteOperationMapper(checked_outputs),
         create_write,
         submit_write,
         edit_write,

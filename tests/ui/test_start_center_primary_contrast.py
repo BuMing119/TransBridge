@@ -82,6 +82,7 @@ def test_primary_card_has_readable_text_and_icons_across_theme_switch_and_disabl
 
 def test_start_page_theme_button_switches_and_persists_both_schemes(layout_app):
     saved = []
+    messages = []
     preferences = SimpleNamespace(
         load=lambda: SimpleNamespace(theme_mode=ThemeMode.LIGHT, theme_id=DEFAULT_THEME_ID, diagnostics=()),
         save_theme_preference=lambda mode, key: saved.append((mode, key)) or SimpleNamespace(saved=True),
@@ -90,13 +91,25 @@ def test_start_page_theme_button_switches_and_persists_both_schemes(layout_app):
     view = StartCenterWidget()
     try:
         service.start()
-        bind_start_page_actions(SimpleNamespace(start_center=view, ui_foundation=SimpleNamespace(theme=service)))
+
+        def display(text, *, error):
+            messages.append((text, error))
+
+        bind_start_page_actions(
+            SimpleNamespace(start_center=view, ui_foundation=SimpleNamespace(theme=service), show_message=display)
+        )
         button = view._landing_page._theme_button
         for mode, scheme in ((ThemeMode.DARK, ThemeScheme.DARK), (ThemeMode.LIGHT, ThemeScheme.LIGHT)):
             button.click()
             settle_layout(layout_app)
             assert service.snapshot().effective_scheme == scheme
             assert saved[-1] == (mode, DEFAULT_THEME_ID)
+        assert not messages
+        preferences.save_theme_preference = lambda *_: SimpleNamespace(saved=False, diagnostic_code="failed")
+        button.click()
+        settle_layout(layout_app)
+        current = "深色" if service.snapshot().effective_scheme == ThemeScheme.DARK else "浅色"
+        assert messages == [(f"未能保存配色，当前使用{current}主题。", True)]
     finally:
         view.close()
         view.deleteLater()

@@ -22,7 +22,7 @@ from transbridge.paratranz.api.paratranz_project_api import ParatranzProjectAPI
 from transbridge.paratranz.api.paratranz_user_api import ParatranzUserAPI
 from transbridge.ui.foundation.accessibility import update_accessible_state
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
-from transbridge.ui.workers import ApiWorker
+from transbridge.ui.workers import ApiWorker, ParaTranzOperation
 
 from ._ui_primitives import style_paratranz_button, style_paratranz_card_group, style_paratranz_input
 
@@ -153,7 +153,7 @@ class ConfigDialog(QDialog):
             detail = SecretRedactor(known_secrets=(token,)).redact_text(message)
             self._show_status(f"验证失败：{detail}", SemanticState.ERROR)
 
-        worker = ApiWorker(_verify, route_http_errors=False)
+        worker = ApiWorker(ParaTranzOperation(config, _verify), route_http_errors=False)
         worker.result.connect(_on_verified)
         worker.error.connect(_on_error)
         worker.finished.connect(self._finish_verification)

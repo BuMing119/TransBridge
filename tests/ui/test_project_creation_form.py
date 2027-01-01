@@ -4,7 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from PyQt6.QtCore import QPoint, Qt
-from PyQt6.QtGui import QFont
+from PyQt6.QtGui import QColor, QFont, QPalette
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QCheckBox, QFileDialog, QMessageBox, QPushButton
 import pytest
@@ -13,6 +13,22 @@ from tests.ui import test_start_center_multi_plugin as source_fixtures
 from transbridge.application.io.contracts import FormatId
 
 creation = source_fixtures.creation
+
+
+def test_back_arrow_tracks_palette_changes_while_creation_form_is_hidden(creation):
+    app = QApplication.instance()
+    before = app.palette()
+    back = creation.view._draft_page.back
+    try:
+        palette = QPalette(before)
+        images = []
+        for color in ("#101010", "#fafafa"):
+            palette.setColor(QPalette.ColorRole.Text, QColor(color))
+            app.setPalette(palette)
+            images.append(back.icon().pixmap(back.iconSize()).toImage())
+        assert images[0] != images[1]
+    finally:
+        app.setPalette(before)
 
 
 def test_add_remove_sources_preserves_edited_project_fields_and_deduplicates(creation, monkeypatch):
@@ -156,7 +172,8 @@ def test_appending_a_different_file_does_not_force_picker_format_on_existing_sou
 
     monkeypatch.setattr(QMessageBox, "exec", confirm)
     form = creation.view._draft_page
-    assert form.add_incompatible.text() == "不安全导入"
+    assert form.add_incompatible.text() == "导入其他格式…"
+    assert form.with_translations.text() == "同时导入已有译文"
     form.add_incompatible.click()
     assert len(coordinator.state.source_paths) == 2
     assert coordinator.state.source_format_hint == "json.paratranz"
@@ -164,7 +181,7 @@ def test_appending_a_different_file_does_not_force_picker_format_on_existing_sou
     assert form.source_format.currentData() == "json.paratranz"
     assert len(confirmed) == 1
     [(title, message, default)] = confirmed
-    assert title == "不安全导入"
+    assert title == "导入其他格式"
     assert default == "取消"
     assert "直接写回插件" in message and "同时导入已有译文" in message
 
@@ -189,12 +206,12 @@ def test_ordinary_source_picker_rejects_non_plugin_without_changing_draft(creati
         return ["D:/mods/Valid.ESM", "D:/mods/extra.eet"], ""
 
     monkeypatch.setattr(QFileDialog, "getOpenFileNames", choose)
-    monkeypatch.setattr(QMessageBox, "exec", lambda _dialog: pytest.fail("普通入口不可静默转为不安全导入"))
+    monkeypatch.setattr(QMessageBox, "exec", lambda _dialog: pytest.fail("普通入口不可静默转为其他格式导入"))
     view = creation.view
     (view.choose_plugin_button if entry == "landing" else view._draft_page.add_sources).click()
     assert captured == ["Bethesda 插件 (*.esp *.esm *.esl)"]
     assert coordinator.state is state
-    assert "创建工程表单中使用“不安全导入”" in creation.messages[-1]
+    assert "创建工程页选择“导入其他格式…”" in creation.messages[-1]
 
 
 def test_source_format_choice_cannot_relabel_a_plugin(creation):
@@ -240,7 +257,7 @@ def test_declining_incompatible_source_warning_keeps_the_draft(creation, monkeyp
     assert confirmed == ["取消"]
     if entry != "direct":
         [(title, file_filter)] = pickers
-        assert title == "不安全导入（可多选）"
+        assert title == "导入其他格式（可多选）"
         assert all(pattern in file_filter for pattern in ("*.xml", "*.sst", "*.eet", "*.json", "*.strings"))
         assert "*.esp" not in file_filter and "所有文件" not in file_filter
     else:
@@ -255,15 +272,26 @@ def test_non_plugin_intent_path_does_not_let_unsupported_files_into_draft(creati
     monkeypatch.setattr(QMessageBox, "exec", lambda _dialog: pytest.fail("未知格式不应提示确认"))
     creation.controller.choose_source_path("D:/files/Unsupported.zip")
     assert coordinator.state is state
-    assert creation.messages[-1].startswith("不安全导入仅支持非插件来源文件")
+    assert "EET、SST、XML、JSON 或 Strings" in creation.messages[-1]
 
 
 def test_non_plugin_import_button_is_only_in_creation_form(creation):
     view = creation.view
-    import_labels = {"不安全导入", "不兼容导入"}
+    import_labels = {"不安全导入", "不兼容导入", "导入其他格式…"}
     assert not import_labels.intersection(button.text() for button in view._landing_page.findChildren(QPushButton))
     draft_buttons = view._draft_page.findChildren(QPushButton)
-    assert [button.text() for button in draft_buttons if button.text() in import_labels] == ["不安全导入"]
+    assert [button.text() for button in draft_buttons if button.text() in import_labels] == ["导入其他格式…"]
+
+
+def test_cancel_other_format_picker_preserves_custom_draft(creation, monkeypatch):
+    coordinator = creation.controller.guided_project
+    coordinator.begin("D:/mods/Base.esp")
+    coordinator.set_project_name("保留自定义名称")
+    before = coordinator.state
+    monkeypatch.setattr(QFileDialog, "getOpenFileNames", lambda *_: ([], "ParaTranz JSON (*.json)"))
+    monkeypatch.setattr(QMessageBox, "exec", lambda _: pytest.fail("取消不应要求确认"))
+    creation.view._draft_page.add_incompatible.click()
+    assert coordinator.state is before
 
 
 def test_source_selection_does_not_replace_a_draft_in_flight(creation, monkeypatch):

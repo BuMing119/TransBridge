@@ -192,8 +192,8 @@ class DropRouter:
         if len(raw_paths) > self._budget.max_inputs:
             return self._rejected(
                 "DROP_INPUT_COUNT_LIMIT",
-                f"一次拖入了 {len(raw_paths)} 个对象，超过安全检查预算。",
-                f"请每次选择不超过 {self._budget.max_inputs} 个对象。",
+                f"一次拖入了 {len(raw_paths)} 项，数量过多。",
+                f"请分批拖入，每次最多 {self._budget.max_inputs} 项。",
             )
 
         items: list[DropItem] = []
@@ -217,10 +217,10 @@ class DropRouter:
             kinds = {item.kind for item in items}
             if len(kinds) > 1:
                 code = "DROP_MIXED_INPUTS"
-                message = "一次拖入的对象属于不同工作流，无法安全合并为一个操作计划。"
+                message = "这些文件需要分开处理。"
             else:
                 code = "DROP_MULTIPLE_INPUTS_CONFLICT"
-                message = "一次拖入了多个来源，当前入口无法确定它们的主次关系。"
+                message = "无法判断要使用哪个来源。"
             return DropResolution(
                 DropResolutionStatus.NEEDS_CHOICE,
                 tuple(items),
@@ -274,8 +274,8 @@ class DropRouter:
         if len(entries) > self._budget.max_directory_entries:
             return None, DropDiagnostic(
                 "DROP_DIRECTORY_ENTRY_LIMIT",
-                "目录项目数超过拖放检查预算。",
-                "请缩小范围或从“导入已有译文”入口选择文件。",
+                "目录中的文件和子目录过多，无法通过拖放检查。",
+                "请在「导入译文…」中选择「Strings 目录」并指定目录。",
                 os.fspath(path),
             )
         strings_files: list[Path] = []
@@ -285,7 +285,7 @@ class DropRouter:
                 if entry.is_symlink() or _is_reparse_point(entry):
                     return None, DropDiagnostic(
                         "DROP_DIRECTORY_LINK",
-                        "目录包含符号链接或目录联接，无法安全提出导入计划。",
+                        "目录包含符号链接或目录联接，无法通过拖放导入。",
                         "请移除链接后重试。",
                         os.fspath(entry),
                     )
@@ -295,8 +295,8 @@ class DropRouter:
                     if total > self._budget.max_directory_bytes:
                         return None, DropDiagnostic(
                             "DROP_DIRECTORY_SIZE_LIMIT",
-                            "Strings 目录大小超过拖放检查预算。",
-                            "请缩小目录范围后重试。",
+                            "Strings 目录中的文件太大，无法通过拖放导入。",
+                            "请在「导入译文…」中选择「Strings 目录」并指定目录。",
                             os.fspath(path),
                         )
         except OSError:
@@ -331,8 +331,8 @@ class DropRouter:
             if oversized and suffix not in _PREFIX_PROBE_SUFFIXES:
                 return None, DropDiagnostic(
                     "DROP_PROBE_SIZE_LIMIT",
-                    "文件超过拖放格式识别预算，未读取其内容。",
-                    "请从对应功能入口选择文件，以便执行完整预检。",
+                    "文件太大，拖放时未读取其内容。",
+                    "如要导入译文，请在「导入译文…」中选择文件。",
                     os.fspath(path),
                 )
             read_limit = self._budget.max_probe_bytes
@@ -350,8 +350,8 @@ class DropRouter:
         if oversized and probe.status is not ProbeStatus.EXACT:
             return None, DropDiagnostic(
                 "DROP_PROBE_SIZE_LIMIT",
-                "文件超过拖放格式识别预算，有限签名不足以确认格式。",
-                "请从对应功能入口选择文件，以便执行完整预检。",
+                "文件较大，无法从文件开头判断格式。",
+                "请在「新建工程…」中选择插件，或在「导入译文…」中选择译文文件。",
                 os.fspath(path),
             )
         if probe.status is ProbeStatus.AMBIGUOUS:
@@ -359,8 +359,8 @@ class DropRouter:
                 DropItem(os.fspath(path), DropKind.AMBIGUOUS, probe.candidates, evidence),
                 DropDiagnostic(
                     "DROP_FORMAT_AMBIGUOUS",
-                    "文件同时符合多个格式，拖放无法替你选择解释方式。",
-                    "请从“导入已有译文”入口选择明确格式。",
+                    "文件符合多种格式，无法自动判断。",
+                    "请在「导入译文…」中选择文件并指定格式。",
                     os.fspath(path),
                 ),
             )
@@ -369,8 +369,8 @@ class DropRouter:
                 DropItem(os.fspath(path), DropKind.UNKNOWN, evidence=evidence),
                 DropDiagnostic(
                     "DROP_FORMAT_UNSUPPORTED",
-                    "未识别该文件的格式签名。",
-                    "请检查文件是否完整，或使用对应功能入口查看支持能力。",
+                    "无法识别文件格式。",
+                    "请检查文件是否完整，以及所选文件的格式是否受支持。",
                     os.fspath(path),
                 ),
             )
@@ -396,7 +396,7 @@ class DropRouter:
             return None, DropDiagnostic(
                 "DROP_ARCHIVE_NOT_FOMOD",
                 "归档内未发现 FOMOD/ModuleConfig.xml 或 FOMOD/info.xml。",
-                "请选择受支持的 FOMOD 安装包，或从专项入口手动配置。",
+                "请选择包含其中一个配置文件的 FOMOD 安装包。",
                 os.fspath(path),
             )
         return DropItem(os.fspath(path), DropKind.FOMOD_ARCHIVE, evidence=evidence), None
@@ -413,8 +413,8 @@ class DropRouter:
         if item.kind is DropKind.PROJECT_DATABASE:
             return DropCandidatePlan(IntentId.PROJECT_OPEN, tuple(payload), "打开该工作区项目")
         if item.kind is DropKind.FOMOD_ARCHIVE:
-            return DropCandidatePlan(IntentId.PUBLISH_FOMOD, tuple(payload), "打开 FOMOD 操作计划并使用该归档")
-        return DropCandidatePlan(IntentId.SOURCE_MIGRATE, tuple(payload), "打开已有译文导入计划并使用该来源")
+            return DropCandidatePlan(IntentId.PUBLISH_FOMOD, tuple(payload), "使用这个安装包翻译 FOMOD")
+        return DropCandidatePlan(IntentId.SOURCE_MIGRATE, tuple(payload), "从此文件导入已有译文")
 
     @staticmethod
     def _archive_diagnostic(path: Path, exc: Exception) -> DropDiagnostic:
@@ -428,8 +428,8 @@ class DropRouter:
             code = "ARCHIVE_READ_FAILED"
         return DropDiagnostic(
             f"DROP_{code}",
-            "归档未通过只读安全检查，未解压也未执行任何操作。",
-            "请修复归档或从 FOMOD/工程导入入口查看完整诊断。",
+            "压缩包未通过安全检查，未解压任何文件。",
+            "请检查压缩包是否完整，或重新获取压缩包后再试。",
             os.fspath(path),
         )
 

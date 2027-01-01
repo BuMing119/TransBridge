@@ -93,7 +93,8 @@ class _SSLAdapter(HTTPAdapter):
 class ParatranzClient:
     """Compatibility HTTP adapter implementing the typed remote boundary."""
 
-    _IDEMPOTENT_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "PUT", "DELETE"})
+    _READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+    _private_responses = False
     _RETRYABLE_STATUSES = frozenset({429, 500, 502, 503, 504})
 
     def __init__(
@@ -187,6 +188,16 @@ class ParatranzClient:
         request_id: str,
         redactor: SecretRedactor,
     ) -> ExternalServiceError:
+        if self._private_responses:
+            return self._error(
+                category,
+                "ParaTranz request failed",
+                endpoint=endpoint,
+                redactor=redactor,
+                status=response.status_code,
+                request_id=request_id,
+                retry_after=self._retry_after(response),
+            )
         body = {}
         try:
             response_text = response.text
@@ -270,6 +281,7 @@ class ParatranzClient:
         confirmed_idempotent: bool = False,
         retryable: bool | None = None,
         expected_type: type | tuple[type, ...] | None = None,
+        expected_statuses: tuple[int, ...] | None = None,
         raw_response: bool = False,
         sensitive_values: tuple[str, ...] = (),
         **kwargs: Any,
@@ -277,9 +289,11 @@ class ParatranzClient:
         """Send one typed request, protecting any per-call secrets in diagnostics."""
 
         normalized_method = method.upper()
-        retryable_operation = (
-            normalized_method in self._IDEMPOTENT_METHODS or bool(idempotency_key) or confirmed_idempotent
-        )
+        read_only = normalized_method in self._READ_METHODS
+        retryable_operation = read_only or bool(idempotency_key) or confirmed_idempotent
+        if not read_only:
+            # A redirect can replay a write even when the explicit retry loop is disabled.
+            kwargs.setdefault("allow_redirects", False)
         if retryable is not None:
             retryable_operation = retryable
         url = f"{self.config.base_url}{endpoint}"
@@ -325,7 +339,7 @@ class ParatranzClient:
                     endpoint=endpoint,
                     redactor=redactor,
                     request_id=request_id,
-                    response_text=str(exc),
+                    response_text=None if self._private_responses else str(exc),
                 )
                 can_retry = True
             else:
@@ -336,10 +350,23 @@ class ParatranzClient:
                     response_request_id = response.headers.get("X-Request-ID") or response.headers.get(
                         "X-Correlation-ID"
                     )
-                    if not isinstance(response_request_id, str) or not response_request_id.strip():
+                    if (
+                        self._private_responses
+                        or not isinstance(response_request_id, str)
+                        or not response_request_id.strip()
+                    ):
                         response_request_id = request_id
                     category = self._status_category(response.status_code)
                     if category is None:
+                        if expected_statuses is not None and response.status_code not in expected_statuses:
+                            raise self._error(
+                                ExternalServiceCategory.INVALID_RESPONSE,
+                                "ParaTranz response does not confirm completion",
+                                endpoint=endpoint,
+                                redactor=redactor,
+                                status=response.status_code,
+                                request_id=response_request_id,
+                            )
                         if raw_response:
                             handed_off = True
                             return response

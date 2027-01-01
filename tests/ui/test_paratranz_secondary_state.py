@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import QMessageBox, QPushButton
 import pytest
 
 from tests.ui.responsive_layout_support import apply_layout_font, settle_layout, themed_layout_app as themed_layout_app
+from transbridge.application.ports.paratranz import ExternalServiceCategory, ExternalServiceError
 from transbridge.config.ui_preferences import DEFAULT_THEME_ID, ThemeMode
 from transbridge.ui.foundation.builtins import create_builtin_registry
 from transbridge.ui.foundation.theme_service import ThemePreference, ThemeService
@@ -16,6 +17,7 @@ from transbridge.ui.paratranz import export_tab, issues_tab, mails_dialog
 
 class _Context(QObject):
     project_selected = pyqtSignal(object)
+    user_changed = pyqtSignal(object)
     paratranz_permissions_changed = pyqtSignal()
 
     def __init__(self):
@@ -37,6 +39,7 @@ class _Context(QObject):
 
 class _Worker(QObject):
     result = pyqtSignal(object)
+    exception = pyqtSignal(object)
     error = pyqtSignal(str)
     progress = pyqtSignal(int, int, str)
 
@@ -182,7 +185,7 @@ def test_mail_failure_retains_draft_and_retry_uses_original_recipient(views, mon
     _click_list(view._conv_list, 0)
     view._send_input.setPlainText("  Original draft  ")
     view._send_btn.click()
-    view._workers[-1].error.emit("fixture failure")
+    view._workers[-1].exception.emit(ExternalServiceError(ExternalServiceCategory.AUTHORIZATION, "refused", status=403))
     assert notices and "Alice" in notices[-1][-1]
     assert view._send_btn.isEnabled()
     assert view._send_input.toPlainText() == "  Original draft  "
@@ -191,7 +194,9 @@ def test_mail_failure_retains_draft_and_retry_uses_original_recipient(views, mon
     _click_list(view._conv_list, 1)
     calls = []
     monkeypatch.setattr(
-        mails_dialog, "ParatranzMailsAPI", lambda **kwargs: SimpleNamespace(send_mail=lambda *args: calls.append(args))
+        mails_dialog,
+        "ParatranzMailsAPI",
+        lambda **kwargs: SimpleNamespace(send_mail=lambda *args: calls.append(args), close=lambda: None),
     )
 
     sending.callback()
@@ -295,7 +300,7 @@ def test_issue_reply_failure_retains_draft_and_captured_project_target(views, mo
     _click_list(view._list, 0)
     view._reply_input.setPlainText("  Reply text  ")
     view._reply_btn.click()
-    view._workers[-1].error.emit("fixture failure")
+    view._workers[-1].exception.emit(ExternalServiceError(ExternalServiceCategory.AUTHORIZATION, "refused", status=403))
     assert notices
     assert view._reply_btn.isEnabled()
     assert view._reply_input.toPlainText() == "  Reply text  "
@@ -304,7 +309,9 @@ def test_issue_reply_failure_retains_draft_and_captured_project_target(views, mo
     context.select({"id": 2})
     calls = []
     monkeypatch.setattr(
-        issues_tab, "ParatranzIssuesAPI", lambda **kwargs: SimpleNamespace(reply_issue=lambda *args: calls.append(args))
+        issues_tab,
+        "ParatranzIssuesAPI",
+        lambda **kwargs: SimpleNamespace(reply_issue=lambda *args: calls.append(args), close=lambda: None),
     )
 
     sending.callback()
@@ -436,7 +443,7 @@ def test_export_failure_restores_actions_and_retains_captured_api_target(views, 
 @pytest.mark.parametrize("mode", [ThemeMode.LIGHT, ThemeMode.DARK])
 @pytest.mark.parametrize("point_size", [9, 14])
 def test_secondary_actions_remain_visible_in_narrow_themed_views(views, layout_app, kind, width, mode, point_size):
-    _context, make, _notices = views
+    context, make, _notices = views
     preferences = SimpleNamespace(
         load=lambda: SimpleNamespace(theme_mode=mode, theme_id=DEFAULT_THEME_ID, diagnostics=())
     )
@@ -444,6 +451,20 @@ def test_secondary_actions_remain_visible_in_narrow_themed_views(views, layout_a
     service.start()
     service.set_preference(ThemePreference(mode, DEFAULT_THEME_ID), persist=False)
     view = make(kind)
+    if kind == "mails":
+        _mail_contacts(view)
+        view._conv_list.setCurrentRow(0)
+        view._send_input.setPlainText("message")
+        view._send_btn.click()
+    elif kind == "issues":
+        context.select({"id": 1})
+        _issue_list(view)
+        view._list.setCurrentRow(0)
+        view._reply_input.setPlainText("reply")
+        view._reply_btn.click()
+    if kind != "export":
+        view._workers[-1].exception.emit(TimeoutError("fixture timeout"))
+        assert view._review.isVisible()
     apply_layout_font(view, service.snapshot(), point_size)
     view.resize(width, 600)
     settle_layout(layout_app)

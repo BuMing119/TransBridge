@@ -254,7 +254,7 @@ def test_review_exception_after_partial_draft_commit_rolls_back_and_marks_pendin
     assert outcome.task.collection.get(entry.identity).translation == entry.translation
     result = closed.translation.entry_outcomes[entry.identity]
     assert result.status == "succeeded"
-    assert "RuntimeError" in result.reason
+    assert "已保留译文" in result.reason and "RuntimeError" not in result.reason
     assert dict(result.review_details)["review_status"] == "needs_review"
 
 
@@ -381,7 +381,7 @@ def test_lookup_failure_is_pending_review_without_failing_existing_translation()
     (closed,) = _close((_source(),), resolve_terms=resolve, repair=lambda *_: pytest.fail("lookup failed"))
     assert closed.successful
     result = next(iter(closed.translation.entry_outcomes.values()))
-    assert "OSError" in result.reason
+    assert "核对术语" in result.reason and "OSError" not in result.reason
     assert dict(result.review_details)["review_status"] == "needs_review"
     assert closed.translation.failed_count == 0
 
@@ -514,6 +514,8 @@ def test_global_closure_failure_invalidates_ready_translation_and_polish_candida
     assert closed[1].polish["rejected"] is polished.polish["rejected"]
     assert closed[0].diagnostics[-1].code == "AI_TASK_TERMINOLOGY_CHECK_FAILED"
     for item in closed:
+        assert "未自动应用" in item.error and "shared pool changed" not in item.error
+        assert "shared pool changed" not in item.diagnostics[-1].message
         evidence = TaskEntryResults((item.task,), "run")
         evidence.ingest((item,), evidence.entries)
         assert not evidence.ready_keys

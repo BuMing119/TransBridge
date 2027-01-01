@@ -224,7 +224,7 @@ def test_missing_authoritative_snapshot_cannot_commit(authority):
     context, _, aggregate, _, target, _ = authority
     draft = EntryDraft.capture(context, context.collection.get(target.identity))
     draft.text = "保留"
-    assert "快照不可用" in draft.commit(context, projection=SimpleNamespace(snapshot=lambda: None))
+    assert "草稿已保留" in draft.commit(context, projection=SimpleNamespace(snapshot=lambda: None))
     assert aggregate.snapshot().revision == 0
 
 

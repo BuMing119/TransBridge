@@ -50,6 +50,7 @@ from .models import (
     LifecycleSnapshot,
     TransitionTarget,
 )
+from .operation_log import observe_save
 from .ports import (
     CandidateLoaderPort,
     LifecycleLeasePort,
@@ -81,6 +82,10 @@ from .transition_preparation import (
     require_owned_transition,
     resolve_transition_decision,
     validate_provisioning_candidate,
+)
+
+SNAPSHOT_SAVE_UNCONFIRMED = (
+    "无法确认历史还原点是否已创建。请核对历史还原点列表，检查工程目录的写入权限和可用空间后再重试。"
 )
 
 
@@ -389,6 +394,7 @@ class ProjectLifecycleService:
             self._safe_release(prepared.leases)
             return OperationResult.completed(run_id=context.run_id)
 
+    @observe_save
     def save_active(
         self,
         context: RequestContext,
@@ -824,12 +830,12 @@ def _from_exception[T](exc: Exception, fallback_code: str, context: RequestConte
         error = DomainError(
             ErrorCategory.INTERNAL,
             fallback_code,
-            f"创建历史还原点失败：{exc}。工程译文未修改，可在此重试。"
-            if fallback_code == "SNAPSHOT_SAVE_FAILED" and isinstance(exc, OSError)
+            SNAPSHOT_SAVE_UNCONFIRMED
+            if fallback_code == "SNAPSHOT_SAVE_FAILED"
             else "The lifecycle operation failed before its state could commit.",
             cause=exc,
         )
     return OperationResult.failed(error, run_id=context.run_id)
 
 
-__all__ = ["ProjectLifecycleService"]
+__all__ = ["SNAPSHOT_SAVE_UNCONFIRMED", "ProjectLifecycleService"]

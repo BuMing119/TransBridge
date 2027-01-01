@@ -36,6 +36,7 @@ class TaskCenterItem:
     available_actions: TaskActionAvailability
     reason_message: str = ""
     retry_requires_preparation: bool = False
+    retry_failed_files: bool = False
 
 
 @dataclass(frozen=True, slots=True)

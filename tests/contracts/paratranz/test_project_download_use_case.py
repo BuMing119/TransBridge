@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from tests.application.projects.test_categorized_upload import project as project  # noqa: F401
+from tests.paratranz.transfer_logs import capture_transfer, detail_rows, read_transfer
 from tests.ui.operations.test_batch_download_session import case as case, compare, states  # noqa: F401
 from transbridge.application.sync.download_run import run_download
 from transbridge.application.sync.project_download import ProjectDownloadSession
@@ -213,3 +214,51 @@ def test_timing_failure_preserves_original_phase_error(case, monkeypatch, caplog
     assert caught.value is expected
     assert "timing diagnostics unavailable" in caplog.text
     assert "private diagnostic failure" not in caplog.text
+
+
+def test_local_record_links_original_selection_to_actual_merge_and_preserves_unchanged(case, tmp_path):  # noqa: F811
+    first, second = case.sources
+    remote = case.gateway.rows[1][0]
+    case.gateway.rows[1].insert(
+        0,
+        dict(
+            remote, id=900, key="other", translation="同原文的另一译文", context="未采用的上下文", mail="private body"
+        ),
+    )
+    case.context.project_commands.update_entry(
+        second.entries[0].identity, case.context.runtime_context, translation="云端2", stage=3
+    )
+    case.gateway.files["unrelated.json"] = 901
+    case.gateway.rows[901] = [dict(remote, translation="unrelated text")]
+    with capture_transfer(tmp_path / "logs"):
+        assert compare(case).updates == 1
+        receipt = case.session.apply(lambda *_: None, case.cancel)
+    assert receipt.updated == 1 and states(case)[first.entries[0].identity] == ("云端1", 3)
+    assert case.gateway.calls == [("inventory", 42), ("file", 1), ("file", 2)]
+    summary, events = read_transfer(tmp_path / "logs")
+    assert summary["status"] == "completed" and summary["run_id"] == events[0]["operation_id"]
+    assert {row["translation"] for row in detail_rows(events, "download_rows")} >= {"云端1", "同原文的另一译文"}
+    assert {row["reason"] for row in detail_rows(events, "decisions")} >= {"download_key_match", "unchanged"}
+    (merge,) = [item for item in events if item["kind"] == "merge_inputs"]
+    assert {item["check_id"] for item in merge["checks"]} == {
+        item["check_id"] for item in events if item["kind"] == "sync_check"
+    }
+    (output,) = [item for item in events if item["kind"] == "applied"]
+    assert output["execution_id"] and output["rows"][0]["translation"] == "云端1"
+    raw = json.dumps(events, ensure_ascii=False)
+    assert "未采用的上下文" in raw
+    assert all(text not in raw for text in ("unrelated.json", "unrelated text", "private body"))
+
+
+def test_local_conflict_logs_the_new_current_translation_only_at_publication(case, tmp_path):  # noqa: F811
+    key = case.sources[0].entries[0].identity
+    with capture_transfer(tmp_path / "logs"):
+        assert compare(case).updates == 2
+        case.context.project_commands.update_entry(key, case.context.runtime_context, translation="本地后改的", stage=1)
+        assert case.session.apply(lambda *_: None, case.cancel).updated == 1
+    _, events = read_transfer(tmp_path / "logs")
+    (conflict,) = detail_rows(events, "merge_conflicts")
+    assert conflict["current"]["translation"] == "本地后改的" and conflict["decision"] == "keep_current"
+    assert detail_rows(events, "kept_current") == [key.to_dict()]
+    assert [entry["translation"] for entry in detail_rows(events, "applied")] == ["云端2"]
+    assert case.gateway.calls == [("inventory", 42), ("file", 1), ("file", 2)]

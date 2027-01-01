@@ -3,11 +3,13 @@
 
 from __future__ import annotations
 
-from datetime import datetime
 import logging
 from pathlib import Path
 import re
+import threading
 
+from transbridge.application.local_logs import LogGroup, start_group
+from transbridge.application.local_logs.runtime import log_root
 from transbridge.config.llm import DEFAULT_MAX_CONCURRENT, MAX_CONCURRENT
 from transbridge.paratranz.config_manager import ParatranzConfig
 
@@ -26,24 +28,43 @@ class WorkflowLogStore:
         esp_path: str | None,
         *,
         workflow: str,
+        run_id: str = "",
+        source_key: str = "",
         log_base: str | Path | None = None,
         log_dir: str | Path | None = None,
         max_concurrent: int = DEFAULT_MAX_CONCURRENT,
     ) -> None:
-        source = self._safe_name(Path(esp_path).stem if esp_path else "translation")
-        workflow_name = self._safe_name(workflow)
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         self._writer: WorkflowLogWriter | None = None
+        self._counter_lock = threading.Lock()
+        self._numbers: dict[str, int] = {}
         self._last_error = ""
+        self.group: LogGroup | None = None
+        self.log_dir = ""
+        self.status = "completed"
         try:
             if log_dir is not None:
                 self.log_dir = str(Path(log_dir))
+                Path(self.log_dir).mkdir(parents=True, exist_ok=True)
             else:
-                base = Path(log_base) if log_base is not None else Path(ParatranzConfig.get_data_dir()) / "log"
-                self.log_dir = str(base / f"{source}_{workflow_name}_{timestamp}")
-            Path(self.log_dir).mkdir(parents=True, exist_ok=True)
+                base = log_root() or (
+                    Path(log_base) if log_base is not None else Path(ParatranzConfig.get_data_dir()) / "log"
+                )
+                self.group = start_group(
+                    "translation",
+                    workflow,
+                    name=Path(esp_path).stem if esp_path else "",
+                    run_id=run_id,
+                    root=base,
+                )
+                if self.group.directory is None:
+                    self._last_error = "无法创建本次任务的日志目录。"
+                    return
+                self.log_dir = str(self.group.directory)
+                self.group.event("source", source=source_key, path=str(esp_path) if esp_path else None)
             self._writer = WorkflowLogWriter(
-                Path(self.log_dir), max_open_files=min(self.MAX_OPEN_FILES, max(16, max_concurrent * 2 + 16))
+                Path(self.log_dir),
+                max_open_files=min(self.MAX_OPEN_FILES, max(16, max_concurrent * 2 + 16)),
+                exclusive=self.group is not None,
             )
         except OSError as exc:
             self.log_dir = ""
@@ -58,8 +79,18 @@ class WorkflowLogStore:
     def last_error(self) -> str:
         return self._last_error or (self._writer.last_error if self._writer else "")
 
+    def reserve_call(self, prefix: str) -> int:
+        """One sequence per channel family, shared even across concurrent clients."""
+        key = self._safe_name(prefix).casefold()
+        with self._counter_lock:
+            number = self._numbers.get(key, 0) + 1
+            self._numbers[key] = number
+            return number
+
     def write_chunk(self, channel: str, chunk: str) -> None:
         if chunk and self._writer is not None:
+            if self.group is not None:
+                chunk = self.group.protect_text(chunk)
             self._writer.write(self._safe_name(channel), chunk)
 
     def write_line(self, channel: str, line: str) -> None:
@@ -79,6 +110,10 @@ class WorkflowLogStore:
     def close(self) -> None:
         if self._writer is not None:
             self._writer.close()
+        if self.group is not None:
+            if self.last_error:
+                self.group.mark_incomplete()
+            self.group.close(self.status, files=self._writer.written_files if self._writer else ())
 
     @staticmethod
     def _safe_name(value: str) -> str:

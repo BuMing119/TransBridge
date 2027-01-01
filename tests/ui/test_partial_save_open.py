@@ -20,7 +20,10 @@ def test_open_after_partial_save_only_continues_for_durably_saved_translations(o
     receipt = OperationResult.partial(
         {"dirty": not persisted, "source_content_complete": False},
         counts=OperationCounts(succeeded=1, failed=1),
-        diagnostics=(Diagnostic("PROJECT_SAVE_SOURCE_CONTENT_MISSING", warning),),
+        diagnostics=(
+            Diagnostic("OTHER_SAVE_DETAIL", "private path"),
+            Diagnostic("PROJECT_SAVE_SOURCE_CONTENT_MISSING", "technical detail"),
+        ),
     )
     case.host.project_commands = SimpleNamespace(save=lambda *_args, **_kwargs: receipt)
     activate = case.host.current_project_opener.activate
@@ -48,6 +51,8 @@ def test_open_after_partial_save_only_continues_for_durably_saved_translations(o
         # The success message retains the warning instead of immediately
         # replacing it with a second status-bar notification.
         assert warning in case.host.messages[-1].splitlines()
+        assert "private path" not in case.host.messages[-1]
     else:
         assert case.context.project_name == "old"
         assert case.host.failures and not case.host.successes
+        assert warning not in case.host.failures[-1][1]

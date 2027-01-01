@@ -94,16 +94,21 @@ def test_narrow_error_history_keeps_full_first_line_and_wraps_visible_actions(no
     assert all(toast.actions.rect().contains(button.geometry()) for button in buttons)
 
 
-def test_recovery_exception_remains_inspectable(notifications, caplog):
+def test_recovery_exception_preserves_original_context_and_logs_diagnostics_only(notifications, caplog):
+    attempts = []
+
     def fail():
+        attempts.append(True)
         raise RuntimeError("recovery failed")
 
     notifications.show_message("初次失败", error=True, retry=fail)
     toast = notifications._message_toast
     toast.retry_button.click()
-    assert "recovery failed" in toast.details.toPlainText()
+    assert attempts == [True] and toast.retry_button.isHidden()
+    assert toast.details.toPlainText() == "无法确认重试结果，请先核对当前内容。\n初次失败"
+    assert "recovery failed" not in toast.accessibleDescription() + toast.history.toolTip()
     assert not toast._timer.isActive()
-    assert "Notification recovery failed" in caplog.text
+    assert "Notification recovery failed" in caplog.text and "RuntimeError: recovery failed" in caplog.text
 
 
 def test_notification_reflows_with_parent_and_shutdown_stops_timer(notifications):

@@ -7,7 +7,7 @@ import pytest
 from tests.plugin_fixtures import write_plugin
 from transbridge.application.contracts import RequestContext
 from transbridge.application.projects import EntryStatePatch, ProjectProvisioningRequest, ProjectSourceRequest
-from transbridge.application.projects.remote_binding import ParaTranzProjectBinding
+from transbridge.application.projects.remote_binding import ParaTranzProjectBinding, project_paratranz_binding
 from transbridge.application.projects.source_references import ProjectSourceReferences
 from transbridge.bootstrap.persistence import build_persistence_v2_services
 from transbridge.persistence.project_store.lifecycle import ProjectLifecycleStore
@@ -121,21 +121,33 @@ def test_pending_reference_repair_rejects_a_save_in_progress(project, tmp_path, 
 
 def test_pending_reference_can_be_saved_after_project_metadata_was_persisted(project, tmp_path):
     services, context, references = project
-    source_id, _ = _add_source(project, tmp_path, "Metadata")
+    source_id, original_path = _add_source(project, tmp_path, "Metadata")
+    before_binding = services.project_lifecycle.active
     binding = ParaTranzProjectBinding(42, "Linked project", "https://paratranz.cn")
     result = services.project_remote_bindings.set_paratranz_binding(binding, context)
     assert result.is_success, result.diagnostics
     active = services.project_lifecycle.active
-    assert active.persisted_project_revision == active.project.envelope.revision
+    metadata = services.projects.read_snapshot(active.project_ref)
+    assert metadata.envelope.revision == before_binding.persisted_project_revision + 1
+    assert active.persisted_project_revision == metadata.envelope.revision < active.project.envelope.revision
+    assert project_paratranz_binding(metadata) == binding == project_paratranz_binding(active.project)
+    assert active.dirty and not metadata.envelope.data.get("sources")
     store = references.store_for(active.project_ref.identity)
     assert not store.sources()
     capture = _capture(project)
     (source,) = capture.sources
+    assert source.reference_path == str(original_path)
     new_path = tmp_path / "Moved.esp"
     assert _repair(project, capture, source_id, source, new_path)
+    assert not store.sources()
 
     result = services.gui_project_commands.save(context)
     assert result.is_success, result.diagnostics
+    saved = services.projects.read_snapshot(active.project_ref)
+    current = services.project_lifecycle.active
+    assert saved.envelope.revision == current.persisted_project_revision == current.project.envelope.revision
+    assert project_paratranz_binding(saved) == binding == project_paratranz_binding(current.project)
+    assert not current.dirty and not _capture(project).sources
     assert store.sources()[0].reference_path == str(new_path)
     assert store.read_page(active.formal_variant_ref.identity)[0].snapshot.original == "Original Metadata"
 

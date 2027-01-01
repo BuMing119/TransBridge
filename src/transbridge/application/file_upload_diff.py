@@ -1,7 +1,7 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Pure, file-scoped upload differences across ParaTranz key generations."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from .file_upload_modes import UPLOAD_MODES
@@ -32,6 +32,7 @@ def plan_file_changes(
     file_id: int,
     mode: str,
     from_archive: bool = False,
+    on_decision: Callable | None = None,
 ) -> FileUploadChanges:
     """Compare transport identities; never mutate local records or remote rows.
 
@@ -56,6 +57,8 @@ def plan_file_changes(
             source_changed |= source_mode
             if mode == "both":
                 translations.append(_translation(record, record["key"]))
+            if on_decision:
+                on_decision(index, remote, "missing_remote_key", source_changed=source_mode)
             continue
         transport, _ = split_ordered_key(record["key"])
         if transport.startswith(_QUALIFIED_PREFIX):
@@ -65,10 +68,16 @@ def plan_file_changes(
             _require(remote, ("translation",), from_archive)
             if (remote["translation"] or "").strip():
                 skipped_nonblank += 1
+                reason = "remote_nonblank"
             elif record.get("translation", "").strip():
                 translations.append(_translation(record, remote["key"]))
+                reason = "fill_empty"
+            else:
+                reason = "local_blank"
+            if on_decision:
+                on_decision(index, remote, reason)
             continue
-        source_dirty = False
+        source_dirty = rename = False
         if source_mode:
             _require(remote, ("original", "context"), from_archive, optional_context=True)
             context, old_order = parse_ordered_context(remote.get("context", ""))
@@ -87,9 +96,14 @@ def plan_file_changes(
                 if old_order is not None:
                     update["context"] = context
                 renames.append(update)
+                rename = True
         if mode == "orig_only":
+            if on_decision:
+                on_decision(index, remote, "source_only", source_changed=source_dirty, rename=rename)
             continue
         if mode == "trans_force" and not record.get("translation", "").strip():
+            if on_decision:
+                on_decision(index, remote, "local_blank")
             continue
         fields = ("translation",) if mode == "trans_force" else ("translation", "stage")
         _require(remote, fields, from_archive)
@@ -99,6 +113,11 @@ def plan_file_changes(
         if different or (mode == "both" and source_dirty):
             key = record["key"] if source_mode else remote["key"]
             translations.append(_translation(record, key))
+            reason = "translation_changed" if different else "restore_after_source_change"
+        else:
+            reason = "unchanged"
+        if on_decision:
+            on_decision(index, remote, reason, source_changed=source_dirty, rename=rename)
     return FileUploadChanges(tuple(renames), source_changed, tuple(translations), skipped_nonblank)
 
 

@@ -61,13 +61,40 @@ def fomod_case(tmp_path, qapp, monkeypatch):
 def test_cancelling_confirmation_restores_not_started(fomod_case):
     case = fomod_case
     case.panel._run()
+    dialog = case.panel._plan_dialog
+    assert dialog._preflight_button.text() == dialog._preflight_button.accessibleName() == "检查文件"
+    assert dialog._checks.text() == "请先检查文件和输出位置。"
+    assert "预检" not in dialog.accessibleDescription() + dialog._checks.accessibleDescription()
     assert "尚未开始" in case.panel._result_text.toPlainText()
     assert not case.panel._run_btn.isEnabled()
-    case.panel._plan_dialog.reject()
+    dialog.reject()
     assert case.panel._result_text.property("tbStatusId") == "not-run"
     assert "尚未开始" in case.panel._result_text.toPlainText()
     assert case.panel._run_btn.isEnabled()
     assert not case.queued
+
+
+@pytest.mark.parametrize("evicted", [False, True])
+def test_changed_output_cannot_use_earlier_confirmation(fomod_case, monkeypatch, evicted):
+    case = fomod_case
+    if evicted:
+        monkeypatch.setattr(production, "_trim_cache", lambda cache: cache.clear())
+    output = Path(case.panel._out_edit.text())
+    output.write_bytes(b"previous")
+    case.panel._run()
+    dialog = case.panel._plan_dialog
+    dialog._field_edits["overwrite_confirmed"].setChecked(True)
+    dialog._preflight_button.click()
+    _wait_until(lambda: not case.facade._coordinator._preflight_workers)
+    assert dialog._confirm_button.isEnabled()
+    output.write_bytes(b"another program")
+    dialog._confirm_button.click()
+    assert not case.queued and output.read_bytes() == b"another program"
+    assert not dialog._confirm_button.isEnabled()
+    assert dialog._preflight_button.isEnabled()
+    assert "重新检查" in dialog._checks.text() and "输出" in dialog._checks.text()
+    assert "预检" not in dialog._checks.text() and "preflight" not in dialog._checks.text()
+    assert dialog._checks.text() in case.panel._result_text.toPlainText()
 
 
 @pytest.mark.parametrize("outcome", list(OperationOutcome))
@@ -114,6 +141,7 @@ def test_parent_and_plan_show_the_same_terminal_result(fomod_case, monkeypatch, 
     dialog._preflight_button.click()
     _wait_until(lambda: not case.facade._coordinator._preflight_workers)
     assert dialog._confirm_button.isEnabled(), dialog._checks.text()
+    assert dialog._checks.text() == "✓ 检查通过"
     assert case.panel._result_text.property("tbStatusId") == "waiting"
     dialog._confirm_button.click()
     assert case.panel._result_text.property("tbStatusId") == "running"
@@ -145,10 +173,16 @@ def test_existing_output_requires_explicit_checkbox(fomod_case):
     _wait_until(lambda: not case.facade._coordinator._preflight_workers)
     assert not dialog._confirm_button.isEnabled()
     assert "输出文件已存在" in dialog._checks.text()
+    assert dialog._checks.text().count("已存在") == 1
     assert "FOMOD_OVERWRITE" not in dialog._checks.text()
     dialog._edit_button.click()
     dialog._field_edits["overwrite_confirmed"].setChecked(True)
     dialog._preflight_button.click()
     _wait_until(lambda: not case.facade._coordinator._preflight_workers)
     assert dialog._confirm_button.isEnabled()
+    assert "备份" in dialog._checks.text() and "预检" not in dialog._checks.text()
+    assert dialog._preflight.expected_side_effects == ("生成经校验的 FOMOD 归档和发布清单",)
     assert output.read_bytes() == b"previous"
+    assert not case.queued
+    dialog.reject()
+    assert not case.queued and output.read_bytes() == b"previous"

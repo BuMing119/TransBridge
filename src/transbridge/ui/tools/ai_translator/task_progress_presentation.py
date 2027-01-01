@@ -61,10 +61,12 @@ class TaskProgressPresentation:
         self.names_observed = False
         self.summary = ""
         self.show_source_overview = True
+        self.show_single_phase = False
         self.progress = (0, len(self._keys), "已结束 %v/%m 个插件")
 
     def project_names(self, event):
         self.show_source_overview = False
+        self.show_single_phase = False
         self.names_observed = True
         label, unit = _NAME_PHASES[event.phase]
         total = max(0, event.total)
@@ -121,9 +123,11 @@ class TaskProgressPresentation:
     def finish(self):
         self.source_rows.clear()
         self.summary = ""
+        self.show_single_phase = False
 
     def _source_summary(self):
         self.show_source_overview = False
+        self.show_single_phase = False
         if self._closure_current is not None:
             self._closure_summary()
             return
@@ -131,6 +135,7 @@ class TaskProgressPresentation:
             self.summary = "正在准备项目收尾"
             self.progress = (0, 0, "正在准备项目收尾")
         elif self.single_source_key is not None:
+            self.show_single_phase = True
             row = self.source_rows[self.single_source_key]
             self.summary = row.phase
             self.progress = (row.current, row.total, row.count_text if row.total else row.phase)

@@ -8,6 +8,7 @@ import logging
 from uuid import uuid4
 
 from transbridge.application.io.identity import EntryKey
+from transbridge.application.projects.operation_log import record_acknowledgement
 from transbridge.application.translation.result_merge import ResultMergePlan
 
 from .storage_contracts import ApplicationState, ApplyCandidate, ApplyRequest
@@ -110,12 +111,15 @@ class ResultApplication:
             )
         )
         try:
-            return self.decisions.acknowledge(request.operation_id, value, state)
+            saved = self.decisions.acknowledge(request.operation_id, value, state)
         except (OSError, ValueError) as exc:
+            record_acknowledgement(request, value, saved=False)
             _logger.warning(
                 "Project operation %s committed but task acknowledgement failed: %s", request.operation_id, exc
             )
             return replace(application, state=ApplicationState.ACKNOWLEDGEMENT_PENDING, receipt=value)
+        record_acknowledgement(request, value, saved=True)
+        return saved
 
     def list(self, run_id):
         return tuple(self.reconcile(item.request.operation_id) for item in self.decisions.list(run_id))

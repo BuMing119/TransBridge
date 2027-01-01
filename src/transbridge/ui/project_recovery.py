@@ -31,6 +31,7 @@ from transbridge.ui.foundation.components import (
     configure_dialog,
 )
 from transbridge.ui.foundation.components.review import style_readonly_field, wrap_review_table
+from transbridge.ui.project_feedback import project_diagnostic
 
 
 class _SavedEntriesModel(QAbstractTableModel):
@@ -81,7 +82,7 @@ class ProjectRecoveryDialog(QDialog):
         self.setAccessibleName("工程已保存译文恢复视图")
         self.resize(960, 600)
         layout = QVBoxLayout(self)
-        scope = f"{recovery.name} · 版本 {recovery.variant.ref.identity.value} · {recovery.project_path}"
+        scope = f"{recovery.name} · {recovery.project_path}"
         project = ElidedLabel(scope, self)
         project.setTextFormat(Qt.TextFormat.PlainText)
         project.setToolTip(scope)
@@ -96,13 +97,13 @@ class ProjectRecoveryDialog(QDialog):
         layout.addWidget(notice)
         failures = QPlainTextEdit(self)
         style_readonly_field(failures)
-        failures.setAccessibleName("来源恢复诊断")
-        failures.setPlainText(
-            "\n".join(
-                f"{dict(item.details).get('source_location', '')}\n{item.code}: {item.message}"
-                for item in recovery.diagnostics
-            )
-        )
+        failures.setAccessibleName("无法加载的来源")
+        details = []
+        for item in recovery.diagnostics:
+            if location := dict(item.details).get("source_location"):
+                details.append(str(location))
+            details.append(project_diagnostic(item, "无法读取来源。"))
+        failures.setPlainText("\n".join(details))
         failures.setMaximumHeight(110)
         layout.addWidget(failures)
         self.entries_model = _SavedEntriesModel(recovery, self)

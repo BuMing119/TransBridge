@@ -3,8 +3,9 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from threading import RLock
 from typing import Protocol
 
@@ -40,12 +41,15 @@ class OperationRunContext:
     ref: JobRef
     owner: OwnerRef
     cancellation: object
+    previous_run_id: str | None = None
+    independent_members: bool = False
 
     def publish_commit_guard(self) -> TaskRuntimeCommitGuard:
         """Issue a revision-scoped permit; cancellation invalidates it."""
         return TaskRuntimeCommitGuard(
             self.runtime,
             self.runtime.commit_permit(self.ref, self.owner),
+            independent_member=self.independent_members,
         )
 
 
@@ -62,7 +66,10 @@ class OperationTaskRequest:
     workload: OperationWorkload
     supports_cancel: bool
     object_refs: tuple[str, ...] = ()
-    failed_subset_factory: Callable[[tuple[str, ...]], OperationTaskRequest] | None = None
+    failed_subset_factory: Callable[[tuple[str, ...]], object] | None = None
+    input_current: Callable[[], bool] | None = None
+    previous_run_id: str | None = None
+    independent_members: bool = False
 
     def __post_init__(self) -> None:
         if len(self.request_digest) != 64:
@@ -101,7 +108,9 @@ class OperationTaskAdapter:
             self._owners[ref.run_id] = owner
 
         def execute(cancellation) -> None:
-            context = OperationRunContext(self._runtime, ref, owner, cancellation)
+            context = OperationRunContext(
+                self._runtime, ref, owner, cancellation, request.previous_run_id, request.independent_members
+            )
             result = request.workload(context)
             with self._lock:
                 self._results[ref.run_id] = result
@@ -123,15 +132,24 @@ class OperationTaskAdapter:
             return self._results.get(ref.run_id)
 
     def result_state(self, ref: JobRef, actor: OwnerRef) -> OperationResultActionState | None:
-        result = self.result(ref, actor)
-        if result is None:
-            return None
+        snapshot = self._runtime.get(ref, actor)
         with self._lock:
+            result = self._results.get(ref.run_id)
+            if result is None:
+                return None
             request = self._requests[ref.run_id]
         objects = operation_object_results(result, request.object_refs)
-        failed = tuple(item for item in objects if item.status is OperationObjectStatus.FAILED)
+        expected = Counter(request.object_refs)
+        actual = Counter(item.object_ref for item in objects)
+        objects = tuple(
+            replace(item, retryable=False) if expected[item.object_ref] != 1 or actual[item.object_ref] != 1 else item
+            for item in objects
+        )
         retryable = (
-            bool(failed) and request.failed_subset_factory is not None and all(item.retryable for item in failed)
+            request.failed_subset_factory is not None
+            and any(item.status is OperationObjectStatus.FAILED and item.retryable for item in objects)
+            and snapshot.is_terminal
+            and (request.input_current is None or request.input_current())
         )
         return OperationResultActionState(
             run_id=ref.run_id,
@@ -139,8 +157,16 @@ class OperationTaskAdapter:
             objects=objects,
             artifact_refs=tuple(result.artifact_refs),
             retry_failed_enabled=retryable,
-            retry_disabled_reason="" if retryable else "失败项不具备安全重试工厂",
+            retry_disabled_reason="" if retryable else "请核对输出文件和当前工程的来源，再选择需要导出的文件。",
         )
+
+    def prepare_failed_subset(self, previous: JobRef, actor: OwnerRef):
+        state = self.result_state(previous, actor)
+        with self._lock:
+            request = self._requests.get(previous.run_id)
+        if state is None or not state.retry_failed_enabled or request is None or request.failed_subset_factory is None:
+            raise ValueError("没有可安全重试的失败文件，请核对输出位置和当前来源。")
+        return request.failed_subset_factory(state.failed_refs)
 
     def retry_failed(
         self,
@@ -148,28 +174,40 @@ class OperationTaskAdapter:
         actor: OwnerRef,
         *,
         re_preflight: Callable[[OperationTaskRequest, tuple[str, ...]], OperationPreflightResult],
+        prepared_request: OperationTaskRequest | None = None,
     ) -> JobRef:
         state = self.result_state(previous, actor)
         if state is None or not state.retry_failed_enabled:
-            raise ValueError("previous run has no retryable failed subset")
+            raise ValueError("没有可安全重试的失败文件，请核对输出位置和当前来源。")
         with self._lock:
-            request = self._requests[previous.run_id]
-            owner = self._owners[previous.run_id]
+            request = self._requests.get(previous.run_id)
+            owner = self._owners.get(previous.run_id)
+        if request is None or owner is None:
+            raise ValueError("原输入已失效，无法重试。")
         failed_refs = state.failed_refs
         # Feature-owned preflight must refresh credential/permission/revision
         # and idempotency evidence before the new immutable request is built.
         refreshed = re_preflight(request, failed_refs)
-        if not refreshed.ready:
-            raise ValueError("failed-subset retry did not pass a fresh preflight")
+        if not refreshed.ready or refreshed.kind is not request.kind:
+            raise ValueError("重试前检查未通过，请检查来源和目标文件。")
         factory = request.failed_subset_factory
         if factory is None:
-            raise ValueError("failed-subset retry factory is unavailable")
-        new_request = factory(failed_refs)
-        if new_request.request_digest != refreshed.request_digest:
-            raise ValueError("retry request does not match refreshed preflight")
-        new_ref = self.submit(new_request, owner)
+            raise ValueError("原输入已失效，无法重试。")
+        new_request = prepared_request or factory(failed_refs)
+        if (
+            not isinstance(new_request, OperationTaskRequest)
+            or new_request.kind is not request.kind
+            or new_request.object_refs != failed_refs
+            or new_request.request_digest != refreshed.request_digest
+        ):
+            raise ValueError("重试范围已变化，请重新核对失败文件。")
+        with self._lock:
+            if self._requests.get(previous.run_id) is not request:
+                raise ValueError("本次失败文件已经重试，请查看最新结果。")
+            self._requests[previous.run_id] = replace(request, failed_subset_factory=None)
+        new_ref = self.submit(replace(new_request, previous_run_id=previous.run_id), owner)
         if new_ref.run_id == previous.run_id:
-            raise RuntimeError("retry must create a distinct Run ID")
+            raise RuntimeError("无法为失败文件创建独立的重试任务。")
         return new_ref
 
     def _trim(self) -> None:
@@ -190,16 +228,20 @@ def operation_object_results(result: OperationResult, refs: tuple[str, ...] = ()
             (dict(item.details) for item in result.diagnostics if item.code == "WRITE_BATCH_RESULTS"),
             None,
         )
+        if value is None:
+            for item in result.diagnostics:
+                if item.code == "PUBLISH_RESULT_UNKNOWN" and (path := dict(item.details).get("target_path")):
+                    return (OperationObjectResult(path, path, OperationObjectStatus.UNKNOWN, item.code),)
     if isinstance(value, dict) and isinstance(value.get("outcomes"), (list, tuple)):
         output = []
         for item in value["outcomes"]:
             if not isinstance(item, dict):
                 continue
-            raw_status = str(item.get("status", "failed"))
+            raw_status = str(item.get("status", "unknown"))
             try:
                 status = OperationObjectStatus(raw_status)
             except ValueError:
-                status = OperationObjectStatus.FAILED
+                status = OperationObjectStatus.UNKNOWN
             output.append(
                 OperationObjectResult(
                     str(
@@ -218,7 +260,7 @@ def operation_object_results(result: OperationResult, refs: tuple[str, ...] = ()
                     ),
                     status,
                     str(item.get("code", "")),
-                    bool(item.get("retryable", False)),
+                    status is OperationObjectStatus.FAILED and item.get("retryable") is True,
                 )
             )
         if output:

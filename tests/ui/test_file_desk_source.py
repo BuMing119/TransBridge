@@ -236,7 +236,7 @@ def test_localized_matches_keep_the_correct_project_and_source(host, tmp_path, m
     assert [entry.original for entry in host.context.collection] == ["English name"]
 
 
-def test_localized_reopen_respects_input_path_grant(host, tmp_path):
+def test_localized_reopen_respects_input_path_grant(host, tmp_path, caplog):
     source = tmp_path / "Localized.esp"
     _localized_plugin(source, 1)
     strings = tmp_path / "Strings" / "Localized_English.strings"
@@ -245,11 +245,19 @@ def test_localized_reopen_respects_input_path_grant(host, tmp_path):
     host.open(source)
     initial = host.context.active_project_id
     assert initial
+    entry = next(iter(host.context.collection))
+    assert host.context.update_projected_entry(entry.identity, translation="未保存", stage=1).is_success
+    host.messages.clear()
+    caplog.clear()
 
     host.runtime_context = replace(host.runtime_context, authorized_roots=(str(source),))
     host.open(source)
-    assert any("超出授权范围" in message for message in host.messages)
+    assert "PATH_OUTSIDE_GRANT" in caplog.text
+    (message,) = host.messages
+    assert "超出授权范围" in message and "Strings" in message and "授权访问所在目录" in message
+    assert "PATH_OUTSIDE_GRANT" not in message and str(tmp_path) not in message
     assert host.context.active_project_id == initial
+    assert host.context.dirty and next(iter(host.context.collection)).translation == "未保存"
     assert len(host.context.project_catalog.list_projects().projects) == 1
 
 

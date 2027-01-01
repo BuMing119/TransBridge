@@ -1,5 +1,6 @@
 """The history list operates on real project snapshots through its coordinator."""
 
+from datetime import datetime
 import os
 from types import SimpleNamespace
 
@@ -53,7 +54,10 @@ def test_history_list_creates_restores_and_deletes_real_snapshots(tmp_path, monk
         return QMessageBox.StandardButton.Yes
 
     host.start_foreground_task = start
-    monkeypatch.setattr(QInputDialog, "getText", lambda *_args: ("批量修改前", True))
+    clock = SimpleNamespace(now=lambda: datetime(2026, 3, 5, 13, 15, 17))
+    monkeypatch.setattr("transbridge.ui.coordinators.project_transfer_coordinator.datetime", clock)
+    original_name = "恢复前-2026-03-05 13:15:17"
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_args: (original_name, True))
     monkeypatch.setattr(QMessageBox, "exec", confirm_snapshot)
     dialog = None
     try:
@@ -72,7 +76,7 @@ def test_history_list_creates_restores_and_deletes_real_snapshots(tmp_path, monk
         app.processEvents()
         assert dialog._snapshots.count() == 1
         original = dialog._snapshots.item(0).data(Qt.ItemDataRole.UserRole)
-        assert original.name == "批量修改前"
+        assert original.name == original_name
         assert commands.replace_labels({}, {"changed": {"name": "修改后的标签"}}, request).is_success
         app.processEvents()
 
@@ -84,16 +88,15 @@ def test_history_list_creates_restores_and_deletes_real_snapshots(tmp_path, monk
         snapshots = services.project_snapshots.list(request)
         assert len(snapshots) == dialog._snapshots.count() == 2
         backup = next(item for item in snapshots if item.identity != original.identity)
-        assert backup.name.startswith("恢复前-")
+        assert backup.name == f"{original_name}（2）"
+        assert original in snapshots and backup.identity != original.identity
+        assert dialog._snapshots.currentItem().data(Qt.ItemDataRole.UserRole) == original
 
-        for row in range(dialog._snapshots.count()):
-            if dialog._snapshots.item(row).data(Qt.ItemDataRole.UserRole).identity == original.identity:
-                dialog._snapshots.setCurrentRow(row)
-                break
         dialog._delete.click()
         app.processEvents()
         assert [item.identity for item in services.project_snapshots.list(request)] == [backup.identity]
         assert dialog._snapshots.count() == 1
+        assert dialog._snapshots.currentRow() == -1 and not dialog._delete.isEnabled()
         assert services.project_lifecycle.active.variant.snapshot().to_dto().envelope.data == restored
     finally:
         if dialog is not None:

@@ -1,14 +1,14 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """IssuesTab: 讨论（Issues）标签页，左侧列表 + 右侧详情。"""
 
+from contextlib import closing
+
+from PyQt6 import sip
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont
 from PyQt6.QtWidgets import (
-    QDialog,
-    QFormLayout,
     QHBoxLayout,
     QLabel,
-    QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMessageBox,
@@ -21,63 +21,15 @@ from PyQt6.QtWidgets import (
 )
 
 from transbridge.paratranz.api.paratranz_issues_api import ParatranzIssuesAPI
+from transbridge.paratranz.management_queries import message_records, read_issue_detail
 from transbridge.ui.foundation.components import ElidedLabel, SemanticState
 from transbridge.ui.foundation.components.review import literal_tooltip
+from transbridge.ui.paratranz_feedback import rejected, service_feedback
 
 from ..workers import ApiWorker, ParaTranzOperation
 from ._ui_primitives import style_paratranz_button, style_paratranz_input, style_paratranz_list
-
-
-def _extract_list(data) -> list:
-    if isinstance(data, list):
-        return data
-    if isinstance(data, dict):
-        for k in ("data", "results", "items"):
-            if isinstance(data.get(k), list):
-                return data[k]
-    return []
-
-
-class NewIssueDialog(QDialog):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("新建讨论")
-        self.setMinimumWidth(400)
-        layout = QVBoxLayout(self)
-        form = QFormLayout()
-        self._title_input = QLineEdit()
-        self._title_input.setPlaceholderText("必填")
-        style_paratranz_input(self._title_input)
-        form.addRow("标题 *", self._title_input)
-        self._content_input = QTextEdit()
-        self._content_input.setPlaceholderText("支持 Markdown")
-        self._content_input.setMinimumHeight(100)
-        style_paratranz_input(self._content_input)
-        form.addRow("内容", self._content_input)
-        layout.addLayout(form)
-        btn_row = QHBoxLayout()
-        btn_row.addStretch()
-        ok_btn = QPushButton("发起")
-        style_paratranz_button(ok_btn, SemanticState.PRIMARY)
-        ok_btn.clicked.connect(self._validate)
-        cancel_btn = QPushButton("取消")
-        style_paratranz_button(cancel_btn)
-        cancel_btn.clicked.connect(self.reject)
-        btn_row.addWidget(ok_btn)
-        btn_row.addWidget(cancel_btn)
-        layout.addLayout(btn_row)
-
-    def _validate(self):
-        if not self._title_input.text().strip():
-            QMessageBox.warning(self, "提示", "标题不能为空")
-            return
-        self.accept()
-
-    def get_data(self):
-        return {
-            "title": self._title_input.text().strip(),
-            "content": self._content_input.toPlainText().strip(),
-        }
+from .delivery_review import DeliveryReview, MessageAccount
+from .new_issue_dialog import NewIssueDialog
 
 
 class IssuesTab(QWidget):
@@ -94,11 +46,28 @@ class IssuesTab(QWidget):
         self._gen = 0
         self._detail_gen = 0
         self._access_ok = True
-        self._drafts: dict[tuple[int, int], str] = {}
-        self._busy_issues: set[tuple[int, int]] = set()
+        self._account = MessageAccount.capture(ctx)
+        self._drafts = {}
+        self._busy_issues = set()
+        self._closed = False
         self._init_ui()
         ctx.project_selected.connect(self._on_project_changed)
         ctx.paratranz_permissions_changed.connect(self._refresh_permissions)
+        if (changed := getattr(ctx, "user_changed", None)) is not None:
+            changed.connect(self._account_changed)
+
+    def _active(self):
+        return not sip.isdeleted(self) and not self._closed and self._account.matches(self._ctx)
+
+    def _account_changed(self, _):
+        if not self._account.matches(self._ctx):
+            self._on_project_changed(self._ctx.current_project)
+
+    def closeEvent(self, event):
+        self._closed = True
+        self._gen += 1
+        self._detail_gen += 1
+        super().closeEvent(event)
 
     def _init_ui(self):
         layout = QVBoxLayout(self)
@@ -214,6 +183,10 @@ class IssuesTab(QWidget):
         self._reply_btn = QPushButton("发送回复")
         style_paratranz_button(self._reply_btn, SemanticState.PRIMARY)
         self._reply_btn.clicked.connect(self._send_reply)
+        self._review = DeliveryReview(
+            self._reply_btn, subject="回复是否已发布", action="查看回复", refresh=self._load_issue_detail
+        )
+        right_layout.addWidget(self._review)
         btn_row.addWidget(self._reply_btn)
         right_layout.addLayout(btn_row)
 
@@ -224,8 +197,9 @@ class IssuesTab(QWidget):
         self._set_detail_enabled(False)
 
     def _set_detail_enabled(self, enabled: bool):
-        for w in (self._reply_input, self._reply_btn, self._close_btn):
-            w.setEnabled(enabled)
+        self._reply_input.setEnabled(enabled)
+        self._close_btn.setEnabled(enabled)
+        self._review.select(self._issue_key(), enabled)
 
     def _set_title(self, title: str) -> None:
         self._title_lbl.set_full_text(title)
@@ -239,6 +213,7 @@ class IssuesTab(QWidget):
     def _on_project_changed(self, project):
         self._gen += 1
         self._clear_detail()
+        self._account = MessageAccount.capture(self._ctx)
         self._project_id = project.get("id") if project else None
         self._page = 1
         self._list.clear()
@@ -275,9 +250,9 @@ class IssuesTab(QWidget):
             self._on_project_changed(project)
 
     def load_issues(self, *, page: int | None = None):
-        if not self._project_id or not self._access_ok:
+        if not self._active() or not self._project_id or not self._access_ok:
             return
-        config = self._ctx.config
+        config = self._account.snapshot()
         pid = self._project_id
         status = self._status_filter
         self._page = page if page is not None else self._page
@@ -293,28 +268,30 @@ class IssuesTab(QWidget):
         def _fetch():
             api = ParatranzIssuesAPI(token=config.token, config=config)
             try:
-                return api.list_issues(pid, status=status, page=page, page_size=self._PAGE_SIZE)
+                payload = api.list_issues(pid, status=status, page=page, page_size=self._PAGE_SIZE)
+                message_records(payload)
+                return payload
             finally:
                 api.close()
 
         def _on_done(payload):
-            if self._gen != gen:
+            if not self._active() or self._gen != gen:
                 return
             self._on_issues_loaded(payload)
 
         def _on_error(error):
-            if self._gen == gen:
-                self._list_status.setText(f"第 {page} 页加载失败：{error}\n请点击刷新重试。")
+            if self._active() and self._gen == gen:
+                self._list_status.setText(f"第 {page} 页加载失败：{error}")
                 self._previous_btn.setEnabled(page > 1)
 
-        w = ApiWorker(ParaTranzOperation(config, _fetch, _on_error))
+        w = ApiWorker(ParaTranzOperation(self._ctx.config, _fetch, _on_error))
         w.result.connect(_on_done)
         w.error.connect(_on_error)
         w.start()
         self._workers.append(w)
 
     def _on_issues_loaded(self, payload):
-        issues = _extract_list(payload)
+        issues = message_records(payload)
         page_count = payload.get("pageCount") if isinstance(payload, dict) else None
         has_next = self._page < page_count if type(page_count) is int else len(issues) >= self._PAGE_SIZE
         self._previous_btn.setEnabled(self._page > 1)
@@ -329,10 +306,10 @@ class IssuesTab(QWidget):
             item.setData(Qt.ItemDataRole.UserRole, issue)
             self._list.addItem(item)
 
-    def _issue_key(self) -> tuple[int, int] | None:
+    def _issue_key(self):
         if self._project_id is None or not self._current_issue:
             return None
-        return self._project_id, self._current_issue.get("id")
+        return self._account.draft_owner(), self._project_id, self._current_issue.get("id")
 
     def _clear_detail(self):
         key = self._issue_key()
@@ -352,7 +329,8 @@ class IssuesTab(QWidget):
         if item is None:
             return
         issue = item.data(Qt.ItemDataRole.UserRole)
-        if not issue:
+        if not issue or type(issue.get("id")) is not int or issue["id"] <= 0:
+            self._set_title("此讨论缺少有效编号，无法打开。")
             return
         self._current_issue = issue
         self._set_title(str(issue.get("title", "—")))
@@ -365,9 +343,9 @@ class IssuesTab(QWidget):
         self._load_issue_detail()
 
     def _load_issue_detail(self):
-        if not self._current_issue or not self._project_id or not self._access_ok:
+        if not self._active() or not self._current_issue or not self._project_id or not self._access_ok:
             return
-        config = self._ctx.config
+        config = self._account.snapshot()
         pid = self._project_id
         iid = self._current_issue.get("id")
         self._detail_gen += 1
@@ -376,11 +354,11 @@ class IssuesTab(QWidget):
         self._detail_retry.hide()
 
         def _fetch():
-            api = ParatranzIssuesAPI(token=config.token, config=config)
-            return api.get_issue(pid, iid)
+            with closing(ParatranzIssuesAPI(token=config.token, config=config)) as api:
+                return read_issue_detail(api, pid, iid)
 
         def _on_detail(detail):
-            if self._detail_gen != detail_gen:
+            if not self._active() or self._detail_gen != detail_gen:
                 return
             activities = detail.get("activities") or []
             text = ""
@@ -393,11 +371,11 @@ class IssuesTab(QWidget):
             self._replies_view.setPlainText(text or "（暂无回复）")
 
         def _on_error(error):
-            if self._detail_gen == detail_gen:
+            if self._active() and self._detail_gen == detail_gen:
                 self._replies_view.setPlainText(f"加载回复失败：{error}")
                 self._detail_retry.show()
 
-        w = ApiWorker(ParaTranzOperation(config, _fetch, _on_error))
+        w = ApiWorker(ParaTranzOperation(self._ctx.config, _fetch, _on_error))
         w.result.connect(_on_detail)
         w.error.connect(_on_error)
         w.start()
@@ -405,13 +383,19 @@ class IssuesTab(QWidget):
 
     def _send_reply(self):
         key = self._issue_key()
-        if key is None or not self._access_ok or key in self._busy_issues:
+        if (
+            not self._active()
+            or key is None
+            or not self._access_ok
+            or key in self._busy_issues
+            or self._review.pending(key)
+        ):
             return
         draft = self._reply_input.toPlainText()
         content = draft.strip()
         if not content:
             return
-        config = self._ctx.config
+        config = self._account.snapshot()
         pid = self._project_id
         iid = self._current_issue.get("id")
         self._drafts[key] = draft
@@ -419,36 +403,41 @@ class IssuesTab(QWidget):
         self._set_detail_enabled(False)
 
         def _reply():
-            api = ParatranzIssuesAPI(token=config.token, config=config)
-            return api.reply_issue(pid, iid, content)
+            with closing(ParatranzIssuesAPI(token=config.token, config=config)) as api:
+                return api.reply_issue(pid, iid, content)
 
         def _on_done(_):
             self._finish_issue_operation(key)
             if self._drafts.get(key) == draft:
                 self._drafts.pop(key, None)
-            if self._issue_key() == key:
+            if self._active() and self._issue_key() == key:
                 if self._reply_input.toPlainText() == draft:
                     self._reply_input.clear()
                 self._load_issue_detail()
 
         def _on_error(error):
             self._finish_issue_operation(key)
-            QMessageBox.critical(self, "回复失败", f"项目 {pid} 的讨论 {iid} 回复失败：\n{error}")
+            if sip.isdeleted(self) or self._closed:
+                return
+            if not rejected(error):
+                self._review.uncertain(key, error)
+            elif self._active() and self._issue_key() == key:
+                QMessageBox.warning(self, "回复未发送", f"讨论 {iid} 的回复未发送。{service_feedback(error)}")
 
-        w = ApiWorker(ParaTranzOperation(config, _reply, lambda _: self._finish_issue_operation(key)))
+        w = ApiWorker(ParaTranzOperation(self._ctx.config, _reply, lambda _: self._finish_issue_operation(key)))
         w.result.connect(_on_done)
-        w.error.connect(_on_error)
+        w.exception.connect(_on_error)
         w.start()
         self._workers.append(w)
 
     def _toggle_close(self):
         key = self._issue_key()
-        if key is None or not self._access_ok or key in self._busy_issues:
+        if not self._active() or key is None or not self._access_ok or key in self._busy_issues:
             return
         issue = self._current_issue
         is_closed = issue.get("status", 0) == 1
         new_status = 0 if is_closed else 1
-        config = self._ctx.config
+        config = self._account.snapshot()
         pid = self._project_id
         iid = self._current_issue.get("id")
         self._busy_issues.add(key)
@@ -461,14 +450,18 @@ class IssuesTab(QWidget):
         def _on_done(_):
             self._finish_issue_operation(key)
             issue["status"] = new_status
-            if self._issue_key() == key:
+            if self._active() and self._issue_key() == key:
                 self.load_issues()
 
         def _on_error(error):
             self._finish_issue_operation(key)
-            QMessageBox.critical(self, "操作失败", f"项目 {pid} 的讨论 {iid} 状态更新失败：\n{error}")
+            if self._active() and self._issue_key() == key:
+                QMessageBox.warning(self, "更新讨论状态", error)
 
-        w = ApiWorker(ParaTranzOperation(config, _toggle, lambda _: self._finish_issue_operation(key)))
+        op = ParaTranzOperation(
+            self._ctx.config, _toggle, lambda _: self._finish_issue_operation(key), write_target="讨论状态是否已更新"
+        )
+        w = ApiWorker(op)
         w.result.connect(_on_done)
         w.error.connect(_on_error)
         w.start()
@@ -476,25 +469,35 @@ class IssuesTab(QWidget):
 
     def _finish_issue_operation(self, key):
         self._busy_issues.discard(key)
-        if self._issue_key() == key:
+        if self._active() and self._issue_key() == key:
             self._set_detail_enabled(self._access_ok)
 
     def _create_issue(self):
         pid = self._project_id
-        if not pid or not self._access_ok:
+        if not self._active() or not pid or not self._access_ok:
             return
+        account = self._account
         dlg = NewIssueDialog(self)
-        if not dlg.exec() or self._project_id != pid or not self._access_ok:
+        if (
+            not dlg.exec()
+            or not self._active()
+            or account is not self._account
+            or self._project_id != pid
+            or not self._access_ok
+        ):
             return
         data = dlg.get_data()
-        config = self._ctx.config
+        config = account.snapshot()
 
         def _create():
             api = ParatranzIssuesAPI(token=config.token, config=config)
             return api.create_issue(pid, data["title"], data["content"])
 
-        w = ApiWorker(ParaTranzOperation(config, _create))
-        w.result.connect(lambda _: self.load_issues(page=1) if self._project_id == pid else None)
-        w.error.connect(lambda e: QMessageBox.critical(self, "创建失败", e))
+        def current():
+            return self._active() and account is self._account and self._project_id == pid
+
+        w = ApiWorker(ParaTranzOperation(self._ctx.config, _create, write_target="讨论是否已创建"))
+        w.result.connect(lambda _: self.load_issues(page=1) if current() else None)
+        w.error.connect(lambda e: QMessageBox.warning(self, "新建讨论", e) if current() else None)
         w.start()
         self._workers.append(w)

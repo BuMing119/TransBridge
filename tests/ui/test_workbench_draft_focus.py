@@ -12,6 +12,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QLineEdit
 import pytest
 
+from tests.entry_mutations import update_entry
 from transbridge.converter.translation_entry import STAGE_QUESTIONABLE, TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 from transbridge.ui import context as context_module
@@ -122,9 +123,9 @@ def test_unchanged_collection_refresh_preserves_inline_input_method_composition(
 def test_in_place_update_of_another_row_preserves_inline_draft_and_publishes_changes(preview):
     view, context, entries = preview
     field = _inline_editor(view)
-    with pytest.deprecated_call():
+    with pytest.warns(DeprecationWarning, match=r"^Direct TranslationEntry\.translation mutation is deprecated"):
         entries[1].translation = "external update"
-    with pytest.deprecated_call():
+    with pytest.warns(DeprecationWarning, match=r"^Direct TranslationEntry\.stage mutation is deprecated"):
         entries[1].stage = STAGE_QUESTIONABLE
 
     context.collection_changed.emit(context.collection)
@@ -138,17 +139,24 @@ def test_in_place_update_of_another_row_preserves_inline_draft_and_publishes_cha
     assert view._summary.needs_review == 1
 
 
-def test_external_translation_change_is_not_hidden_by_editor_data_guard(preview):
+@pytest.mark.parametrize("edit", ["command", "legacy_in_place"])
+def test_external_translation_change_is_not_hidden_by_editor_data_guard(preview, edit):
     view, context, entries = preview
     field = _inline_editor(view)
-    with pytest.deprecated_call():
-        entries[0].translation = "external update"
+    if edit == "command":
+        current = update_entry(context.collection, entries[0], translation="external update")
+        assert entries[0].translation == "old translation"
+    else:
+        current = entries[0]
+        with pytest.warns(DeprecationWarning, match=r"^Direct TranslationEntry\.translation mutation is deprecated"):
+            current.translation = "external update"
 
     context.collection_changed.emit(context.collection)
     _APP.processEvents()
 
     assert field.isVisible()
     assert field.text() == "external update"
+    assert view._table.entry_at_row(0) is current
     assert view._table.model().index(0, COL_TRANSLATION).data() == "external update"
 
 

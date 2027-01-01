@@ -89,7 +89,7 @@ def build_operation_plan_facade(
         try:
             return effective_text_encodings(request, encoding_service, encoding_defaults)
         except (OSError, RuntimeError, ValueError) as exc:
-            raise OperationCompositionError(f"无法创建导出计划：{exc}") from exc
+            raise OperationCompositionError("无法读取文本编码设置，请核对当前工程和编码设置后重新导出。") from exc
 
     if use_cases is not None and "terminology_profile_service_factory" in use_cases.names():
         profile_services = use_cases.resolve("terminology_profile_service_factory")
@@ -116,15 +116,14 @@ def build_operation_plan_facade(
             fomod_cache[id(value)] = checked
             _trim_cache(fomod_cache)
         checks = [
-            PreflightCheckState(
-                "FOMOD_TYPED_PREFLIGHT",
-                "归档与输出位置",
-                PreflightCheckStatus.PASSED if checked.ready else PreflightCheckStatus.BLOCKED,
-                "" if checked.ready else "\n".join(fomod_check_message(code) for code in checked.diagnostics),
-            )
+            PreflightCheckState(code, "归档与输出位置", PreflightCheckStatus.BLOCKED, fomod_check_message(code))
+            for code in checked.diagnostics
         ]
+        if checked.ready:
+            checks.append(PreflightCheckState("FOMOD_TYPED_PREFLIGHT", "归档与输出位置", PreflightCheckStatus.PASSED))
         checks.extend(
-            PreflightCheckState(code, "FOMOD 预检提示", PreflightCheckStatus.WARNING, code) for code in checked.warnings
+            PreflightCheckState(warning, "输出提示", PreflightCheckStatus.WARNING, warning)
+            for warning in checked.warnings
         )
         return tuple(checks)
 
@@ -151,22 +150,26 @@ def build_operation_plan_facade(
         request = _operation_request(draft, _FomodRequest)
         with cache_lock:
             checked = fomod_cache.pop(id(request), None)
-        if checked is None:
-            checked = fomod_preflights.preflight(request.draft)
-        if not checked.ready:
-            raise OperationCompositionError("FOMOD 预检在提交前已失效")
+        if checked is None or not checked.ready:
+            raise OperationCompositionError("请重新检查输入归档和输出位置，再确认构建。")
 
         def on_report(report):
             retain_result(report.run_id, fomod_operation_result(report))
 
-        return FomodTaskEntrypoint(
+        entrypoint = FomodTaskEntrypoint(
             tasks,
             _fomod_engine_factory(
                 request.rules,
                 dictionary_base_dir=dictionary_base_dir,
                 encoding_defaults=encoding_defaults,
             ),
-        ).submit(checked, owner, on_report=on_report)
+        )
+        try:
+            return entrypoint.submit(checked, owner, on_report=on_report)
+        except (OSError, ValueError) as exc:
+            raise OperationCompositionError(
+                "无法核对输入归档或输出文件，文件可能已变化。请重新检查文件，再确认构建。"
+            ) from exc
 
     def read_result(ref, owner):
         snapshot = runtime.tasks.get(ref, owner)
@@ -201,6 +204,7 @@ def build_operation_plan_facade(
         parent=parent,
         write_encodings=write_encodings,
         execution_result_reader=read_result,
+        operation_tasks=operation_tasks,
         upload_launcher=open_file_upload if parent is None else partial(open_file_upload, parent=parent),
         download_launcher=(
             lambda context, **values: open_batch_download(context, runtime, **({"values": values} if values else {}))
@@ -236,7 +240,7 @@ def _fomod_plan(request: _FomodRequest) -> OperationPlanDraft:
         overwrite_confirmed=request.draft.overwrite_confirmed,
         backup_required=target.exists(),
         backup_enabled=True,
-        expected_side_effects=("发布一个经校验的 FOMOD 归档及 manifest",),
+        expected_side_effects=("生成经校验的 FOMOD 归档和发布清单",),
     )
 
 

@@ -18,6 +18,7 @@ from tempfile import mkdtemp
 
 from transbridge.application.contracts import Diagnostic, OperationCounts, OperationOutcome, OperationResult
 from transbridge.application.io.contracts import SourceDescriptor, WriteRequest
+from transbridge.application.io.export_log import export_event
 from transbridge.application.io.plugin_bsa_output import (
     bsa_output_enabled,
     conflicting_loose_outputs,
@@ -79,6 +80,13 @@ class PluginBundlePublisher:
             staged = {path: str(stage_dir / Path(path).relative_to(parent)) for path in paths}
             staged_request = replace(request, target=SourceDescriptor(staged[paths[0]], Path(paths[0]).name))
             rendered = FormatAdapterRenderer(self._adapter).render(staged_request, staged[paths[0]])
+            export_event(
+                "render",
+                target=paths[0],
+                outputs=list(paths),
+                outcome=rendered.outcome.value,
+                codes=[item.code for item in rendered.diagnostics],
+            )
             retire_plugin_parsers()
             if rendered.outcome is OperationOutcome.CANCELLED or self._cancelled(request):
                 result = OperationResult.cancelled(run_id=request.context.run_id)
@@ -120,6 +128,7 @@ class PluginBundlePublisher:
                     )
         except _BundleFailure as exc:
             retain = exc.retain
+            export_event("bundle_error", code=exc.code, recovery_directory=str(stage_dir) if retain else None)
             result = self._failure(exc.code, str(exc), request, stage_dir if retain else None)
         except Exception as exc:
             result = self._failure("BUNDLE_PUBLISH_FAILED", f"插件及 Strings 发布失败：{exc}", request)
@@ -151,6 +160,13 @@ class PluginBundlePublisher:
         with members as localized:
             for adapter, member in ((self._adapter, request), *localized):
                 validation = FormatRoundTripValidator(adapter, self._fs).validate(member, member.target.uri)
+                export_event(
+                    "validation",
+                    staging=member.target.uri,
+                    valid=validation.valid,
+                    code=validation.code,
+                    count=validation.entry_count,
+                )
                 if not validation.valid:
                     raise _BundleFailure(validation.code, f"{Path(member.target.uri).name}：{validation.message}")
         for path in staged.values():
@@ -187,6 +203,7 @@ class PluginBundlePublisher:
     def _commit(self, request, expected, staged, rollback, conflict_policy, backup_policy, guard):
         attempted: list[str] = []
         backups: list[str] = []
+        verified_backups: dict[str, str] = {}
         created_dirs: list[Path] = []
         paths = tuple(expected)
 
@@ -211,6 +228,8 @@ class PluginBundlePublisher:
                     backups.append(backup)
                     if self._fs.fingerprint(backup).sha256 != fingerprint.sha256:
                         raise OSError("backup verification failed")
+                    export_event("backup", target=path, backup=backup, verified=True)
+                    verified_backups[path] = backup
                 for path in (*paths[1:], paths[0]):
                     parent = Path(path).parent
                     if not parent.exists():
@@ -220,14 +239,24 @@ class PluginBundlePublisher:
                         self._fs.chmod(staged[path], expected[path].mode)
                     attempted.append(path)
                     self._fs.atomic_replace(staged[path], path)
+                    export_event("replace", target=path, existed=expected[path].exists)
                 for parent in {str(Path(path).parent) for path in paths}:
                     self._fs.fsync_directory(parent)
+                for path in paths:
+                    export_event(
+                        "publication",
+                        target=path,
+                        published=True,
+                        durability="confirmed",
+                        backup=verified_backups.get(path),
+                    )
             except Exception as exc:
                 failures = self._rollback(attempted, expected, rollback)
                 if not failures:
                     for backup in backups:
                         try:
                             self._fs.remove(backup, missing_ok=True)
+                            export_event("backup_removed", backup=backup)
                         except OSError as cleanup:
                             failures.append(f"备份清理失败 {backup}: {cleanup}")
                     for directory in reversed(created_dirs):
@@ -262,7 +291,9 @@ class PluginBundlePublisher:
                     self._fs.remove(path, missing_ok=True)
                 if self._fs.fingerprint(path) != expected[path]:
                     raise OSError("restored output fingerprint differs")
+                export_event("rollback", target=path, restored=True)
             except Exception as exc:
+                export_event("rollback", target=path, restored=False, error=type(exc).__name__)
                 failures.append(f"{path}: {exc}")
         return failures
 

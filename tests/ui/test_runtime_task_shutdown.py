@@ -146,7 +146,10 @@ def test_unfinished_or_failed_rollback_keeps_window_and_projection_open(runtime_
         host.context.close_projection.assert_not_called()
         host.close.assert_not_called()
         warning.assert_called_once()
-        assert ("rollback failed" if cleanup_failed else "尚未确认停止") in warning.call_args.args[2]
+        message = warning.call_args.args[2]
+        assert ("清理失败" if cleanup_failed else "尚未确认停止") in message
+        assert ("核对任务结果" if cleanup_failed else "等待任务停止") in message
+        assert "rollback failed" not in message and ref.run_id not in message
         tasks.submit(spec(), OWNER)
     finally:
         release.set()

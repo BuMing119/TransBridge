@@ -6,7 +6,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import Any
 
-from ..activity import TaskArtifactRef, TaskOwnerScope
+from ..activity import TaskArtifactRef, TaskOwnerScope, has_partial_outcome
 from ..events import JobEvent, JobEventType
 from ..models import TERMINAL_STATES, JobState, OwnerRef
 
@@ -38,6 +38,7 @@ class TaskHistoryRecord:
     diagnostic_code: str | None = None
     artifact_refs: tuple[TaskArtifactRef, ...] = ()
     schema_version: int = TASK_HISTORY_SCHEMA_VERSION
+    partial: bool = False
 
     def __post_init__(self) -> None:
         for name, value in (
@@ -50,6 +51,8 @@ class TaskHistoryRecord:
                 raise ValueError(f"{name} must not be empty")
         if self.state not in TERMINAL_STATES:
             raise ValueError("task history accepts terminal states only")
+        if type(self.partial) is not bool or self.partial and self.state is not JobState.COMPLETED:
+            raise ValueError("only a completed task can report a partial outcome")
         if self.terminal_revision < 0 or self.terminal_sequence < 0:
             raise ValueError("terminal revision and sequence must not be negative")
         if self.finished_at < self.created_at:
@@ -74,6 +77,7 @@ class TaskHistoryRecord:
             job_type=snapshot.specification.job_type,
             display_name=snapshot.specification.display_name.strip() or snapshot.specification.job_type,
             state=snapshot.state,
+            partial=has_partial_outcome(snapshot.state, snapshot.progress),
             terminal_revision=snapshot.revision,
             terminal_sequence=snapshot.sequence,
             created_at=snapshot.created_at,
@@ -96,6 +100,7 @@ class TaskHistoryRecord:
             "job_type": self.job_type,
             "display_name": self.display_name,
             "state": self.state.value,
+            **({"partial": True} if self.partial else {}),
             "terminal_revision": self.terminal_revision,
             "terminal_sequence": self.terminal_sequence,
             "created_at": self.created_at.isoformat(),
@@ -134,6 +139,7 @@ class TaskHistoryRecord:
                 job_type=str(value["job_type"]),
                 display_name=str(value["display_name"]),
                 state=JobState(str(value["state"])),
+                partial=value.get("partial", False),
                 terminal_revision=int(value["terminal_revision"]),
                 terminal_sequence=int(value["terminal_sequence"]),
                 created_at=datetime.fromisoformat(str(value["created_at"])),

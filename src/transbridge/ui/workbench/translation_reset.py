@@ -9,9 +9,9 @@ from PyQt6.QtWidgets import QMessageBox, QWidget
 
 from transbridge.application.io.identity import EntryKey
 from transbridge.converter.translation_entry import STAGE_UNTRANSLATED, TranslationEntry
-from transbridge.persistence.v2.ids import ProjectId, VariantId, VariantRef
 from transbridge.ui.context import AppContext
 from transbridge.ui.workbench.entry_action_scope import resolve_entry_action_scope
+from transbridge.ui.workbench.entry_state_commit import EntryStateCommit
 
 
 class TranslationResetAction:
@@ -28,14 +28,12 @@ class TranslationResetAction:
     ) -> None:
         self._scope = resolve_entry_action_scope(clicked_entry, entries, selected_ids)
         self._entries = tuple(entry for entry in self._scope if entry.translation or entry.stage != STAGE_UNTRANSLATED)
-        self._context = context
         self._parent = parent
-        self._version_identity = context.active_version_identity
-        self._source_key = context.active_key
-        self._collection = context.collection
-        self._project_revision = context.project_revision
-        self._variant_revision = context.variant_revision
-        self._before_states = tuple((entry.translation, entry.stage) for entry in self._entries)
+        self._commit = EntryStateCommit(context, parent)
+        self._before_states = self._states()
+
+    def _states(self) -> tuple[tuple[EntryKey, str, int], ...]:
+        return tuple((entry.identity, entry.translation, entry.stage) for entry in self._entries)
 
     @property
     def scope(self) -> tuple[TranslationEntry, ...]:
@@ -60,35 +58,9 @@ class TranslationResetAction:
         )
         if decision != QMessageBox.StandardButton.Yes:
             return False
-        context = self._context
-        if (
-            context.active_version_identity != self._version_identity
-            or context.active_key != self._source_key
-            or context.collection is not self._collection
-            or tuple((entry.translation, entry.stage) for entry in self._entries) != self._before_states
-        ):
-            QMessageBox.warning(self._parent, "取消翻译未执行", "翻译内容已变化，请重新选择词条后再试。")
-            return False
-        commands = context.project_commands
-        runtime = context.runtime_context
-        if commands is None or runtime is None or self._version_identity is None:
-            QMessageBox.warning(self._parent, "取消翻译失败", "工程写入服务不可用，译文未改变。请重新打开工程后再试。")
-            return False
-        project_id, variant_id = self._version_identity
-        result = commands.replace_entry_states(
-            {entry.identity: ("", STAGE_UNTRANSLATED) for entry in self._entries},
-            runtime,
-            expected_project_revision=self._project_revision,
-            expected_variant_revision=self._variant_revision,
-            expected_variant_ref=VariantRef(VariantId(variant_id), ProjectId(project_id)),
+        return self._commit.apply(
+            {key: ("", STAGE_UNTRANSLATED) for key, _, _ in self._before_states},
+            entries_unchanged=lambda: self._states() == self._before_states,
+            title="取消翻译失败",
+            unchanged="当前显示的译文未改变。",
         )
-        if not result.is_success:
-            detail = result.diagnostics[0].message if result.diagnostics else "工程提交失败"
-            QMessageBox.warning(self._parent, "取消翻译失败", f"{detail}\n\n译文未改变，请刷新后重试。")
-            return False
-
-        # Synchronize the captured view only after the whole batch commits.
-        for entry in self._entries:
-            entry.translation = ""
-            entry.stage = STAGE_UNTRANSLATED
-        return True

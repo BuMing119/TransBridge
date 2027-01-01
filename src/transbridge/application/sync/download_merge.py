@@ -9,6 +9,8 @@ import logging
 from transbridge.application.contracts import OperationResult
 from transbridge.application.sync.local_candidate import RemoteSourceIndex, build_local_candidate
 from transbridge.application.sync.models import SyncAction
+from transbridge.application.sync_log.download import merge_outcome
+from transbridge.application.sync_log.scope import event
 from transbridge.application.tasks.result_application import prior_merge_plan
 from transbridge.application.translation.result_merge import (
     ResultConflictPolicy,
@@ -63,17 +65,20 @@ def publish_results(session, task_context, commit, progress, cancel, cancellatio
     commands = session.context.project_commands
     task = session.task_results
     application = task.prepare(candidates, session.merge_policy, policies) if task is not None and candidates else None
+    event("merge_publication", application_id=application.request.operation_id if application is not None else None)
     if application is not None and (prior := prior_merge_plan(application)) is not None:
         reconciled = commands.reconcile_variant_save(
             application.request.operation_id, application.receipt, task_context, commit_mutation=guarded
         )
         if not reconciled.is_success:
             if any(item.code == "DURABLE_VARIANT_RECONCILIATION_STALE" for item in reconciled.diagnostics):
+                merge_outcome(reconciled, reconciled=True)
                 raise RuntimeError("；".join(item.message for item in reconciled.diagnostics))
-            return _receipt(session, candidates, reconciled, progress)
+            return _receipt(session, candidates, reconciled, progress, reconciled=True)
         try:
             task.finish_reconciled(application)
         except (OSError, ValueError) as exc:
+            event("task_acknowledgement_failed", error_type=type(exc).__name__)
             _logger.warning("Reconciled project download, but task completion metadata failed: %s", exc)
         return _receipt(
             session,
@@ -81,6 +86,7 @@ def publish_results(session, task_context, commit, progress, cancel, cancellatio
             OperationResult.completed(prior, diagnostics=reconciled.diagnostics),
             progress,
             confirmed=len(prior.unchanged_keys),
+            reconciled=True,
         )
     operation = {"operation_id": application.request.operation_id} if application is not None else {}
     result = commands.merge_entry_states(
@@ -101,6 +107,7 @@ def publish_results(session, task_context, commit, progress, cancel, cancellatio
         try:
             task.finish(application, result.value)
         except (OSError, ValueError) as exc:
+            event("task_acknowledgement_failed", error_type=type(exc).__name__)
             _logger.warning("Project download was saved, but task acknowledgement failed: %s", exc)
     return _receipt(session, candidates, result, progress)
 
@@ -139,7 +146,8 @@ def preview_entry_states(snapshot, registrations, keys):
     }
 
 
-def _receipt(session, candidates, result, progress, *, confirmed=0):
+def _receipt(session, candidates, result, progress, *, confirmed=0, reconciled=False):
+    merge_outcome(result, reconciled=reconciled)
     if not result.is_success:
         detail = "；".join(item.message for item in result.diagnostics)
         message = f"合入或保存失败，请重试保存已下载的成果。{detail}"

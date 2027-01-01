@@ -1,5 +1,6 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 from dataclasses import replace
+import logging
 from pathlib import Path as PathLib
 
 from PyQt6.QtWidgets import QMessageBox
@@ -45,7 +46,7 @@ class ProjectCoordinator:
         if self._host.current_project_opener is None or self._host.runtime_context is None:
             self._show_start_center_failure(
                 "PROJECT_OPENER_UNAVAILABLE",
-                "当前工程打开服务不可用。",
+                "暂时无法打开工程。" if initial_project_path else "暂时无法恢复上次打开的工程。",
             )
             return
         if initial_project_path:
@@ -133,7 +134,7 @@ class ProjectCoordinator:
             finish(False)
             return
         if self._host.current_project_opener is None or self._host.runtime_context is None:
-            self._host.show_message("当前项目打开服务不可用。")
+            self._host.show_message("暂时无法打开工程。")
             finish(False)
             return
         accepted, dirty_decision = self.confirm_project_switch()
@@ -147,8 +148,7 @@ class ProjectCoordinator:
             else:
                 finish(True)
 
-        def failed(code, message):
-            self._host.show_message(f"{code}: {message}")
+        def failed(_code, _message):
             finish(False)
 
         started = self._start_current_project_open(
@@ -231,11 +231,7 @@ class ProjectCoordinator:
         **options,
     ) -> bool:
         """Run preparation, activation and detached view construction in one worker."""
-        from .project_open_operation import ProjectOpenOperation
-
-        if not hasattr(self, "_project_open"):
-            self._project_open = ProjectOpenOperation(self._host, self._restore_plugin_sources, self.open_project_path)
-        return self._project_open.start(
+        return self._open_operation().start(
             prepare,
             dirty_decision=dirty_decision,
             success_verb=success_verb,
@@ -246,23 +242,54 @@ class ProjectCoordinator:
             **options,
         )
 
+    def _open_operation(self):
+        from .project_open_operation import ProjectOpenOperation
+
+        if not hasattr(self, "_project_open"):
+            self._project_open = ProjectOpenOperation(self._host, self._restore_plugin_sources, self.open_project_path)
+        return self._project_open
+
+    def refresh_created_project(self, identity, on_success, on_failure):
+        host = self._host
+        if (
+            host.context.active_version_identity != identity
+            or not getattr(host.current_project_opener, "supports_paged_workbench", False)
+            or host.close_pending
+        ):
+            return False
+        return self._open_operation().refresh(
+            identity,
+            request_context=host.runtime_context,
+            success_verb=None,
+            on_success=on_success,
+            on_failure=on_failure,
+            show_error_dialog=False,
+            allow_reload=False,
+        )
+
     def refresh_committed_sources(self, token, context, *, view_token=None, on_finished=None) -> bool:
         """Install the committed sources without reactivating or saving the working copy."""
         project_id, variant_id = token.project_id.value, token.variant_id.value
         host = self._host
         view = host.context
 
-        def failed(_code, message):
-            host.show_message(
-                message,
-                error=True,
-                retry=lambda: self.refresh_committed_sources(token, context),
-                retry_label="重试刷新工作台",
-            )
+        def failed(code, message):
+            if code != "PROJECT_SOURCE_RECOVERY_AVAILABLE":
+                host.show_message(
+                    message,
+                    error=True,
+                    retry=lambda: self.refresh_committed_sources(token, context),
+                    retry_label="重试刷新工作台",
+                )
             if on_finished is not None:
                 on_finished(False)
 
-        if view.active_version_identity != (project_id, variant_id):
+        if (
+            view.active_version_identity != (project_id, variant_id)
+            or (view_token is not None and view_token != view.project_open_generation)
+            or (view_token is None and view.project_opening)
+            or host.project_open_worker is not None
+        ):
             if view_token is not None:
                 view.finish_project_open(view_token)
             if on_finished is not None:
@@ -294,9 +321,10 @@ class ProjectCoordinator:
             self._host.show_start_center_empty()
 
     def _show_start_center_failure(self, code: str, message: str) -> None:
-        self._host.show_message(f"{code}: {message}")
         if hasattr(self._host, "show_start_center_recovery_failed"):
             self._host.show_start_center_recovery_failed(code, message)
+        else:
+            self._host.show_message(message)
 
     def _show_workbench(self) -> None:
         if hasattr(self._host, "show_workbench"):
@@ -309,10 +337,9 @@ class ProjectCoordinator:
             projection = self._host.app_runtime.use_cases.resolve("project_projection").snapshot()
             try:
                 prepared_slots = prepare_project_slots(hydrations, projection)
-            except Exception as exc:  # noqa: BLE001 - opening must surface a recoverable source error
-                message = f"工程来源界面数据恢复失败：{exc}。请重新打开工程或检查来源文件。"
-                self._host.show_message(message)
-                return message
+            except Exception:
+                logging.getLogger(__name__).exception("Could not prepare project sources")
+                return "无法显示工程来源，请检查来源文件后重新打开工程。"
             for key in tuple(self._host.context.slots):
                 self._host.context.remove_slot(key)
             for location, slot in prepared_slots:
@@ -327,44 +354,20 @@ class ProjectCoordinator:
     def restore_active_sources(self, *, on_restored=None) -> None:
         """Rebuild the source view after an explicit saved version operation."""
         if getattr(self._host.current_project_opener, "supports_paged_workbench", False):
-            self._start_current_project_open(
-                lambda: self._prepare("prepare_active", self._host.runtime_context),
-                dirty_decision=None,
+            self._open_operation().refresh(
+                self._host.context.active_version_identity,
+                request_context=self._host.runtime_context,
                 success_verb="来源视图已更新",
                 on_success=None if on_restored is None else lambda _opened: on_restored(),
             )
             return
-        projection = self._host.app_runtime.use_cases.resolve("project_projection")
-        expected = projection.snapshot()
-        if expected is None:
-            return
+        from .legacy_source_restore import LegacySourceRestore
 
-        def _restore(prepared) -> None:
-            current = projection.snapshot()
-            if current != expected:
-                self._host.show_message("工程版本已变化，已忽略过期的来源加载结果。请重新打开当前工程。")
-                return
-            if not prepared.is_success or prepared.value is None:
-                message = "；".join(item.message for item in prepared.diagnostics)
-                self._host.show_message(f"工程来源恢复失败：{message}。请重新打开工程。")
-                return
-            value = prepared.value
-            if value.recovery is not None:
-                self._host.show_message("工程来源不可用，工作台已清空。请重新打开工程进入恢复视图。")
-                return
-            error = self._restore_plugin_sources(value.sources, value.hydrations)
-            if error is None and on_restored is not None:
-                on_restored()
-
-        started = self._host.start_foreground_task(
-            lambda: self._host.current_project_opener.prepare_active(self._host.runtime_context),
-            message="正在恢复当前版本的全部来源…",
-            on_result=_restore,
+        self._restore = LegacySourceRestore(self._host, self._restore_plugin_sources, on_restored)
+        self._restore.start(
+            current=lambda: self._restore,
+            recover=lambda recovery: self._open_operation().show_recovery(recovery),
         )
-        if started:
-            # A failed/late hydration must never leave the previous Variant editable.
-            for key in tuple(self._host.context.slots):
-                self._host.context.remove_slot(key)
 
     def restore_parse_esp(self, esp_path: str, *, hydration=None):
         """后台解析 ESP 源文件（启动恢复用，不阻塞 UI）。"""
@@ -378,8 +381,9 @@ class ProjectCoordinator:
                 slot = slot_from_hydration(hydration)
                 slot.collection = apply_variant_projection(slot.collection, states)
                 self._host.context.add_slot(source_slot_key(hydration), slot)
-            except Exception as exc:  # noqa: BLE001 - compatibility callers need an actionable error
-                self._host.show_message(f"工程来源界面数据恢复失败：{exc}。请重新打开工程或检查来源文件。")
+            except Exception:
+                logging.getLogger(__name__).exception("Could not restore a saved source")
+                self._host.show_message("无法读取工程来源，请检查来源文件后重新打开工程。")
             return
 
         self._host.workbench.show_step2_progress(0, f"解析中: {PathLib(esp_path).name}…")
@@ -416,9 +420,9 @@ class ProjectCoordinator:
             finally:
                 self._host.workbench.hide_step2_progress()
 
-        def _on_error(msg: str):
+        def _on_error(_msg: str):
             self._host.workbench.hide_step2_progress()
-            self._host.show_message(f"工程来源恢复失败：{msg}", error=True)
+            self._host.show_message(f"无法读取来源文件「{PathLib(esp_path).name}」，请检查文件后重试。", error=True)
 
         w = ApiWorker(_do)
         w.result.connect(_on_done)

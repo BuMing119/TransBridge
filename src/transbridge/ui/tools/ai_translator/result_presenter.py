@@ -7,8 +7,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from uuid import uuid4
 
+from transbridge.application.io.mutation import CollectionMutationPort
 from transbridge.application.translation import ReportSnapshot, build_polish_report_snapshot
 from transbridge.application.translation.entry_alias import ai_entry_id
+from transbridge.application.translation.review_writeback import commit_review_entries
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,14 +51,17 @@ class ResultPresenter:
                 lines.extend(f"  - {detail['key']}: {detail.get('error', '未知错误')[:50]}" for detail in failed[:5])
         return "\n".join(lines)
 
-    def apply_mixed_polish(self, collection: object, entries: list, result: Mapping[str, object]) -> bool:
+    def apply_mixed_polish(
+        self, collection: CollectionMutationPort, entries: list, result: Mapping[str, object]
+    ) -> bool:
         polish = result.get("polish")
         if polish is None:
             return False
         self.apply_direct(collection, entries, polish.candidates)
         return True
 
-    def apply_direct(self, collection: object, entries: list, results: Mapping) -> PolishApplySummary:
+    def apply_direct(self, collection: CollectionMutationPort, entries: list, results: Mapping) -> PolishApplySummary:
+        updates = []
         accepted_ids: list[str] = []
         rejected_ids: list[str] = []
         failed_ids: list[str] = []
@@ -64,14 +69,13 @@ class ResultPresenter:
             result = results.get(ai_entry_id(entry))
             accepted_result = result and bool(getattr(result, "accepted", result.confidence > 0))
             if accepted_result and result.polished_translation:
-                self._commit_translation(
-                    collection, entry, result.polished_translation, getattr(result, "target_stage", None)
-                )
+                updates.append(_reviewed_entry(entry, result.polished_translation, result))
                 accepted_ids.append(ai_entry_id(entry))
             elif result and result.confidence > 0:
                 rejected_ids.append(ai_entry_id(entry))
             else:
                 failed_ids.append(ai_entry_id(entry))
+        commit_review_entries(collection, updates)
         return PolishApplySummary(
             len(accepted_ids),
             len(rejected_ids),
@@ -83,12 +87,13 @@ class ResultPresenter:
 
     def apply_decisions(
         self,
-        collection: object,
+        collection: CollectionMutationPort,
         entries: list,
         decisions: Mapping,
         *,
         results: Mapping | None = None,
     ) -> PolishApplySummary:
+        updates = []
         accepted_ids: list[str] = []
         rejected_ids: list[str] = []
         failed_ids: list[str] = []
@@ -96,7 +101,7 @@ class ResultPresenter:
             decision = decisions.get(ai_entry_id(entry))
             if decision is not None:
                 result = results.get(ai_entry_id(entry)) if results is not None else None
-                self._commit_translation(collection, entry, decision, getattr(result, "target_stage", None))
+                updates.append(_reviewed_entry(entry, decision, result))
                 accepted_ids.append(ai_entry_id(entry))
             elif ai_entry_id(entry) in decisions:
                 result = results.get(ai_entry_id(entry)) if results is not None else None
@@ -106,6 +111,7 @@ class ResultPresenter:
                     rejected_ids.append(ai_entry_id(entry))
             else:
                 failed_ids.append(ai_entry_id(entry))
+        commit_review_entries(collection, updates)
         return PolishApplySummary(
             len(accepted_ids),
             len(rejected_ids),
@@ -138,12 +144,10 @@ class ResultPresenter:
         )
         return PolishReport(snapshot)
 
-    @staticmethod
-    def _commit_translation(
-        collection: object, entry: object, translation: str, target_stage: int | None = None
-    ) -> None:
-        updated = replace(entry, translation=translation, stage=entry.stage if target_stage is None else target_stage)
-        collection.add(updated, overwrite=True)
+
+def _reviewed_entry(entry, translation, result):
+    target_stage = getattr(result, "target_stage", None)
+    return replace(entry, translation=translation, stage=entry.stage if target_stage is None else target_stage)
 
 
 def _run_spec_summary(run_spec: object | None) -> dict[str, object]:

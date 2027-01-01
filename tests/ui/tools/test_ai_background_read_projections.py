@@ -321,11 +321,13 @@ def test_read_failure_is_visible_and_explicit_refresh_recovers(qapp, tmp_path, m
         monkeypatch.setattr(viewer._reader, "_reader", fail)
         viewer._scan_and_refresh()
         wait_for(lambda: not viewer._reader.busy)
-        assert "reader unavailable" in viewer._refresh_status.text()
+        assert "无法读取日志" in viewer._refresh_status.text()
+        assert "reader unavailable" not in viewer._refresh_status.text()
+        assert viewer._text_edit.toPlainText() == "valid"
         monkeypatch.setattr(viewer._reader, "_reader", original)
         viewer._scan_and_refresh()
         wait_for(lambda: not viewer._reader.busy)
         assert viewer._text_edit.toPlainText() == "valid"
-        assert "reader unavailable" not in viewer._refresh_status.text()
+        assert "无法读取日志" not in viewer._refresh_status.text()
     finally:
         viewer.close()

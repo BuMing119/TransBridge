@@ -36,7 +36,12 @@ class _Commands:
         self.requests.append(request)
         if self.fail_prepare:
             return OperationResult.failed(
-                DomainError(ErrorCategory.INPUT, "PROJECT_SOURCE_PARSE_FAILED", "Addon.esp 无法解析。")
+                DomainError(
+                    ErrorCategory.INPUT,
+                    "PROJECT_SOURCE_PARSE_FAILED",
+                    "private parser detail",
+                    details={"source_location": request.sources[1].location},
+                )
             )
         return OperationResult.completed({
             "token": "preview",
@@ -223,7 +228,7 @@ def test_failed_creation_closes_progress_and_allows_retry(creation):
     _, callbacks = creation.pending.pop()
     callbacks["on_error"]("读取失败")
     assert not dialog.isVisible()
-    assert "读取失败" in creation.view._draft_error.text()
+    assert "无法准备新工程" in creation.view._draft_error.text()
     assert creation.view._draft_primary.isEnabled()
 
     creation.view._draft_primary.click()
@@ -233,7 +238,7 @@ def test_failed_creation_closes_progress_and_allows_retry(creation):
     _, callbacks = creation.pending.pop()
     callbacks["on_error"]("保存失败")
     assert not dialog.isVisible()
-    assert "保存失败" in creation.view._draft_error.text()
+    assert "还不能确认工程是否已创建" in creation.view._draft_error.text()
 
 
 def test_reselecting_plugins_refreshes_the_draft_after_edits(monkeypatch, creation):
@@ -256,12 +261,17 @@ def test_reselecting_plugins_refreshes_the_draft_after_edits(monkeypatch, creati
     assert creation.view._source_list.count() == 0
 
 
-def test_multi_plugin_draft_preserves_options_and_paths_when_prepare_fails():
+@pytest.mark.parametrize("import_translations", [False, True])
+def test_multi_plugin_draft_preserves_options_and_paths_when_prepare_fails(import_translations, caplog):
     commands = _Commands()
     coordinator = GuidedProjectCoordinator(commands, object())
     coordinator.begin_sources(_PATHS)
     coordinator.set_project_name("多个插件")
     coordinator.set_migration_sources(("D:/translated/Addon.esp",))
+    if import_translations:
+        coordinator.set_translation_options(
+            enabled=True, path="D:/translated/Addon.xml", format_hint="xml.eet", replace_existing=False, strings_lang=""
+        )
     commands.fail_prepare = True
 
     assert coordinator.create()
@@ -274,7 +284,10 @@ def test_multi_plugin_draft_preserves_options_and_paths_when_prepare_fails():
     assert commands.commits == []
     assert coordinator.state.phase is GuidedDraftPhase.FAILED
     assert coordinator.state.project_name == "多个插件"
-    assert coordinator.state.diagnostic_message == "Addon.esp 无法解析。"
+    message = coordinator.state.diagnostic_message
+    assert request.sources[1].location in message
+    assert ("同时导入已有译文" if import_translations else "请检查文件是否完整") in message
+    assert "private parser detail" not in message and "private parser detail" in caplog.text
     assert len(coordinator.state.source_paths) == 3
 
 

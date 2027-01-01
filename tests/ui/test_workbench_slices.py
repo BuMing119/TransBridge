@@ -81,8 +81,17 @@ def test_prepare_new_content_requests_current_workbench_parser(monkeypatch) -> N
 
 
 @pytest.mark.parametrize("decision", [QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No])
-@pytest.mark.parametrize("succeeds", [False, True])
-def test_authoritative_remove_keeps_view_until_confirmed_commit(monkeypatch, decision, succeeds):
+@pytest.mark.parametrize(
+    ("code", "advice"),
+    [
+        (None, None),
+        ("ACTIVE_CONTENT_CHANGE_FAILED", "工程内容未改变"),
+        ("PROJECT_SOURCE_DEPENDENCY_AMBIGUOUS", "配对关系"),
+        ("UNKNOWN_REMOVE_ERROR", "核对来源"),
+    ],
+)
+def test_authoritative_remove_keeps_view_until_confirmed_commit(monkeypatch, decision, code, advice, caplog):
+    succeeds = code is None
     slots = {"plugin.esp": SimpleNamespace(label="Plugin")}
     confirmations = []
     warnings = []
@@ -98,9 +107,8 @@ def test_authoritative_remove_keeps_view_until_confirmed_commit(monkeypatch, dec
         assert locator in slots
         if succeeds:
             return OperationResult.completed(None)
-        return OperationResult.failed(
-            DomainError(ErrorCategory.INTERNAL, "ACTIVE_CONTENT_CHANGE_FAILED", "internal fallback")
-        )
+        category = ErrorCategory.INTERNAL if code == "ACTIVE_CONTENT_CHANGE_FAILED" else ErrorCategory.CONFLICT
+        return OperationResult.failed(DomainError(category, code, "private error detail"))
 
     monkeypatch.setattr(QMessageBox, "question", confirm)
     monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, message: warnings.append(message))
@@ -125,8 +133,10 @@ def test_authoritative_remove_keeps_view_until_confirmed_commit(monkeypatch, dec
     assert ("plugin.esp" not in slots) == (confirmed and succeeds)
     if confirmed and not succeeds:
         assert len(warnings) == 1
-        assert "工程内容未改变" in warnings[0]
-        assert "日志" in warnings[0]
+        assert advice in warnings[0]
+        assert "private error detail" not in warnings[0] and "private error detail" in caplog.text
+        if code == "ACTIVE_CONTENT_CHANGE_FAILED":
+            assert "日志" in warnings[0]
     else:
         assert not warnings
 

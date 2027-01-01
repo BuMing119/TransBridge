@@ -101,6 +101,7 @@ def apply_initial_translation(
                 "INITIAL_TRANSLATION_NO_UPDATES",
                 f"{Path(source_path).name}：已有译文未产生更新，请检查匹配内容及保留/替换策略。",
                 DiagnosticSeverity.WARNING,
+                details=(("source_location", str(source_path)),),
             ),
         )
     return replace(parsed, entries=tuple(entries), diagnostics=diagnostics)

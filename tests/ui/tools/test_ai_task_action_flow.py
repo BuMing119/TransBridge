@@ -88,6 +88,8 @@ def test_running_actions_logs_pause_and_cancel_follow_worker_lifecycle(layout_ap
     _click(window.pause_button)
     assert worker.is_paused and window.pause_button.text() == "继续"
     worker.pause_state_changed.emit("paused")
+    with pytest.raises(RuntimeError, match="AI 任务已暂停。请先继续任务。"):
+        window.activity.require_active()
     _click(window.pause_button)
     assert not worker.is_paused and window.pause_button.text() == "暂停"
     _click(window.stop_button)
@@ -188,7 +190,8 @@ def test_save_failure_prioritizes_save_without_rerunning_or_reapplying(layout_ap
     assert not session.saved
     notice = _save_project(layout_app, window)
     assert notice.defaultButton().text() == "重试保存"
-    assert "test storage unavailable" in notice.text() and _action(window, "重试这 1 条").isEnabled()
+    assert "test storage unavailable" not in notice.text() and _action(window, "重试这 1 条").isEnabled()
+    assert "项目保存失败" in notice.windowTitle()
     assert session.commits == 1 and not session.saved
     monkeypatch.setattr(session, "save_translation", save)
     _click(_action(window, "重试保存"))
@@ -223,7 +226,8 @@ def test_preparation_failure_explains_new_task_path_and_close_is_not_cancel(layo
     session.error_callback("snapshot unavailable")
     _wait_reports(layout_app, window)
     settle_layout(layout_app)
-    assert "snapshot unavailable" in _notice(window).text()
+    assert "snapshot unavailable" not in _notice(window).text()
+    assert "任务未启动" in _notice(window).windowTitle()
     assert not window.retry_button.isVisible() and not window.save_button.isVisible()
     _click(_action(window, "关闭"))
     assert not window.isVisible() and not window.run.cancelled and not session.commits
@@ -281,13 +285,58 @@ def test_record_failure_offers_record_retry_without_rerunning_completed_task(lay
     settle_layout(layout_app)
     assert not session.saved
     notice = _save_project(layout_app, window)
-    assert notice.defaultButton().text() == "重试保存任务记录"
+    assert notice.defaultButton().text() == "重试保存"
+    assert "译文已合并，但任务记录未能保存。" in notice.text()
     assert _action(window, "查看结果").isEnabled()
     monkeypatch.setattr(fixtures.TaskHistoryStore, "save", save)
-    _click(_action(window, "重试保存任务记录"))
+    _click(_action(window, "重试保存"))
     _wait_reports(layout_app, window)
     assert not window.run.records.error and session.commits == 1 and session.saved
     assert _notice(window).defaultButton().text() == "完成"
+
+
+def test_transient_record_failure_is_repaired_before_completion(layout_app, make_window, monkeypatch):
+    window, session, _ = make_window()
+    original = fixtures.TaskHistoryStore.save
+    attempts = []
+
+    def save(store, record):
+        if record["state"] == "completed" and record["applied"]:
+            attempts.append(record["run_id"])
+            if len(attempts) == 1:
+                raise OSError("transient error")
+        return original(store, record)
+
+    monkeypatch.setattr(fixtures.TaskHistoryStore, "save", save)
+    worker = _start(window, session)
+    worker.publish(tuple(SourceOutcome(task) for task in session.tasks))
+    _wait_reports(layout_app, window)
+    assert attempts == [window.request.run_id] * 2
+    assert "未能保存" not in _notice(window).text()
+    assert session.commits == window.run._attempt == 1
+
+
+def test_project_and_record_failures_are_independent(layout_app, make_window, monkeypatch):
+    window, session, _ = make_window()
+    worker = _start(window, session)
+
+    def fail_record(*args):
+        raise OSError("private diagnostic")
+
+    monkeypatch.setattr(session, "save_translation", lambda **callbacks: callbacks["on_error"]("private diagnostic"))
+    with monkeypatch.context() as patch:
+        patch.setattr(fixtures.TaskHistoryStore, "save", fail_record)
+        worker.publish(tuple(SourceOutcome(task) for task in session.tasks))
+        _wait_reports(layout_app, window)
+        notice = _save_project(layout_app, window)
+        assert "项目保存失败" in notice.windowTitle()
+        assert "任务记录未能保存" in notice.text() and "private" not in notice.text()
+        assert notice.defaultButton().text() == "重试保存项目"
+    _click(_action(window, "重试保存"))
+    _wait_reports(layout_app, window)
+    assert _notice(window).windowTitle() == "项目保存失败"
+    assert "任务记录未能保存" not in _notice(window).text()
+    assert not session.saved and window.run._attempt == session.commits == 1
 
 
 def test_terminal_actions_fit_narrow_window_with_large_text(layout_app, make_window, monkeypatch):

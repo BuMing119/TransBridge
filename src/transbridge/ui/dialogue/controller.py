@@ -489,11 +489,12 @@ class DialogueEditorController(QObject):
         changed = draft.changed
         try:
             error = draft.commit(self.context, projection=self._projection, target_stage=effective_stage)
-        except Exception as exc:  # GUI boundary: retain the draft and report the original failure.
+        except Exception:
             logging.getLogger(__name__).exception("Entry draft commit failed")
-            error = f"应用译文失败：{exc}。草稿已保留。"
+            error = "未能应用译文，草稿已保留。请核对后重试。"
         if error:
             self.view.show_message(error, error=True)
+            self.view.translation.setFocus()
             return
         self.view.show_message("", error=True)
         self._drafts.pop((draft.scope, draft.before.entry_key), None)
@@ -510,9 +511,9 @@ class DialogueEditorController(QObject):
                     self.dialog,
                     projection=self._projection,
                 )
-            except Exception as exc:
+            except Exception:
                 logging.getLogger(__name__).exception("Translation synchronization failed")
-                error = f"当前译文已应用，但同步失败：{exc}。请核对后重试。"
+                error = "当前译文已应用，但同步未完成。请核对其他词条的译文。"
             if error:
                 self.view.show_message(error, error=True)
                 self.view.translation.setFocus()

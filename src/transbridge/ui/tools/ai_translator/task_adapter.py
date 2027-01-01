@@ -23,6 +23,15 @@ from transbridge.application.tasks.events import JobEvent, Subscription, TaskEve
 from .run_spec import AiRunSpec
 from .worker_controls import SerialAiWorkerControls
 
+_INACTIVE_MESSAGES = {
+    JobState.QUEUED: "AI 任务正在排队，请等待任务开始。",
+    JobState.PAUSED: "AI 任务已暂停。请先继续任务。",
+    JobState.CANCELLING: "正在取消 AI 任务，请等待处理结束。",
+    JobState.CANCELLED: "AI 任务已取消，无法继续应用结果。",
+    JobState.COMPLETED: "AI 任务已结束，请查看已完成的结果。",
+    JobState.FAILED: "AI 任务未能完成，请查看任务结果。",
+}
+
 
 class AiRunState(StrEnum):
     RUNNING = "running"
@@ -148,8 +157,10 @@ class TaskRuntimeAiTaskAdapter:
 
     def require_active(self) -> None:
         state = self._runtime.get(self._ref, self._owner).state
-        if self._closed or state is not JobState.RUNNING:
-            raise RuntimeError(f"AI 任务当前状态为 {state.value}，不能应用结果或开始新的处理。")
+        if self._closed:
+            raise RuntimeError("AI 任务已关闭，无法继续应用结果。")
+        if state is not JobState.RUNNING:
+            raise RuntimeError(_INACTIVE_MESSAGES[state])
 
     def commit_mutation(self, mutation: Callable[[], None]) -> None:
         """Authorize only the final in-memory mutation, never preparation or notifications."""
@@ -158,7 +169,7 @@ class TaskRuntimeAiTaskAdapter:
         permit = self._runtime.commit_permit(self._ref, self._owner)
         result = self._runtime.try_commit(permit, mutation)
         if not result.accepted:
-            raise RuntimeError(f"AI 任务结果未提交：{result.reason}")
+            raise RuntimeError("任务状态已变化，未能应用本次结果。请核对当前译文。")
 
     def finish(self, *, cancelled: bool = False) -> bool:
         with self._lock:

@@ -15,6 +15,7 @@ from transbridge.converter.translation_entry import (
     TranslationEntry,
 )
 from transbridge.persistence.v2.ids import ProjectId, VariantId, VariantRef
+from transbridge.ui.project_feedback import project_failure
 
 
 def default_confirm_stage(stage: int) -> int:
@@ -88,10 +89,10 @@ def commit_drafts(context, drafts, *, projection=None, target_stage: int | None 
     }
     version = context.active_version_identity
     if context.project_commands is None or context.runtime_context is None or version is None or projection is None:
-        return "工程写入服务不可用，草稿已保留。请重新打开工程后再试。"
+        return "暂时无法将修改应用到工程，草稿已保留。"
     snapshot = projection.snapshot()
     if snapshot is None:
-        return "工程权威快照不可用，草稿已保留。请重新加载工程后重试。"
+        return "无法核对当前工程的译文，草稿已保留。请重新打开工程后再试。"
     authoritative = context.entry_projection((draft.before.entry_key for draft in drafts), snapshot=snapshot)
     if any(not authoritative.matches(draft.before, collection.get(draft.before.entry_key)) for draft in drafts):
         return "工程中的词条已变化，草稿未覆盖新内容。请重新载入词条后核对。"
@@ -103,5 +104,6 @@ def commit_drafts(context, drafts, *, projection=None, target_stage: int | None 
         expected_variant_ref=VariantRef(VariantId(version[1]), ProjectId(version[0])),
     )
     if not result.is_success:
-        return result.diagnostics[0].message if result.diagnostics else "工程提交失败，草稿已保留。"
+        reason = project_failure(result, "未能应用本次修改。")
+        return f"{reason}草稿已保留。"
     return None

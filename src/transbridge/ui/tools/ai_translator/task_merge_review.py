@@ -8,13 +8,13 @@ from uuid import uuid4
 from PyQt6.QtCore import QObject, pyqtSignal
 
 from transbridge.application.tasks.result_application import ResultApplication, prior_merge_plan
-from transbridge.application.tasks.storage_contracts import ApplicationState
 from transbridge.application.translation.result_merge import ResultConflictPolicy, ResultEntryChange
 from transbridge.application.translation.saved_candidates import saved_candidate_change
 from transbridge.application.translation.task_merge_evidence import TaskMergeEvidenceStore, load_task_merge_evidence
 from transbridge.application.translation.task_recovery import TaskRecoveryStore
 from transbridge.ui.version_persistence import VersionPersistence
 
+from .task_merge_record import finish_merge_record
 from .task_result_preparation import TaskResultPreparation
 from .task_review_snapshot import freeze_current_reads, prepare_review, review_stamp, saved_state as saved_state
 from .version_operations import require_success
@@ -60,20 +60,22 @@ class TaskMergeReview(QObject):
     def confirmation_finish_pending(self):
         return self._finish_confirmation is not None
 
+    @property
+    def can_resolve(self):
+        return self._read_stamp is not None and self.ctx.active_version_identity == self.identity
+
     def refresh(self):
-        if self.busy or self.shutting_down or self.closed:
+        if self.busy or self.shutting_down or self.closed or self.confirmation_finish_pending:
             return
-        finish = self._finish_confirmation
+        self._read(allow_refresh=True)
+
+    def _read(self, *, allow_refresh):
         stamp = review_stamp(self.ctx)
         reads = freeze_current_reads(self.ctx)
         self._read_stamp = None
         self.current = {}
 
         def read():
-            if finish is not None:
-                finish()
-            elif self.evidence_writer is not None:
-                self.evidence_writer.retry_receipts()
             record = self.store.load(self.task_id)
             if self._owns_store:
                 self.store.acquire(record.get("origin_task_id") or self.task_id)
@@ -83,13 +85,22 @@ class TaskMergeReview(QObject):
             evidence = load_task_merge_evidence(self.directory, record)
             return prepare_review(record, payload, evidence, reads, stamp[0])
 
+        def refresh_stale_read():
+            if not allow_refresh or self.ctx.active_version_identity != stamp[0] or review_stamp(self.ctx) == stamp:
+                return False
+            self.error = "工程内容已变化，正在重新读取…"
+            self._read(allow_refresh=False)
+            return True
+
         def ready(value):
             if self.closed or self.shutting_down:
                 return
-            if finish is not None:
-                self._confirmation = self._finish_confirmation = None
+            record = value[0]
+            identity = (record["project_id"], record["variant_id"])
+            if identity == stamp[0] and refresh_stale_read():
+                return
             self.record, self.rows, self.previous, current = value
-            self.identity = (self.record["project_id"], self.record["variant_id"])
+            self.identity = identity
             self.current = {}
             if self.ctx.active_version_identity != self.identity:
                 self.error = "请返回任务对应的工程版本后处理结果；已保存的成果仍可查看。"
@@ -99,22 +110,28 @@ class TaskMergeReview(QObject):
                 self.error = ""
                 self.current = current
                 self._read_stamp = stamp
-            self.changed.emit()
 
-        self.preparation.start(read, on_success=ready, on_error=self._failed)
+        def failed(_error):
+            if self.closed or self.shutting_down or refresh_stale_read():
+                return
+            self._failed("无法读取任务结果，请检查文件后刷新当前内容。")
+
+        self.preparation.start(read, on_success=ready, on_error=failed)
 
     def _failed(self, error):
-        self.error = f"合入处理已完成，结果记录补记失败。{error}" if self.confirmation_finish_pending else str(error)
+        self.error = self._finish_confirmation.message if self.confirmation_finish_pending else error
         self.failed.emit(self.error)
         self.changed.emit()
 
-    def finish_before_close(self, on_success):
-        finish = self._finish_confirmation
-        assert finish is not None
+    def retry_save(self, *, on_success=None):
+        if self.busy or self.shutting_down or self.closed or not self.confirmation_finish_pending:
+            return
+        finish = self._finish_confirmation.save
 
         def recorded(_):
+            self.error = ""
             self._confirmation = self._finish_confirmation = None
-            on_success()
+            (on_success or self.refresh)()
 
         self.preparation.start(finish, on_success=recorded, on_error=self._failed)
 
@@ -122,7 +139,6 @@ class TaskMergeReview(QObject):
         if self.busy or self.shutting_down or self.closed:
             return
         if self._finish_confirmation is not None:
-            self.refresh()
             return
         if self.record is None or self.ctx.active_version_identity != self.identity:
             self._failed("请返回任务对应的工程版本后处理结果。")
@@ -144,7 +160,11 @@ class TaskMergeReview(QObject):
                     row.update(decision="rejected", applied=False, merge_status="kept_current", merge_reason="")
                 self.store.save_results(self.task_id, list(selected.values()))
 
-            self.preparation.start(operation, on_success=lambda _: self.refresh(), on_error=self._failed)
+            self.preparation.start(
+                operation,
+                on_success=lambda _: self.refresh(),
+                on_error=lambda _: self._failed("当前译文未改变，未能保存选择。请检查磁盘空间和写入权限。"),
+            )
             return
         candidates = []
         for key, row in selected.items():
@@ -206,36 +226,35 @@ class TaskMergeReview(QObject):
                     decision="restore" if restore else "merge",
                     operation_id=operation_id,
                 )
-                if (prior := prior_merge_plan(application)) is not None:
-                    return prior
+                if prior_merge_plan(application) is not None:
+                    return None
             plan = require_success(
                 operation(application.request.operation_id if application is not None else None)
             ).value
-            receipt_started = False
+            return finish_merge_record(
+                plan,
+                candidates,
+                ResultConflictPolicy.PREFER_INCOMING,
+                writer=writer,
+                service=self.applications,
+                application=application,
+                record=record,
+                restore=restore,
+            )
 
-            def finish():
-                nonlocal receipt_started
-                if not receipt_started:
-                    saved = writer.acknowledge(candidates, plan, ResultConflictPolicy.PREFER_INCOMING)
-                    receipt_started = True
-                    if not saved:
-                        raise RuntimeError(writer.error)
-                elif writer.error:
-                    writer.retry_receipts()
-                if application is not None:
-                    outcome = self.applications.finish(application, plan)
-                    if outcome.state is ApplicationState.ACKNOWLEDGEMENT_PENDING:
-                        raise RuntimeError("任务应用回执尚未保存，请重试补记。")
-                return record(plan)
-
-            self._finish_confirmation = finish
-            return finish()
-
-        def completed(_):
-            self._confirmation = self._finish_confirmation = None
+        def completed(result):
+            if result is not None:
+                self._finish_confirmation = result
+                self._failed(result.message)
+                return
+            self._confirmation = None
             self.refresh()
 
-        self.preparation.start(execute, on_success=completed, on_error=self._failed)
+        self.preparation.start(
+            execute,
+            on_success=completed,
+            on_error=lambda _: self._failed("无法确认处理结果，请先刷新当前内容并核对译文。"),
+        )
 
     def shutdown(self):
         self.shutting_down = True

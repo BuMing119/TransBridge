@@ -11,12 +11,20 @@ from transbridge.application.tasks.shutdown import TaskDrain
 from transbridge.ui.workers import ApiWorker
 
 
+class TaskDrainFailed(RuntimeError):
+    """Cancellation or cleanup failed, with diagnostics for the log only."""
+
+
+class TaskDrainTimeout(RuntimeError):
+    """Some jobs are still pending after the deadline."""
+
+
 @dataclass
 class _CloseAttempt:
     aborted: threading.Event = field(default_factory=threading.Event)
     drain: TaskDrain | None = None
     ready: bool = False
-    error: str | None = None
+    error: Exception | None = None
 
 
 class TaskCloseGuard:
@@ -32,7 +40,7 @@ class TaskCloseGuard:
         attempt = self._attempt = _CloseAttempt()
         worker = self._worker = ApiWorker(self._cancel_and_wait, attempt, route_http_errors=False)
         worker.result.connect(lambda ready: self._finished(attempt, ready))
-        worker.error.connect(lambda message: setattr(attempt, "error", message))
+        worker.exception.connect(lambda error: setattr(attempt, "error", error))
         worker.start()
 
     def _cancel_and_wait(self, attempt: _CloseAttempt) -> bool:
@@ -48,12 +56,12 @@ class TaskCloseGuard:
             while not attempt.aborted.is_set():
                 status = drain.poll()
                 if status.errors:
-                    raise RuntimeError("后台任务取消或清理失败：\n" + "\n".join(status.errors))
+                    raise TaskDrainFailed("\n".join(status.errors))
                 if not status.pending:
                     ready = True
                     return True
                 if time.monotonic() >= deadline:
-                    raise RuntimeError("后台任务尚未确认停止，已取消本次退出。请等待任务停止后重试。")
+                    raise TaskDrainTimeout(f"{len(status.pending)} job(s) pending after {self._timeout}s")
                 attempt.aborted.wait(0.05)
             return False
         finally:
@@ -70,8 +78,8 @@ class TaskCloseGuard:
 
     def ready(self) -> bool:
         self.begin()
-        if self._attempt.error:
-            raise RuntimeError(self._attempt.error)
+        if self._attempt.error is not None:
+            raise self._attempt.error
         return self._attempt.ready
 
     def abort(self) -> None:

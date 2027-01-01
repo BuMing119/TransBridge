@@ -11,6 +11,7 @@ from transbridge.application.translation.batch_execution import wait_until_runna
 from transbridge.application.translation.entry_alias import ai_entry_key
 from transbridge.application.translation.protected_syntax import protected_syntax_matches
 
+from ..activity import ActivityKind, ActivityMessage
 from ..prepared_names import PreparedName, PreparedNameSelection, select_prepared_names
 
 if TYPE_CHECKING:
@@ -103,6 +104,12 @@ def admit_translation_reuse(
             progress("reuse", scanned, total, f"已检查 {scanned}/{total} 条，已复用 {reused} 条，无需模型翻译")
     if reused:
         log(f"已有译文提前复用：{reused} 条，无需进入模型翻译批次")
-    for failure in failures:
-        log(f"  ⚠ {failure}")
+    if failures:
+        report_reuse_failures(failures, log)
     return TranslationReuseResult(frozenset(settled), tuple(failures))
+
+
+def report_reuse_failures(failures, log):
+    for failure in failures:
+        log(ActivityMessage(str(failure), ActivityKind.DETAIL))
+    log(ActivityMessage(f"{len(failures)} 条名称译文未能复用，请在任务结果中核对。", ActivityKind.WARNING))

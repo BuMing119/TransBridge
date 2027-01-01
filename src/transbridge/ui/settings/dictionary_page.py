@@ -6,7 +6,7 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal, pyqtSlot
+from PyQt6.QtCore import Qt, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import (
     QCheckBox,
     QFormLayout,
@@ -22,7 +22,11 @@ from PyQt6.QtWidgets import (
 
 from transbridge.application.projects.dictionary_apply import dictionary_library
 from transbridge.config.dictionary_preferences import DictionaryPreferences, dictionary_preferences
-from transbridge.translation_memory.library import DictionaryLibrary, MainLibrarySummary
+from transbridge.translation_memory.library import (
+    DictionaryLibrary,
+    MainLibrarySummary,
+    UnsupportedDictionaryFormatError,
+)
 from transbridge.ui.foundation.accessibility import configure_accessible_widget
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
 from transbridge.ui.foundation.components.review import wrap_review_table
@@ -71,8 +75,7 @@ class DictionarySettingsPage(SettingsPage):
         self._loaded_library: DictionaryLibrary | None = None
         self._loaded_scope: tuple[Path, str, str, str] | None = None
         self._pending_refresh = True
-        self._pending_warning: tuple[str, str] | None = None
-        self._warned_error_key: tuple[tuple[Path, str, str, str] | None, str] | None = None
+        self._preferences_loaded = False
         self._summaries: tuple[MainLibrarySummary, ...] = ()
         self._loaded_save = True
         self._loaded_apply = True
@@ -88,8 +91,6 @@ class DictionarySettingsPage(SettingsPage):
         super().showEvent(event)
         if self._pending_refresh:
             self.refresh_mains()
-        if self._pending_warning is not None:
-            QTimer.singleShot(0, self._show_pending_warning)
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -119,6 +120,10 @@ class DictionarySettingsPage(SettingsPage):
         root.addWidget(self.save_on_save_check)
         root.addWidget(self.apply_on_open_check)
         root.addWidget(auto_note)
+        self.preference_error = QLabel("无法读取自动词典设置。请检查设置文件权限并重新打开设置。", self)
+        self.preference_error.setWordWrap(True)
+        ComponentStyle.apply_state(self.preference_error, SemanticState.ERROR)
+        root.addWidget(self.preference_error)
         root.addWidget(section_divider(self))
 
         root.addWidget(section_heading("主库管理", self))
@@ -177,7 +182,7 @@ class DictionarySettingsPage(SettingsPage):
 
     @property
     def dirty(self) -> bool:
-        return (
+        return self._preferences_loaded and (
             self.save_on_save_check.isChecked() != self._loaded_save
             or self.apply_on_open_check.isChecked() != self._loaded_apply
         )
@@ -216,22 +221,26 @@ class DictionarySettingsPage(SettingsPage):
             self.storage_label.setText(storage_text)
             self.storage_label.setToolTip(storage_text)
             self.storage_label.setCursorPosition(0)
-        except Exception as exc:  # noqa: BLE001
+        except Exception:
+            _logger.exception("Could not identify current dictionary scope")
             self.partition_label.setText("无法确定当前词典范围")
-            self.storage_label.setText(str(exc))
+            self.partition_label.setToolTip("")
+            self.storage_label.clear()
+            self.storage_label.setToolTip("")
 
     def _load_preferences(self) -> None:
         try:
             prefs = dictionary_preferences(self._context)
             self._loaded_save = prefs.save_on_project_save
             self._loaded_apply = prefs.apply_on_plugin_open
-        except Exception as exc:  # noqa: BLE001
+        except Exception:
             _logger.exception("无法读取翻译词典偏好")
-            self.save_on_save_check.setEnabled(False)
-            self.apply_on_open_check.setEnabled(False)
-            self._set_main_status(f"无法读取自动词典设置：{exc}", error=True)
-            return
+            self._preferences_loaded = False
+        else:
+            self._preferences_loaded = True
+        self.preference_error.setVisible(not self._preferences_loaded)
         for box, val in ((self.save_on_save_check, self._loaded_save), (self.apply_on_open_check, self._loaded_apply)):
+            box.setEnabled(self._preferences_loaded)
             prev = box.blockSignals(True)
             box.setChecked(val)
             box.blockSignals(prev)
@@ -257,8 +266,6 @@ class DictionarySettingsPage(SettingsPage):
         if self._disposed:
             return
         self._sync_partition_info()
-        self._warned_error_key = None
-        self._pending_warning = None
         self._clear_loaded_mains()
         self._load_generation += 1
         if self._worker is not None:
@@ -308,8 +315,9 @@ class DictionarySettingsPage(SettingsPage):
         self._clear_loaded_mains()
         try:
             library = dictionary_library(self._context, self._base_dir)
-        except Exception as exc:  # noqa: BLE001
-            self._set_main_status(f"无法打开当前词典范围：{exc}", error=True)
+        except Exception:
+            _logger.exception("Could not open dictionary scope")
+            self._set_main_status("无法打开当前词典。请检查词典目录和工程语言设置。", error=True)
             self._sync_main_buttons()
             return
         self._load_generation += 1
@@ -333,7 +341,7 @@ class DictionarySettingsPage(SettingsPage):
         worker.setProperty("notify_change", notify_change)
         worker.setProperty("success_message", success_message)
         worker.result.connect(self._on_worker_result)
-        worker.error.connect(self._on_worker_error)
+        worker.exception.connect(self._on_worker_error)
         worker.finished.connect(self._on_worker_finished)
         worker.finished.connect(worker.deleteLater)
         self._worker = worker
@@ -345,8 +353,6 @@ class DictionarySettingsPage(SettingsPage):
         sender = self.sender()
         if self._disposed or sender is not self._worker or sender.property("generation") != self._load_generation:
             return
-        self._warned_error_key = None
-        self._pending_warning = None
         self._loaded_library = sender.property("library")
         self._loaded_scope = sender.property("scope_key")
         selected_name = getattr(self._selected_summary(), "name", None)
@@ -376,25 +382,18 @@ class DictionarySettingsPage(SettingsPage):
         if sender.property("notify_change"):
             dictionary_events().libraries_changed.emit()
 
-    @pyqtSlot(str)
-    def _on_worker_error(self, message: str) -> None:
+    @pyqtSlot(object)
+    def _on_worker_error(self, error: Exception) -> None:
         sender = self.sender()
         if self._disposed or sender is not self._worker or sender.property("generation") != self._load_generation:
             return
-        unsupported = "不支持的词典文件" in message
-        text = "检测到不支持的词典文件，无法读取。" if unsupported else (message or "主库操作失败。")
+        if isinstance(error, UnsupportedDictionaryFormatError):
+            text = "检测到不支持的词典文件，无法读取。"
+        elif sender.property("notify_change"):
+            text = "主库操作未完成，请先核对主库列表和目录权限。"
+        else:
+            text = "无法读取主库列表，请检查词典目录和读取权限。"
         self._set_main_status(text, error=True)
-        error_key = (sender.property("scope_key"), text)
-        if self._warned_error_key != error_key:
-            self._warned_error_key = error_key
-            self._pending_warning = ("不支持的词典文件" if unsupported else "主库操作失败", text)
-            self._show_pending_warning()
-
-    def _show_pending_warning(self) -> None:
-        if self._pending_warning is not None and self.isVisible() and not self._disposed:
-            title, text = self._pending_warning
-            self._pending_warning = None
-            QMessageBox.warning(self, title, text)
 
     @pyqtSlot()
     def _on_worker_finished(self) -> None:
@@ -417,8 +416,9 @@ class DictionarySettingsPage(SettingsPage):
             return None
         try:
             current = dictionary_library(self._context, self._base_dir)
-        except Exception as exc:  # noqa: BLE001
-            self._set_main_status(f"无法打开当前词典范围：{exc}", error=True)
+        except Exception:
+            _logger.exception("Could not open dictionary scope")
+            self._set_main_status("无法打开当前词典。请检查词典目录和工程语言设置。", error=True)
             return None
         if _library_scope_key(current) != self._loaded_scope:
             self._on_scope_changed()
@@ -428,8 +428,9 @@ class DictionarySettingsPage(SettingsPage):
     def _import_new_main(self) -> None:
         try:
             dialog = MainLibraryImportDialog(self._context, mode="create", base_dir=self._base_dir, parent=self)
-        except (OSError, RuntimeError, ValueError) as exc:
-            self._set_main_status(f"无法读取词典导入设置：{exc}", error=True)
+        except (OSError, RuntimeError, ValueError):
+            _logger.exception("Could not open dictionary import settings")
+            self._set_main_status("无法读取词典导入设置。请检查词典目录和工程语言设置。", error=True)
             return
         if dialog.exec() == dialog.DialogCode.Accepted and dialog.result_data is not None:
             res = dialog.result_data
@@ -446,8 +447,9 @@ class DictionarySettingsPage(SettingsPage):
             dialog = MainLibraryImportDialog(
                 self._context, mode="append", target_main=summary.name, target_library=lib, parent=self
             )
-        except (OSError, RuntimeError, ValueError) as exc:
-            self._set_main_status(f"无法读取词典导入设置：{exc}", error=True)
+        except (OSError, RuntimeError, ValueError):
+            _logger.exception("Could not open dictionary append settings")
+            self._set_main_status("无法读取词典导入设置。请检查词典目录和工程语言设置。", error=True)
             return
         if dialog.exec() == dialog.DialogCode.Accepted and dialog.result_data is not None:
             res = dialog.result_data

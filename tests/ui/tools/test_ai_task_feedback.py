@@ -137,6 +137,28 @@ def test_state_buffer_is_bounded_even_for_unexpected_many_stages():
     assert [args[1] for kind, args in events if kind == "progress"] == ["stage-17", "stage-18", "stage-19"]
 
 
+@pytest.mark.parametrize("polling", [False, True])
+def test_request_snapshot_cannot_evict_source_progress_or_overtake_completion(polling):
+    feedback, events = _feedback(max_states=2, request_state=lambda value: events.append(("request", value)))
+    if polling:
+        feedback.enable_polling()
+    feedback.progress("A", "scan", 1, 2, "检查中")
+    feedback.request_state("busy")
+    feedback.progress("B", "scan", 2, 2, "完成")
+    feedback.request_state("idle")
+    feedback.progress("A", "scan", 2, 2, "完成")
+    feedback.finish(lambda: events.append(("completed", None)))
+    feedback.request_state("late")
+    feedback.poll()
+    feedback.poll()
+    assert events == [
+        ("progress", ("B", "scan", 2, 2, "完成")),
+        ("request", "idle"),
+        ("progress", ("A", "scan", 2, 2, "完成")),
+        ("completed", None),
+    ]
+
+
 def test_concurrent_producers_keep_every_sources_latest_count_and_final_log():
     feedback, events = _feedback(max_logs=20)
 

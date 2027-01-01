@@ -5,6 +5,8 @@ import hashlib
 import threading
 import time
 
+import pytest
+
 from transbridge.application.contracts import Diagnostic, OperationCounts, OperationResult
 from transbridge.application.tasks import CallbackThreadBackend, JobState, OwnerRef, TaskRuntime, ThreadBackend
 from transbridge.ui.operations import (
@@ -71,6 +73,10 @@ def test_partial_result_retry_uses_failed_subset_fresh_preflight_and_new_run() -
                 "outcomes": (
                     {"object_ref": "a", "status": "succeeded"},
                     {"object_ref": "b", "status": "failed", "retryable": True, "code": "TIMEOUT"},
+                    {"object_ref": "c", "status": "cancelled", "retryable": True},
+                    {"object_ref": "d", "status": "skipped", "retryable": True},
+                    {"object_ref": "e", "status": "unknown", "retryable": True},
+                    {"object_ref": "f", "status": "failed", "retryable": False},
                 )
             },
             counts=OperationCounts(succeeded=1, failed=1),
@@ -85,7 +91,7 @@ def test_partial_result_retry_uses_failed_subset_fresh_preflight_and_new_run() -
             "上传",
             partial,
             False,
-            ("a", "b"),
+            ("a", "b", "c", "d", "e", "f"),
             retry_factory,
         ),
         owner,
@@ -105,6 +111,8 @@ def test_partial_result_retry_uses_failed_subset_fresh_preflight_and_new_run() -
     assert second.run_id != first.run_id
     assert runtime.get(first, owner).state is JobState.COMPLETED
     assert runtime.get(second, owner).state is JobState.COMPLETED
+    with pytest.raises(ValueError, match="重试"):
+        adapter.retry_failed(first, owner, re_preflight=lambda *_: pytest.fail("stale retry"))
 
 
 def test_cancel_invalidates_late_commit_permit_and_never_mutates() -> None:

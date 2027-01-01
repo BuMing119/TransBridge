@@ -7,15 +7,14 @@ ApiWorker: 通用后台工作线程。
 from collections.abc import Callable
 from dataclasses import dataclass, field
 import logging
-import re
 from time import monotonic_ns
-import traceback
 
 from PyQt6 import sip
 from PyQt6.QtCore import QCoreApplication, QObject, QThread, pyqtSignal
 
 from transbridge.application.ports.paratranz import ExternalServiceError
 
+from .paratranz_feedback import rejected, service_feedback
 from .worker_registry import get_api_worker_registry
 
 _logger = logging.getLogger(__name__)
@@ -55,6 +54,9 @@ class ParaTranzOperation:
     call: Callable
     on_unauthorized: Callable[[str], None] | None = None
     forbidden_hint: str = ""
+    write_target: str = ""
+    private_mail: bool = False
+    recipient_id: int | None = None
 
     def __call__(self):
         return self.call()
@@ -110,12 +112,6 @@ def get_api_status_bus() -> _ApiStatusBus:
             raise RuntimeError("API status bus requires an active Qt application")
         _api_status_bus = _ApiStatusBus(application)
     return _api_status_bus
-
-
-def _parse_http_status(error_str: str) -> int | None:
-    """从 'API Error 401: ...' 格式的错误字符串中提取 HTTP 状态码。"""
-    m = re.match(r"API Error (\d{3}):", error_str)
-    return int(m.group(1)) if m else None
 
 
 # ── ApiWorker ──────────────────────────────────────────────────────────────
@@ -187,25 +183,37 @@ class ApiWorker(QThread):
         return _cb
 
     def run(self) -> None:
+        operation = self._fn if isinstance(self._fn, ParaTranzOperation) else None
         if self._api_status_bus is not None:
             self._api_status_bus.request_started.emit()
         try:
             self.result.emit(self._fn(*self._args, **self._kwargs))
+            if operation and operation.private_mail and type(operation.recipient_id) is int:
+                _logger.info("ParaTranz 私信 recipient=%d 已发送", operation.recipient_id)
             if self._api_status_bus is not None:
                 self._api_status_bus.request_finished.emit(True)
         except Exception as exc:
-            err_str = str(exc)
-            # 记录完整错误到日志
-            _logger.error("ApiWorker 捕获异常:\n%s", traceback.format_exc())
-            status = exc.status if isinstance(exc, ExternalServiceError) else _parse_http_status(err_str)
+            status = exc.status if isinstance(exc, ExternalServiceError) else None
+            if operation and operation.private_mail:
+                # Even exception causes, response IDs and headers may echo private messages.
+                recipient = operation.recipient_id
+                if type(recipient) is int:
+                    _logger.warning(
+                        "ParaTranz 私信 recipient=%d %s", recipient, "未发送" if rejected(exc) else "待核实"
+                    )
+            else:
+                _logger.exception("ApiWorker 捕获异常")
+            err_str = (
+                service_feedback(exc, forbidden_hint=operation.forbidden_hint, write_target=operation.write_target)
+                if operation
+                else str(exc)
+            )
             if self._connection is not None and status == 401:
                 self.authentication_failed.emit("ParaTranz 登录已失效，请重新登录。")
                 self._http_error_bus.paratranz_unauthorized.emit(self._connection)
                 self._http_error_bus.http_error.emit(status, err_str)
             else:
                 self.exception.emit(exc)
-                if self._connection is not None and status == 403 and self._fn.forbidden_hint:
-                    err_str = f"{self._fn.forbidden_hint}\n{err_str}"
                 self.error.emit(err_str)
             if self._api_status_bus is not None:
                 self._api_status_bus.request_finished.emit(False)

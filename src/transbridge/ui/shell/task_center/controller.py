@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
+
 from PyQt6.QtCore import QObject, pyqtSignal
 
 from transbridge.application.contracts import JobRef
 from transbridge.application.tasks import (
     OwnerRef,
     TaskCenterAction,
+    TaskCenterActionError,
     TaskCenterActions,
     TaskCenterItem,
     TaskHistoryNavigationRegistry,
@@ -19,6 +22,8 @@ from transbridge.application.tasks import (
 from transbridge.ui.presentation.task_projection import TaskProjectionBinding
 
 from .panel import TaskCenterPanel
+
+_logger = logging.getLogger(__name__)
 
 
 class TaskCenterController(QObject):
@@ -49,6 +54,7 @@ class TaskCenterController(QObject):
             else None
         )
         self._actions = self._resolve_actions(runtime.use_cases)
+        self._refresh_deferred = False
         self._binding = TaskProjectionBinding(runtime.tasks, self._actor, self.activity_changed.emit)
         self.activity_changed.connect(self._render_activity)
         panel.pause_requested.connect(lambda run_id, revision: self._control("pause", run_id, revision))
@@ -57,19 +63,28 @@ class TaskCenterController(QObject):
         panel.action_requested.connect(self._execute_action)
 
     def start(self) -> None:
-        self._binding.start()
+        self._refresh_deferred = True
+        try:
+            self._binding.start()
+        finally:
+            self._refresh_deferred = False
         self.refresh_catalogs()
 
     def refresh_catalogs(self) -> None:
+        if self._binding.closed or self._refresh_deferred:
+            return
         try:
             self._panel.render_history(
                 self._actions.list_history(self._actor, retry_context=self._retry_context, limit=100)
             )
             self._panel.render_recovery(self._actions.list_recovery(self._actor))
-        except Exception as exc:
-            self._panel.show_error(f"任务目录读取失败：{exc}")
+        except Exception:
+            _logger.exception("Could not read the task catalog")
+            self._panel.show_error("暂时无法更新任务列表。")
 
     def _render_activity(self, state) -> None:
+        if self._binding.closed:
+            return
         self._panel.render_activity(state)
         if state.is_terminal:
             self.refresh_catalogs()
@@ -81,7 +96,7 @@ class TaskCenterController(QObject):
         states = {state.run_id: state for state in self._binding.states()}
         state = states.get(run_id)
         if state is None:
-            self._panel.show_error("任务已不在当前活动目录中。")
+            self._panel.show_error("所选任务已不可用。")
             return
         ref = JobRef(state.job_id, state.owner.owner_id, state.run_id)
         try:
@@ -93,15 +108,27 @@ class TaskCenterController(QObject):
             else:
                 result = projection.control(ref, self._actor, action, expected_revision=revision)
                 if not result.accepted:
-                    self._panel.show_error(f"任务操作失败：{result.message}")
-        except Exception as exc:
-            self._panel.show_error(f"任务操作失败：{exc}")
+                    _logger.warning("Task control rejected run=%s action=%s code=%s", run_id, action, result.code)
+                    message = {
+                        "REQUEST_PAUSED": "所属请求仍在等待，请先在助手中处理。",
+                        "revision_conflict": "任务状态已变化，请核对后再操作。",
+                    }.get(result.code, "无法完成此操作，请核对任务状态。")
+                    self._panel.show_error(message)
+                    return
+            self._panel.show_error("")
+        except Exception:
+            _logger.exception("Task control failed run=%s action=%s", run_id, action)
+            self._panel.show_error("无法完成此操作，请核对任务状态。")
 
     def _execute_action(self, selected, action: TaskCenterAction) -> None:
+        if self._binding.closed or self._refresh_deferred:
+            return
         if not isinstance(selected, TaskCenterItem):
-            self._panel.show_error("当前活动尚未提供可验证的历史或恢复记录。")
+            self._panel.show_error("所选任务已不可用。")
             return
         error_message = ""
+        self._panel.show_error("")
+        self._refresh_deferred = True
         try:
             result = self._actions.execute(
                 selected,
@@ -111,9 +138,18 @@ class TaskCenterController(QObject):
             )
             if result.navigation is not None:
                 self.navigation_requested.emit(result.navigation)
-        except Exception as exc:
-            error_message = f"任务操作失败：{exc}"
+        except TaskCenterActionError as exc:
+            _logger.warning("Task action rejected run=%s action=%s code=%s", selected.run_id, action, exc.code)
+            error_message = {
+                "navigation_unavailable": "任务结果或诊断当前不可用。",
+                "history_stale": "所选任务记录已变化或不存在。",
+                "recovery_stale": "所选恢复记录已变化或不存在。",
+            }.get(exc.code, "所选任务当前无法执行此操作。")
+        except Exception:
+            _logger.exception("Task action failed run=%s action=%s", selected.run_id, action)
+            error_message = "任务操作失败，请核对当前状态。"
         finally:
+            self._refresh_deferred = False
             self.refresh_catalogs()
         if error_message:
             self._panel.show_error(error_message)
