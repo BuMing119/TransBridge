@@ -8,18 +8,20 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QEvent, QPointF
-from PyQt6.QtGui import QColor, QEnterEvent, QImage, QPalette
-from PyQt6.QtWidgets import QApplication, QToolButton
+from PyQt6.QtCore import QEvent, QPointF, QSize
+from PyQt6.QtGui import QColor, QEnterEvent, QIcon, QImage, QPalette
+from PyQt6.QtWidgets import QApplication, QHBoxLayout, QToolButton, QWidget
 import pytest
 
 from transbridge.config.ui_preferences import DEFAULT_THEME_ID, ThemeMode
+from transbridge.ui.foundation import tabler_icons
 from transbridge.ui.foundation.adapters import ThemeView
 from transbridge.ui.foundation.builtins import create_builtin_registry
-from transbridge.ui.foundation.theme_service import ThemeService
+from transbridge.ui.foundation.theme_service import ThemePreference, ThemeService
 from transbridge.ui.shell import navigation_button
 from transbridge.ui.shell.navigation_button import (
     NAV_ICON_LEFT,
+    NAV_ICON_SIZE,
     NAV_PRIMARY_HEIGHT,
     NAV_RAIL_MARGIN_X,
     NAV_RAIL_WIDTH,
@@ -33,6 +35,7 @@ from transbridge.ui.shell.navigation_button import (
     selected_fill_color,
 )
 from transbridge.ui.shell.navigation_rail import NavigationRail
+from transbridge.ui.shell.update_button import UpdateButton
 
 _APP = QApplication.instance() or QApplication([])
 
@@ -243,3 +246,121 @@ def test_palette_changes_mid_animation_and_reuses_fixed_pens_on_following_frames
         assert not divider.grab().isNull()
         build_pen.assert_not_called()
         build_hover.assert_not_called()
+
+
+@pytest.mark.parametrize(("utility", "count"), [(False, 3), (True, 4)])
+def test_navigation_reuses_unchanged_svg_variants_and_reacts_to_local_palette(own_window, monkeypatch, utility, count):
+    button = own_window(NavigationButton(utility=utility))
+    monkeypatch.setattr(button, "devicePixelRatioF", lambda: 2.0)
+    palette = button.palette()
+    palette.setColor(QPalette.ColorRole.Text, QColor("red"))
+    palette.setColor(QPalette.ColorRole.Link, QColor("green"))
+    palette.setColor(QPalette.ColorRole.Shadow, QColor("blue"))
+    palette.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text, QColor("gray"))
+    button.setPalette(palette)
+    with patch.object(tabler_icons, "QSvgRenderer", wraps=tabler_icons.QSvgRenderer) as renderer:
+        button.set_icon_id("home")
+        assert renderer.call_count == count
+        key = button.icon().cacheKey()
+        button.setDisabled(True)
+        button.setEnabled(True)
+        button.set_icon_id("home")
+        palette.setColor(QPalette.ColorRole.Highlight, QColor("yellow"))
+        button.setPalette(palette)
+        _APP.sendEvent(button, QEvent(QEvent.Type.PaletteChange))
+        assert renderer.call_count == count
+        assert button.icon().cacheKey() == key
+        palette.setColor(QPalette.ColorRole.Link, QColor("cyan"))
+        button.setPalette(palette)
+        assert button.icon().cacheKey() != key
+    expected = tabler_icons.tabler_pixmap("home", NAV_ICON_SIZE, QColor("cyan"), dpr=2.0)
+    assert button._accent_pixmap.toImage() == expected.toImage()
+    button.set_icon_id("folder")
+    assert button._accent_pixmap.toImage() != expected.toImage()
+
+
+@pytest.mark.parametrize("button_type", [NavigationButton, UpdateButton])
+def test_navigation_rebuilds_for_screen_scale_changes(own_window, monkeypatch, button_type):
+    button = own_window(button_type())
+    monkeypatch.setattr(button, "devicePixelRatioF", lambda: 1.5)
+    if isinstance(button, NavigationButton):
+        button.set_icon_id("home")
+    else:
+        button.refresh_icons()
+    size = QSize(NAV_ICON_SIZE, NAV_ICON_SIZE)
+    assert button.icon().pixmap(size, 1.5).width() == round(NAV_ICON_SIZE * 1.5)
+    monkeypatch.setattr(button, "devicePixelRatioF", lambda: 2.5)
+    if navigation_button.NAV_DPR_CHANGE is not None:
+        _APP.sendEvent(button, QEvent(navigation_button.NAV_DPR_CHANGE))
+    else:
+        button.refresh_icons()
+    assert button.icon().pixmap(size, 2.5).width() == round(NAV_ICON_SIZE * 2.5)
+    paint = button._accent_pixmap if isinstance(button, NavigationButton) else button._accent_icon
+    assert paint.devicePixelRatioF() == 2.5
+
+
+@pytest.mark.parametrize("user", [None, {"nickname": "译者"}])
+def test_header_measures_compact_account_before_next_menu_action(own_window, user):
+    rail = own_window(NavigationRail())
+    header = own_window(QWidget())
+    layout = QHBoxLayout(header)
+    layout.addWidget(rail.take_header_account())
+    rail.set_user(user)
+    header.show()
+    _APP.processEvents()
+    expanded = header.sizeHint()
+
+    rail.set_compact_account(True)
+    assert header.sizeHint().width() < expanded.width()
+    rail.set_compact_account(False)
+    assert header.sizeHint() == expanded
+
+
+def test_navigation_theme_changes_update_icons_without_duplicate_subscription():
+    original_palette = _APP.palette()
+    preferences = SimpleNamespace(
+        load=lambda: SimpleNamespace(theme_mode=ThemeMode.LIGHT, theme_id=DEFAULT_THEME_ID, diagnostics=())
+    )
+    service = ThemeService(_APP, create_builtin_registry(), preferences)
+    service.start()
+    view = ThemeView(service)
+    rail = NavigationRail(theme_view=view)
+    try:
+        rail.set_update_available(True, "1.2")
+        rail.show()
+        _APP.processEvents()
+        assert view.active_subscription_count == 0
+        buttons = [rail._page_buttons[0], rail._update_button]
+        before = [button.icon().cacheKey() for button in buttons]
+        service.set_preference(ThemePreference(ThemeMode.DARK), persist=False)
+        _APP.processEvents()
+        for button, key, icon_id in zip(buttons, before, ("home", "download"), strict=True):
+            assert button.icon().cacheKey() != key
+            expected = tabler_icons.tabler_icon(button, icon_id, NAV_ICON_SIZE)
+            assert (
+                button.icon().pixmap(18, 18, QIcon.Mode.Active).toImage()
+                == expected.pixmap(18, 18, QIcon.Mode.Active).toImage()
+            )
+        hint = rail._account_hint
+        palette = hint.palette()
+        palette.setColor(QPalette.ColorRole.Text, QColor("red"))
+        hint.setPalette(palette)
+        chevron = QIcon(tabler_icons.tabler_pixmap("chevron-down", 14, QColor("red"), dpr=4))
+        assert hint.pixmap().toImage() == chevron.pixmap(14, 14).toImage()
+        with patch.object(tabler_icons, "QSvgRenderer", wraps=tabler_icons.QSvgRenderer) as renderer:
+            rail.set_update_available(True, "1.3")
+            for widget in (*buttons, hint):
+                _APP.sendEvent(widget, QEvent(QEvent.Type.PaletteChange))
+            renderer.assert_not_called()
+        download = rail._update_button.icon().pixmap(18, 18).toImage()
+        rail.set_update_checking(True)
+        assert rail._update_button.icon().pixmap(18, 18).toImage() != download
+        rail.set_update_checking(False)
+        assert rail._update_button.icon().pixmap(18, 18).toImage() == download
+    finally:
+        rail.close()
+        rail.deleteLater()
+        _APP.sendPostedEvents(rail, QEvent.Type.DeferredDelete)
+        view.close()
+        service.close()
+        _APP.setPalette(original_palette)

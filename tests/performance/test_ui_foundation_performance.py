@@ -7,11 +7,11 @@ from pathlib import Path
 import subprocess
 import sys
 import textwrap
-import warnings
 
 import pytest
 
 from . import benchmark_cases as cases
+from .ui_foundation_checks import check_native_measurements
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURE_PATH = REPO_ROOT / "tests" / "ui" / "fixtures" / "ui_foundation_window_tree.py"
@@ -21,12 +21,12 @@ AUDIT_PATH = REPO_ROOT / "scripts" / "audit_ui_foundation.py"
 _FINAL_FOUNDATION_PROFILE = r"""
 from __future__ import annotations
 
+from dataclasses import asdict
 import gc
 import importlib.util
 import json
 import os
 from pathlib import Path
-import statistics
 import sys
 import tempfile
 import time
@@ -39,6 +39,8 @@ from PyQt6.QtCore import QTimer
 from PyQt6.QtGui import QPalette
 from PyQt6.QtWidgets import QApplication
 
+from tests.performance.ui_foundation_checks import check_theme_switch
+from tests.performance.ui_window_sampling import WindowSample, compare_window_opens, percentile
 from transbridge.config.paratranz_credentials import UnavailableCredentialStore
 from transbridge.config.repository import ConfigRepository
 from transbridge.config.ui_preferences import DEFAULT_THEME_ID, ThemeMode, UiPreferenceRepository
@@ -51,17 +53,13 @@ def progress(message):
     print(f"FR24 {time.perf_counter() - profile_started:.1f}s {message}", file=sys.stderr, flush=True)
 
 
-def percentile(values, fraction):
-    ordered = sorted(values)
-    index = max(0, min(len(ordered) - 1, int(len(ordered) * fraction + 0.999999) - 1))
-    return ordered[index]
-
-
 def rss_bytes():
     try:
         import psutil
         return int(psutil.Process().memory_info().rss)
-    except (ImportError, OSError):
+    except (ImportError, OSError) as exc:
+        if authoritative_requested:
+            raise RuntimeError("native acceptance requires process RSS measurements") from exc
         return 0
 
 
@@ -76,6 +74,8 @@ def load_fixture(path):
 progress("initializing fixture and Qt")
 fixture = load_fixture(Path(os.environ["FR24_FIXTURE_PATH"]))
 authoritative_requested = os.environ.get("TRANSBRIDGE_UI_FOUNDATION_AUTHORITATIVE") == "1"
+if not __debug__:
+    raise RuntimeError("Foundation measurements require Python assertions, disable PYTHONOPTIMIZE")
 app = QApplication.instance() or QApplication([])
 visible_windows = sys.platform == "win32" and app.platformName() == "windows"
 authority = "windows-visible" if authoritative_requested and visible_windows else "partial-boundary"
@@ -156,7 +156,7 @@ with tempfile.TemporaryDirectory(prefix="fr24-foundation-") as directory:
         finally:
             if context is not None:
                 context.stop()
-        return shown - started, constructed - started, shown - constructed, live_count, closed_count
+        return WindowSample(shown - started, constructed - started, shown - constructed, live_count, closed_count)
 
     foundation = GuiFoundation.create(app, preferences)
     import transbridge.ui.main_window as main_window_module
@@ -168,26 +168,16 @@ with tempfile.TemporaryDirectory(prefix="fr24-foundation-") as directory:
             return original_main_window(*args, **kwargs)
         return patch.object(main_window_module, "MainWindow", construct)
 
-    baseline_window = ([], [], [], [], [])
-    final_window = ([], [], [], [], [])
-    for index in range(warmup + repetitions):
-        if index % 5 == 0:
-            progress(f"window_open pairs {index}/{warmup + repetitions}")
-        # Alternate order to expose both variants to the same process/Qt drift.
-        variants = ((baseline_window, None), (final_window, inject_foundation))
-        if index % 2:
-            variants = tuple(reversed(variants))
-        for target, factory_patch in variants:
-            measured = window_sample(factory_patch)
-            if index >= warmup:
-                for values, value in zip(target, measured):
-                    values.append(value)
-
-    baseline_window_samples = baseline_window[0]
-    final_window_samples = final_window[0]
+    opened = compare_window_opens(
+        lambda injected: window_sample(inject_foundation if injected else None),
+        offscreen=app.platformName() == "offscreen",
+        warmup=warmup,
+        repetitions=repetitions,
+        progress=progress,
+    )
     progress(
-        f"window_open done baseline_p95={percentile(baseline_window_samples, 0.95):.3f}s "
-        f"final_p95={percentile(final_window_samples, 0.95):.3f}s"
+        f"window_open done baseline_p95={opened['baseline_p95_s']:.3f}s "
+        f"final_p95={opened['final_p95_s']:.3f}s"
     )
 
     progress("hot_switch setup")
@@ -200,10 +190,18 @@ with tempfile.TemporaryDirectory(prefix="fr24-foundation-") as directory:
     )
     tree.show()
     try:
+        table = tree.main_window.workbench.preview._table
+        theme_view = tree.main_window.theme_view
+
+        def switch(preference):
+            result = foundation.theme.set_preference(preference, persist=False)
+            check_theme_switch(result, preference, table=table, theme_view=theme_view)
+            return result.snapshot
+
         light = ThemePreference(ThemeMode.LIGHT, DEFAULT_THEME_ID)
         dark = ThemePreference(ThemeMode.DARK, DEFAULT_THEME_ID)
         foundation.theme.set_preference(light, persist=False)
-        foundation.theme.set_preference(dark, persist=False)
+        switch(dark)
 
         progress(f"hot_switch 0/{repetitions}")
         switch_samples = []
@@ -215,9 +213,8 @@ with tempfile.TemporaryDirectory(prefix="fr24-foundation-") as directory:
         for index in range(repetitions):
             started = time.perf_counter()
             preference = light if index % 2 == 0 else dark
-            result = foundation.theme.set_preference(preference, persist=False)
+            switch(preference)
             app.processEvents()
-            assert result.snapshot is not None
             switch_samples.append(time.perf_counter() - started)
         heartbeat_ticks.append(time.perf_counter())
         heartbeat.stop()
@@ -239,9 +236,8 @@ with tempfile.TemporaryDirectory(prefix="fr24-foundation-") as directory:
             if index % 50 == 0:
                 progress(f"lifecycle_warmup {index}/{lifecycle_warmup_iterations}")
             preference = light if index % 2 == 0 else dark
-            result = foundation.theme.set_preference(preference, persist=False)
-            assert result.snapshot is not None
-            icon_provider.pixmap("activity", 16, 1.0, "normal", result.snapshot)
+            snapshot = switch(preference)
+            icon_provider.pixmap("activity", 16, 1.0, "normal", snapshot)
             app.processEvents()
         gc.collect()
         app.processEvents()
@@ -251,14 +247,15 @@ with tempfile.TemporaryDirectory(prefix="fr24-foundation-") as directory:
             if index % 25 == 0:
                 progress(f"lifecycle_measure {index}/{iterations} rss_warmed_bytes={rss_warmed}")
             preference = light if index % 2 == 0 else dark
-            result = foundation.theme.set_preference(preference, persist=False)
-            assert result.snapshot is not None
-            icon_provider.pixmap("activity", 16, 1.0, "normal", result.snapshot)
+            snapshot = switch(preference)
+            icon_provider.pixmap("activity", 16, 1.0, "normal", snapshot)
             app.processEvents()
         gc.collect()
         app.processEvents()
         gc.collect()
         rss_after = rss_bytes()
+        if authority == "windows-visible":
+            tree.check_visible()
         rss_delta = max(0, rss_after - rss_warmed) if rss_warmed and rss_after else 0
         progress(f"lifecycle_measure done rss_delta_bytes={rss_delta}, checking idle and noop")
 
@@ -311,13 +308,9 @@ report = {
     "mode": "foundation-final",
     "authority": authority,
     "profile": {
-        "fixture_schema": fixture.FIXTURE_SCHEMA_VERSION,
-        "fixture_fingerprint": fixture.fixture_fingerprint(entry_count=entries),
-        "entry_count": entries,
-        "warmup": warmup,
-        "repetitions": repetitions,
+        **asdict(tree.profile),
+        "profile_id": f"fr24-foundation-final-v{tree.profile.fixture_schema}",
         "lifecycle_iterations": iterations,
-        "platform_plugin": app.platformName(),
     },
     "cold_delta": {
         "samples_s": cold_samples,
@@ -325,18 +318,7 @@ report = {
         "baseline_boundary_s": 0.0,
         "rss_delta_bytes": max(cold_rss_samples, default=0),
     },
-    "window_open": {
-        "baseline_samples_s": baseline_window_samples,
-        "final_samples_s": final_window_samples,
-        "baseline_p95_s": percentile(baseline_window_samples, 0.95),
-        "final_p95_s": percentile(final_window_samples, 0.95),
-        "baseline_construct_p95_s": percentile(baseline_window[1], 0.95),
-        "final_construct_p95_s": percentile(final_window[1], 0.95),
-        "baseline_show_p95_s": percentile(baseline_window[2], 0.95),
-        "final_show_p95_s": percentile(final_window[2], 0.95),
-        "final_live_subscriptions_max": max(final_window[3], default=0),
-        "final_closed_subscriptions_max": max(final_window[4], default=0),
-    },
+    "window_open": opened,
     "hot_switch": {
         "samples_s": switch_samples,
         "p95_s": percentile(switch_samples, 0.95),
@@ -408,7 +390,7 @@ def test_representative_fixture_fingerprint_and_current_composition_are_stable()
     assert first == second
     assert len(first) == 64
     assert fixture.CANONICAL_ENTRY_COUNT == 10_000
-    assert fixture.FIXTURE_SCHEMA_VERSION == 1
+    assert fixture.FIXTURE_SCHEMA_VERSION == 2
     components = fixture.REPRESENTATIVE_COMPONENTS
     for expected in (
         "MainWindow",
@@ -573,8 +555,8 @@ def test_real_qt_baseline_runs_in_an_isolated_process_and_marks_its_authority() 
 
     assert result["schema_version"] == 1
     assert result["mode"] == "baseline-no-foundation"
-    assert result["authority"] in {"windows-visible", "partial-boundary"}
-    assert result["profile"]["fixture_schema"] == 1
+    assert result["authority"] == "partial-boundary"
+    assert result["profile"]["fixture_schema"] == 2
     assert result["profile"]["entry_count"] == 48
     assert result["profile"]["qt_version"]
     assert result["profile"]["pyqt_version"]
@@ -588,8 +570,6 @@ def test_real_qt_baseline_runs_in_an_isolated_process_and_marks_its_authority() 
     assert result["heartbeat_max_s"] >= 0
     assert result["noop_switch_control"]["iterations"] == cases.THRESHOLDS_V1.ui_lifecycle_iterations
     assert result["noop_switch_control"]["live_python_markers"] == 0
-    if environment["QT_QPA_PLATFORM"] != "windows":
-        assert result["authority"] == "partial-boundary"
 
 
 def _run_final_profile(environment: dict[str, str]) -> subprocess.CompletedProcess[str]:
@@ -603,6 +583,9 @@ def _run_final_profile(environment: dict[str, str]) -> subprocess.CompletedProce
             text=True,
             timeout=300,
         )
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or "No profile diagnostics.")[-3000:]
+        pytest.fail(f"Foundation profile exited with {exc.returncode}\n{detail}", pytrace=False)
     except subprocess.TimeoutExpired as exc:
         stderr = exc.stderr or ""
         if isinstance(stderr, bytes):
@@ -612,13 +595,20 @@ def _run_final_profile(environment: dict[str, str]) -> subprocess.CompletedProce
         pytest.fail(f"Foundation profile timed out after {exc.timeout}s\n{detail}", pytrace=False)
 
 
-def test_final_gui_foundation_profile_enforces_budgets_with_advisory_theme_switch(tmp_path: Path) -> None:
-    """Exercise the real Foundation, temporarily reporting theme-switch overruns as warnings."""
+def test_final_gui_foundation_profile_enforces_all_versioned_budgets(tmp_path: Path) -> None:
+    """Measure theme switching and event-loop responsiveness on the full window tree."""
 
-    if importlib.util.find_spec("PyQt6") is None:
-        pytest.skip("PyQt6 unavailable: final Foundation profile cannot run")
     environment = os.environ.copy()
     environment.setdefault("QT_QPA_PLATFORM", "offscreen")
+    authoritative = environment.get("TRANSBRIDGE_UI_FOUNDATION_AUTHORITATIVE") == "1"
+    if importlib.util.find_spec("PyQt6") is None:
+        if authoritative:
+            pytest.fail("Native acceptance requires PyQt6", pytrace=False)
+        pytest.skip("PyQt6 unavailable: final Foundation profile cannot run")
+    if authoritative and not __debug__:
+        pytest.fail("Native acceptance requires Python assertions", pytrace=False)
+    if authoritative and (sys.platform != "win32" or environment["QT_QPA_PLATFORM"] != "windows"):
+        pytest.fail("Native acceptance requires Windows and QT_QPA_PLATFORM=windows", pytrace=False)
     environment["FR24_FIXTURE_PATH"] = str(FIXTURE_PATH)
     environment["FR24_LIFECYCLE_ITERATIONS"] = str(cases.THRESHOLDS_V1.ui_lifecycle_iterations)
     completed = _run_final_profile(environment)
@@ -628,27 +618,25 @@ def test_final_gui_foundation_profile_enforces_budgets_with_advisory_theme_switc
 
     assert result["schema_version"] == 1
     assert result["mode"] == "foundation-final"
-    assert result["authority"] in {"windows-visible", "partial-boundary"}
-    if environment["QT_QPA_PLATFORM"] != "windows":
+    if authoritative:
+        fixture = _load_module("fr24_native_fixture", FIXTURE_PATH)
+        check_native_measurements(result, expected_entries=fixture.CANONICAL_ENTRY_COUNT)
+    else:
         assert result["authority"] == "partial-boundary"
     assert result["cold_delta"]["p95_s"] <= thresholds.ui_foundation_init_p95_s
     assert result["cold_delta"]["rss_delta_bytes"] <= thresholds.ui_foundation_rss_bytes
-    # User-authorized deferral: restore these hard gates after theme refresh is
-    # optimized and verified against the original switch and heartbeat budgets.
-    for metric, measured_ms, budget_ms in (
-        ("theme switch", result["hot_switch"]["p95_s"] * 1000, thresholds.ui_foundation_switch_p95_s * 1000),
-        ("heartbeat", result["hot_switch"]["heartbeat_p95_ms"], thresholds.ui_heartbeat_p95_ms),
-    ):
-        if measured_ms > budget_ms:
-            warnings.warn(
-                f"Foundation {metric} P95 {measured_ms:.1f} ms exceeds the "
-                f"{budget_ms:.1f} ms target; temporarily advisory pending theme-refresh optimization.",
-                pytest.PytestWarning,
-                stacklevel=2,
-            )
+    assert result["hot_switch"]["p95_s"] <= thresholds.ui_foundation_switch_p95_s
+    assert result["hot_switch"]["heartbeat_p95_ms"] <= thresholds.ui_heartbeat_p95_ms
 
-    baseline_p95 = result["window_open"]["baseline_p95_s"]
-    final_p95 = result["window_open"]["final_p95_s"]
+    opened = result["window_open"]
+    groups = 3 if result["profile"]["platform_plugin"] == "offscreen" else 1
+    count = groups * cases.get_case("ui-foundation-window-open").repetitions
+    assert len(opened["groups"]) == groups
+    assert len(opened["baseline_samples_s"]) == len(opened["final_samples_s"]) == count
+    assert opened["final_live_subscriptions_max"] > 0
+    assert opened["final_closed_subscriptions_max"] == 0
+    baseline_p95 = opened["baseline_p95_s"]
+    final_p95 = opened["final_p95_s"]
     relative_limit = baseline_p95 * (1.0 + thresholds.ui_modularization_max_regression_ratio)
     absolute_limit = baseline_p95 + thresholds.ui_modularization_absolute_regression_s
     assert final_p95 <= max(relative_limit, absolute_limit)
@@ -672,6 +660,7 @@ def test_final_gui_foundation_profile_enforces_budgets_with_advisory_theme_switc
         "cold_rss_delta_bytes": result["cold_delta"]["rss_delta_bytes"],
         "window_baseline_p95_s": baseline_p95,
         "window_final_p95_s": final_p95,
+        "window_pairs": count,
         "window_baseline_construct_p95_s": result["window_open"]["baseline_construct_p95_s"],
         "window_final_construct_p95_s": result["window_open"]["final_construct_p95_s"],
         "window_baseline_show_p95_s": result["window_open"]["baseline_show_p95_s"],
@@ -680,9 +669,10 @@ def test_final_gui_foundation_profile_enforces_budgets_with_advisory_theme_switc
         "window_closed_subscriptions": result["window_open"]["final_closed_subscriptions_max"],
         "switch_p95_s": result["hot_switch"]["p95_s"],
         "heartbeat_p95_ms": result["hot_switch"]["heartbeat_p95_ms"],
+        "heartbeat_max_ms": result["hot_switch"]["heartbeat_max_ms"],
         "heartbeat_budget_ms": thresholds.ui_heartbeat_p95_ms,
         "switch_budget_s": thresholds.ui_foundation_switch_p95_s,
-        "theme_switch_budget_enforcement": "advisory",
+        "theme_switch_budget_enforcement": "required",
         "lifecycle_rss_delta_bytes": lifecycle["rss_delta_bytes"],
         "cache_cost_bytes": lifecycle["icon_cache_cost_bytes"],
     }

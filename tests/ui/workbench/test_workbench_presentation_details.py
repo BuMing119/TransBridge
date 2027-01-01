@@ -8,10 +8,14 @@ import pytest
 
 from tests.ui.responsive_layout_support import apply_layout_font, settle_layout, themed_layout_app as themed_layout_app
 from transbridge.config.ui_preferences import DEFAULT_THEME_ID, ThemeMode
+from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.ui import context as context_module
+from transbridge.ui.foundation.adapters import ThemeView
 from transbridge.ui.foundation.builtins import create_builtin_registry
 from transbridge.ui.foundation.theme_service import ThemePreference, ThemeService
 from transbridge.ui.workbench._parse_config_dialog import ParseConfigDialog
+from transbridge.ui.workbench._project_bar import ProjectBar
+from transbridge.ui.workbench.filters_view import FiltersView
 from transbridge.ui.workbench.open_file_dialog import OpenFileDialog
 from transbridge.ui.workbench.progress_view import ProgressView
 from transbridge.ui.workbench.step1 import Step1SourceWidget
@@ -26,6 +30,50 @@ def theme_service(layout_app):
     service.start()
     yield service
     service.close()
+
+
+def test_hidden_workbench_retains_custom_theme_roles_on_first_show(layout_app, theme_service, own_window):
+    theme = ThemeView(theme_service)
+    signal = SimpleNamespace(connect=lambda callback: None)
+    context = SimpleNamespace(
+        workspace_changed=signal,
+        project_changed=signal,
+        variant_changed=signal,
+        active_project_id="project",
+        active_variant_id="variant",
+        project_name="Project",
+        project_sources=(),
+        project_variants=({"id": "variant", "name": "Version"},),
+        uses_authoritative_projection=True,
+        dirty=False,
+    )
+    host = own_window(QWidget())
+    layout = QVBoxLayout(host)
+    bar = ProjectBar(context, theme_view=theme)
+    filters = FiltersView(on_changed=lambda: None, on_manage_labels=lambda: None, theme_view=theme)
+    layout.addWidget(bar)
+    layout.addWidget(filters)
+    filters.set_content_visible(True)
+    filters.filter_button.setChecked(True)
+    filters.advanced_button.setChecked(True)
+    filters.build_labels(
+        [TranslationEntry("one", "one", "Hello", "", 0, "NPC_:FULL")],
+        {"review": {"name": "Review", "color": "#ffffff"}},
+        {"one": {"review"}},
+    )
+    try:
+        host.show()
+        settle_layout(layout_app)
+        host.hide()
+        result = theme_service.set_preference(ThemePreference(ThemeMode.DARK), persist=False)
+        host.show()
+        settle_layout(layout_app)
+        expected = theme.domain_brushes(result.snapshot).report("info").foreground.color()
+        assert bar._project_label.palette().windowText().color() == expected
+        (button,) = filters._label_buttons
+        assert button.isVisible() and button.palette().buttonText().color().name() == "#ffffff"
+    finally:
+        theme.close()
 
 
 def test_progress_retains_its_slot_for_busy_determinate_and_hidden_states(layout_app, theme_service):

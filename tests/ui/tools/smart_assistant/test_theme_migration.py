@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QPalette
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QLabel, QMenu, QSizePolicy, QWidget
+from PyQt6.QtWidgets import QApplication, QLabel, QMenu, QPushButton, QSizePolicy, QWidget
 import pytest
 
 from transbridge.smart_assistant.skills import SkillRegistry
@@ -17,6 +17,7 @@ from transbridge.ui.foundation.builtins import DEFAULT_THEME_ID, create_builtin_
 from transbridge.ui.foundation.model import ThemeScheme
 from transbridge.ui.foundation.qt_palette import compile_palette, qcolor
 from transbridge.ui.foundation.theme_service import ThemeSnapshot
+from transbridge.ui.tools.smart_assistant import theme_support
 from transbridge.ui.tools.smart_assistant.message_bubble import MessageBubble
 from transbridge.ui.tools.smart_assistant.panel import SmartAssistantPanel
 from transbridge.ui.tools.smart_assistant.quick_actions import QuickActionsChips
@@ -43,6 +44,36 @@ def _snapshot(scheme: ThemeScheme, revision: int) -> ThemeSnapshot:
         palette=compile_palette(definition),
         cache_namespace=f"smart-assistant-test:{definition.fingerprint[:16]}",
     )
+
+
+def test_standalone_primary_rules_are_reused_without_freezing_the_palette(qapp, monkeypatch):
+    first, second = QPushButton(), QPushButton()
+    SmartAssistantTheme().apply_accent(first)
+    dark = _snapshot(ThemeScheme.DARK, 1)
+    light = _snapshot(ThemeScheme.LIGHT, 2)
+
+    def unexpected_registry():
+        pytest.fail("A standalone button rebuilt the built-in theme registry")
+
+    monkeypatch.setattr(theme_support, "create_builtin_registry", unexpected_registry)
+    previous_palette = qapp.palette()
+    try:
+        theme = SmartAssistantTheme()
+        second.resize(160, 40)
+        for snapshot in (dark, light):
+            qapp.setPalette(snapshot.palette)
+            if snapshot is light:
+                theme.update(snapshot)
+            theme.apply_accent(second)
+            assert first.styleSheet() == second.styleSheet()
+            expected = snapshot.palette.color(QPalette.ColorRole.Link)
+            assert second.palette().color(QPalette.ColorRole.Link) == expected
+            image = second.grab().toImage()
+            assert image.pixelColor(image.width() // 2, image.height() // 2) == expected
+    finally:
+        first.close()
+        second.close()
+        qapp.setPalette(previous_palette)
 
 
 class _FakeThemeService(QObject):
@@ -126,7 +157,8 @@ def test_theme_refresh_preserves_message_session_task_and_thinking_state(qapp) -
     assert sessions._rows["s1"].property("active") is True
     assert tasks._tasks == {"t1": task_data[0]}
     assert thinking.thought_text == "retain reasoning text"
-    assert "running" in tasks._cards[0].accessibleDescription()
+    assert "运行中" in tasks._cards[0].accessibleDescription()
+    assert "running" not in tasks._cards[0].accessibleDescription()
 
 
 def test_message_markdown_uses_explicit_readable_surface_colours(qapp) -> None:

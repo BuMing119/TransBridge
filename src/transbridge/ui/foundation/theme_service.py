@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import QApplication, QStyleFactory
 from transbridge.config.ui_preferences import DEFAULT_THEME_ID, ThemeMode, UiPreferenceRepository
 
 from .model import ThemeError, ThemeScheme, ThemeTokens
-from .palette_refresh import refresh_palette_styles, retain_style_windows
+from .palette_refresh import RefreshOnShow, refresh_palette_styles, retain_style_windows
 from .qt_palette import compile_palette
 from .registry import ThemeRegistry
 from .visual_style import compile_application_stylesheet
@@ -81,6 +81,7 @@ class ThemeService(QObject):
         self._last_good_stylesheet = self._initial_stylesheet
         self._palette_cache: dict[str, QPalette] = {}
         self._stylesheet_cache: dict[str, str] = {}
+        self._refresh_on_show = RefreshOnShow(self)
         self._started = False
         self._closed = False
         self._style_hints_connected = False
@@ -151,6 +152,7 @@ class ThemeService(QObject):
         self._style_hints_connected = False
         self._palette_cache.clear()
         self._stylesheet_cache.clear()
+        self._refresh_on_show.close()
         if (
             self._initial_stylesheet != self._last_good_stylesheet
             and self._application.styleSheet() == self._last_good_stylesheet
@@ -240,7 +242,7 @@ class ThemeService(QObject):
             self._application.setStyleSheet(stylesheet)
 
     def _refresh_palette_styles(self) -> None:
-        refresh_palette_styles(self._application)
+        refresh_palette_styles(self._application, on_show=self._refresh_on_show)
 
     def _resolve(self, preference: ThemePreference, *, system_scheme: Qt.ColorScheme | None = None):
         scheme = self._effective_scheme(preference.mode, system_scheme=system_scheme)

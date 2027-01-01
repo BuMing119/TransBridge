@@ -213,6 +213,30 @@ def tabler_pixmap(icon_id: str, size: int | QSize, color: QColor, *, dpr: float 
     return pixmap
 
 
+def tabler_pixmaps(icon_id: str, size: int, *variants: tuple[QColor, float]) -> tuple[QPixmap, ...]:
+    """Render each colour at each requested DPR once for a single icon."""
+    rendered: dict[tuple[int, float], QPixmap] = {}
+    result = []
+    for color, dpr in variants:
+        key = color.rgba(), max(1.0, dpr)
+        if key not in rendered:
+            rendered[key] = tabler_pixmap(icon_id, size, color, dpr=dpr)
+        result.append(rendered[key])
+    return tuple(result)
+
+
+def tabler_mode_icon(normal: QPixmap, active: QPixmap, disabled: QPixmap) -> QIcon:
+    """Keep the bundled icons' mode and checked-state mapping in one place."""
+    icon = QIcon()
+    icon.addPixmap(normal, QIcon.Mode.Normal, QIcon.State.Off)
+    icon.addPixmap(active, QIcon.Mode.Normal, QIcon.State.On)
+    icon.addPixmap(active, QIcon.Mode.Active, QIcon.State.Off)
+    icon.addPixmap(active, QIcon.Mode.Active, QIcon.State.On)
+    icon.addPixmap(active, QIcon.Mode.Selected, QIcon.State.On)
+    icon.addPixmap(disabled, QIcon.Mode.Disabled, QIcon.State.Off)
+    return icon
+
+
 def tabler_icon(
     widget: QWidget, icon_id: str, size: int, *, semantic: str = "navigation", palette: QPalette | None = None
 ) -> QIcon:
@@ -232,14 +256,7 @@ def tabler_icon(
     else:
         raise ValueError(f"unknown icon semantic: {semantic}")
     disabled = palette.color(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text)
-    icon = QIcon()
-    icon.addPixmap(tabler_pixmap(icon_id, size, normal, dpr=dpr), QIcon.Mode.Normal, QIcon.State.Off)
-    icon.addPixmap(tabler_pixmap(icon_id, size, active, dpr=dpr), QIcon.Mode.Normal, QIcon.State.On)
-    icon.addPixmap(tabler_pixmap(icon_id, size, active, dpr=dpr), QIcon.Mode.Active, QIcon.State.Off)
-    icon.addPixmap(tabler_pixmap(icon_id, size, active, dpr=dpr), QIcon.Mode.Active, QIcon.State.On)
-    icon.addPixmap(tabler_pixmap(icon_id, size, active, dpr=dpr), QIcon.Mode.Selected, QIcon.State.On)
-    icon.addPixmap(tabler_pixmap(icon_id, size, disabled, dpr=dpr), QIcon.Mode.Disabled, QIcon.State.Off)
-    return icon
+    return tabler_mode_icon(*tabler_pixmaps(icon_id, size, (normal, dpr), (active, dpr), (disabled, dpr)))
 
 
-__all__ = ["tabler_icon", "tabler_pixmap"]
+__all__ = ["tabler_icon", "tabler_mode_icon", "tabler_pixmap", "tabler_pixmaps"]

@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PyQt6 import sip
 from PyQt6.QtCore import QCoreApplication, QEvent, QPoint
 from PyQt6.QtGui import QColor, QPalette
 from PyQt6.QtWidgets import (
@@ -22,6 +23,7 @@ from PyQt6.QtWidgets import (
 import pytest
 
 from transbridge.config.ui_preferences import DEFAULT_THEME_ID, ThemeMode
+from transbridge.ui.foundation import palette_refresh
 from transbridge.ui.foundation.builtins import create_builtin_registry
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 from transbridge.ui.foundation.theme_service import ThemeApplyStatus, ThemePreference, ThemeService
@@ -149,3 +151,61 @@ def test_palette_refresh_preserves_explicit_overrides_and_live_editor_state(pale
     assert {widget: widget.geometry() for widget in geometry} == geometry
     assert editor.isVisible() and table.visualItemRect(item).contains(editor.geometry())
     assert changes == [result.snapshot.revision]
+
+
+def test_hidden_page_resolves_latest_palette_once_before_display(palette_view, monkeypatch):
+    view = palette_view
+    page = QWidget(view.dialog)
+    layout = QVBoxLayout(page)
+    field = QLineEdit("Draft stays selected")
+    ComponentStyle.apply_static(field, ComponentKind.INPUT)
+    layout.addWidget(field)
+    view.dialog.layout().addWidget(page)
+    page.show()
+    view.app.processEvents()
+    field.setSelection(0, 5)
+    page.hide()
+    calls = []
+    refresh = palette_refresh._refresh_widget
+
+    def observe(widget):
+        if widget is field:
+            calls.append(widget)
+        refresh(widget)
+
+    monkeypatch.setattr(palette_refresh, "_refresh_widget", observe)
+    for mode in (ThemeMode.DARK, ThemeMode.LIGHT, ThemeMode.DARK):
+        result = view.service.set_preference(ThemePreference(mode), persist=False)
+        assert result.status is ThemeApplyStatus.APPLIED
+        view.app.processEvents()
+        assert not calls
+    page.show()
+    assert field.palette().base() == result.snapshot.palette.base()
+    assert field.palette().text() == result.snapshot.palette.text()
+    assert field.selectedText() == "Draft"
+    page.hide()
+    page.show()
+    assert calls == [field]
+
+
+def test_pending_refresh_does_not_keep_a_closed_page_alive(palette_view):
+    view = palette_view
+    view.table.hide()
+    view.service.set_preference(ThemePreference(ThemeMode.DARK), persist=False)
+    view.table.deleteLater()
+    QCoreApplication.sendPostedEvents(view.table, QEvent.Type.DeferredDelete)
+    assert sip.isdeleted(view.table)
+    result = view.service.set_preference(ThemePreference(ThemeMode.LIGHT), persist=False)
+    assert result.status is ThemeApplyStatus.APPLIED
+
+
+def test_closed_service_cannot_restyle_a_page_before_deferred_delete(palette_view, monkeypatch):
+    view = palette_view
+    view.field.hide()
+    view.service.set_preference(ThemePreference(ThemeMode.DARK), persist=False)
+    view.service.close()
+    refreshed = []
+    monkeypatch.setattr(palette_refresh, "_refresh_widget", refreshed.append)
+    view.field.show()
+    assert view.field.isVisible()
+    assert not refreshed

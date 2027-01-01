@@ -9,6 +9,7 @@ from PyQt6.QtGui import QPalette
 from PyQt6.QtWidgets import QWidget
 
 from transbridge.ui.foundation.adapters import DomainBrush, DomainBrushes, ThemeSubscription, ThemeView
+from transbridge.ui.foundation.palette_refresh import palette_for_update
 
 
 class AiThemeBinding:
@@ -53,7 +54,7 @@ class AiThemeBinding:
 def set_widget_brush(widget: QWidget, brush: DomainBrush | None) -> None:
     if brush is None:
         return
-    palette = widget.palette()
+    palette = palette_for_update(widget)
     palette.setColor(QPalette.ColorRole.WindowText, brush.foreground.color())
     palette.setColor(QPalette.ColorRole.Base, brush.background.color())
     widget.setPalette(palette)

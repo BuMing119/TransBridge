@@ -180,13 +180,17 @@ class _RuleEditorWidget(QWidget):
 
     def set_rules(self, rules: list) -> None:
         """从 ActionRule 列表导入。"""
-        self._rules = []
+        imported = []
         for value in rules:
             rule = dict(value.to_dict() if hasattr(value, "to_dict") else value)
             for field in ("status_filter", "label_filter", "category_filter"):
                 rule[field] = set(rule[field]) if rule.get(field) else None
-            self._rules.append(rule)
-        self._rules.sort(key=lambda rule: (rule.get("priority", 0), rule.get("rule_id", "")))
+            imported.append(rule)
+        imported.sort(key=lambda rule: (rule.get("priority", 0), rule.get("rule_id", "")))
+        # Loading the saved configuration often repeats the initial default rows.
+        if imported == self._rules:
+            return
+        self._rules = imported
         self._refresh_table()
 
     def reset_to_default(self):

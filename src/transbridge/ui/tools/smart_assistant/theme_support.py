@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from functools import cache
+
 from PyQt6.QtGui import QPalette
 from PyQt6.QtWidgets import QApplication, QWidget
 
@@ -12,6 +14,7 @@ from transbridge.ui.foundation.builtins import DEFAULT_THEME_ID, create_builtin_
 from transbridge.ui.foundation.components import ComponentStyle, SemanticState
 from transbridge.ui.foundation.control_visual_style import compile_control_visual_styles
 from transbridge.ui.foundation.model import ThemeScheme
+from transbridge.ui.foundation.palette_refresh import palette_for_update
 from transbridge.ui.foundation.qt_palette import qcolor
 from transbridge.ui.foundation.theme_service import ThemeSnapshot
 
@@ -113,6 +116,13 @@ def _css_color(value) -> str:
     # Markdown body text must remain opaque enough to read. QColor.name()
     # deliberately emits unambiguous CSS #RRGGBB instead of theme #RRGGBBAA.
     return qcolor(value).name()
+
+
+@cache
+def _standalone_control_styles() -> str:
+    """Cache only the built-in rules. Qt resolves their palette roles on each widget."""
+    definition = create_builtin_registry().resolve(DEFAULT_THEME_ID, ThemeScheme.LIGHT)
+    return compile_control_visual_styles(definition)
 
 
 class SmartAssistantTheme:
@@ -222,13 +232,20 @@ class SmartAssistantTheme:
 
     def apply_accent(self, widget: QWidget) -> None:
         """Use the same primary action rules as other task windows, including standalone views."""
-        definition = self._snapshot or create_builtin_registry().resolve(DEFAULT_THEME_ID, ThemeScheme.LIGHT)
-        app = QApplication.instance()
-        palette = self._snapshot.palette if self._snapshot is not None else app.palette() if app else widget.palette()
+        if self._snapshot is None:
+            rules = _standalone_control_styles()
+            app = QApplication.instance()
+            palette = app.palette() if app else widget.palette()
+        else:
+            rules = compile_control_visual_styles(self._snapshot)
+            palette = self._snapshot.palette
+        stylesheet = BUTTON_STRUCTURE_STYLE + rules + "QPushButton { padding: 4px 8px; }"
+        # Release the previous QSS palette before setting the new base brushes.
+        if widget.styleSheet():
+            widget.style().unpolish(widget)
         widget.setPalette(palette)
-        widget.setStyleSheet(
-            BUTTON_STRUCTURE_STYLE + compile_control_visual_styles(definition) + "QPushButton { padding: 4px 8px; }"
-        )
+        if widget.styleSheet() != stylesheet:
+            widget.setStyleSheet(stylesheet)
         ComponentStyle.apply_state(widget, SemanticState.PRIMARY)
 
     def apply_navigation_item(self, widget: QWidget, *, selected: bool = False, hovered: bool = False) -> None:
@@ -319,7 +336,7 @@ class SmartAssistantTheme:
     def mark_status(widget: QWidget, text: str, state: str) -> None:
         widget.setProperty("tbSemanticState", state)
         widget.setAccessibleName(text)
-        widget.setAccessibleDescription(f"{text}；状态：{state}")
+        widget.setAccessibleDescription(text)
 
     @staticmethod
     def _apply_palette(
@@ -329,7 +346,7 @@ class SmartAssistantTheme:
         *,
         colors_are_qt: bool = False,
     ) -> None:
-        palette = QPalette(widget.palette())
+        palette = palette_for_update(widget)
         foreground_color = foreground if colors_are_qt else qcolor(foreground)
         for role in (
             QPalette.ColorRole.WindowText,
