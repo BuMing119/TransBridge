@@ -47,6 +47,7 @@ def prepare_translation_import(
     target_snapshot: SourceSnapshot | None = None,
     require_original_match: bool = False,
     for_main_library: bool = False,
+    for_personal_library: bool = False,
     input_encoding: str = DEFAULT_TEXT_ENCODING,
     source_language: str | None = None,
     text_read_policy: str = DEFAULT_READ_POLICY,
@@ -89,7 +90,9 @@ def prepare_translation_import(
         if allowed_formats is not None and format_id not in allowed_formats:
             raise MigrationImportError("IMPORT_FORMAT_UNSUPPORTED", "所选工具不支持此译文文件的实际格式。")
         if format_id in {FormatId.XML_EET, FormatId.XML_XT}:
-            proposals = xml_translation_proposals(content, format_id, target, cancellation=cancellation)
+            proposals = xml_translation_proposals(
+                content, format_id, target, plugin_records_only=for_personal_library, cancellation=cancellation
+            )
         else:
             matching_target = target
             if format_id is FormatId.JSON_DSD and target_snapshot is not None:
@@ -104,6 +107,7 @@ def prepare_translation_import(
                 context=context,
                 require_original_match=require_original_match,
                 for_main_library=for_main_library,
+                for_personal_library=for_personal_library,
                 input_encoding=input_encoding,
                 source_language=source_language,
                 text_read_policy=text_read_policy,

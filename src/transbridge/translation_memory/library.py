@@ -13,12 +13,12 @@ import sqlite3
 from typing import TYPE_CHECKING, Protocol
 
 from transbridge.application.io.identity import EntryKey
-from transbridge.application.io.stage_policy import DEFAULT_STAGE_POLICY
 from transbridge.config.paths import get_data_dir
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.filesystem_paths import native_path, sqlite_uri
 
-from .library_matching import LibraryMatcher, LibraryRecord, locate_entry
+from .library_matching import LibraryMatcher, LibraryRecord
+from .library_writes import PersonalImportStats, collect_records, import_personal_records, upsert_records
 
 if TYPE_CHECKING:
     from transbridge.application.terminology_profiles.dictionary_projection import DictionaryTextProjection
@@ -75,17 +75,6 @@ _UPSERT_SAVE_CHECKPOINT = """
     ON CONFLICT (game, source_locale, target_locale, project_id, variant_id, source_id, mod_id)
     DO UPDATE SET project_revision = excluded.project_revision, revision = excluded.revision,
                   locator_collisions = excluded.locator_collisions, projection_identity = excluded.projection_identity
-"""
-_UPSERT_RECORD = """
-    INSERT INTO library_records VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT (game, source_locale, target_locale, library_name, locator, qualifier, source_mod_key)
-    DO UPDATE SET original = excluded.original, translation = excluded.translation, source_mod = excluded.source_mod,
-                  record_type = excluded.record_type, field = excluded.field, source_key = excluded.source_key,
-                  native_form_id = excluded.native_form_id, editor_id = excluded.editor_id,
-                  entry_stage = excluded.entry_stage
-    WHERE (original, translation, source_mod, record_type, field, source_key, native_form_id, editor_id, entry_stage)
-       <> (excluded.original, excluded.translation, excluded.source_mod, excluded.record_type, excluded.field,
-           excluded.source_key, excluded.native_form_id, excluded.editor_id, excluded.entry_stage)
 """
 _SELECT_ACTIVE = """
     SELECT name FROM main_libraries WHERE (game, source_locale, target_locale) = (?, ?, ?) AND active = 1
@@ -170,49 +159,6 @@ def _database(path: Path, *, write: bool = False) -> Iterator[sqlite3.Connection
         raise
     except sqlite3.Error as exc:
         raise DictionaryLibraryError(f"无法访问词典文件 {path}：{exc}") from exc
-
-
-def _collect_records(
-    entries: Iterable[TranslationEntry],
-    mod_id: str,
-    checkpoint: _Checkpoint = _noop,
-    *,
-    detect_collisions: bool = False,
-    projection: DictionaryTextProjection | None = None,
-) -> tuple[dict[tuple[str, str], LibraryRecord], bool]:
-    records: dict[tuple[str, str], LibraryRecord] = {}
-    seen: set[tuple[str, str]] | None = set() if detect_collisions else None
-    collisions = False
-    checkpoint()
-    for entry in entries:
-        checkpoint()
-        if not entry.original.strip():
-            continue
-        eligible = bool(entry.translation.strip()) and DEFAULT_STAGE_POLICY.allows_tm_write(
-            entry.stage, entry.translation, original=entry.original
-        )
-        if not eligible and seen is None:
-            continue
-        location = locate_entry(entry, mod_id)
-        key = location.locator, entry.identity.original or ""
-        if seen is not None:
-            if key in seen:
-                collisions = True
-                seen = None
-            else:
-                seen.add(key)
-        if eligible:
-            translation = entry.translation
-            if projection is not None:
-                translation = projection.translate(entry, translation)
-                if not translation:
-                    # This eligible row wins over an earlier alias in source order.
-                    # Preserve the stored sentence if its winning text cannot be projected.
-                    records.pop(key, None)
-                    continue
-            records[key] = LibraryRecord.from_entry(entry, mod_id, location=location, translation=translation)
-    checkpoint()
-    return records, collisions
 
 
 class DictionaryLibrary:
@@ -341,7 +287,7 @@ class DictionaryLibrary:
             raise ValueError("主库名称不能为空。")
         if require_main and not self._path.exists():
             raise ValueError(f"找不到主库：{main}")
-        records, _ = _collect_records(entries, mod_id, checkpoint, projection=self.text_projection(to_default=True))
+        records = collect_records(entries, mod_id, checkpoint, projection=self.text_projection(to_default=True)).records
         if not records and not main:
             commit(checkpoint)
             return 0
@@ -362,7 +308,7 @@ class DictionaryLibrary:
                 )
                 if create_main and not inserted.rowcount:
                     raise ValueError(f"主库已存在：{main}")
-            changed = self._upsert_records(db, main, records.values(), checkpoint)
+            changed = upsert_records(db, self._scope, main, records.values(), checkpoint)
             if activate_main:
                 query_scope = "WHERE (game, source_locale, target_locale) = (?, ?, ?)"
                 db.execute("UPDATE main_libraries SET active = 0 " + query_scope + " AND active = 1", self._scope)
@@ -381,6 +327,25 @@ class DictionaryLibrary:
             checkpoint()
             commit(publish)
             return changed if committed else 0
+
+    def save_personal_import(
+        self,
+        entries: Iterable[TranslationEntry],
+        mod_id: str,
+        *,
+        overwrite: bool = False,
+        checkpoint: _Checkpoint = _noop,
+    ) -> PersonalImportStats:
+        """Commit one external source without applying the current project's terminology projection."""
+        collected = collect_records(entries, _token(mod_id, "mod id"), checkpoint)
+        if not collected.records:
+            return PersonalImportStats()
+        with _database(self._path, write=True) as db:
+            assert db is not None
+            result = import_personal_records(db, self._scope, collected, overwrite=overwrite, checkpoint=checkpoint)
+            checkpoint()
+            db.commit()
+            return result
 
     def save_revision(
         self,
@@ -426,25 +391,14 @@ class DictionaryLibrary:
 
             changed = 0
             if keys is None or keys:
-                records, collisions = _collect_records(
-                    read(keys), mod_id, detect_collisions=keys is None, projection=projection
+                collected = collect_records(
+                    read(keys), mod_id, _noop, detect_collisions=keys is None, projection=projection
                 )
-                changed = self._upsert_records(db, "", records.values())
+                collisions = collected.collisions
+                changed = upsert_records(db, self._scope, "", collected.records.values(), _noop)
             db.execute(_UPSERT_SAVE_CHECKPOINT, (*scope, project_revision, revision, collisions, projection_id))
             db.commit()
             return changed
-
-    def _upsert_records(
-        self, db: sqlite3.Connection, main: str, records: Iterable[LibraryRecord], checkpoint: _Checkpoint = _noop
-    ) -> int:
-        def rows():
-            for record in records:
-                checkpoint()
-                yield (*self._scope, main, *record)
-
-        before = db.total_changes
-        db.executemany(_UPSERT_RECORD, rows())
-        return db.total_changes - before
 
     def matcher(self) -> LibraryMatcher:
         """Index the active libraries once for an entire set of lookups."""

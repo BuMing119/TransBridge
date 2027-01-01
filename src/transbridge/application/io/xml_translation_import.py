@@ -28,7 +28,7 @@ def _check_cancelled(cancellation: object | None) -> None:
         raise MigrationImportError("IMPORT_CANCELLED", "已取消导入翻译文件。")
 
 
-def xml_translation_proposals(content, format_id, target, *, cancellation=None):
+def xml_translation_proposals(content, format_id, target, *, plugin_records_only=False, cancellation=None):
     """Match field, original and index; never choose among duplicate records."""
     _check_cancelled(cancellation)
     try:
@@ -41,6 +41,10 @@ def xml_translation_proposals(content, format_id, target, *, cancellation=None):
             for node in root.findall(f"{ns}ESP"):
                 _check_cancelled(cancellation)
                 item = EET_Entry.from_xml(node)
+                # Companion menu and script resources can use a symbolic ID
+                # (e.g. a $MCM key) instead of a plugin FormID.
+                if plugin_records_only and (item.grup, item.champ) in {("MCM_", "MCM_"), ("SCPT", "SCPT")}:
+                    continue
                 key = (int(item.id, 16), item.grup + item.champ, item.index or 1, item.original)
                 sources[key].append((item.traduit, item.edid.casefold()))
         else:

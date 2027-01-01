@@ -1,11 +1,12 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Run the current-file dictionary commands from the desktop menu."""
+"""Coordinate dictionary commands from the desktop menu and command palette."""
 
 import logging
 from threading import Event
 
+from PyQt6 import sip
 from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot
-from PyQt6.QtWidgets import QMessageBox, QWidget
+from PyQt6.QtWidgets import QDialog, QMessageBox, QWidget
 
 from transbridge.application.tasks.controls import CancellationToken
 from transbridge.smart_assistant.tools._dictionary_application import apply_dictionary, save_dictionary
@@ -22,15 +23,41 @@ class DictionaryCommands(QObject):
         super().__init__()
         self._host = host
         self._worker: ApiWorker | None = None
+        self._batch_dialog: QDialog | None = None
         self._cancel = Event()
         self._closed = False
 
     @property
     def busy(self) -> bool:
-        return self._worker is not None
+        return self._worker is not None or self._batch_dialog is not None
 
     def save(self) -> None:
         self._start(save_dictionary, selected_only=False)
+
+    def save_batch(self) -> None:
+        if self._closed or self.busy:
+            return
+        from transbridge.ui.dictionary_batch import BatchDictionaryDialog
+
+        try:
+            dialog = BatchDictionaryDialog(self._host.context, parent=self._dialog_parent())
+        except (OSError, RuntimeError, ValueError):
+            _logger.exception("Could not open batch dictionary import")
+            QMessageBox.warning(self._dialog_parent(), "批量存入词典", "无法读取词典设置。请检查词典目录和语言设置。")
+            return
+
+        self._batch_dialog = dialog
+        self.busy_changed.emit()
+        try:
+            dialog.exec()
+            if not self._closed and dialog.changed:
+                self._host.tool_windows.refresh_open_dictionary()
+        finally:
+            self._batch_dialog = None
+            if not sip.isdeleted(dialog):
+                dialog.deleteLater()
+            if not self._closed:
+                self.busy_changed.emit()
 
     def apply(self) -> None:
         self._start(apply_dictionary)
@@ -60,13 +87,13 @@ class DictionaryCommands(QObject):
             worker.finished.connect(self._finished)
             worker.finished.connect(worker.deleteLater)
             worker.start()
-        except Exception as exc:
+        except Exception:
             _logger.exception("无法启动词典操作")
             if self._worker is not None:
                 self._worker.deleteLater()
                 self._worker = None
             if not self._closed:
-                QMessageBox.warning(self._dialog_parent(), "翻译词典", f"无法启动词典操作：{exc}")
+                QMessageBox.warning(self._dialog_parent(), "翻译词典", "无法启动词典操作，请检查当前工程和词典设置。")
         self.busy_changed.emit()
 
     @pyqtSlot(object)
@@ -76,12 +103,7 @@ class DictionaryCommands(QObject):
         for warning in result.warnings or ():
             _logger.warning("%s", warning)
         if not result.success:
-            _logger.warning("词典操作失败：%s", result.message)
-            QMessageBox.warning(
-                self._dialog_parent(),
-                "翻译词典操作失败",
-                result.message or "操作失败，请检查日志了解详情。",
-            )
+            self._error(result.message)
             return
         if "saved" in result.data:
             saved = result.data["saved"]
@@ -116,7 +138,7 @@ class DictionaryCommands(QObject):
         QMessageBox.warning(
             self._dialog_parent(),
             "翻译词典操作失败",
-            error_message or "词典操作发生异常，请检查日志了解详情。",
+            "未能完成词典操作。请先核对当前译文和词典内容，并检查翻译词典设置。",
         )
 
     @pyqtSlot()
@@ -127,3 +149,5 @@ class DictionaryCommands(QObject):
     def close(self) -> None:
         self._closed = True
         self._cancel.set()
+        if self._batch_dialog is not None and not sip.isdeleted(self._batch_dialog):
+            self._batch_dialog.reject()

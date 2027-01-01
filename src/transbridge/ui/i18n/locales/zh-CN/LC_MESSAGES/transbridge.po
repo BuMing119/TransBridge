@@ -9,3 +9,111 @@ msgstr ""
 "X-TransBridge-Catalog-Version: source-1\n"
 
 # Source-locale entries intentionally use msgid fallback semantics.
+
+#: ui/settings_dialog.py
+msgid "（当前主题）"
+msgstr ""
+
+#: ui/settings_dialog.py
+msgid "当前使用{name}（{scheme}）。"
+msgstr ""
+
+#: ui/shell/project_creation_form.py
+msgid "导入其他格式…"
+msgstr ""
+
+#: ui/shell/project_creation_form.py
+msgid "同时导入已有译文"
+msgstr ""
+
+#: ui/shell/project_creation_form.py
+msgid "将 EET、SST、XML、JSON 或 Strings 文件作为工程来源"
+msgstr ""
+
+#: ui/shell/start_center_controller.py
+msgid "导入其他格式"
+msgstr ""
+
+#: ui/shell/start_center_controller.py
+msgid "导入其他格式（可多选）"
+msgstr ""
+
+#: ui/shell/start_center_controller.py
+msgid "添加插件（可多选）"
+msgstr ""
+
+#: ui/shell/start_center_controller.py
+msgid "选择来源文件（可多选）"
+msgstr ""
+
+#: ui/shell/start_center_controller.py
+msgid "选择已有译文（可多选）"
+msgstr ""
+
+#: ui/shell/start_center_controller.py
+msgid "请选择 EET、SST、XML、JSON 或 Strings 文件。插件请用“添加插件…”。"
+msgstr ""
+
+#: ui/shell/start_center_controller.py
+msgid "这里只能选择 ESP、ESM、ESL 插件。其他文件请在创建工程页选择“导入其他格式…”。"
+msgstr ""
+
+#: ui/shell/start_center_controller.py
+msgid "这些文件缺少完整的插件结构，无法查看任务与对话树或直接写回插件，其他功能也可能受格式限制。建议优先选择 ESP、ESM、ESL 插件。\n\n如果只想补充译文，请勾选“同时导入已有译文”。是否继续？"
+msgstr ""
+
+#: ui/shell/start_center_controller.py
+msgid "继续导入"
+msgstr ""
+
+#: ui/settings_dialog.py
+msgid "默认主题"
+msgstr ""
+
+#: ui/settings_dialog.py
+msgid "无法保存冲突处理设置。请检查存储空间和写入权限后重试。"
+msgstr ""
+
+#: ui/settings_dialog.py
+msgid "无法保存默认文本编码。请检查编码设置和写入权限。"
+msgstr ""
+
+#: ui/settings_dialog.py
+msgid "无法保存翻译词典设置。请检查写入权限后重试。"
+msgstr ""
+
+#: ui/settings/center_layout.py
+msgid "设置分类"
+msgstr ""
+
+#: ui/settings/center_layout.py
+msgid "AI 服务"
+msgstr ""
+
+#: ui/settings/center_layout.py
+msgid "Embedding 与语义检索"
+msgstr ""
+
+#: ui/settings/center_layout.py
+msgid "AI 默认参数"
+msgstr ""
+
+#: ui/settings/center_layout.py
+msgid "术语库"
+msgstr ""
+
+#: ui/settings/center_layout.py
+msgid "结果与冲突"
+msgstr ""
+
+#: ui/settings/center_layout.py
+msgid "文本编码"
+msgstr ""
+
+#: ui/settings/center_layout.py
+msgid "高级与安全"
+msgstr ""
+
+#: ui/settings/center_layout.py
+msgid "数据存放位置"
+msgstr ""
