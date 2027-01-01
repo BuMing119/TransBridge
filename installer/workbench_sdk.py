@@ -1,10 +1,11 @@
-"""Optionally assemble a pinned, standalone x64 interpreter after PyInstaller.
+"""Assemble the pinned, standalone x64 interpreter after PyInstaller.
 
-Set TRANSBRIDGE_WORKBENCH_PYTHON_ZIP to the archive at PYTHON_URL before
-running build.bat. This build step never fetches or installs Python.
+The build reads the official archive in memory. An offline build can supply
+the identical archive via TRANSBRIDGE_WORKBENCH_PYTHON_ZIP.
 """
 
 import hashlib
+from http.client import HTTPException
 from io import BytesIO
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import tomllib
+from urllib.request import urlopen
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,8 +26,22 @@ PYTHON_URL = f"https://www.python.org/ftp/python/{PYTHON_VERSION}/python-{PYTHON
 PYTHON_SHA256 = "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"
 
 
-def _extract_python(archive: Path, destination: Path) -> None:
-    data = archive.read_bytes()
+def _read_archive(archive: Path | None) -> bytes:
+    if archive is None and (local := os.environ.get("TRANSBRIDGE_WORKBENCH_PYTHON_ZIP")):
+        archive = Path(local)
+    if archive is not None:
+        return archive.read_bytes()
+    try:
+        with urlopen(PYTHON_URL, timeout=60) as response:
+            return response.read(32 * 1024 * 1024)
+    except (HTTPException, OSError) as exc:
+        raise RuntimeError(
+            f"Cannot download {PYTHON_URL}. Retry or set TRANSBRIDGE_WORKBENCH_PYTHON_ZIP to the official archive."
+        ) from exc
+
+
+def _extract_python(archive: Path | None, destination: Path) -> None:
+    data = _read_archive(archive)
     if hashlib.sha256(data).hexdigest() != PYTHON_SHA256:
         raise ValueError(f"Unexpected Python archive. Supply the official Windows x64 package from {PYTHON_URL}")
     with ZipFile(BytesIO(data)) as package:
@@ -82,7 +98,7 @@ def _verify_launcher(runtime: Path, version: str, workspace: Path) -> None:
     )
 
 
-def assemble(payload: Path, archive: Path) -> None:
+def assemble(payload: Path, archive: Path | None = None) -> None:
     internal = payload.resolve() / "_internal"
     target = internal / "automation"
     if target.exists():
@@ -96,4 +112,4 @@ def assemble(payload: Path, archive: Path) -> None:
 
 
 if __name__ == "__main__":
-    assemble(Path(sys.argv[1]), Path(os.environ["TRANSBRIDGE_WORKBENCH_PYTHON_ZIP"]))
+    assemble(Path(sys.argv[1]))
