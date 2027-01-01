@@ -9,6 +9,7 @@ import json
 from typing import Any
 
 from transbridge.application.security.diagnostic_logging import credential_diagnostics
+from transbridge.infra.llm_call_log import log_provider, observe_text, observe_tool, send_request
 from transbridge.infra.llm_tool_calling import (
     LlmToolCall,
     LlmToolDefinition,
@@ -167,6 +168,7 @@ def _consume_stream(stream: Any, chunk_callback, accumulator: _StreamAccumulator
             continue
         choice = choices[0]
         stop_reason = _field(choice, "finish_reason")
+        observe_text(_field(_field(choice, "delta"), "content") or "", stop_reason)
         if stop_reason is not None:
             accumulator.stop_reason = str(stop_reason)
         delta = _field(choice, "delta")
@@ -181,6 +183,13 @@ def _consume_stream(stream: Any, chunk_callback, accumulator: _StreamAccumulator
             chunk_callback(text)
 
         for tool_delta in _field(delta, "tool_calls", ()) or ():
+            function = _field(tool_delta, "function")
+            observe_tool(
+                _field(tool_delta, "index"),
+                _field(tool_delta, "id"),
+                _field(function, "name"),
+                _field(function, "arguments"),
+            )
             _merge_tool_delta(accumulator, tool_delta)
     if accumulator.stop_reason is not None and attempt.raw:
         attempt.final_received = True
@@ -226,6 +235,7 @@ def _finalize(accumulator: _StreamAccumulator) -> LlmTurn:
 
 
 @credential_diagnostics
+@log_provider("openai")
 def chat_stream_with_tools(
     owner: Any,
     messages: list[dict],
@@ -257,7 +267,7 @@ def chat_stream_with_tools(
         accumulator = _StreamAccumulator()
 
         def send(attempt: UsageAttempt) -> LlmTurn:
-            with client.chat.completions.create(**kwargs) as stream:
+            with send_request(client.chat.completions.create, kwargs, attempt) as stream:
                 _consume_stream(stream, chunk_callback, accumulator, attempt)
             return _finalize(accumulator)
 

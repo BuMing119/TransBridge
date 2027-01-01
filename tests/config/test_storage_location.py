@@ -50,3 +50,15 @@ def test_a_migration_requires_exclusive_access(tmp_path, monkeypatch):
     with storage_access(exclusive=True):
         with pytest.raises(StorageLocationError, match="正在使用"), storage_access():
             pytest.fail("another runtime opened storage during migration")
+
+
+def test_unreadable_storage_record_explains_action_without_raw_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    record = tmp_path / "TransBridge" / "storage-location.json"
+    record.parent.mkdir()
+    record.write_bytes(b"\xff")
+    with pytest.raises(StorageLocationError, match="请检查文件是否可读") as caught:
+        active_storage_root()
+    assert str(record) in str(caught.value)
+    assert isinstance(caught.value.__cause__, UnicodeError)
+    assert "codec" not in str(caught.value)

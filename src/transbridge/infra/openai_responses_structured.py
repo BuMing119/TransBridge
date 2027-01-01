@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from transbridge.infra.llm_call_log import observe_text
 from transbridge.infra.llm_structured_outputs import (
     LlmOutputSchema,
     ensure_openai_responses_structured_output_completion,
@@ -63,12 +64,14 @@ def validate_structured_response(
     response: object | None, output_schema: LlmOutputSchema, *, raw_text: str | None = None
 ) -> str:
     details = _value(response, "incomplete_details")
+    content = str(_value(response, "output_text") or "") if raw_text is None else raw_text
+    if raw_text is None:
+        observe_text(content, _value(response, "status"))
     ensure_openai_responses_structured_output_completion(
         status=_value(response, "status"),
         incomplete_reason=_value(details, "reason"),
         refusal=_refusal(response),
     )
-    content = str(_value(response, "output_text") or "") if raw_text is None else raw_text
     return validate_structured_output(content, output_schema)
 
 
@@ -81,6 +84,7 @@ def consume_structured_response_stream(stream, chunk_callback) -> tuple[str, obj
             if event_type == "response.output_text.delta":
                 delta = str(_value(event, "delta") or "")
                 if delta:
+                    observe_text(delta)
                     full_text += delta
                     chunk_callback(delta)
             elif event_type in {"response.completed", "response.incomplete", "response.failed"}:

@@ -130,6 +130,43 @@ def _tool(*, strict: bool = True):
     )
 
 
+def test_log_preserves_converted_parameters_and_excludes_thinking_and_write_only_fields(tmp_path):
+    from transbridge.application.local_logs import bind_group, read_requests, shutdown_logs, start_group
+
+    tool = _tool()
+    tool.input_schema["properties"]["access"] = {"type": "string", "writeOnly": True}
+    final = SimpleNamespace(
+        stop_reason="tool_use",
+        content=[
+            _block("thinking", thinking="hidden-data", signature="hidden-signature"),
+            _block("text", text="visible-words secret-canary"),
+            _block("tool_use", id="tool_1", name="lookup", input={"key": "token=test", "access": "secret-canary"}),
+        ],
+    )
+    owner = _owner([_Stream([], final)])
+    group = start_group("translation", "tools", root=tmp_path)
+    with bind_group(group):
+        turn = adapter.chat_stream_with_tools(
+            owner,
+            [
+                {"role": "system", "content": "stable rules"},
+                {"role": "user", "content": "test"},
+            ],
+            64,
+            [tool],
+            lambda _: None,
+        )
+    group.close("completed")
+    shutdown_logs()
+    assert list(read_requests(group.directory)) == [
+        (turn.usage.attempt_id, owner._client.messages.stream.call_args.kwargs)
+    ]
+    log = (group.directory / "events.jsonl").read_text(encoding="utf-8")
+    assert "hidden-" not in log and "secret-canary" not in log
+    assert log.count("visible-words") == 1 and "token=test" in log
+    assert turn.tool_calls[0].arguments["access"] == "secret-canary"
+
+
 def test_maps_history_tools_stream_events_and_complete_message():
     events = [
         _block("content_block_delta", delta=_block("text_delta", text="正在")),

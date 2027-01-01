@@ -9,6 +9,7 @@ import re
 from typing import Any, ClassVar
 
 _SECRET_PATTERNS = (
+    re.compile(r"(?:set-cookie|cookie|(?:proxy-)?authorization|x-api-key)\s*:\s*[^\r\n]+", re.IGNORECASE),
     re.compile(r"sk-ant-[A-Za-z0-9_-]{20,}"),
     re.compile(r"sk-[A-Za-z0-9_-]{8,}"),
     re.compile(r"Bearer\s+[^\s,;\]}]+", re.IGNORECASE),
