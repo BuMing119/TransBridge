@@ -208,7 +208,7 @@ class ProjectRowsCollection:
             if not selected:
                 return Counter()
             records = self.reader.store.read_entries(self.token.variant_id, selected, token=self.token)
-            rows = self._rows_with_labels(records, authority, self._states)
+            rows = _rows_with_labels(records, authority, self._states)
         elif self._states is None:
             return self.reader.store.scope_statistics(
                 self.token, self.source.info.namespace, () if authority is None else authority.pending()
@@ -246,24 +246,32 @@ class ProjectRowsCollection:
         return result
 
     def query_rows(self):
-        rows = self.reader.full_rows(
-            namespace=self.source.info.namespace,
-            token=self.token,
-            include_removed=True,
-            reading_order=self._reading_order,
-        )
-        return self._rows_with_labels(rows, self._authority, self._states)
+        return self.freeze_query_rows()()
 
-    def _rows_with_labels(self, rows, authority, states):
-        for row in rows:
-            state = _resolved_state(row.state, authority, states)
-            if state is not None and not state.tombstone:
-                entry = _translation_entry(row.snapshot, state)
-                yield entry, entry_label_key(entry), set(state.labels)
+    def freeze_query_rows(self):
+        """Bind ordered and keyed reads to one storage token and working copy without touching the store."""
+        reader, token = self.reader, self.token
+        namespace, reading_order = self.source.info.namespace, self._reading_order
+        # sync replaces these projections wholesale. A frozen reader never follows the active collection.
+        authority, states = self._authority, self._states
+
+        def read(keys=None):
+            if keys is None:
+                rows = reader.full_rows(
+                    namespace=namespace, token=token, include_removed=True, reading_order=reading_order
+                )
+            else:
+                selected = tuple(key for key in keys if key.namespace == namespace)
+                if not selected:
+                    return iter(())
+                rows = reader.store.read_entries(token.variant_id, selected, token=token)
+            return _rows_with_labels(rows, authority, states)
+
+        return read
 
     def label_changes(self, provided, library, *, removing_library_labels=False):
         rows = (row for page in self._pages.values() for row in page)
-        visible = tuple(self._rows_with_labels(rows, self._authority, self._states))
+        visible = tuple(_rows_with_labels(rows, self._authority, self._states))
         visible_keys = {key for _entry, key, _labels in visible}
         rows = self.query_rows() if removing_library_labels or provided.keys() - visible_keys else visible
         changes = {}
@@ -405,6 +413,14 @@ def _resolved_state(base, authority, states):
     return (
         authority.overlay(base) if authority is not None else states.get(base.entry_key) if states is not None else base
     )
+
+
+def _rows_with_labels(rows, authority, states):
+    for row in rows:
+        state = _resolved_state(row.state, authority, states)
+        if state is not None and not state.tombstone:
+            entry = _translation_entry(row.snapshot, state)
+            yield entry, entry_label_key(entry), set(state.labels)
 
 
 def _translation_entries(rows, authority, states):

@@ -22,6 +22,7 @@ from transbridge.ui.foundation.adapters import ThemeView
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 from transbridge.ui.project_labels import entry_label_key
 from transbridge.ui.shell.action_catalog import IntentId
+from transbridge.ui.workbench.contracts import WorkbenchSurface
 from transbridge.ui.workbench.dialogue_reading_order import DialogueReadingOrderCoordinator
 from transbridge.ui.workbench.entry_menu import build_preview_entry_menu
 from transbridge.ui.workbench.entry_refresh import prepare_entry_refresh
@@ -142,6 +143,9 @@ class Step2PreviewWidget(QWidget):
             is_current=lambda collection: self._filter_scope == self._current_filter_scope(collection),
         )
         self.destroyed.connect(self._row_selection.close)
+        self.workbench_surface = WorkbenchSurface(
+            self._table, self._paging, self._row_selection, self._inline_edits, self._filters_view
+        )
         self._context_connections.append(ctx.filter_changed.connect(self.apply_filter_state))
         self.apply_filter_state(ctx.filter_state)
         self._context_connections.extend((
@@ -476,6 +480,8 @@ class Step2PreviewWidget(QWidget):
             return
         self._refresh_terminology_projection()
         self._filters_view.refresh_active_summary()
+        if self._filters_view.stage_filters != self._filters_presenter.state.stages:
+            self._summary_view.set_stage_filter(frozenset(self._filters_view.stage_filters))
         self._filters_presenter.update(self._filters_view.state())
         self._ctx.filter_state = self._filters_presenter.state.to_mapping()
         projection = getattr(self._ctx, "project_projection", None)
@@ -520,8 +526,10 @@ class Step2PreviewWidget(QWidget):
     def _clear_search(self):
         self._filters_view.clear_search()
 
-    def get_filter_state(self) -> dict:
-        """返回当前筛选状态，用于持久化。"""
+    def get_filter_state(self, *, persistent=False) -> dict:
+        """保存会话时只保留进入临时结果之前的筛选。"""
+        if persistent and self._paging.result_scope is not None:
+            return self._paging.result_scope.original_filter.to_mapping()
         return self._filters_view.state().to_mapping()
 
     def apply_filter_state(self, state: dict) -> None:

@@ -107,6 +107,15 @@ class TranslationTableSorting:
         self._show_indicator()
         self._on_changed(self._column, self._descending)
 
+    @property
+    def state(self) -> tuple[int | None, bool]:
+        return self._column, self._descending
+
+    def restore(self, column: int | None, descending: bool) -> None:
+        """Sync the header with an already prepared set of sorted rows."""
+        self._column, self._descending = column, descending
+        self._show_indicator()
+
     def _show_indicator(self) -> None:
         # QHeaderView may move its arrow even when Qt's item sorting is disabled.
         if self._column is not None:

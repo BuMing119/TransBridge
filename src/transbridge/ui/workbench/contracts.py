@@ -3,9 +3,28 @@
 
 from __future__ import annotations
 
-from typing import Protocol
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Protocol
 
 from transbridge.converter.translation_entry import TranslationEntry
+
+if TYPE_CHECKING:
+    from .filters_view import FiltersView
+    from .inline_edit import InlineEditController
+    from .project_paging import WorkbenchProjectPaging
+    from .row_selection import WorkbenchRowSelection
+    from .translation_table import TranslationTable
+
+
+@dataclass(frozen=True, slots=True)
+class WorkbenchSurface:
+    """Existing per-window view ports, with no access to the shell or assistant."""
+
+    table: TranslationTable
+    paging: WorkbenchProjectPaging
+    row_selection: WorkbenchRowSelection
+    inline_edits: InlineEditController
+    filters_view: FiltersView
 
 
 class WorkbenchSelectionPort(Protocol):

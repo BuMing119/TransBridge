@@ -17,6 +17,7 @@ from transbridge.ui.project_rows import ProjectRowsCollection
 from transbridge.ui.workbench.filters_presenter import FilterState
 from transbridge.ui.workbench.resident_rows import (
     ResidentTableRows,
+    ResultScope,
     load_resident_rows,
     patch_resident_rows,
     query_resident_rows,
@@ -26,7 +27,7 @@ from transbridge.ui.workers import ApiWorker
 if TYPE_CHECKING:
     from transbridge.ui.workbench.translation_table import TranslationTable
 
-_DEFAULT_QUERY = FilterState(), (None, False)
+_DEFAULT_QUERY = FilterState(), (None, False), None
 
 
 class WorkbenchProjectPaging(QObject):
@@ -34,6 +35,7 @@ class WorkbenchProjectPaging(QObject):
     statistics_ready = pyqtSignal(object, object)
     entry_edit_requested = pyqtSignal(object)
     scope_selection_changed = pyqtSignal()
+    restoring_filters = pyqtSignal(object)
     terminology_window_changed = pyqtSignal(object)
     error_changed = pyqtSignal(str)
 
@@ -52,9 +54,10 @@ class WorkbenchProjectPaging(QObject):
         self.collection = None
         self.worker = None
         self.sort = (None, False)
+        self.result_scope: ResultScope | None = None
         self.result = None
         self._result_key = None
-        self._resident = None
+        self.resident = None
         self._resident_worker = None
         self._resident_revision = None
         self._resident_cancel = Event()
@@ -90,8 +93,12 @@ class WorkbenchProjectPaging(QObject):
             self._resident_cancel.set()
             self._resident_cancel = Event()
             self._query_cancel.set()
+            if self.result_scope is not None:
+                self.sort = self.result_scope.original_sort
+                self._table.restore_sort(*self.sort)
+                self.restoring_filters.emit(self.result_scope.original_filter)
             self.collection = collection
-            self._resident = self._resident_revision = None
+            self.resident = self._resident_revision = self.result_scope = None
             self.result = self._result_key = None
             self._requested_query = self._selected_query = self._terminology_window = None
             self.statistics = self._statistics_key = None
@@ -103,10 +110,10 @@ class WorkbenchProjectPaging(QObject):
         if collection is None:
             return False
         revision = collection.collection_revision
-        if self._resident is not None and revision != self._resident_revision:
-            self._resident = patch_resident_rows(self._resident, collection.view_updates_from(self._resident_revision))
+        if self.resident is not None and revision != self._resident_revision:
+            self.resident = patch_resident_rows(self.resident, collection.view_updates_from(self._resident_revision))
             self._resident_revision = revision
-            if self._resident is None:
+            if self.resident is None and self.result_scope is None:
                 self.result = self._result_key = None
         self.request_query()
         self._queue_statistics()
@@ -129,12 +136,12 @@ class WorkbenchProjectPaging(QObject):
             self._display()
             return
         if key[2:] == _DEFAULT_QUERY:
-            self._install_query(key, self._resident)
+            self._install_query(key, self.resident)
             return
         if self.worker is None:
-            source, cancelled = self._resident, self._query_cancel
+            source, cancelled = self.resident, self._query_cancel
             self._run(
-                lambda: query_resident_rows(source, key[2], key[3], cancelled),
+                lambda: query_resident_rows(source, key[2], key[3], cancelled, scope=key[4]),
                 lambda result: self._install_query(key, result),
                 query_key=key,
             )
@@ -143,7 +150,7 @@ class WorkbenchProjectPaging(QObject):
     def resident_ready(self):
         return (
             self.collection is not None
-            and self._resident is not None
+            and self.resident is not None
             and self._resident_revision == self.collection.collection_revision
         )
 
@@ -169,7 +176,7 @@ class WorkbenchProjectPaging(QObject):
             if cancelled.is_set() or key != self._read_key():
                 self._queue_resident()
             elif results and results[0] is not None:
-                self._resident, self._resident_revision = results[0], key[1]
+                self.resident, self._resident_revision = results[0], key[1]
                 self._clear_error()
                 self.request_query()
             elif errors and retry:
@@ -194,7 +201,7 @@ class WorkbenchProjectPaging(QObject):
         return self.collection is not None and self._result_key == self._query_key()
 
     def ambiguous_row_id(self, entry_id):
-        return self._resident is not None and entry_id in self._resident.rows.ambiguous_ids
+        return self.resident is not None and entry_id in self.resident.rows.ambiguous_ids
 
     def filtered_entries(self):
         return self._completed_query().entries
@@ -232,9 +239,9 @@ class WorkbenchProjectPaging(QObject):
 
     def label_target_error(self, targets, displayed_entries):
         if self.collection is not None:
-            if self._resident is None:
+            if self.resident is None:
                 return "请等待完整的工程标签范围准备完成。"
-            rows = self._resident.rows
+            rows = self.resident.rows
             if len(rows.positions) == len(rows.entries):
                 return ""
             entries = rows.entries
@@ -301,6 +308,7 @@ class WorkbenchProjectPaging(QObject):
             self.collection.collection_revision,
             self._filter_state(),
             self.sort,
+            self.result_scope,
         )
 
     def _read_key(self):
@@ -332,7 +340,7 @@ class WorkbenchProjectPaging(QObject):
         if self.resident_ready:
             if requested != self._terminology_window and self._terminology_active():
                 self._terminology_window = requested
-                visible = (self.result or self._resident).entries
+                visible = (self.result or self.resident).entries
                 stop = requested[-1] + WORKBENCH_PAGE_SIZE
                 self.terminology_window_changed.emit(visible[start:stop])
             return
@@ -356,6 +364,14 @@ class WorkbenchProjectPaging(QObject):
             page_key=page_key,
         )
 
+    def install_prepared_query(self, result, *, scope: ResultScope | None, sort):
+        """Publish an already computed result after the view owner revalidates the query."""
+        self._query_cancel.set()
+        self._query_cancel = Event()
+        self.result_scope, self.sort = scope, sort
+        self._requested_query = self._query_key()
+        self._install_query(self._requested_query, result)
+
     def _install_query(self, key, result):
         if self.collection is None or key != self._query_key() or self._closed.is_set():
             return
@@ -371,7 +387,7 @@ class WorkbenchProjectPaging(QObject):
             scope = (self.collection,) if self._result_key[2:] == _DEFAULT_QUERY else self._result_key
             return len(self.result.entries), self.result.rows, scope
         if self.resident_ready:
-            return len(self._resident.entries), self._resident.rows, (self.collection,)
+            return len(self.resident.entries), self.resident.rows, (self.collection,)
         return len(self.collection), self.collection.logical_rows(), (self.collection,)
 
     def _display(self):
@@ -382,7 +398,7 @@ class WorkbenchProjectPaging(QObject):
             labels = self.collection.labels()
             entries = tuple(rows.values())
         else:
-            labels = (self.result or self._resident).labels
+            labels = (self.result or self.resident).labels
             first, last = self._table.viewport_rows()
             if self._table.render_session.content_scope != _scope:
                 first, last = 0, WORKBENCH_PAGE_SIZE - 1
@@ -452,7 +468,7 @@ class WorkbenchProjectPaging(QObject):
         self._resident_cancel.set()
         self._query_cancel.set()
         self.collection = None
-        self._resident = self.result = None
+        self.resident = self.result = self.result_scope = None
         self._callbacks.clear()
 
     def _run(self, operation, accept, *, query_key=None, page_key=None, retry=True):

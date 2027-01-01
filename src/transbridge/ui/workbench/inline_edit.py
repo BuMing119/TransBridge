@@ -8,6 +8,7 @@ import logging
 
 from PyQt6.QtCore import QObject, Qt
 from PyQt6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QComboBox,
     QFrame,
@@ -19,6 +20,7 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from transbridge.application.io.identity import EntryKey
 from transbridge.application.io.mutation import EntrySnapshot
 from transbridge.application.workbench_edits import translation_edit
 from transbridge.converter.translation_entry import TranslationEntry
@@ -116,6 +118,16 @@ class InlineEditController(QObject):
         context.variant_changed.connect(self._show_selected)
         context.project_changed.connect(self._show_selected)
         context.project_editability_changed.connect(self._show_selected)
+
+    def editing_keys(self) -> frozenset[EntryKey]:
+        """Report occupied rows without touching editor text, IME state or focus."""
+        active = _scope(self.context)
+        keys = {key for scope, key in self._failed if scope == active}
+        if self.table.state() == QAbstractItemView.State.EditingState:
+            entry = self.table.entry_at_row(self.table.currentIndex().row())
+            if entry is not None:
+                keys.add(entry.identity)
+        return frozenset(keys)
 
     def edit_requested(self, entry: TranslationEntry, text: str, row: int) -> None:
         if self.table.terminology_profile_active:
