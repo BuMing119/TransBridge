@@ -1,5 +1,6 @@
-"""Offline packaging checks. The real runtime test uses the same local ZIP as build.bat."""
+"""Exercise the standard Windows build and its offline archive override."""
 
+from io import BytesIO
 import os
 from pathlib import Path
 import secrets
@@ -14,13 +15,54 @@ from installer import workbench_sdk
 ARCHIVE = os.environ.get("TRANSBRIDGE_WORKBENCH_PYTHON_ZIP")
 
 
-def test_reject_unverified_archive_without_publishing_a_runtime(tmp_path: Path):
-    archive = tmp_path / "python-3.14.11-embed-amd64.zip"
-    archive.write_bytes(b"not an official executable archive")
+def test_build_always_assembles_workbench_runtime_before_collecting_licenses():
+    build = (workbench_sdk.ROOT / "build.bat").read_text(encoding="utf-8").lower()
+    assert "if defined transbridge_workbench_python_zip" not in build
+    assert build.index(r"python installer\workbench_sdk.py") < build.index(r"python installer\collect_licenses.py")
+
+
+def test_default_build_downloads_and_checks_archive_before_extracting(tmp_path: Path, monkeypatch):
+    monkeypatch.delenv("TRANSBRIDGE_WORKBENCH_PYTHON_ZIP", raising=False)
+    calls = []
+
+    def download(url, *, timeout):
+        assert timeout > 0
+        calls.append(url)
+        return BytesIO(b"unexpected response")
+
+    monkeypatch.setattr(workbench_sdk, "urlopen", download)
     internal = tmp_path / "_internal"
     internal.mkdir()
     with pytest.raises(ValueError, match="python.org"):
-        workbench_sdk.assemble(tmp_path, archive)
+        workbench_sdk.assemble(tmp_path)
+    assert calls == [workbench_sdk.PYTHON_URL]
+    assert not list(internal.iterdir())
+
+
+def test_failed_download_explains_offline_build_and_does_not_publish(tmp_path: Path, monkeypatch):
+    monkeypatch.delenv("TRANSBRIDGE_WORKBENCH_PYTHON_ZIP", raising=False)
+
+    def offline(*args, **kwargs):
+        raise TimeoutError("offline")
+
+    monkeypatch.setattr(workbench_sdk, "urlopen", offline)
+    internal = tmp_path / "_internal"
+    internal.mkdir()
+    with pytest.raises(RuntimeError, match="TRANSBRIDGE_WORKBENCH_PYTHON_ZIP") as error:
+        workbench_sdk.assemble(tmp_path)
+    assert isinstance(error.value.__cause__, TimeoutError)
+    assert not list(internal.iterdir())
+
+
+def test_offline_build_rejects_unverified_archive_without_network(tmp_path: Path, monkeypatch):
+    archive = tmp_path / "python-3.14.11-embed-amd64.zip"
+    archive.write_bytes(b"not an official executable archive")
+    monkeypatch.setenv("TRANSBRIDGE_WORKBENCH_PYTHON_ZIP", str(archive))
+    monkeypatch.setattr(workbench_sdk, "urlopen", lambda *args, **kwargs: pytest.fail("unexpected download"))
+    internal = tmp_path / "_internal"
+    internal.mkdir()
+    with pytest.raises(ValueError, match="python.org"):
+        workbench_sdk.assemble(tmp_path)
     assert list(internal.iterdir()) == []
 
 
@@ -42,7 +84,7 @@ def test_embedded_python_runs_sdk_across_processes_and_includes_its_own_license(
 
     payload = tmp_path / "中文 安装路径"
     (payload / "_internal").mkdir(parents=True)
-    workbench_sdk.assemble(payload, Path(ARCHIVE))
+    workbench_sdk.assemble(payload)
     runtime = payload / "_internal/automation"
     assert not (runtime / "transbridge/ui").exists()
     assert not (runtime / "transbridge/application").exists()
