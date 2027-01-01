@@ -45,11 +45,27 @@ description: 检查 Git 工作区、按逻辑拆分提交、生成符合仓库�
 
 ## 从 dev 同步到 main
 
-在 dev 工作目录日常开发。将要进入 main 的功能代码、直接测试和必要的运行资源、依赖或构建配置组成可独立验证的提交。开发资料单独提交到 dev，包括仓库根目录的 .agents/、.claude/、.codex/、.dsh/、AGENTS.md、docs/ 和 plans/。main 保留项目 README 和许可证。
+日常开发在 `dev`。将功能代码、直接测试、运行资源和必要的依赖或构建配置组成可独立验证的提交。根目录的 `.agents/`、`.claude/`、`.codex/`、`.dsh/`、`AGENTS.md`、`docs/` 和 `plans/` 单独提交并仅保留在 `dev` 的文件树中。`main` 保留项目 README 和许可证。
 
-1. 收到同步请求时，用 `git worktree list` 定位 main 的独立工作目录，保留日常目录在 dev。核对 main 工作区状态和待同步提交的实际差异，排除已经同步的改动。
-2. 用户要求本地提交后，在 main 工作目录按依赖顺序对选定的纯功能提交执行 `git cherry-pick <提交号>`。如提交混有开发资料，只应用该提交相对父提交中属于功能的路径或差异块，复核暂存内容后提交。避免整分支合并或从 dev 覆盖整个文件树。
-3. 在 main 工作目录运行相关测试，用 `git diff --name-status <同步前的main提交> HEAD` 核对本轮完整范围，并报告本地提交号。推送遵循上面的单独授权规则。
+### 选择性同步内容
+
+1. 用 `git worktree list` 定位两个分支的独立工作目录，分别检查 `git status --short --branch`。记录同步前的 `main` 和本轮 `dev` 完整提交号。只读请求仅列计划和差异。普通提交、推送或查询领先与落后数量均不触发同步。
+2. 核对双方提交和实际文件差异，排除已同步的改动。获得本地提交授权后，在 `main` 按依赖顺序执行 `git cherry-pick <提交号>`。混合提交只应用相对父提交的功能路径或差异块，复核暂存内容后提交。不要整树覆盖或用普通合并引入开发资料。
+3. 在 `main` 运行相关测试，用 `git diff --name-status <同步前的main提交> HEAD` 核对本轮范围。用 `git diff --name-status main dev` 比较两端完整文件树，用 `git diff main dev -- <路径>` 逐项核实剩余差异。完整同步只允许上述开发资料及已核实的分支专属差异，例如 README 链接、发行版本号。不能按整个文件豁免，也不能仅凭提交标题、补丁等价或三点差异判断同步完成。
+
+### 完整同步后双向关联历史
+
+将两次历史合并列入完整同步的提交计划。用户授权执行完整同步并提交后，内容核对和测试都通过才执行。部分同步、仅授权改动 `main`、任一方向仍有遗漏的功能、差异不明或验证失败时，跳过历史合并并报告原因。合并后 `main` 的历史可追溯到 `dev` 的全部祖先，包括开发资料。若要求历史也隔离，保持选择性同步。
+
+1. 确认两个工作目录均无暂存或未暂存的受跟踪改动、无进行中的 Git 操作，保留无关未跟踪文件。用 `git rev-parse dev main` 记录审查过的提交号，依次记为 `D`、`M`。下文尖括号内替换为对应完整提交号。每步核对当前分支和预期提交号，出现意外变化就停止。
+2. 先用 `git rev-list --parents -n 1 <D>` 检查是否重复执行。若两端相同，或 `D` 是上次回合并且第二父提交仍为 `M`，无需再合并。若 `git merge-base --is-ancestor <D> <M>` 成功，取 `H=M`，跳至第 4 步补回合并。
+3. 在 `main` 执行 `git merge --no-ff -s ours -m "记录已同步的 dev 历史，保留 main 发行内容" <D>`。用 `git diff --exit-code <M> HEAD --` 确认文件树完全不变，记录结果提交号 `H`。
+4. 在 `dev` 执行 `git merge --no-ff -s ours -m "关联 main 同步记录，保留 dev 开发内容" <H>`。用 `git diff --exit-code <D> HEAD --` 确认文件树完全不变。两步都保留当前分支整棵文件树，不能改用 `-X ours` 或省略 `--no-ff`。
+5. 用 `git rev-list --left-right --count dev...main` 核验，正常完成后为 `1 0`，领先的一条是回合并提交。报告内容提交、历史合并提交、保留差异及计数。任一步失败或文件树变化，停止后续合并与推送，报告已完成步骤，禁止重写历史。
+
+### 推送
+
+仅推送用户明确授权的分支。先检查各分支与其 upstream 的关系、远端是否可快进，以及合并历史中是否包含未获发布授权的提交。遇到冲突、本地与对应上游分叉或授权范围不符时停止，不自动 rebase 或强推。两分支均获授权且同在 `origin` 时优先用 `git push --atomic --no-follow-tags origin refs/heads/main:refs/heads/main refs/heads/dev:refs/heads/dev`。推送后核对远端提交号和 `git rev-list --left-right --count origin/dev...origin/main`。远端计数以两端实际推送结果为准。未获推送授权时只报告本地结果，不访问远端。
 
 ## 安全规则
 
