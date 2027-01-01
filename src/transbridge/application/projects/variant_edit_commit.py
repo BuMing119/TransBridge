@@ -14,6 +14,7 @@ from transbridge.application.contracts import (
 )
 from transbridge.persistence.v2.deferred_variant_rows import DeferredVariantRows
 from transbridge.persistence.v2.ids import VariantRef
+from transbridge.persistence.v2.translation_epochs import changed_translation_keys
 from transbridge.persistence.v2.variant import VariantChangeSet
 
 from .durable_variant import DurableVariantCommitService
@@ -34,6 +35,7 @@ def commit_variant_edit(
     persist: bool = False,
     operation_id=None,
     application_outcomes=(),
+    dispatch_commit: Callable[[Callable[[], OperationResult]], OperationResult] | None = None,
 ) -> OperationResult[dict[str, Any]]:
     active = lifecycle.active
     if active is None or active.variant is None or active.formal_variant_ref is None:
@@ -75,6 +77,8 @@ def commit_variant_edit(
             run_id=context.run_id,
         )
     try:
+        if dispatch_commit is not None and (persist or operation_id is None):
+            raise ValueError("Dispatched edits require a tracked working-copy operation")
         if persist and durable_variant_commits is None:
             raise DomainError(
                 ErrorCategory.PREREQUISITE,
@@ -109,6 +113,11 @@ def commit_variant_edit(
                 },
                 run_id=context.run_id,
             )
+        sparse_entries = (
+            entries.changed_from(snapshot.entries)
+            if isinstance(entries, DeferredVariantRows) and isinstance(snapshot.entries, DeferredVariantRows)
+            else ()
+        )
         change_set = VariantChangeSet(
             snapshot.ref,
             snapshot.revision if expected_variant_revision is None else expected_variant_revision,
@@ -118,10 +127,13 @@ def commit_variant_edit(
             context.run_id or "",
             operation_id,
             tuple(application_outcomes),
-            sparse_entries=(
-                entries.changed_from(snapshot.entries)
-                if isinstance(entries, DeferredVariantRows) and isinstance(snapshot.entries, DeferredVariantRows)
-                else ()
+            sparse_entries=sparse_entries,
+            # A sparse comparison can read from disk. Finish it before dispatch
+            # to the window and before the lifecycle lock is acquired.
+            alignment_changes=(
+                changed_translation_keys(snapshot.entries, entries, sparse=sparse_entries)
+                if dispatch_commit is not None and isinstance(entries, DeferredVariantRows)
+                else None
             ),
         )
         if persist:
@@ -133,13 +145,17 @@ def commit_variant_edit(
                 ),
                 commit_mutation=commit_mutation,
             )
-        return lifecycle.commit_active_variant(
-            change_set,
-            context,
-            expected_project_revision=(
-                project_revision if expected_project_revision is None else expected_project_revision
-            ),
-            **({"commit_mutation": commit_mutation} if commit_mutation is not None else {}),
-        )
+
+        def commit():
+            return lifecycle.commit_active_variant(
+                change_set,
+                context,
+                expected_project_revision=(
+                    project_revision if expected_project_revision is None else expected_project_revision
+                ),
+                **({"commit_mutation": commit_mutation} if commit_mutation is not None else {}),
+            )
+
+        return commit() if dispatch_commit is None else dispatch_commit(commit)
     except Exception as exc:  # noqa: BLE001
         return OperationResult.from_exception(exc, run_id=context.run_id)

@@ -27,6 +27,7 @@ class VariantChangeSet:
     operation_id: str | None = None
     application_outcomes: tuple[tuple[EntryKey, str, str, int], ...] = ()
     sparse_entries: tuple[VariantEntryState, ...] = ()
+    alignment_changes: tuple[EntryKey, ...] | None = None
 
 
 class VariantAggregate:
@@ -191,11 +192,11 @@ class VariantAggregate:
             self._revision + 1,
             change_set.label_library,
         )
-        alignment_changes = (
-            changed_translation_keys(self._snapshot.entries, projected.entries, sparse=change_set.sparse_entries)
-            if isinstance(projected.entries, DeferredVariantRows)
-            else None
-        )
+        alignment_changes = change_set.alignment_changes
+        if alignment_changes is None and isinstance(projected.entries, DeferredVariantRows):
+            alignment_changes = changed_translation_keys(
+                self._snapshot.entries, projected.entries, sparse=change_set.sparse_entries
+            )
         if before_commit is not None:
             before_commit(change_set)
         self._fingerprints = projected.source_fingerprints

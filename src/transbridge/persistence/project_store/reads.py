@@ -153,7 +153,7 @@ def read_namespace_counts(connection: sqlite3.Connection, variant: VariantId) ->
     return {SourceNamespace(row["namespace"]): int(row["count"]) for row in rows if row["count"]}
 
 
-def read_cursor_page(
+def read_cursor_rows(
     connection: sqlite3.Connection,
     variant: VariantId,
     namespace: SourceNamespace,
@@ -161,7 +161,8 @@ def read_cursor_page(
     *,
     include_removed=False,
     reading_order=False,
-) -> tuple[tuple[StoredEntry, ...], int]:
+) -> tuple[tuple[sqlite3.Row, ...], int]:
+    """Detach a bounded SQL page so slow consumers never hold a read transaction."""
     visibility = "" if include_removed else f" AND {VISIBLE_STATE}"
     ordinal = "e.reading_ordinal" if reading_order else "e.ordinal"
     rows = tuple(
@@ -177,7 +178,7 @@ def read_cursor_page(
             (variant.value, namespace.value, after),
         )
     )
-    return tuple(decode_entry(row) for row in rows), after if not rows else rows[-1]["ordinal"]
+    return rows, after if not rows else rows[-1]["ordinal"]
 
 
 def read_page(
