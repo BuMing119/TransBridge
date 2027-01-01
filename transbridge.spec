@@ -18,6 +18,10 @@ a = Analysis(
             str(ROOT / "src" / "transbridge" / "resources" / "embedding_models.toml"),
             "transbridge/resources",
         ),
+        *[
+            (str(ROOT / "src" / "transbridge" / "resources" / "codex" / filename), "transbridge/resources/codex")
+            for filename in ("API.md", "check.py")
+        ],
         (str(ROOT / "data" / "prompts"), "data/prompts"),
         (str(ROOT / "data" / "skills"), "data/skills"),
         *copy_metadata("transbridge"),

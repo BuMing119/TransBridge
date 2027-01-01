@@ -105,6 +105,13 @@ def test_install_upgrade_and_uninstall_preserve_data(tmp_path: Path, upgrade: bo
         external_file = external / "config.ini"
         external_file.write_bytes(b"outside-runtime")
         if upgrade:
+            interpreter = target / "_internal/automation/python.exe"
+            interpreter.parent.mkdir()
+            interpreter.write_bytes(b"previous runtime")
+            with interpreter.open("rb"):
+                result = _run([str(current), *switches, f"/LOG={tmp_path / 'python-locked.log'}"], check=False)
+                assert result.returncode != 0
+                assert (target / "_internal/legacy.dll").read_bytes() == b"legacy"
             # A locked obsolete DLL must stop cleanup, never silently mix versions.
             stale = target / "_internal/obsolete.dll"
             stale.write_bytes(b"obsolete")

@@ -39,6 +39,15 @@ if errorlevel 1 (
     echo [错误] PyInstaller 打包失败，请查看上方日志。
     pause & exit /b 1
 )
+:: 可选的工作台脚本解释器。设置 TRANSBRIDGE_WORKBENCH_PYTHON_ZIP 为
+:: installer\workbench_sdk.py 指定的官方嵌入包路径。构建和运行均不自动下载。
+if defined TRANSBRIDGE_WORKBENCH_PYTHON_ZIP (
+    "%UV_EXE%" run --frozen --no-sync python installer\workbench_sdk.py "dist\TransBridge"
+    if errorlevel 1 (
+        echo [错误] 独立工作台解释器组装或隔离检查失败。
+        pause & exit /b 1
+    )
+)
 echo 打包完成，输出目录：dist\TransBridge\
 echo.
 
