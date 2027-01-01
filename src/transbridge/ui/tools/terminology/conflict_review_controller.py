@@ -6,6 +6,7 @@ from PyQt6.QtWidgets import QMessageBox
 from transbridge.application.terminology.conflicts import ConflictResolutionOperation
 
 from .async_actions import AsyncActionRunner
+from .draft_write_queue import draft_failure_message
 
 
 class ConflictReviewController:
@@ -130,7 +131,7 @@ class ConflictReviewController:
 
     def _failed(self, error):
         self._set_busy(False)
-        self.pane.set_error(error)
+        self.pane.set_error(draft_failure_message(error))
 
     def bind_assets(self, assets):
         ref = assets.draft.ref if assets.draft is not None else None

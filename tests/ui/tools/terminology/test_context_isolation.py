@@ -41,6 +41,15 @@ class _Preview(QWidget):
         pass
 
 
+def test_launcher_without_runtime_points_to_dictionary_lookup() -> None:
+    messages = []
+    launcher = TerminologyLauncher(SimpleNamespace(show_message=messages.append))
+
+    assert launcher.open() is None
+    assert launcher.window is None
+    assert messages == ["无法打开术语工作台。仍可使用词典查询。"]
+
+
 @pytest.mark.parametrize("next_identity", [("project-b", "variant-b"), ("project-a", "variant-b"), None])
 def test_visible_window_invalidates_immediately_and_reopen_uses_one_context(monkeypatch, next_identity) -> None:
     service = TerminologyProfileService(InMemoryTerminologyProfileRepository())

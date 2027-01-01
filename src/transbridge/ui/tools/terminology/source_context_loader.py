@@ -1,11 +1,15 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Load complete scheme mappings only while their advanced view is visible."""
 
+import logging
+
 from PyQt6.QtCore import QEvent, QObject, QTimer
 
 from transbridge.application.terminology.browse_queries import TermBrowseQuery
 
 from .async_actions import AsyncActionRunner
+
+logger = logging.getLogger(__name__)
 
 
 class SourceContextLoader(QObject):
@@ -58,7 +62,8 @@ class SourceContextLoader(QObject):
 
     def _failed(self, error):
         self._token = None
-        self.browser.status.setText(f"读取方案映射失败：{error}。重新打开可重试。")
+        logger.warning("Could not load naming scheme entries", exc_info=error)
+        self.browser.status.setText("无法读取当前方案的译名。请重新打开方案页面再试。")
 
     def close(self):
         self._closed = True

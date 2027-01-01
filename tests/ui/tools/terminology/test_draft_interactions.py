@@ -140,3 +140,29 @@ def test_review_keeps_existing_plugin_choice_and_names_suppressed_decision():
     assert dialog.choice.operation is ConflictResolutionOperation.PLUGIN_EXCEPTION
     assert dialog.choice.translation == "特例译名"
     assert dialog.choice.plugin_id == "Other.esp"
+
+
+def test_stale_draft_selection_refreshes_once_without_opening_or_writing_another_term(monkeypatch):
+    old = TermDecision("dragon", "project", "variant", "Dragon", "dragon", "巨龙")
+    current = TermDecision("dragon", "project", "variant", "Dragon", "dragon", "飞龙")
+    removed = TermDecision("other", "project", "variant", "Dragon", "dragon", "巨龙")
+    draft = SimpleNamespace(ref="draft-2", decisions=(current,))
+    events = []
+    monkeypatch.setattr(TermEditDialog, "exec", lambda _dialog: events.append("edit"))
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: events.append(args[2]))
+    controller = DraftInteractionController(
+        QWidget(),
+        SimpleNamespace(term_editing=SimpleNamespace(prepare_draft=lambda: draft)),
+        lambda *_args, **_kwargs: events.append("write"),
+        lambda command, ready, _message: ready(command()),
+        on_prepared=lambda value: events.append(value),
+    )
+    for action in (
+        lambda: controller.edit(old),
+        lambda: controller.edit(removed),
+        lambda: controller.batch((removed,), "suppress"),
+    ):
+        events.clear()
+        action()
+        assert len(events) == 2 and events[0] is draft
+        assert "重新选择" in events[1] and "刷新" not in events[1]

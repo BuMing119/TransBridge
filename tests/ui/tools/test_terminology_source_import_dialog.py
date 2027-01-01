@@ -21,9 +21,28 @@ from transbridge.application.terminology_profiles import (
     TerminologySourceSnapshot,
 )
 from transbridge.application.terminology_profiles.existing_import import preview_existing_import
+from transbridge.application.terminology_profiles.import_preview import ImportPreviewOutcome, ImportPreviewRow
 from transbridge.ui.tools.terminology_profiles import TerminologyImportPolicyDialog, TerminologySourceImportDialog
+from transbridge.ui.tools.terminology_profiles.import_preview_model import ImportPreviewTableModel
 
 _APP = QApplication.instance() or QApplication([])
+
+
+def test_ambiguous_import_explains_the_applicable_range_and_keeps_plugin_names():
+    row = ImportPreviewRow(
+        "key",
+        "Sword",
+        "剑",
+        "剑",
+        "project",
+        None,
+        ImportPreviewOutcome.SCOPE_AMBIGUOUS,
+        base_scopes=("project", "plugin:Other.esp"),
+    )
+    model = ImportPreviewTableModel((row,))
+    index = model.index(0, 4)
+    assert "适用范围不明确" in index.data()
+    assert "Other.esp" in index.data(Qt.ItemDataRole.ToolTipRole)
 
 
 def test_import_destination_and_new_profile_name_are_explicit_and_editable():

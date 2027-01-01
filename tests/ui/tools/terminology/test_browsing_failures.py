@@ -45,7 +45,8 @@ def test_missing_query_service_is_reported_by_pagination_instead_of_empty_succes
         _wait(lambda: not model.is_loading)
         assert model.last_error == str(missing.value)
         assert model.pagination.total is None
-        assert str(missing.value) in bar.notice.text()
+        assert str(missing.value) not in bar.notice.text()
+        assert "未能加载" in bar.notice.text()
         assert not bar.notice.isHidden()
         assert bar.refresh_button.isEnabled()
     finally:
@@ -129,7 +130,8 @@ def test_profile_switch_invalidates_old_page_even_when_asset_refresh_fails(new_q
         browser = window.terms_view.source_browser
         window.terms_view.show_source()
         _wait(asset_failed.is_set)
-        _wait(lambda: "asset metadata unavailable" in browser.status.text())
+        _wait(lambda: "无法读取当前方案" in browser.status.text())
+        assert "asset metadata unavailable" not in browser.status.text()
         assert not browser.table.isEnabled()
         window.terms_view.show_effective()
         _wait(lambda: not window.effective_model.is_loading)

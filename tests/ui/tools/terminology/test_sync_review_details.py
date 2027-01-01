@@ -8,6 +8,7 @@ from tests.application.terminology_sync import test_draft_import as inbound
 from tests.application.terminology_sync.test_mixed_recovery import MixedBackup
 from tests.application.terminology_sync.test_service import _plan
 from tests.application.terminology_sync.test_task_failure_feedback import runtime_service
+from tests.contracts.terminology_sync.test_desktop_assistant_parity import _Contexts, _FixedPlan
 from transbridge.application.contracts import JobRef, RequestContext
 from transbridge.application.tasks import JobCapabilities, JobSpec, JobState, OwnerRef
 from transbridge.application.terminology_sync.execution_models import (
@@ -23,6 +24,7 @@ from transbridge.application.terminology_sync.plan_models import (
     TerminologySyncPlanItem,
     TerminologySyncReason,
 )
+from transbridge.application.terminology_sync.service import TerminologySyncApplicationService
 from transbridge.application.terminology_sync.use_case import (
     AuthorizedTerminologySyncPlan,
     TerminologySyncPlanStaleError,
@@ -86,7 +88,63 @@ def test_all_plan_pages_expose_target_chinese_actions_and_delete_impact():
         runtime.close()
 
 
-def test_partial_result_pages_keep_term_names_failure_reason_and_retry_recovery():
+def test_approval_refreshes_changed_impact_without_writing_then_requires_one_fresh_confirmation():
+    writes = []
+
+    def execute(request):
+        reviewed = request.authorized_plan.plan
+        writes.append(reviewed.plan_hash)
+        return TerminologyBackupExecutionResult(request.run_id, reviewed.plan_hash, ())
+
+    initial = replace(_plan(), items=(_item(0),), mode=TerminologySyncMode.BIDIRECTIONAL, plan_hash="")
+    planning = _FixedPlan(initial)
+    runtime, owner, context, entrypoint, _, _ = runtime_service(SimpleNamespace(execute=execute))
+    service = TerminologySyncApplicationService(
+        contexts=_Contexts(), planning=planning, tasks=entrypoint, runtime=runtime, bidirectional_tasks=entrypoint
+    )
+    panel = _panel(service, context, owner)
+    try:
+        panel.bidirectional_button.click()
+        assert not panel.confirm_button.isHidden() and panel.execute_button.isHidden()
+        assert not writes
+        added = _item(1, TerminologySyncAction.PROPOSE_LOCAL_ADD)
+        planning.plan = replace(initial, items=(*initial.items, added), plan_hash="")
+        panel.confirm_button.click()
+        assert not writes
+        assert "重新核对" in panel.summary.text()
+        assert "1 项待复核" in panel.summary.text()
+        assert panel.presenter.state.confirmation_token is None
+        assert panel.confirm_button.isEnabled() and not panel.confirm_button.isHidden()
+        panel.confirm_button.click()
+        assert writes == [planning.plan.plan_hash]
+        assert not panel.confirm_button.isEnabled()
+        assert "同步完成" in panel.summary.text()
+    finally:
+        panel.dispose()
+        runtime.close()
+
+
+def test_conflicting_changes_have_an_impact_summary_but_cannot_be_submitted():
+    plan = replace(_plan(), items=(_item(0), _item(1, TerminologySyncAction.CONFLICT)), plan_hash="")
+    runtime, owner, context, _, service, _ = runtime_service(SimpleNamespace(), plan)
+    panel = _panel(service, context, owner)
+    try:
+        panel.backup_button.click()
+        assert "冲突 1 项" in panel.summary.text()
+        assert "更新远端术语 1 项" in panel.summary.text()
+        assert panel.confirm_button.isHidden() and panel.execute_button.isHidden()
+        assert not panel.presenter.state.can_execute
+    finally:
+        panel.dispose()
+        runtime.close()
+
+
+def test_partial_result_pages_keep_term_names_failure_reason_and_retry_recovery(monkeypatch):
+    details = []
+    monkeypatch.setattr(
+        "transbridge.ui.tools.terminology.sync_details.open_text_details",
+        lambda _parent, _title, message: details.append(message),
+    )
     items = tuple(_item(i) for i in range(51))
     outcomes = tuple(
         TerminologySyncItemOutcome(
@@ -109,8 +167,11 @@ def test_partial_result_pages_keep_term_names_failure_reason_and_retry_recovery(
         panel.result_details.next_button.click()
         assert panel.result_details.range_label.text() == "51-51 / 51"
         assert panel.result_details.table.item(0, 0).text() == "Sword 50"
-        assert "RATE_LIMIT" in panel.result_details.detail.toPlainText()
-        assert "retry later" in panel.result_details.detail.toPlainText()
+        assert "RATE_LIMIT" not in panel.result_details.detail.toPlainText()
+        assert "retry later" not in panel.result_details.table.item(0, 3).toolTip()
+        assert not details
+        panel.result_details.diagnostic_button.click()
+        assert "RATE_LIMIT" in details[0] and "retry later" in details[0] and "item-0050" in details[0]
         panel.result_details.previous_button.click()
         assert panel.result_details.range_label.text() == "1-50 / 51"
     finally:
@@ -137,8 +198,8 @@ def test_reconciling_timeout_keeps_failed_item_visible_and_retryable():
         table = panel.result_details.table
         assert table.rowCount() == 2
         assert table.item(1, 0).text() == original_calls[2]
-        assert "REMOTE_CONFLICT" in table.item(1, 3).text()
-        assert "rejected-3" in table.item(1, 3).text()
+        assert "远端内容有冲突" in table.item(1, 3).text()
+        assert "rejected-3" not in table.item(1, 3).text()
 
         panel.retry_button.click()
         assert backup.calls == [*original_calls, original_calls[2]]
@@ -168,9 +229,10 @@ def test_runtime_failure_without_result_supersedes_old_plan_and_late_submit_comp
         ref = panel.presenter.execute()
         panel.render_sync(panel.presenter.complete_job(ref))
         assert "同步失败" in panel.summary.text()
-        assert "Remote snapshot changed" in panel.summary.text()
-        assert "STALE_TERMINOLOGY_SYNC_PLAN" in panel.summary.text()
-        assert "重新生成计划" in panel.summary.text()
+        assert "Remote snapshot changed" not in panel.summary.text()
+        assert "STALE_TERMINOLOGY_SYNC_PLAN" not in panel.summary.text()
+        assert "重新核对" in panel.summary.text()
+        assert panel.presenter.state.failure.message == "Remote snapshot changed"
         assert not panel.execute_button.isEnabled()
         panel._completed(ref)
         assert "同步失败" in panel.summary.text()

@@ -29,7 +29,7 @@ from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 from transbridge.ui.foundation.components.review import style_dialog_buttons, wrap_review_table
 from transbridge.ui.foundation.components.text_comparison import TextComparison
 
-from .draft_write_queue import DraftWriteDiscarded
+from .draft_write_queue import DraftWriteDiscarded, draft_failure_message
 
 
 @dataclass(frozen=True, slots=True)
@@ -361,7 +361,7 @@ class ConflictReviewDialog(QDialog):
             if self._context_active
             else "工程或翻译版本已变化，输入未保存且已保留，可复制后关闭；请切回原版本并重新打开审核。"
         )
-        self.error.setText(f"未能保存：{error}\n{recovery}")
+        self.error.setText(f"未能保存。{draft_failure_message(error)}\n{recovery}")
 
     def reject(self) -> None:
         if self._saving:

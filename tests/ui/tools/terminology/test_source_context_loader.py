@@ -95,3 +95,25 @@ def test_hidden_pages_do_not_read_until_opened():
     finally:
         effective.close()
         draft.close()
+
+
+def test_read_failure_hides_exception_and_can_be_reopened():
+    def fail(*args, **kwargs):
+        raise RuntimeError("private diagnostic")
+
+    pool, browser = Pool(), SourceBrowser()
+    context = SimpleNamespace(project_id="p", variant_id="v")
+    loader = SourceContextLoader(browser, SimpleNamespace(describe=fail), context, thread_pool=pool)
+    try:
+        browser.show()
+        _APP.processEvents()
+        pool.calls[0].run()
+        _APP.processEvents()
+        assert "重新打开" in browser.status.text() and "private diagnostic" not in browser.status.text()
+        browser.hide()
+        browser.show()
+        _APP.processEvents()
+        assert len(pool.calls) == 2
+    finally:
+        loader.close()
+        browser.close()

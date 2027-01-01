@@ -64,16 +64,13 @@ def preflight_failed(
         title, explanation = _source_limit_copy(details, count)
         if can_import:
             explanation += "也可以直接导入已有术语，不必先从项目提取。"
-    elif code == "TERMINOLOGY_LLM_CONFIG_INVALID":
-        title = "LLM 抽取尚未就绪"
-        explanation = f"{notice.message} 请在设置 → AI 服务中检查模型与连接配置，或切换为“仅规则整理”后重试。"
     elif code in {"TERMINOLOGY_SOURCE_REQUIRED", "SOURCE_REQUIRED"}:
         explanation = "当前项目没有已启用的来源。请先添加并启用项目来源，再重新检查；已有历史保持不变。"
         if can_import:
             explanation += "已有术语可直接导入。"
     elif title == "操作未完成":
         title = "暂时无法从项目提取术语"
-        explanation = f"{notice.message} 请检查项目来源后重试。"
+        explanation = "本次未提取术语。请检查项目来源和提取设置后重试。"
         if can_import:
             explanation += "已有术语仍可直接导入。"
     metadata = dict(context.metadata)
@@ -96,15 +93,8 @@ def preflight_failed(
         technical_details=(
             TechnicalDetail("工程标识", context.project_id or "未打开"),
             TechnicalDetail("翻译版本标识", context.variant_id or "未选择"),
-            *(
-                ()
-                if diagnostic is None
-                else (
-                    TechnicalDetail("诊断代码", diagnostic.code),
-                    TechnicalDetail("诊断信息", diagnostic.message),
-                    *(TechnicalDetail(str(key), str(value)) for key, value in diagnostic.details),
-                )
-            ),
+            *notice.technical_details,
+            *(TechnicalDetail(str(key), str(value)) for key, value in details.items()),
         ),
     )
 

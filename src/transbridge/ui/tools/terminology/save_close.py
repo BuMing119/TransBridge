@@ -5,6 +5,7 @@ from PyQt6.QtCore import QObject, QTimer
 from PyQt6.QtWidgets import QMessageBox
 
 from .conflict_review_dialog import ConflictReviewDialog
+from .draft_write_queue import draft_failure_message
 from .term_edit_dialog import TermEditDialog
 
 
@@ -47,9 +48,9 @@ class DraftSaveCloseGuard(QObject):
             self._queue.discard_pending()
         # The nested confirmation loop may already have delivered the last save.
         if not self._queue.pending_count:
-            if action == "wait" and self._queue.last_error is not None:
+            if self._queue.last_error is not None:
                 return False
-            return True
+            return self._close_unsaved_forms()
         self._waiting = True
         self._previous_enabled = self._window.workspace.isEnabled()
         self._window.workspace.setEnabled(False)
@@ -95,6 +96,15 @@ class DraftSaveCloseGuard(QObject):
 
     def _drained(self, succeeded):
         if not self._waiting:
+            if not succeeded:
+                error = self._queue.last_unhandled_error
+                if error is None:
+                    # The editor already displays the failure beside the retained input.
+                    self._window.operation_notice.clear()
+                else:
+                    self._window.operation_notice.show_message(
+                        f"有 {self._queue.failure_count} 项修改未保存。{draft_failure_message(error)}"
+                    )
             return
         self._waiting = False
         if self._context_changed:
@@ -102,8 +112,7 @@ class DraftSaveCloseGuard(QObject):
                 QTimer.singleShot(0, self._window.close)
             else:
                 self._window.operation_notice.show_message(
-                    f"原工程或翻译版本有修改保存失败：{self._queue.last_error}。"
-                    "请切回原版本并重新打开术语工作台，检查未保存的词条。此窗口可以关闭。"
+                    "原工程或翻译版本有修改未保存。请切回原版本并重新打开术语工作台，检查未保存的词条。"
                 )
             return
         self._window.workspace.setEnabled(self._previous_enabled)
@@ -111,5 +120,6 @@ class DraftSaveCloseGuard(QObject):
             QTimer.singleShot(0, self._window.close)
         else:
             self._window.operation_notice.show_message(
-                f"部分修改保存失败：{self._queue.last_error}。窗口已保留，请重试后再关闭。"
+                f"有 {self._queue.failure_count} 项修改未保存，窗口已保留。"
+                f"{draft_failure_message(self._queue.last_error)}"
             )

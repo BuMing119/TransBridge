@@ -19,6 +19,7 @@ from transbridge.application.contracts import (
 )
 from transbridge.application.projects.source_registry import SourceRegistrySnapshot
 from transbridge.application.terminology.input_capture import BuildInputCaptureService
+from transbridge.ui.tools.terminology.preflight_presentation import preflight_failed
 from transbridge.ui.tools.terminology.presenter import TerminologyPresenter, TerminologyUiServices
 
 
@@ -77,11 +78,26 @@ def test_failed_checks_distinguish_zero_sources_from_unknown_count(code, count):
 
     state = TerminologyPresenter(TerminologyUiServices(build_inputs=Inputs()), _context()).preflight()
     assert not state.ready and state.source_count == count
+    assert "specific failure" not in state.message
+    assert "specific failure" in {item.value for item in state.technical_details}
+    if code == "TERMINOLOGY_SOURCE_CHANGED_DURING_CAPTURE":
+        assert "已变化" in state.message
+    if code == "TERMINOLOGY_SOURCE_CAPABILITY_UNAVAILABLE":
+        assert "格式" in state.message
     assert state.project_display_name == "真实项目名称"
     assert state.variant_display_name == "简体中文"
     if count is None:
         assert "0 个" not in state.scope_label
         assert "尚未确认" in state.scope_label
+
+
+@pytest.mark.parametrize("code", [None, "TERMINOLOGY_LLM_CONFIG_INVALID", "unknown"])
+def test_preflight_exception_is_only_in_details(code):
+    raw = "sensitive: config_key"
+    diagnostic = Diagnostic(code, raw) if code else None
+    state = preflight_failed(_context(), diagnostic, message=raw)
+    assert raw not in state.title + state.message
+    assert raw in {item.value for item in state.technical_details}
 
 
 @pytest.mark.parametrize("value", [-1, True, "51", None])

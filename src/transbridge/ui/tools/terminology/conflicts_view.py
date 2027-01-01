@@ -161,7 +161,7 @@ class ConflictsView(QWidget):
         model.modelReset.connect(self._sync_reset)
         model.page_loaded.connect(self._loaded)
         model.loading_changed.connect(self._loading)
-        model.query_failed.connect(lambda message: self.status.setText(f"读取失败：{message}，可刷新重试。"))
+        model.query_failed.connect(lambda _message: self.status.clear())
 
     @property
     def review_state(self):

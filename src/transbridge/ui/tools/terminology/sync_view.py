@@ -14,9 +14,10 @@ from transbridge.application.contracts import JobRef
 from transbridge.application.tasks import JobSnapshot, JobState
 from transbridge.application.tasks.activity import TaskActivityViewState
 from transbridge.application.terminology_sync.models import TerminologySyncMode
+from transbridge.application.terminology_sync.use_case import TerminologySyncPlanStaleError
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
 
-from .sync_copy import ACTION_LABELS, STATUS_LABELS, label, target_text
+from .sync_copy import MAPPING_ACTIONS, STATUS_LABELS, error_text, impact_text, label, target_text
 from .sync_details import SyncDetailsTable, plan_rows
 from .sync_dispatch import SyncCall, SyncSignals
 from .sync_inbound_view import SyncInboundReviewPanel
@@ -42,7 +43,7 @@ SYNC_ACTIONS = (
         TerminologySyncMode.BIDIRECTIONAL,
         "双向同步",
         "双向同步当前项目术语与 ParaTranz",
-        "同时生成远端写入计划和待复核的入站变化；入站变化不会自动发布。",
+        "同时核对本地和远端变化。下载的变化需要复核，不会自动发布。",
     ),
 )
 
@@ -71,15 +72,18 @@ class TerminologySyncPanel(QFrame):
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 18, 22, 18)
+        layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         title = QLabel("ParaTranz 备份与双向同步", self)
         title.setProperty("tbTerminologySectionTitle", True)
         self.summary = QLabel(self)
         self.summary.setWordWrap(True)
         self.summary.hide()
         self.target = QLabel(self)
+        self.target.hide()
         self.target.setWordWrap(True)
-        self.target.setAccessibleName("本次计划的同步目标")
+        self.target.setAccessibleName("本次同步目标")
         self.confirmation = QLabel(self)
+        self.confirmation.hide()
         self.confirmation.setWordWrap(True)
         self.confirmation.setAccessibleName("远端变更确认说明")
         for dynamic_label in (self.summary, self.target, self.confirmation):
@@ -91,8 +95,9 @@ class TerminologySyncPanel(QFrame):
         self.bidirectional_button = QPushButton("双向同步…", self)
         self.bidirectional_button.setAccessibleName(SYNC_ACTIONS[1].accessible_name)
         self.activate_button = QPushButton("关联当前翻译版本", self)
-        self.confirm_button = QPushButton("确认以上远端影响", self)
-        self.execute_button = QPushButton("执行已确认计划", self)
+        self.decline_button = QPushButton("保留原关联", self)
+        self.confirm_button = QPushButton("确认以上变化并同步", self)
+        self.execute_button = QPushButton("开始同步", self)
         self.inbound_button = QPushButton("复核远端变化", self)
         self.retry_button = QPushButton("重试失败项", self)
         self.retry_button.setAccessibleName("重试已确定失败的术语同步项")
@@ -100,7 +105,8 @@ class TerminologySyncPanel(QFrame):
         self.reconcile_button.setAccessibleName("核对术语同步中未知的远端结果")
         self.cancel_button = QPushButton("停止同步", self)
         for buttons in (
-            (self.backup_button, self.bidirectional_button, self.activate_button, self.inbound_button),
+            (self.backup_button, self.bidirectional_button, self.inbound_button),
+            (self.activate_button, self.decline_button),
             (self.confirm_button, self.execute_button, self.retry_button, self.reconcile_button, self.cancel_button),
         ):
             row = QHBoxLayout()
@@ -110,8 +116,10 @@ class TerminologySyncPanel(QFrame):
             row.addStretch(1)
             layout.addLayout(row)
         ComponentStyle.apply_state(self.execute_button, SemanticState.PRIMARY)
+        ComponentStyle.apply_state(self.confirm_button, SemanticState.PRIMARY)
         for button in (
             self.activate_button,
+            self.decline_button,
             self.confirm_button,
             self.execute_button,
             self.retry_button,
@@ -119,8 +127,8 @@ class TerminologySyncPanel(QFrame):
             self.cancel_button,
         ):
             button.hide()
-        self.plan_details = SyncDetailsTable("计划逐项影响", ("操作", "变更前", "变更后", "原因 / 影响"), self)
-        self.result_details = SyncDetailsTable("执行逐项结果", ("术语", "操作", "结果", "原因 / 诊断"), self)
+        self.plan_details = SyncDetailsTable("逐项同步影响", ("操作", "变更前", "变更后", "原因 / 影响"), self)
+        self.result_details = SyncDetailsTable("执行逐项结果", ("术语", "操作", "结果", "原因 / 建议"), self)
         for details in (self.plan_details, self.result_details):
             details.hide()
             layout.addWidget(details)
@@ -145,9 +153,14 @@ class TerminologySyncPanel(QFrame):
 
         self.backup_button.clicked.connect(lambda: self._plan(TerminologySyncMode.BACKUP))
         self.bidirectional_button.clicked.connect(lambda: self._plan(TerminologySyncMode.BIDIRECTIONAL))
-        self.activate_button.clicked.connect(lambda: self._run("activate", self.presenter.activate_mapping))
-        self.confirm_button.clicked.connect(lambda: self._run("confirm", self.presenter.confirm))
-        self.execute_button.clicked.connect(lambda: self._run("execute", self.presenter.execute))
+        self.activate_button.clicked.connect(self._activate)
+        self.decline_button.clicked.connect(lambda: self.render_sync(self.presenter.decline_replacement()))
+        self.confirm_button.clicked.connect(
+            lambda: self._run("execute", lambda: self.presenter.submit_review(confirm=True))
+        )
+        self.execute_button.clicked.connect(
+            lambda: self._run("execute", lambda: self.presenter.submit_review(confirm=False))
+        )
         self.inbound_button.clicked.connect(lambda: self._run("inbound", self.presenter.load_inbound))
         self.retry_button.clicked.connect(lambda: self._run("retry", self.presenter.retry))
         self.reconcile_button.clicked.connect(lambda: self._run("reconcile", self.presenter.reconcile))
@@ -162,32 +175,27 @@ class TerminologySyncPanel(QFrame):
         if self._signals.closed:
             return
         self._set_busy(state.busy)
-        self._set_summary(_summary_text(state))
+        message = _summary_text(state)
+        if state.review_changed and state.job_ref is None:
+            message = "同步目标或术语已变化，请重新核对。" + message
+        self._set_summary(message)
         target = getattr(state.summary, "target", None) or getattr(state.preflight, "target", None)
-        self.target.setText(target_text(target, getattr(state.summary, "target_identity", "")))
+        self.target.setText(target_text(target))
         self.target.setVisible(target is not None or state.summary is not None)
         self.confirmation.setText(state.confirmation_copy or "")
-        self.confirmation.setVisible(state.confirmation_copy is not None)
-        show_activate = (
-            state.preflight is not None
-            and not state.preflight.available
-            and any("同步映射" in item for item in state.preflight.diagnostics)
-        )
+        self.confirmation.setVisible(state.confirmation_copy is not None and state.job_ref is None)
+        show_activate = state.preflight is not None and state.preflight.can_activate
         self.activate_button.setVisible(show_activate)
+        self.activate_button.setEnabled(show_activate and not state.busy)
+        replacing = state.preflight is not None and state.preflight.requires_replacement
+        self.decline_button.setVisible(replacing)
+        self.decline_button.setEnabled(replacing and not state.busy)
         if show_activate:
-            replacing = any("另一 Variant" in item for item in state.preflight.diagnostics)
-            self.activate_button.setText("确认更换关联版本" if replacing else "关联当前翻译版本")
-        self.confirm_button.setVisible(
-            state.confirmation_copy is not None and state.confirmation_token is None and state.job_ref is None
-        )
-        self.confirm_button.setEnabled(
-            not state.busy
-            and not state.error
-            and state.summary is not None
-            and not state.summary.blocked
-            and not state.summary.has_conflicts
-        )
-        self.execute_button.setVisible(state.summary is not None and state.summary.execution_available)
+            self.activate_button.setText(MAPPING_ACTIONS[state.preflight.mapping_status])
+        confirm = state.can_review and not state.can_execute
+        self.confirm_button.setVisible(confirm)
+        self.confirm_button.setEnabled(confirm)
+        self.execute_button.setVisible(state.can_execute)
         self.execute_button.setEnabled(state.can_execute)
         self.retry_button.setVisible(state.retry_token is not None)
         self.retry_button.setEnabled(state.can_retry)
@@ -233,12 +241,12 @@ class TerminologySyncPanel(QFrame):
 
     def _plan(self, mode: TerminologySyncMode) -> None:
         self.inbound_review.remember_page()
+        self._run("plan", lambda: self.presenter.prepare(mode))
 
-        def call():
-            state = self.presenter.preflight(mode)
-            return self.presenter.create_plan() if state.preflight and state.preflight.available else state
-
-        self._run("plan", call)
+    def _activate(self) -> None:
+        mode = self.presenter.state.mode
+        if mode is not None:
+            self._run("activate", lambda: self.presenter.prepare(mode, activate=True))
 
     def _page_plan(self, direction: int) -> None:
         self._run("page", self.presenter.load_previous_page if direction < 0 else self.presenter.load_next_page)
@@ -259,11 +267,11 @@ class TerminologySyncPanel(QFrame):
             return
         self._set_busy(True)
         messages = {
-            "plan": "正在检查目标并生成同步计划…",
+            "plan": "正在核对同步目标和术语变化…",
             "inbound": "正在读取待复核远端变化…",
             "preview-inbound": "正在预览草稿变更…",
             "commit-inbound": "正在提交到待发布草稿…",
-            "page": "正在读取计划明细…",
+            "page": "正在读取同步明细…",
             "activate": "正在关联当前翻译版本…",
             "cancel": "正在请求停止同步…",
         }
@@ -292,7 +300,9 @@ class TerminologySyncPanel(QFrame):
         if self._signals.closed:
             return
         report = getattr(self.presenter, "report_error", None)
-        state = report(error) if callable(report) else replace(self.presenter.state, busy=False, error=str(error))
+        state = (
+            report(error) if callable(report) else replace(self.presenter.state, busy=False, error=error_text(error))
+        )
         self.render_sync(state)
 
     def _set_busy(self, busy: bool) -> None:
@@ -302,6 +312,7 @@ class TerminologySyncPanel(QFrame):
         if busy:
             for button in (
                 self.confirm_button,
+                self.decline_button,
                 self.execute_button,
                 self.retry_button,
                 self.reconcile_button,
@@ -331,25 +342,15 @@ def _summary_text(state: TerminologySyncViewState) -> str:
         return f"{prefix}：{detail}{recovery}请在下方查看逐项结果。"
     if state.job_state in (JobState.FAILED, JobState.CANCELLED):
         prefix = "同步失败" if state.job_state is JobState.FAILED else "同步已停止"
-        failure = "" if state.failure is None else f"：{state.failure.message}（{state.failure.code}）"
-        return f"{prefix}{failure}。未取得逐项执行结果，请重新生成计划后复核。"
+        if state.failure is not None and state.failure.code == TerminologySyncPlanStaleError.code:
+            return f"{prefix}。同步目标或术语已变化，请重新核对。"
+        return f"{prefix}。未取得逐项结果，请先核对远端内容。"
     if state.job_state is not None:
         return f"同步任务：{label(state.job_state, STATUS_LABELS)}。可关闭窗口，后台任务仍会继续。"
     if state.summary is not None:
-        detail = (
-            "、".join(f"{label(name, ACTION_LABELS)} {count} 项" for name, count in state.summary.counts) or "无变更"
-        )
-        suffix = (
-            "；请先处理下方冲突或阻断项，再重新生成计划。"
-            if state.summary.blocked or state.summary.has_conflicts
-            else ""
-        )
-        diagnostics = "；".join(state.summary.diagnostics)
-        if not state.summary.execution_available:
-            suffix += "；当前运行环境未接入该模式执行器"
-        return f"同步计划：{detail}{suffix}" + (f"；{diagnostics}" if diagnostics else "")
+        return impact_text(state.summary)
     if state.preflight is not None:
-        return "预检通过，可以生成计划。" if state.preflight.available else "；".join(state.preflight.diagnostics)
+        return "" if state.preflight.available else "；".join(state.preflight.diagnostics)
     return ""
 
 

@@ -77,7 +77,7 @@ def test_complete_form_validates_without_losing_inputs_and_waits_for_save():
     dialog.save_failed(ValueError("名称已存在"))
     assert dialog.original.text() == "Star"
     assert dialog.notes.toPlainText() == "此处为专名\n保留第二行"
-    assert "名称已存在" in dialog.error.text()
+    assert "核对术语" in dialog.error.text()
     assert dialog.save_button.isEnabled()
     dialog.save_button.click()
     dialog.saved()

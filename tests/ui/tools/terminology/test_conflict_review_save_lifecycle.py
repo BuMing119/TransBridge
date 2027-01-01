@@ -53,7 +53,8 @@ def test_failed_conflict_write_preserves_choice_for_retry_until_success(layout_a
         QTest.keyClick(dialog, Qt.Key.Key_Escape)
         assert dialog.isVisible()
         pending[0][2](RuntimeError("synthetic write failure"))
-        assert "synthetic write failure" in dialog.error.text()
+        assert "synthetic write failure" not in dialog.error.text()
+        assert "审核决定已保留" in dialog.error.text()
         assert dialog.translation.currentText() == "My reviewed translation"
         assert dialog.plugin.currentText() == "Other.esp"
         assert dialog.buttons.button(QDialogButtonBox.StandardButton.Save).isEnabled()
@@ -131,7 +132,8 @@ def test_context_switch_keeps_review_inputs_and_parent_close_respects_discard(la
             assert not window.close()
             release.set()
             _wait(lambda: window._draft_writes.pending_count == 0)
-            assert "Original draft write failed" in dialog.error.text()
+            assert "Original draft write failed" not in dialog.error.text()
+            assert "未能保存" in dialog.error.text()
         assert "切回原版本" in dialog.error.text()
         assert not dialog.buttons.button(QDialogButtonBox.StandardButton.Save).isEnabled()
         assert dialog.buttons.button(QDialogButtonBox.StandardButton.Cancel).isEnabled()

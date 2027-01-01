@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from transbridge.application.contracts import RequestContext
@@ -36,8 +38,8 @@ class _Contexts:
     def planning_request(self, context, mode):
         return CreateTerminologySyncPlanRequest(context.project_id, context.variant_id, self.target, mode, 4)
 
-    def activate_mapping(self, context, mode, *, replace_existing=False):
-        del replace_existing
+    def activate_mapping(self, context, mode, *, expected, replace_existing=False):
+        del replace_existing, expected
         return self.preflight(context, mode)
 
 
@@ -131,7 +133,11 @@ def test_bidirectional_plan_is_visible_but_not_executable_without_s05_task_entry
 
 
 def test_mapping_replacement_confirmation_is_invalid_after_target_drift() -> None:
-    contexts = _Contexts()
+    class ReplacementContext(_Contexts):
+        def preflight(self, context, mode):
+            return replace(super().preflight(context, mode), available=False, mapping_status="variant_mapping_conflict")
+
+    contexts = ReplacementContext()
     service = TerminologySyncApplicationService(
         contexts=contexts,
         planning=_Planning(_plan()),

@@ -294,6 +294,26 @@ def test_invalid_file_extension_is_explained_without_reading(monkeypatch):
     view.close()
 
 
+def test_invalid_target_diagnostics_never_appear_in_import_tooltip_or_warning(monkeypatch):
+    def failed():
+        raise ValueError("private diagnostic")
+
+    view = TerminologySchemesView()
+    context = SimpleNamespace(resolve_paratranz_target=failed)
+    controller = TerminologySchemesController(view, context, _Profiles(), view)
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[2]))
+    try:
+        assert not view.paratranz_button.isEnabled()
+        assert "private diagnostic" not in view.paratranz_button.toolTip()
+        controller.create_from_paratranz()
+        assert len(warnings) == 1
+        assert "账号" in warnings[0] and "private diagnostic" not in warnings[0]
+    finally:
+        controller.close()
+        view.close()
+
+
 @pytest.mark.parametrize("source", ["json", "paratranz"])
 def test_async_read_error_restores_both_import_entries(monkeypatch, source):
     view = TerminologySchemesView()
@@ -315,7 +335,8 @@ def test_async_read_error_restores_both_import_entries(monkeypatch, source):
     controller._imports.start_with_reader(
         SimpleNamespace(source_id=source), default_name="失败来源", reader_factory=FailedReader
     )
-    assert errors == [f"{source}读取失败"]
+    assert len(errors) == 1 and f"{source}读取失败" not in errors[0]
+    assert ("项目访问权限" if source == "paratranz" else "术语文件") in errors[0]
     assert busy == [True, False]
     assert view.import_button.isEnabled() and view.paratranz_button.isEnabled()
     view.close()

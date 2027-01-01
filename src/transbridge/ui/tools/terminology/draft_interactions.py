@@ -64,8 +64,8 @@ class DraftInteractionController:
 
     def _edit_ready(self, draft, decision, *, follow_replacements=False) -> None:
         current = _find_current(draft, decision, follow_replacements=follow_replacements)
-        if current is None:
-            QMessageBox.information(self._parent, "词条已变化", "草稿中已找不到此词条，请刷新草稿后重新选择。")
+        if current is None or (not follow_replacements and current != decision):
+            QMessageBox.information(self._parent, "词条已变化", "原词条已变化或不在草稿中，请在当前草稿中重新选择。")
             return
         if getattr(current, "status", None) is DecisionStatus.UNRESOLVED:
             QMessageBox.information(
@@ -124,7 +124,7 @@ class DraftInteractionController:
         identities = tuple(item.term_id for item in selected)
         lookup = {item.term_id: item for item in draft.decisions}
         if any(identity not in lookup for identity in identities):
-            QMessageBox.information(self._parent, "词条已变化", "部分选中词条已变化，请刷新草稿后重新选择。")
+            QMessageBox.information(self._parent, "词条已变化", "部分词条已不在草稿中，请在当前草稿中重新选择。")
             return
         items = tuple(lookup[identity] for identity in identities)
         if any(before != current for before, current in zip(selected, items, strict=True)):

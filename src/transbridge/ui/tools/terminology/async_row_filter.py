@@ -1,6 +1,7 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Debounced pure-data search with dataset, query and widget-lifetime isolation."""
 
+import logging
 from threading import Event
 
 from PyQt6.QtCore import QEvent, QObject, QRunnable, Qt, QThreadPool, QTimer, pyqtSignal
@@ -143,7 +144,12 @@ class AsyncRowFilter(QObject):
             return match_search_index(index, text, facets, cancelled)
 
         if len(self._rows) <= self._small_limit:
-            self.matches_changed.emit(operation())
+            try:
+                result = operation()
+            except Exception as exc:  # noqa: BLE001 - handle the same errors as background searches
+                self._error(exc)
+                return
+            self.matches_changed.emit(result)
             self._status(False)
         else:
             self._status(True)
@@ -169,8 +175,10 @@ class AsyncRowFilter(QObject):
         self.status_changed.emit(pending, message)
 
     def _error(self, error):
-        self.last_error = error
-        self._status(False, f"搜索未完成：{error}。请重新载入后重试。")
+        if self.last_error is not error:
+            logging.getLogger(__name__).error("Terminology search failed", exc_info=error)
+            self.last_error = error
+        self._status(False, "搜索未完成。请重新载入列表后再试。")
 
     def close(self):
         self._jobs.close()

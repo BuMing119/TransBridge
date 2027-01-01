@@ -107,7 +107,7 @@ def test_counts_candidate_examples_and_new_snapshot():
         _close(window)
 
 
-def test_failed_detail_read_is_visible_and_refresh_retries():
+def test_failed_detail_read_is_visible_and_refresh_retries(caplog):
     repo = InMemoryTerminologyRepository()
     build = make_build()
     repo.put_build(build)
@@ -119,13 +119,18 @@ def test_failed_detail_read_is_visible_and_refresh_retries():
     try:
         window.bind_page("conflicts", build.ref)
         pane = window.conflicts_view.pane
-        _wait(lambda: "证据不可用" in pane.error.text())
+        _wait(lambda: "未能读取术语与来源" in pane.error.text())
+        assert "重新选择" in pane.error.text()
+        assert "证据不可用" not in pane.error.text()
+        assert "证据不可用" in caplog.text
+        assert pane.details is None
         assert not pane.save_button.isEnabled()
         window.presenter.services.commands.conflict_details = lambda group, context, **kwargs: review_details(
             build, group
         )
         window.conflicts_model.refresh()
         _wait(lambda: pane.details is not None)
+        assert pane.details.build_ref == build.ref and pane.details.evidence == build.evidence
         assert not pane.error.text()
     finally:
         _close(window)

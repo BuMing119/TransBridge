@@ -47,8 +47,8 @@ class StatusLabel(ElidedLabel):
     def set_summary(self, summary: str, *, diagnostic: str = "") -> None:
         self.message = f"{summary}\n\n{diagnostic}" if diagnostic else summary
         self.set_full_text(" ".join(summary.split()))
-        self.setToolTip(literal_tooltip(self.message))
-        self.setAccessibleDescription(self.message)
+        self.setToolTip(literal_tooltip(summary))
+        self.setAccessibleDescription(summary)
         self.message_changed.emit(self.message)
 
     def clear(self) -> None:

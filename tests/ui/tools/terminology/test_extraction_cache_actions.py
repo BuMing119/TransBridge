@@ -59,7 +59,7 @@ def test_cleanup_is_background_disables_repeat_and_reports_count():
         QThreadPool.globalInstance().waitForDone(3000)
 
 
-def test_cleanup_busy_guard_failure_retry_and_empty_result():
+def test_cleanup_busy_guard_failure_retry_and_empty_result(caplog):
     class Commands:
         count = 0
 
@@ -80,7 +80,10 @@ def test_cleanup_busy_guard_failure_retry_and_empty_result():
         window._workflow.task_busy = False
         actions.button.click()
         wait(lambda: "清理失败" in actions.status.text())
-        assert "database is locked" in actions.status.text()
+        assert "未被占用" in actions.status.text()
+        assert "database is locked" not in actions.status.text()
+        assert "database is locked" in caplog.text
+        assert actions.button.isEnabled()
         actions.button.click()
         wait(lambda: "没有可清理" in actions.status.text())
     finally:

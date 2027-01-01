@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from PyQt6.QtCore import QObject
 from PyQt6.QtWidgets import QDialog, QFileDialog, QMessageBox
 
@@ -14,6 +16,9 @@ from transbridge.ui.tools.terminology_profiles import (
     TerminologySourceImportController,
 )
 from transbridge.ui.tools.terminology_profiles.source_catalog import bound_paratranz_selection, local_file_selection
+
+logger = logging.getLogger(__name__)
+_CHECK_TARGET = "请核对工程关联的 ParaTranz 项目、服务器和账号。"
 
 
 class TerminologySchemesController(QObject):
@@ -69,8 +74,11 @@ class TerminologySchemesController(QObject):
             return
         try:
             selection = local_file_selection(path)
-        except Exception as exc:  # noqa: BLE001 - configuration errors must remain visible
-            QMessageBox.warning(self._view, "无法使用术语文件", str(exc))
+        except Exception:  # noqa: BLE001 - configuration errors must remain visible
+            logger.exception("Could not prepare the selected terminology file")
+            QMessageBox.warning(
+                self._view, "无法使用术语文件", "请选择 JSON、CSV、XLS 或 XLSX 文件，并核对 Excel 列设置。"
+            )
             return
         self._confirm_import(selection)
 
@@ -79,12 +87,13 @@ class TerminologySchemesController(QObject):
             return
         try:
             selection = bound_paratranz_selection(self._context)
-        except Exception as exc:  # noqa: BLE001 - target/configuration errors must remain visible
-            QMessageBox.warning(self._view, "无法读取 ParaTranz 术语", str(exc))
+        except Exception:  # noqa: BLE001 - target/configuration errors must remain visible
+            logger.exception("Could not prepare ParaTranz terminology import")
+            QMessageBox.warning(self._view, "无法读取 ParaTranz 术语", _CHECK_TARGET)
             return
         if selection is None:
-            self._refresh_paratranz()
-            QMessageBox.warning(self._view, "无法导入 ParaTranz 术语", self._view.paratranz_button.toolTip())
+            detail = self._refresh_paratranz()
+            QMessageBox.warning(self._view, "无法导入 ParaTranz 术语", detail or _CHECK_TARGET)
             return
         self._confirm_import(selection)
 
@@ -97,8 +106,9 @@ class TerminologySchemesController(QObject):
         if selection.request.source_id == "paratranz":
             try:
                 current = resolved_paratranz_target(self._context)
-            except (ValueError, TypeError) as exc:
-                QMessageBox.warning(self._view, "ParaTranz 绑定不可用", str(exc))
+            except (ValueError, TypeError):
+                logger.exception("Could not recheck ParaTranz terminology import target")
+                QMessageBox.warning(self._view, "ParaTranz 绑定不可用", _CHECK_TARGET)
                 return
             if current.project_id != selection.request.paratranz_project_id or current.status not in {
                 ParaTranzTargetStatus.AVAILABLE,
@@ -116,29 +126,28 @@ class TerminologySchemesController(QObject):
             **options,
         )
 
-    def _refresh_paratranz(self, *_args) -> None:
+    def _refresh_paratranz(self, *_args) -> str | None:
         if self._context is None:
             return
         try:
             target = resolved_paratranz_target(self._context)
-        except (ValueError, TypeError) as exc:
-            self._view.set_paratranz_target(False, bound=True, detail=f"ParaTranz 绑定不可用：{exc}")
-            return
+        except (ValueError, TypeError):
+            logger.exception("Could not resolve ParaTranz terminology import target")
+            self._view.set_paratranz_target(False, bound=True, detail=_CHECK_TARGET)
+            return _CHECK_TARGET
         available = target.project_id is not None and target.status in {
             ParaTranzTargetStatus.AVAILABLE,
             ParaTranzTargetStatus.UNVERIFIED,
         }
-        self._view.set_paratranz_target(
-            available,
-            bound=target.project_id is not None,
-            detail=(
-                f"读取当前工程绑定的 ParaTranz 项目：{target.project_name or target.project_id}"
-                if available
-                else "请先绑定当前工程的 ParaTranz 项目"
-                if target.status is ParaTranzTargetStatus.UNBOUND
-                else target.reason or "当前工程的 ParaTranz 绑定暂不可用。"
-            ),
+        detail = (
+            f"读取当前工程绑定的 ParaTranz 项目：{target.project_name or target.project_id}"
+            if available
+            else "请先绑定当前工程的 ParaTranz 项目"
+            if target.status is ParaTranzTargetStatus.UNBOUND
+            else target.reason or _CHECK_TARGET
         )
+        self._view.set_paratranz_target(available, bound=target.project_id is not None, detail=detail)
+        return None if available else detail
 
     def open_manager(self) -> None:
         if self._profiles is not None:

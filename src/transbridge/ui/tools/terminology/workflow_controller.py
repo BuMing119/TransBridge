@@ -34,7 +34,6 @@ class TerminologyWorkflowController:
         terms.source_browser.edit_requested.connect(self.edit_scheme)
         terms.source_browser.draft_requested.connect(self.edit_from_mapping)
         self._writes.pending_changed.connect(self.saving_changed)
-        self._writes.drained.connect(self.save_finished)
 
     def render(self, assets):
         self.state = TerminologyWorkflowState.from_assets(assets)
@@ -156,11 +155,3 @@ class TerminologyWorkflowController:
 
     def build_completed(self):
         self.follow_build = True
-
-    def save_finished(self, succeeded):
-        if not succeeded:
-            queue = self._writes
-            self.window.operation_notice.show_message(
-                f"有 {queue.failure_count} 项修改未保存：{queue.last_error}。"
-                "其他修改已处理，请在草稿中重新检查失败的词条后再发布。"
-            )

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+import logging
 from typing import Any
 from weakref import finalize
 
@@ -165,7 +166,7 @@ class KeysetPagedTableModel(QAbstractTableModel):
             raise RuntimeError("cannot refresh before a query is configured")
         if not self._window.manual:
             return self.set_query(self._query.snapshot_ref, query_fingerprint=self._query.query_fingerprint)
-        self._window.prepare_refresh(retry_failed=self._last_error is not None)
+        self._window.prepare_refresh(retry_failed=self._last_error is not None, loading=self._loading)
         self._advance_generation()
         self._request()
         return self._generation
@@ -240,7 +241,10 @@ class KeysetPagedTableModel(QAbstractTableModel):
         )
         if stale and has_cursor:
             return self._restart_for_stale_cursor()
-        self._last_error = str(error)
+        logging.getLogger(__name__).warning(
+            "Terminology page read failed: %s", error, exc_info=error if isinstance(error, BaseException) else None
+        )
+        self._last_error = str(error) or type(error).__name__
         self._set_loading(False)
         self.query_failed.emit(self._last_error)
         self.pagination_changed.emit()

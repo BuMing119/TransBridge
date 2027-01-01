@@ -139,7 +139,7 @@ def test_closing_owner_stops_index_work_and_prevents_late_delivery():
         assert pool.waitForDone(3000)
 
 
-def test_background_index_failure_is_visible_and_retains_original_error():
+def test_background_index_failure_is_visible_and_retains_original_error(caplog):
     owner, pool = QWidget(), QThreadPool()
     search = filtering.AsyncRowFilter(owner, thread_pool=pool, small_limit=0)
     failure = ValueError("invalid search row")
@@ -155,7 +155,34 @@ def test_background_index_failure_is_visible_and_retains_original_error():
         _wait(lambda: search.last_error is not None)
         assert search.last_error is failure
         assert not search.is_pending
-        assert "invalid search row" in statuses[-1][1]
+        search.set_query("another row")
+        assert "重新载入" in statuses[-1][1]
+        assert "invalid search row" not in statuses[-1][1]
+        assert sum(record.exc_info[1] is failure for record in caplog.records if record.exc_info) == 1
     finally:
         owner.close()
         assert pool.waitForDone(3000)
+
+
+def test_small_query_failure_stops_progress_and_recovers_on_reload(monkeypatch):
+    owner = QWidget()
+    search = filtering.AsyncRowFilter(owner)
+    failure = RuntimeError("internal row id")
+    statuses = []
+    search.status_changed.connect(lambda pending, error: statuses.append((pending, error)))
+
+    def fail(*_args):
+        raise failure
+
+    try:
+        search.set_rows(("row",), lambda row: SearchDocument((row,)))
+        with monkeypatch.context() as patch:
+            patch.setattr(filtering, "match_search_index", fail)
+            search.set_query("row")
+        assert search.last_error is failure
+        assert not search.is_pending
+        assert "重新载入" in statuses[-1][1] and "internal row id" not in statuses[-1][1]
+        search.set_rows(("row",), lambda row: SearchDocument((row,)))
+        assert search.last_error is None and statuses[-1] == (False, "")
+    finally:
+        owner.close()

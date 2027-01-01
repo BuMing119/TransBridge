@@ -74,7 +74,7 @@ def test_context_switch_during_editor_save_keeps_failed_inputs_and_finishes_succ
 
         assert dialog.isVisible()
         assert dialog.translation.text() == "未保存的译名"
-        assert "原版本写入失败" in dialog.error.text()
+        assert "原版本写入失败" not in dialog.error.text()
         assert "切回原版本" in dialog.error.text()
         assert not dialog.save_button.isEnabled()
         assert dialog.buttons.button(QDialogButtonBox.StandardButton.Cancel).isEnabled()
@@ -88,7 +88,7 @@ def test_context_switch_during_editor_save_keeps_failed_inputs_and_finishes_succ
 
         current = launcher.open()
         assert current is not window and current.context_is_current
-        assert "原版本写入失败" in dialog.error.text()
+        assert "未能保存" in dialog.error.text() and "切回原版本" in dialog.error.text()
         monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.No)
         assert not window.close()
         assert dialog.isVisible()

@@ -112,8 +112,29 @@ def test_failed_save_cancels_automatic_close_and_keeps_original_reason(monkeypat
         release.set()
         _wait(lambda: view.saved == ["second"])
         assert not view.closed and view.workspace.isEnabled()
-        assert "disk is read-only" in view.operation_notice.message.text()
-        assert len(view.errors) == 1
+        assert "disk is read-only" not in view.operation_notice.message.text()
+        assert "窗口已保留" in view.operation_notice.message.text()
+        assert len(view.errors) == 1 and str(view.errors[0]) == "disk is read-only"
+    finally:
+        release.set()
+        QThreadPool.globalInstance().waitForDone(3000)
+        view.queue.close()
+
+
+def test_discard_cannot_hide_a_write_failure_while_confirmation_is_open(monkeypatch):
+    view, release = _scenario(monkeypatch, "discard", fail=True)
+
+    def choose(*_args):
+        release.set()
+        _wait(lambda: view.queue.pending_count == 0)
+        return "discard"
+
+    monkeypatch.setattr("transbridge.ui.tools.terminology.save_close.choose_pending_save_action", choose)
+    try:
+        view.close()
+        assert not view.closed and view.workspace.isEnabled()
+        assert view.saved == ["second"]
+        assert "1 项修改未保存" in view.operation_notice.message.text()
     finally:
         release.set()
         QThreadPool.globalInstance().waitForDone(3000)

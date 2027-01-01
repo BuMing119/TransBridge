@@ -4,8 +4,9 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import logging
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QSignalBlocker, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
     QDialog,
     QInputDialog,
@@ -13,7 +14,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from transbridge.application.terminology_profiles import ProfileState
+from transbridge.application.terminology_profiles import ProfileState, TerminologyProfileConflictError
 
 from .edit_prompts import choose_unsaved_action, confirm_archive
 from .manager_layout import build_manager_layout
@@ -42,8 +43,8 @@ class TerminologyProfileManagerDialog(QDialog):
         super().__init__(parent)
         self._service = service
         self._project_id = project_id
-        self._profiles = ()
         self._current = None
+        self._published = None
         self._project_name = project_name or project_id
         self._variant_names = dict(variant_names or {})
         self._variant_id = variant_id
@@ -55,6 +56,7 @@ class TerminologyProfileManagerDialog(QDialog):
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
         self.resize(920, 600)
         build_manager_layout(self)
+        self.status_label.setTextFormat(Qt.TextFormat.PlainText)
         self._workflows = ProfileManagerWorkflows(
             self, service, project_id, variant_id, base_snapshot_reader, thread_pool=thread_pool
         )
@@ -82,20 +84,31 @@ class TerminologyProfileManagerDialog(QDialog):
             self.mapping_search.setText(original)
             self.mapping_table.focus_original(original, scope=scope)
 
-    def _reload_profiles(self, *, select_profile_id: str | None = None, preserve_editor: bool = False) -> None:
+    def _reload_profiles(self, *, select_profile_id: str | None = None, preserve_editor: bool = False) -> bool:
+        current_id = self._current.profile_id if self._current is not None else None
+        if select_profile_id is None:
+            select_profile_id = current_id
         try:
-            self._profiles = self._service.list_profiles(
-                self._project_id, include_archived=self.show_archived.isChecked()
+            profiles = self._service.list_profiles(self._project_id, include_archived=self.show_archived.isChecked())
+            selected = next(
+                (p for p in profiles if p.profile_id == select_profile_id), profiles[0] if profiles else None
+            )
+            published = (
+                self._service.published_revision(selected.profile_id, selected.latest_published_revision)
+                if selected is not None and selected.latest_published_revision is not None
+                else None
             )
         except Exception as exc:  # noqa: BLE001 - UI adapter boundary
-            self.show_profile_error(exc)
-            self._profiles = ()
-        if select_profile_id is None and self._current is not None:
-            select_profile_id = self._current.profile_id
-        self.profile_combo.blockSignals(True)
-        try:
+            logging.getLogger(__name__).error("Failed to load terminology profiles", exc_info=exc)
+            with QSignalBlocker(self.profile_combo):
+                self.profile_combo.setCurrentIndex(self.profile_combo.findData(current_id))
+            if self._current is None:
+                self._load_selected_profile(None, None)
+            self.status_label.setText("未能读取译名方案。请重新打开方案管理窗口。")
+            return False
+        with QSignalBlocker(self.profile_combo):
             self.profile_combo.clear()
-            for profile in self._profiles:
+            for profile in profiles:
                 revision = profile.latest_published_revision
                 suffix = "未发布草稿" if revision is None else "已发布 · 可选择"
                 if profile.state is ProfileState.ARCHIVED:
@@ -103,13 +116,12 @@ class TerminologyProfileManagerDialog(QDialog):
                 self.profile_combo.addItem(f"{profile.name} · {suffix}", profile.profile_id)
                 row = self.profile_combo.count() - 1
                 self.profile_combo.setItemData(row, self.profile_combo.itemText(row), Qt.ItemDataRole.ToolTipRole)
-            index = self.profile_combo.findData(select_profile_id)
-            self.profile_combo.setCurrentIndex(index if index >= 0 else (0 if self._profiles else -1))
-        finally:
-            self.profile_combo.blockSignals(False)
+            if selected is not None:
+                self.profile_combo.setCurrentIndex(self.profile_combo.findData(selected.profile_id))
         self.profile_combo.setToolTip(self.profile_combo.currentText())
         if not preserve_editor:
-            self._load_selected_profile()
+            self._load_selected_profile(selected, published)
+        return True
 
     def _profile_selected(self, _index: int) -> None:
         selected_id = self.profile_combo.currentData()
@@ -124,28 +136,19 @@ class TerminologyProfileManagerDialog(QDialog):
             self.profile_combo.setCurrentIndex(self.profile_combo.findData(current_id))
             self.profile_combo.blockSignals(False)
             return False
-        self._reload_profiles(select_profile_id=profile_id)
-        return True
+        return self._reload_profiles(select_profile_id=profile_id)
 
     def _filter_changed(self, checked: bool) -> None:
-        if not self.confirm_pending_edits():
-            self.show_archived.blockSignals(True)
-            self.show_archived.setChecked(not checked)
-            self.show_archived.blockSignals(False)
-            return
-        self._reload_profiles()
+        if not self.confirm_pending_edits() or not self._reload_profiles():
+            with QSignalBlocker(self.show_archived):
+                self.show_archived.setChecked(not checked)
 
-    def _load_selected_profile(self) -> None:
+    def _load_selected_profile(self, selected, published) -> None:
         profile_id = self.profile_combo.currentData()
         if self._current is not None and profile_id != self._current.profile_id:
             self.mapping_search.clear()
             self.changed_only.setChecked(False)
-        self._current = next((item for item in self._profiles if item.profile_id == profile_id), None)
-        published = (
-            self._service.published_revision(self._current.profile_id, self._current.latest_published_revision)
-            if self._current is not None and self._current.latest_published_revision is not None
-            else None
-        )
+        self._current, self._published = selected, published
         self.mapping_table.load(
             () if self._current is None else self._current.draft.mappings,
             published=() if published is None else published.content.mappings,
@@ -174,7 +177,7 @@ class TerminologyProfileManagerDialog(QDialog):
         published = profile.latest_published_revision
         if published is None:
             return "尚未发布。"
-        applied = self._service.published_revision(profile.profile_id, published)
+        applied = self._published
         if applied is None or applied.content_digest != profile.draft.content_digest or applied.name != profile.name:
             return "有未发布的修改；现有翻译版本保持各自已关联的修订。"
         return "当前修改已发布；保存为翻译版本后才会关联。"
@@ -188,7 +191,7 @@ class TerminologyProfileManagerDialog(QDialog):
         try:
             profile = self._service.create(self._project_id, name)
         except Exception as exc:  # noqa: BLE001 - UI adapter boundary
-            self.show_profile_error(exc)
+            self.show_profile_error(exc, action="新建译名方案", naming=True)
             return
         self.refresh_after_profile_change("已创建译名方案。", select_profile_id=profile.profile_id)
 
@@ -206,7 +209,7 @@ class TerminologyProfileManagerDialog(QDialog):
         try:
             profile = self._service.create(self._project_id, name, copy_from=self._current.profile_id)
         except Exception as exc:  # noqa: BLE001 - UI adapter boundary
-            self.show_profile_error(exc)
+            self.show_profile_error(exc, action="复制译名方案", naming=True)
             return
         self.refresh_after_profile_change("已复制为新方案草稿；发布后即可使用。", select_profile_id=profile.profile_id)
 
@@ -225,15 +228,17 @@ class TerminologyProfileManagerDialog(QDialog):
         try:
             profile = self._service.rename(self._current.profile_id, name)
         except Exception as exc:  # noqa: BLE001 - UI adapter boundary
-            self.show_profile_error(exc)
+            self.show_profile_error(exc, action="重命名译名方案", naming=True)
             return
         if self.mapping_table.is_dirty:
             # A concurrent content change must still fail the subsequent save CAS.
             if profile.draft != self._current.draft:
                 profile = replace(profile, draft=self._current.draft, draft_revision=self._current.draft_revision)
             self._current = profile
-            self._reload_profiles(select_profile_id=profile.profile_id, preserve_editor=True)
-            self._edit_changed(True)
+            if self._reload_profiles(select_profile_id=profile.profile_id, preserve_editor=True):
+                self._edit_changed(True)
+            else:
+                self.status_label.setText("已重命名，列表未刷新。请保留未保存的修改，再重新打开方案管理窗口。")
             self.profiles_changed.emit()
         else:
             message = (
@@ -252,7 +257,9 @@ class TerminologyProfileManagerDialog(QDialog):
                 return
             self._service.archive(self._current.profile_id, expected_selections=affected)
         except Exception as exc:  # noqa: BLE001 - UI adapter boundary
-            self.show_profile_error(exc)
+            self.show_profile_error(
+                exc, action="删除译名方案", conflict="使用此方案的翻译版本已变化，请重新确认删除影响。"
+            )
             return
         self._current = None
         self.refresh_after_profile_change(
@@ -265,7 +272,7 @@ class TerminologyProfileManagerDialog(QDialog):
         try:
             profile = self._service.restore(self._current.profile_id)
         except Exception as exc:  # noqa: BLE001 - UI adapter boundary
-            self.show_profile_error(exc)
+            self.show_profile_error(exc, action="恢复译名方案")
             return
         self.refresh_after_profile_change("已恢复；可继续编辑和预览此方案。", select_profile_id=profile.profile_id)
 
@@ -281,11 +288,15 @@ class TerminologyProfileManagerDialog(QDialog):
                 expected_revision=self._current.draft_revision,
             )
         except Exception as exc:  # noqa: BLE001 - UI adapter boundary
-            self.show_profile_error(exc)
+            self.show_profile_error(exc, action="保存草稿", conflict="草稿已变化，请复制当前修改，再重新打开方案核对。")
             return False
-        self.refresh_after_profile_change(
-            "草稿已保存；发布后可预览，现有翻译版本的关联修订保持不变。", select_profile_id=profile.profile_id
-        )
+        if not self._reload_profiles(select_profile_id=profile.profile_id):
+            # A failed refresh must not offer to save this already committed draft a second time.
+            self._load_selected_profile(profile, self._published)
+            self.status_label.setText("草稿已保存，列表未刷新。请重新打开方案管理窗口。")
+        else:
+            self.status_label.setText("草稿已保存；发布后可预览，现有翻译版本的关联修订保持不变。")
+        self.profiles_changed.emit()
         return True
 
     def _publish(self) -> None:
@@ -337,13 +348,27 @@ class TerminologyProfileManagerDialog(QDialog):
             event.ignore()
 
     def refresh_after_profile_change(self, message: str, *, select_profile_id: str | None = None) -> None:
-        self._reload_profiles(select_profile_id=select_profile_id)
+        if not self._reload_profiles(select_profile_id=select_profile_id):
+            message += "列表未刷新，请重新打开方案管理窗口。"
         self.status_label.setText(message)
         self.profiles_changed.emit()
 
-    def show_profile_error(self, error: Exception) -> None:
-        self.status_label.setText(f"操作失败：{error}")
-        QMessageBox.warning(self, "译名方案", str(error))
+    def show_profile_error(
+        self, error: Exception, *, action: str = "更新译名方案", naming: bool = False, conflict: str = ""
+    ) -> None:
+        logging.getLogger(__name__).error("Terminology profile operation failed: %s", action, exc_info=error)
+        if isinstance(error, TerminologyProfileConflictError):
+            if naming:
+                hint = "已有同名方案，请换一个名称。"
+            else:
+                hint = conflict or "请检查是否已有同名方案，或使用此方案的翻译版本是否已变化。"
+        elif isinstance(error, ValueError):
+            hint = "请输入方案名称。" if naming else "请核对方案名称、术语原文和译名，确保同一范围内的原文没有重复。"
+        elif isinstance(error, OSError):
+            hint = "请检查磁盘空间和项目文件的读写权限。"
+        else:
+            hint = "请重新打开方案管理窗口，核对方案后再试。"
+        self.status_label.setText(f"未能{action}。{hint}")
 
 
 __all__ = ["TerminologyProfileManagerDialog"]
