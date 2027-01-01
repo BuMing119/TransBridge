@@ -18,6 +18,7 @@ class ActionSection(StrEnum):
     PROJECT = "project"
     TRANSLATION = "translation"
     SYNC_PUBLISH = "sync-publish"
+    NEXUS = "nexus"
     VIEW = "view"
     SETTINGS = "settings"
     HELP = "help"
@@ -72,9 +73,18 @@ class IntentId(StrEnum):
     PUBLISH_WRITE = "publish.write"
     PUBLISH_WRITE_BATCH = "publish.write-batch"
     PUBLISH_FOMOD = "publish.fomod"
+    NEXUS_MODS = "nexus.mods"
+    NEXUS_RELEASE = "nexus.release"
+    NEXUS_HISTORY = "nexus.history"
+    NEXUS_TRANSLATIONS = "nexus.translations"
+    NEXUS_BIND = "nexus.bind"
+    NEXUS_CHECK = "nexus.check"
+    NEXUS_SOURCE_UPDATE = "nexus.source-update"
+    NEXUS_PACKAGE = "nexus.package"
     VIEW_SMART_ASSISTANT = "view.smart-assistant"
     SETTINGS_APPEARANCE = "settings.appearance"
     SETTINGS_SERVICES = "settings.services"
+    SETTINGS_NEXUS = "settings.nexus"
     SETTINGS_DICTIONARY = "settings.dictionary"
     SETTINGS_TERMINOLOGY_ALIGNMENT = "settings.terminology-alignment"
     SETTINGS_ALIGNMENT_CACHE_CLEAR = "settings.alignment-cache-clear"
@@ -180,7 +190,7 @@ DEFAULT_ACTION_CATALOG = ActionCatalog((
         IntentId.PROJECT_PROPERTIES,
         "工程属性…",
         ActionSection.PROJECT,
-        status_tip="查看工程名称，进入重命名和文本编码设置",
+        status_tip="查看工程名称，管理文本编码和 Nexus Mods 关联",
     ),
     ActionDescriptor(
         IntentId.PROJECT_DELETE,
@@ -348,6 +358,15 @@ DEFAULT_ACTION_CATALOG = ActionCatalog((
         ActionSection.TRANSLATION,
         danger=DangerLevel.CAUTION,
     ),
+    ActionDescriptor(IntentId.NEXUS_MODS, "我的 Mod", ActionSection.NEXUS, aliases=("Nexus Mods", "N 网")),
+    ActionDescriptor(IntentId.NEXUS_RELEASE, "发布中心", ActionSection.NEXUS, aliases=("Nexus 发布汉化",)),
+    ActionDescriptor(IntentId.NEXUS_HISTORY, "发布记录", ActionSection.NEXUS, aliases=("Nexus 发布历史",)),
+    ActionDescriptor(IntentId.NEXUS_TRANSLATIONS, "汉化管理", ActionSection.NEXUS, aliases=("Nexus 检查全部",)),
+    ActionDescriptor(IntentId.NEXUS_BIND, "关联当前工程…", ActionSection.NEXUS, aliases=("Nexus 关联",)),
+    ActionDescriptor(IntentId.NEXUS_CHECK, "检查原版更新", ActionSection.NEXUS, aliases=("Nexus 更新",)),
+    ActionDescriptor(IntentId.NEXUS_SOURCE_UPDATE, "更新原版文件…", ActionSection.NEXUS, aliases=("Nexus 迁移",)),
+    ActionDescriptor(IntentId.NEXUS_PACKAGE, "打包汉化…", ActionSection.NEXUS, aliases=("离线打包", "ZIP", "7z")),
+    ActionDescriptor(IntentId.SETTINGS_NEXUS, "Nexus Mods 设置…", ActionSection.NEXUS, aliases=("N 网账号",)),
     ActionDescriptor(
         IntentId.VIEW_SMART_ASSISTANT,
         "智能助手",

@@ -42,6 +42,8 @@ def test_workspace_shell_navigation_reuses_pages_and_emits_existing_intent() -> 
     shell.addTab(first, "工作台")
     shell.addTab(second, "ParaTranz 管理")
     shell.addTab(start, "开始")
+    nexus = QWidget()
+    shell.addTab(nexus, "Nexus Mods")
     emitted: list[str] = []
     start_requests: list[bool] = []
     shell.intent_requested.connect(emitted.append)
@@ -69,13 +71,15 @@ def test_workspace_shell_navigation_reuses_pages_and_emits_existing_intent() -> 
     assert shell.widget(2) is start
     assert emitted == [IntentId.SETTINGS_APPEARANCE.value]
     assert all(not button.icon().isNull() for button in shell.navigation.findChildren(QToolButton))
-    assert [button.text() for button in page_buttons] == ["开始", "工作台", "ParaTranz"]
+    assert [button.text() for button in page_buttons] == ["开始", "工作台", "ParaTranz", "Nexus Mods"]
+    page_buttons[3].click()
+    assert shell.pages.currentWidget() is nexus and page_buttons[3].isChecked()
     shell.close()
 
 
 def test_navigation_current_page_uses_page_ids_instead_of_visual_order() -> None:
     navigation = NavigationRail()
-    start, workbench, paratranz = navigation._page_buttons
+    start, workbench, paratranz, nexus = navigation._page_buttons
 
     assert workbench.isChecked()
 
@@ -87,6 +91,8 @@ def test_navigation_current_page_uses_page_ids_instead_of_visual_order() -> None
 
     navigation.set_current_page(99)
     assert paratranz.isChecked()
+    navigation.set_current_page(3)
+    assert nexus.isChecked()
     navigation.close()
 
 

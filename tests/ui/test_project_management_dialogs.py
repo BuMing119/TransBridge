@@ -77,6 +77,23 @@ class _Transfer:
         return True
 
 
+def test_project_properties_nexus_binding_only_targets_the_original_project(app):
+    context = _Context()
+    dispatched = []
+    properties = ProjectPropertiesDialog(
+        None, context, dispatch=dispatched.append, availability=lambda _: SimpleNamespace(enabled=True, reason=None)
+    )
+    try:
+        properties._nexus.click()
+        context.active_project_id = "another"
+        context.project_changed.emit()
+        assert not properties._nexus.isEnabled()
+        properties._nexus.click()
+        assert dispatched == [IntentId.NEXUS_BIND]
+    finally:
+        properties.close()
+
+
 def test_version_list_dispatches_existing_commands_and_refreshes_on_projection(app):
     context = _Context()
     dispatched = []

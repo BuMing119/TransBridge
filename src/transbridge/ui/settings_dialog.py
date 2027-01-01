@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from transbridge.config.nexus import NexusConfig
 from transbridge.config.text_encoding import TextEncodingDefaults
 from transbridge.config.ui_preferences import DEFAULT_THEME_ID, ThemeMode
 
@@ -64,6 +65,7 @@ class SettingsDialog(QDialog):
         initial_section: SettingsSection | str = SettingsSection.APPEARANCE,
         llm_config: object | None = None,
         paratranz_config: object | None = None,
+        nexus_config: NexusConfig | None = None,
         reload_llm: Callable[[], object] | None = None,
         on_paratranz_saved: Callable[[object], None] | None = None,
         task_result_preferences=None,
@@ -89,6 +91,7 @@ class SettingsDialog(QDialog):
         self._config_draft = SettingsConfigDraft(
             llm_config,
             paratranz_config,
+            nexus_config=nexus_config,
             reload_llm=reload_llm,
             on_paratranz_saved=on_paratranz_saved,
         )
@@ -146,6 +149,17 @@ class SettingsDialog(QDialog):
         self.set_draft(ThemePreference(ThemeMode.SYSTEM, DEFAULT_THEME_ID))
 
     def apply_draft(self) -> bool:
+        if self.current_section is SettingsSection.NEXUS:
+            # A Nexus connection must remain usable without valid AI or ParaTranz settings.
+            page = self._settings_pages[SettingsSection.NEXUS]
+            page.apply_to_draft()
+            result = self._config_draft.save_nexus()
+            if not result.saved:
+                self._show_notice(result.message, error=True)
+                return False
+            page.refresh_account()
+            self._show_notice(result.message or "Nexus Mods 设置已保存。", error=bool(result.message))
+            return True
         encoding_page = self._settings_pages[SettingsSection.TEXT_ENCODING]
         if self.current_section is SettingsSection.TEXT_ENCODING and encoding_page.dirty:
             if not self._save_text_encodings():
@@ -165,6 +179,10 @@ class SettingsDialog(QDialog):
         service_result = self._config_draft.save()
         if not service_result.saved:
             self._show_notice(self._tr(service_result.message or "无法保存服务设置，请检查后重试。"), error=True)
+            return False
+        if service_result.message:
+            self._settings_pages[SettingsSection.NEXUS].refresh_account()
+            self._show_notice(service_result.message, error=True)
             return False
 
         previous_active = self._active_preference()
@@ -281,6 +299,7 @@ class SettingsDialog(QDialog):
             self._state.needs_apply
             or self._config_draft.has_llm
             or self._config_draft.has_paratranz
+            or self._config_draft.nexus is not None
             or self._task_result_preferences is not None
             or self._settings_pages[SettingsSection.TEXT_ENCODING].dirty
             or bool(getattr(dictionary_page, "dirty", False))

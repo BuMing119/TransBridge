@@ -40,6 +40,11 @@ class WriteScope:
     current: Callable[[], bool]
     previous: JobRef | None = None
     paths: tuple[str, ...] = ()
+    saved: bool = False
+
+    def export_current(self) -> bool:
+        """Only saved translations can be identified by the project catalog."""
+        return self.saved and not getattr(self.context, "dirty", False) and self.current()
 
     @classmethod
     def capture(cls, context, context_factory):
@@ -56,7 +61,7 @@ class WriteScope:
                 active.permissions,
             ) == (request.owner_id, request.project_id, request.variant_id, request.session_id, request.permissions)
 
-        return cls(context, current)
+        return cls(context, current, saved=not getattr(context, "dirty", False))
 
 
 def target_fingerprints(checked):
@@ -131,7 +136,7 @@ def _subset(draft, checked, refs):
 
 def submit_batch(adapter, owner, draft, preflight, task: OperationTaskRequest, checked):
     scope = draft.write_scope
-    task = replace(task, independent_members=True)
+    task = replace(task, independent_members=True, export_current=scope.export_current if scope else None)
     if scope is None or not draft.is_batch:
         return adapter.submit(task, owner)
     if scope.previous is not None and tuple(path for path, _ in target_fingerprints(checked)) != scope.paths:

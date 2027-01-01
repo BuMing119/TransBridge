@@ -133,6 +133,7 @@ class NavigationRail(QFrame):
         self._add_page(primary_layout, "开始", "home", 2)
         self._add_page(primary_layout, "工作台", "layout-dashboard", 0)
         self._paratranz_button = self._add_page(primary_layout, "ParaTranz", "paratranz", 1)
+        self._add_page(primary_layout, "Nexus Mods", "package", 3)
         layout.addLayout(primary_layout)
         layout.addStretch(1)
 
@@ -175,6 +176,7 @@ class NavigationRail(QFrame):
         identity = QVBoxLayout()
         identity.setSpacing(0)
         self._user_name = QLabel("本地用户", self._user_panel)
+        self._user_name.setTextFormat(Qt.TextFormat.PlainText)
         self._user_name.setAccessibleName("当前用户")
         self._user_name.setMaximumWidth(82)
         presence = QHBoxLayout()
@@ -208,6 +210,10 @@ class NavigationRail(QFrame):
         self._provider_action.setProperty("tbAccountProvider", "paratranz")
         self._provider_action.setToolTip("配置 ParaTranz 连接")
         self._provider_action.triggered.connect(self._open_paratranz_account)
+        self._nexus_action = self._account_menu.addAction("Nexus Mods · 未连接")
+        self._nexus_action.setProperty("tbAccountProvider", "nexus")
+        self._nexus_action.setToolTip("连接 Nexus Mods 账号，设置下载和打包目录")
+        self._nexus_action.triggered.connect(lambda: self.intent_requested.emit(IntentId.SETTINGS_NEXUS.value))
         self._account_menu.addSeparator()
         self._manage_services_action = self._account_menu.addAction("服务与 API 配置…")
         self._manage_services_action.setToolTip("配置当前可用的服务连接")
@@ -270,21 +276,27 @@ class NavigationRail(QFrame):
     def set_update_checking(self, checking: bool) -> None:
         self._update_button.set_checking(checking)
 
-    def set_user(self, user: dict | None) -> None:
+    def set_user(self, user: dict | None, *, nexus_name: str = "") -> None:
+        nexus_label = QFontMetrics(self._account_menu.font()).elidedText(
+            nexus_name or "未连接", Qt.TextElideMode.ElideRight, 190
+        )
+        self._nexus_action.setText(f"Nexus Mods · {nexus_label.replace('&', '&&')}")
         if not user:
-            label = "连接 ParaTranz" if self._in_header else "本地用户"
-            self._user_name.setText(label)
+            label = nexus_name or ("账户与服务" if self._in_header else "本地用户")
+            self._user_name.setText(
+                QFontMetrics(self._user_name.font()).elidedText(label, Qt.TextElideMode.ElideRight, 82)
+            )
             self._user_name.setToolTip(label)
-            self._user_state.setText("本地模式")
-            self._presence_dot.setProperty("tbConnectionState", "local")
-            self._user_state.setAccessibleDescription("当前未连接 ParaTranz")
+            self._user_state.setText("Nexus Mods" if nexus_name else "本地模式")
+            self._presence_dot.setProperty("tbConnectionState", "online" if nexus_name else "local")
+            self._user_state.setAccessibleDescription("Nexus Mods 已配置" if nexus_name else "当前未连接服务")
             self._provider_action.setText("ParaTranz · 未连接")
             self._provider_action.setToolTip("配置 ParaTranz 连接")
             self._paratranz_connected = False
             if self._in_header:
-                self._user_panel.setAccessibleName("连接 ParaTranz 账号")
-                self._account_hint.hide()
-            self._set_avatar_fallback("本地用户")
+                self._user_panel.setAccessibleName(f"Nexus Mods 账号 · {nexus_name}" if nexus_name else "账户与服务")
+                self._account_hint.setVisible(not self._avatar.isHidden())
+            self._set_avatar_fallback(nexus_name or "本地用户")
             self._refresh_dynamic_style(self._presence_dot)
             return
         name = user.get("nickname") or user.get("username") or "已登录"
@@ -314,9 +326,6 @@ class NavigationRail(QFrame):
             self._apply_avatar_payload(bytes(payload))
 
     def _show_account_menu(self) -> None:
-        if self._in_header and not self._paratranz_connected:
-            self.account_connection_requested.emit()
-            return
         menu_size = self._account_menu.sizeHint()
         offset = (
             QPoint(self._user_panel.width() - menu_size.width(), self._user_panel.height())
@@ -339,7 +348,7 @@ class NavigationRail(QFrame):
 
     def set_compact_account(self, compact: bool) -> None:
         self._avatar.setVisible(not compact)
-        self._account_hint.setVisible(not compact and self._paratranz_connected)
+        self._account_hint.setVisible(not compact)
         self._user_panel.updateGeometry()
 
     def _release_mouse_account_focus(self) -> None:
@@ -358,6 +367,9 @@ class NavigationRail(QFrame):
         self._refresh_dynamic_style(self._user_panel)
 
     def _open_paratranz_account(self) -> None:
+        if self._in_header and not self._paratranz_connected:
+            self.account_connection_requested.emit()
+            return
         intent = IntentId.SETTINGS_ACCOUNT if self._paratranz_connected else IntentId.SETTINGS_SERVICES
         self.intent_requested.emit(intent.value)
 

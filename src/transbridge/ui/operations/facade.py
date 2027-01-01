@@ -116,6 +116,7 @@ class OperationPlanFacade:
         dialog_factories: Mapping[OperationKind, Callable[[object, object, object | None], object]] | None = None,
         execution_result_reader: Callable[[JobRef, OwnerRef], OperationResult | None] | None = None,
         operation_tasks=None,
+        result_action=None,
         parent=None,
         write_encodings=None,
     ) -> None:
@@ -123,6 +124,7 @@ class OperationPlanFacade:
         self._runtime_context = runtime_context
         self._execution_result_reader = execution_result_reader
         self._operation_tasks = operation_tasks
+        self._result_action = result_action
         self._retry_windows = {}
         self._dialog_parent = parent
         self._write_encodings = write_encodings
@@ -314,6 +316,11 @@ class OperationPlanFacade:
             return False
         state = self._operation_tasks.result_state(ref, actor)
         return state is not None and state.kind is OperationKind.WRITE and state.retry_failed_enabled
+
+    def result_action(self, ref: JobRef, actor: OwnerRef):
+        if self._result_action is not None:
+            return self._result_action(ref, actor)
+        return None
 
     def retry_write(self, ref: JobRef, actor: OwnerRef):
         if not self.can_retry_write(ref, actor):

@@ -29,6 +29,8 @@ __all__ = ["AppContext", "CollectionSlot"]
 
 if TYPE_CHECKING:
     from transbridge.application.projections import ProjectionSnapshot, ProjectionStore
+    from transbridge.application.projects.nexus_binding import NexusBindingCommands, NexusProjectBinding
+    from transbridge.application.tools.nexus_status import NexusStatusQuery
     from transbridge.persistence.v2.ids import VariantRef
     from transbridge.persistence.workspace import WorkspaceState
 
@@ -48,6 +50,7 @@ class AppContext(QObject):
     project_changed = pyqtSignal()  # 翻译项目/Variant 目录投影变动
     text_encodings_changed = pyqtSignal()  # 当前工程文本语言与编码变动
     paratranz_binding_changed = pyqtSignal(object)  # 当前本地工程的 ParaTranz 绑定投影
+    nexus_binding_changed = pyqtSignal(object)
     variant_changed = pyqtSignal(str)  # 旧模式为名称，V2 模式为稳定 Variant ID
     dirty_changed = pyqtSignal()  # 版本数据被修改（触发自动保存防抖）
     # Story 03: ViewModel 扩展
@@ -66,6 +69,7 @@ class AppContext(QObject):
         dictionary_preferences=None,
         dictionary_base_dir=None,
         project_remote_bindings=None,
+        nexus_commands: NexusBindingCommands | None = None,
         runtime_context=None,
         effective_terminology_factory=None,
         terminology_profile_service_factory=None,
@@ -73,6 +77,7 @@ class AppContext(QObject):
         task_result_preferences_provider=None,
         project_catalog=None,
         task_store=None,
+        nexus_status: NexusStatusQuery | None = None,
     ):
         super().__init__(parent)
         self._browsing = ParaTranzBrowsingState(ParatranzConfig.create_or_load())
@@ -106,6 +111,7 @@ class AppContext(QObject):
         )
         self.dictionary_base_dir = dictionary_base_dir
         self._project_remote_bindings = project_remote_bindings
+        self.nexus_commands = nexus_commands
         self._runtime_context = runtime_context
         self._effective_terminology_factory = effective_terminology_factory
         self._terminology_profile_service_factory = terminology_profile_service_factory
@@ -115,6 +121,7 @@ class AppContext(QObject):
         self.prepare_opened_source_view = opened_source
         self.project_catalog = project_catalog
         self.task_store = task_store
+        self.nexus_status = nexus_status
         self.__init_safe_mutate()
         self._project_view = ProjectViewBinding(self, project_projection)
         self._project_view.start()
@@ -450,6 +457,10 @@ class AppContext(QObject):
     @property
     def variant_revision(self) -> int | None:
         return self._project_view.state.variant_revision
+
+    @property
+    def nexus_binding(self) -> NexusProjectBinding | None:
+        return self._project_view.state.nexus_binding
 
     @property
     def paratranz_binding(self) -> dict[str, object] | None:

@@ -11,6 +11,7 @@ from PyQt6.QtCore import QThread
 
 from transbridge.application.contracts import DomainError, ErrorCategory, OperationResult
 from transbridge.application.projections.models import DeferredProjectRows, copy_projection_value
+from transbridge.application.projects.nexus_binding import NexusProjectBinding
 from transbridge.application.projects.source_content import source_content_identity
 from transbridge.ui.entry_projection import EntryProjectionUpdate, prepare_projected_entries, sync_projected_entries
 from transbridge.ui.project_labels import project_entry_labels
@@ -34,6 +35,7 @@ class ProjectViewState:
     variants: tuple[dict, ...] = ()
     variant_id: str | None = None
     binding: dict | None = None
+    nexus_binding: NexusProjectBinding | None = None
     label_library: dict = field(default_factory=dict)
     entry_labels: dict = field(default_factory=dict)
     exact_labels: dict = field(default_factory=dict)
@@ -47,6 +49,7 @@ class ProjectViewState:
             return cls()
         values = snapshot.values
         binding = copy_projection_value(values.get("paratranz_binding"))
+        nexus = copy_projection_value(values.get("nexus_binding"))
         if isinstance(binding, dict):
             int(binding["project_id"])
         rows = values.get("entries", ())
@@ -64,6 +67,7 @@ class ProjectViewState:
             variants=tuple(copy_projection_value(item) for item in values.get("variants", ())),
             variant_id=_optional(values.get("variant_id") or values.get("active_variant_id"), str),
             binding=None if not isinstance(binding, dict) else binding,
+            nexus_binding=None if nexus is None else NexusProjectBinding.from_mapping(nexus),
             label_library={
                 str(key): copy_projection_value(value) for key, value in (values.get("label_library") or {}).items()
             },
@@ -418,6 +422,8 @@ class ProjectViewBinding:
             context.variant_changed.emit(state.variant_id)
         if old.binding != state.binding:
             context.paratranz_binding_changed.emit(context.paratranz_binding)
+        if old.nexus_binding != state.nexus_binding:
+            context.nexus_binding_changed.emit(state.nexus_binding)
         if entries_changed and not self.installing and (paged or context.collection is not previous_collection):
             context.collection_changed.emit(context.collection)
 

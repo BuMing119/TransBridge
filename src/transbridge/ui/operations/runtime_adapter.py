@@ -70,6 +70,7 @@ class OperationTaskRequest:
     input_current: Callable[[], bool] | None = None
     previous_run_id: str | None = None
     independent_members: bool = False
+    export_current: Callable[[], bool] | None = None
 
     def __post_init__(self) -> None:
         if len(self.request_digest) != 64:
@@ -130,6 +131,12 @@ class OperationTaskAdapter:
         self._runtime.get(ref, actor)
         with self._lock:
             return self._results.get(ref.run_id)
+
+    def export_current(self, ref: JobRef, actor: OwnerRef) -> bool:
+        self._runtime.get(ref, actor)
+        with self._lock:
+            request = self._requests.get(ref.run_id)
+        return bool(request and request.export_current and request.export_current())
 
     def result_state(self, ref: JobRef, actor: OwnerRef) -> OperationResultActionState | None:
         snapshot = self._runtime.get(ref, actor)

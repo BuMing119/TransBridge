@@ -32,6 +32,7 @@ from .drop_controller import ShellDropController
 from .intent_router import IntentDispatchResult, IntentRouter
 from .log_folder import open_log_folder
 from .menu_builder import MenuCallbacks, MenuHandles
+from .nexus_actions import register_nexus_actions
 from .overlay_geometry import workspace_overlay_rect
 from .task_center import TaskCenterController, TaskCenterPanel
 
@@ -109,6 +110,8 @@ class ShellIntentComposition:
             manage_variants=callback(IntentId.PROJECT_VARIANT_MANAGE),
             manage_history=callback(IntentId.PROJECT_SNAPSHOT_MANAGE),
             open_project_properties=callback(IntentId.PROJECT_PROPERTIES),
+            dispatch_nexus=self.dispatch,
+            nexus_availability=self.router.availability,
             exit_app=callback(IntentId.APP_EXIT),
         )
 
@@ -312,6 +315,13 @@ class ShellIntentComposition:
             availability=self._has_collection,
         )
         register(IntentId.PUBLISH_FOMOD, self._open_fomod)
+        register_nexus_actions(
+            self.router,
+            show_page=lambda key: host.show_nexus(key),
+            coordinator=lambda: host.nexus_coordinator,
+            settings=lambda: host.tool_windows.show_nexus_settings(),
+            has_project=self._has_project,
+        )
         register(IntentId.WORKBENCH_MANAGE, self._manage_content, availability=self._has_project)
         register(
             IntentId.WORKBENCH_CONTENT_PREPARE,

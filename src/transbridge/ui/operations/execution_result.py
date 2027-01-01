@@ -23,7 +23,12 @@ _REASONS = {
     "WRITE_DENIED": "无法写入输出位置，请检查文件权限或选择其他位置。",
     "FIDELITY_MISMATCH": "写出的内容与预期不符，请检查输出文件。",
     "ROLLBACK_FAILED": "恢复旧文件失败，请保留恢复目录。",
-    "FOMOD_CHECK_FAILED": "归档检查未完整完成。",
+    "FOMOD_CHECK_FAILED": "未能检查完安装包。",
+    "FOMOD_REVIEW_STALE": "安装包、打包内容或语言已更改，请重新预览。",
+    "FOMOD_INPUT_CHANGED": "安装包已更改，请重新选择文件。",
+    "FOMOD_XML_PARSE_FAILED": "无法读取新版安装界面，请检查 XML 文件是否完整。",
+    "FOMOD_ROOT_CONFIRMATION_REQUIRED": "发现多个安装目录，请检查压缩包内的文件夹。",
+    "FOMOD_HISTORY_SAVE_FAILED": "未能保存翻译记录，关闭窗口后无法再查看本次翻译。",
     "WRITE_BATCH_INCOMPLETE": "部分文件未能导出，请核对文件列表。",
 }
 _OBJECT_LABELS = {
@@ -63,6 +68,10 @@ def execution_receipt(
         details.extend(item.code for item in activity.diagnostic_refs)
     else:
         value = result.value if isinstance(result.value, dict) else {}
+        if status in {"completed", "partial"} and value.get("fomod_summary"):
+            if status == "completed":
+                lines.clear()
+            lines.append(value["fomod_summary"])
         report = value.get("transfer_report")
         if isinstance(report, dict):
             if status == "completed" and show_transfer_counts:

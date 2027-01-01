@@ -5,7 +5,7 @@ import sys
 
 from PyQt6.QtCore import QPoint, pyqtSignal
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QDialog, QGroupBox
+from PyQt6.QtWidgets import QDialog
 import pytest
 
 from tests.ui.responsive_layout_support import apply_layout_font, settle_layout, themed_layout_app as themed_layout_app
@@ -42,14 +42,15 @@ def panel(layout_app):
 
 
 def test_first_step_exposes_common_inputs_and_explains_disabled_action(panel):
-    assert all(group.property("tbTaskPanel") for group in panel.findChildren(QGroupBox))
+    assert panel._archive_drop.isVisible() and panel._archive_drop.acceptDrops()
     assert panel._advanced_body.property("tbComponentKind") == "card"
-    assert panel._new_edit.isVisible() and panel._old_edit.isVisible() and panel._out_edit.isVisible()
+    assert panel._out_edit.isVisible() and not panel._old_edit.isVisible()
+    assert panel._form_scroll.verticalScrollBar().maximum() == 0
     assert panel._advanced_body.isHidden()
     assert panel._result_group.isHidden()
     assert not panel._run_btn.isEnabled()
-    assert panel._ready_hint.isVisible() and "新版" in panel._ready_hint.text()
-    assert "检查" in panel._run_btn.text()
+    assert not panel._ready_hint.isVisible()
+    assert panel._run_btn.text() == "开始翻译"
 
 
 def test_typing_source_suggests_output_and_preserves_manual_destination(panel):
@@ -57,12 +58,12 @@ def test_typing_source_suggests_output_and_preserves_manual_destination(panel):
     assert Path(panel._out_edit.text()).name == "new-translated.zip"
     assert panel._run_btn.isEnabled()
     assert panel._ready_hint.isHidden() and not panel._ready_hint.text()
-    assert panel._run_btn.toolTip() == "下一步检查输入与输出，确认后才会开始构建。"
+    assert panel._run_btn.toolTip() == "另存为汉化包，原文件保持不变"
     panel._out_edit.clear()
-    assert panel._ready_hint.isVisible() and panel._ready_hint.text() == "请指定输出位置。"
+    assert panel._ready_hint.isVisible() and panel._ready_hint.text() == "请选择保存位置"
     panel._new_edit.clear()
     assert not panel._out_edit.text() and not panel._run_btn.isEnabled()
-    assert panel._ready_hint.isVisible() and panel._ready_hint.text() == "请选择新版安装包。"
+    assert panel._archive_drop.isVisible() and not panel._ready_hint.isVisible()
     panel._new_edit.setText("D:/fixtures/new.zip")
     panel._out_edit.setText("D:/chosen/manual.zip")
     panel._fmt_combo.setCurrentIndex(1)
@@ -91,7 +92,7 @@ def test_keyboard_path_entry_handles_incomplete_drive_and_preserves_manual_outpu
 
 def test_collapsing_advanced_rules_keeps_them_in_the_reviewed_plan(panel):
     panel._advanced_toggle.click()
-    assert panel._advanced_body.isVisible() and panel._advanced_body.accessibleName() == "高级过滤规则"
+    assert panel._advanced_body.isVisible() and panel._advanced_body.accessibleName() == "选择打包内容"
     panel._keep_ext_edit.setText("dds, wav")
     panel._strip_ext_edit.setText("wav")
     before = panel._collect_rules()
@@ -99,7 +100,7 @@ def test_collapsing_advanced_rules_keeps_them_in_the_reviewed_plan(panel):
     assert panel._advanced_body.isHidden()
     assert panel._collect_rules() == before
     assert ".dds" in before.keep_exts and ".wav" in before.strip_exts
-    assert "额外保留 2" in panel._filter_summary.text()
+    assert "自定义 2 种文件" in panel._filter_summary.text()
     panel.prefill_new_archive("D:/fixtures/new.zip")
     panel._run_btn.click()
     draft, rules = panel._operation_plan_facade.calls[0]
@@ -109,8 +110,8 @@ def test_collapsing_advanced_rules_keeps_them_in_the_reviewed_plan(panel):
     assert not panel._run_btn.isEnabled()
     assert not panel._form_body.isEnabled()
     assert panel._result_group.isVisible()
-    assert "尚未开始" in panel._result_text.toPlainText()
-    assert panel._ready_hint.isVisible() and "确认窗口" in panel._ready_hint.text()
+    assert "正在检查文件" in panel._result_text.toPlainText()
+    assert panel._ready_hint.isHidden()
     panel._plan_dialog.reject()
     assert panel._run_btn.isEnabled()
     assert panel._form_body.isEnabled()
@@ -138,14 +139,13 @@ def test_advanced_rules_and_results_do_not_push_actions_outside_window(panel, la
         assert panel._form_scroll.viewport().rect().contains(rectangle)
 
 
-def test_editing_after_failure_marks_existing_result_as_previous_attempt(panel):
+def test_editing_after_failure_clears_the_previous_error(panel):
     panel.prefill_new_archive("D:/fixtures/new.zip")
     panel._on_failed("归档损坏")
     assert panel._result_group.isVisible()
     assert "归档损坏" in panel._result_text.toPlainText()
-    assert panel._ready_hint.isVisible() and "构建未完成" in panel._ready_hint.text()
+    assert panel._result_title.text() == "未能完成"
     panel._new_edit.setText("D:/fixtures/replacement.zip")
-    assert panel._result_title.text() == "上次执行结果"
-    assert "归档损坏" in panel._result_text.toPlainText()
+    assert not panel._result_group.isVisible()
     assert panel._run_btn.isEnabled()
     assert panel._ready_hint.isHidden() and not panel._ready_hint.text()

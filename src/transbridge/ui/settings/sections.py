@@ -11,6 +11,7 @@ class SettingsSection(StrEnum):
     AI_SERVICE = "ai_service"
     EMBEDDING = "embedding"
     PARATRANZ = "paratranz"
+    NEXUS = "nexus"
     AI_DEFAULTS = "ai_defaults"
     TERMINOLOGY = "terminology"
     DICTIONARY = "dictionary"
@@ -55,6 +56,7 @@ SECTION_LABELS: tuple[tuple[SettingsSection, str], ...] = (
     (SettingsSection.AI_SERVICE, "AI 服务"),
     (SettingsSection.EMBEDDING, "Embedding 与语义检索"),
     (SettingsSection.PARATRANZ, "ParaTranz"),
+    (SettingsSection.NEXUS, "Nexus Mods"),
     (SettingsSection.AI_DEFAULTS, "AI 默认参数"),
     (SettingsSection.TERMINOLOGY, "术语库"),
     (SettingsSection.DICTIONARY, "翻译词典"),

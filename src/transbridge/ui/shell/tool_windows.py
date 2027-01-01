@@ -96,6 +96,9 @@ class ToolWindows:
 
         self.show_ui_settings("paratranz")
 
+    def show_nexus_settings(self) -> None:
+        self.show_ui_settings("nexus")
+
     def show_ui_settings(
         self, initial_section: str = "appearance", *, on_verified=None, on_verification_finished=None
     ) -> None:
@@ -113,8 +116,11 @@ class ToolWindows:
         paratranz_config = None if context is None else context.config
         runtime = getattr(self._host, "app_runtime", None)
         task_result_preferences = None
+        nexus_config = None
         warnings = []
         if runtime is not None:
+            if "nexus_config" in runtime.use_cases.names():
+                nexus_config = runtime.use_cases.resolve("nexus_config")
             try:
                 task_result_preferences = runtime.use_cases.resolve("task_result_preferences")
             except Exception:
@@ -146,6 +152,7 @@ class ToolWindows:
             initial_section=initial_section,
             llm_config=llm_config,
             paratranz_config=paratranz_config,
+            nexus_config=nexus_config,
             reload_llm=LLMConfig.load_from_file,
             on_paratranz_saved=paratranz_saved,
             task_result_preferences=task_result_preferences,
@@ -171,7 +178,7 @@ class ToolWindows:
             if on_verified is not None and result == QDialog.DialogCode.Accepted and context.config is saved_connection:
                 self.load_current_user(on_verified=on_verified, on_verification_finished=on_verification_finished)
                 return
-            if not context.current_user:
+            if not context.current_user and (initial_section != "nexus" or saved_connection is not None):
                 self.load_current_user()
         if on_verification_finished is not None:
             on_verification_finished()

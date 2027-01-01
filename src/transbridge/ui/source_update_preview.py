@@ -36,6 +36,8 @@ class SourceUpdatePreview(QWidget):
         count = len(preview.differences)
         self.summary.setText(
             f"将更新 {count} 个来源，涉及全部 {preview.variant_count} 个翻译版本。\n"
+            f"未变 {sum(item.unchanged for item in preview.differences)} · "
+            f"新增 {sum(item.added for item in preview.differences)} · "
             f"原文变化 {sum(item.changed for item in preview.differences)} · "
             f"无法核验 {sum(item.unverified for item in preview.differences)} · "
             f"移除 {sum(item.removed for item in preview.differences)}"

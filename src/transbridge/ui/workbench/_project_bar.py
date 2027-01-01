@@ -57,6 +57,7 @@ class ProjectBar(QWidget):
         self._workflow_presenter = WorkbenchWorkflowPresenter()
         self._save_presenter = SaveStatePresenter()
         self.configuration_action: QAction | None = None
+        self.nexus_menu: QMenu | None = None
         self._hierarchy_state = self._workflow_presenter.hierarchy(
             project_id=None,
             project_name=None,
@@ -203,6 +204,8 @@ class ProjectBar(QWidget):
         menu.addSeparator()
         if self.configuration_action is not None:
             menu.addAction(self.configuration_action)
+        if self.nexus_menu is not None:
+            menu.addMenu(self.nexus_menu)
         versions = menu.addMenu("管理翻译版本")
         versions.setEnabled(bool(self._ctx.active_variant_id))
         self._populate_variant_menu(versions)

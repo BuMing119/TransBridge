@@ -20,7 +20,7 @@ from transbridge.ui.foundation.components import ElidedLabel
 from transbridge.ui.foundation.tabler_icons import tabler_icon
 
 
-class _CreationButton(QPushButton):
+class CreationButton(QPushButton):
     """Keep normal button activation and focus with an optional detail line."""
 
     def __init__(self, title: str, detail: str, glyph: str, parent: QWidget, *, drop: bool = False) -> None:
@@ -100,10 +100,10 @@ class StartCreationPanel(QWidget):
         heading = QLabel("新建工程", self)
         heading.setObjectName("startCreationHeading")
         layout.addWidget(heading)
-        self.new_from_file = _CreationButton("从文件新建工程", "导入 .esp / .esm / .esl 文件", "file-plus", self)
-        self.empty_button = _CreationButton("创建空工程", "", "plus", self)
+        self.new_from_file = CreationButton("从文件新建工程", "导入 .esp / .esm / .esl 文件", "file-plus", self)
+        self.empty_button = CreationButton("创建空工程", "", "plus", self)
         self.empty_button.setAccessibleDescription("创建空工程，稍后添加翻译文件")
-        self.drop_button = _CreationButton(
+        self.drop_button = CreationButton(
             "拖放插件文件到此处", "支持 .esp / .esm / .esl", "cloud-upload", self, drop=True
         )
         self.new_from_file.clicked.connect(self.choose_plugin_requested)

@@ -162,6 +162,18 @@ def test_retry_guidance_opens_task_center_without_submitting_a_task(desktop):
     assert desktop.runtime.tasks.list(desktop.actor) == before
 
 
+@pytest.mark.parametrize("failed", [True, False])
+def test_nexus_publication_opens_account_scoped_journal_without_replay(desktop, failed):
+    desktop.host.nexus_coordinator = Mock()
+    ref, item = _record(desktop, kind="nexus.release", failed=failed)
+    tasks = desktop.runtime.tasks.list(desktop.actor)
+    panel = _panel(desktop, ref.run_id)
+    assert item.available_actions.open_result and not item.available_actions.retry
+    panel._open_result.click()
+    desktop.host.nexus_coordinator.show_history.assert_called_once_with(run_id=ref.run_id)
+    assert desktop.runtime.tasks.list(desktop.actor) == tasks
+
+
 @pytest.mark.parametrize("kind,available", [("operation.fomod", True), ("operation.write", False)])
 def test_archive_preparation_does_not_require_an_active_translation_collection(desktop, kind, available):
     desktop.host.context.collection = None

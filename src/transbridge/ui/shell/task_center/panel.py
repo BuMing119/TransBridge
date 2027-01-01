@@ -42,6 +42,12 @@ def _state_label(value) -> str:
 
 def _activity_label(state) -> str:
     label = _state_label("partial" if has_partial_outcome(state.state, state.progress) else state.state.value)
+    if state.job_type.startswith("nexus.") and not state.is_terminal:
+        progress = dict(state.progress)
+        if stage := progress.get("stage"):
+            label += f" · {stage}"
+            if progress.get("total"):
+                label += f" {progress['current']}/{progress['total']}"
     if state.job_type == AGENT_JOB_TYPE:
         progress = dict(state.progress)
         for key, name in (("complete", "完整读取"), ("partial", "部分读取"), ("unread", "未读")):

@@ -70,5 +70,6 @@ def test_result_status_is_visible_text_and_accessible_semantic_state(qapp) -> No
     panel._on_failed("archive invalid")
     assert panel._result_text.property("tbStatusId") == "failed"
     assert panel._result_text.property("tbSemanticState") == "error"
-    assert "执行失败" in panel._result_text.toPlainText()
+    assert panel._result_title.text() == "未能完成"
+    assert panel._result_text.toPlainText() == "archive invalid"
     panel.close()

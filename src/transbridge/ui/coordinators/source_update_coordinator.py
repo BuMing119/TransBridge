@@ -3,24 +3,37 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from uuid import uuid4
 
-from PyQt6.QtWidgets import QMessageBox
+from PyQt6.QtWidgets import QDialog, QMessageBox
 
 from transbridge.application.projects.source_input_candidates import collect_input_files
+from transbridge.application.projects.source_update_models import BatchSourceUpdatePreview, SourceUpdateTarget
 from transbridge.ui.project_feedback import project_failure
 from transbridge.ui.source_update_dialog import SourceUpdateDialog
+
+
+@dataclass(frozen=True, slots=True)
+class SourcePackageFlow:
+    """Keep package selection outside the save/preview/commit lifecycle."""
+
+    make_dialog: Callable[[tuple[SourceUpdateTarget, ...], str], QDialog]
+    is_current: Callable[[], bool]
+    committed: Callable[[BatchSourceUpdatePreview], None]
+    refreshed: Callable[[], None]
 
 
 class SourceUpdateCoordinator:
     def __init__(self, host) -> None:
         self._host = host
         self._busy = False
-        self._dialog: SourceUpdateDialog | None = None
+        self._dialog: QDialog | None = None
         self._preview_token: str | None = None
+        self._package: SourcePackageFlow | None = None
 
-    def start_current(self) -> None:
+    def start_current(self, *, package: SourcePackageFlow | None = None) -> None:
         if not self._available():
             return
         context = self._context(self._host.context.active_project_id)
@@ -29,7 +42,7 @@ class SourceUpdateCoordinator:
             self._host.show_message("请先打开本地翻译工程。")
             return
         name = getattr(self._host.context, "project_name", None)
-        self._start(project_path, name or context.project_id, context, recovery=False)
+        self._start(project_path, name or context.project_id, context, recovery=False, package=package)
 
     def start_recovery(self, recovery) -> None:
         if not self._available():
@@ -64,15 +77,15 @@ class SourceUpdateCoordinator:
     def _service(self):
         return self._host.app_runtime.use_cases.resolve("project_source_updates")
 
-    def _start(self, path, name, context, *, recovery: bool) -> None:
+    def _start(self, path, name, context, *, recovery: bool, package=None) -> None:
         self._busy = True
         self._dispatch(
             lambda: self._service().list_sources(path, context),
             "正在读取工程来源…",
-            lambda result: self._choose(result, path, name, context, recovery=recovery),
+            lambda result: self._choose(result, path, name, context, recovery=recovery, package=package),
         )
 
-    def _choose(self, result, path, name, context, *, recovery: bool) -> None:
+    def _choose(self, result, path, name, context, *, recovery: bool, package=None) -> None:
         if not self._check(result):
             return
         sources = result.value
@@ -80,14 +93,26 @@ class SourceUpdateCoordinator:
             self._busy = False
             self._host.show_message("此工程没有可更新的源文件。")
             return
-        dialog = SourceUpdateDialog(sources, name or path, self._host)
+        if package is not None:
+            if not package.is_current():
+                self._error("工程或账号已更改，请重新选择原版。")
+                return
+            dialog = package.make_dialog(sources, name or path)
+            self._package = package
+        else:
+            dialog = SourceUpdateDialog(sources, name or path, self._host)
+            dialog.discovery_requested.connect(self._discover)
         self._dialog = dialog
-        dialog.discovery_requested.connect(self._discover)
-        dialog.preview_requested.connect(lambda pairs: self._prepare(path, pairs, context, recovery=recovery))
+        dialog.preview_requested.connect(
+            lambda pairs, adaptation=None: self._prepare(path, pairs, context, recovery=recovery, adaptation=adaptation)
+        )
         dialog.back_requested.connect(lambda token: self._back(token, context))
         dialog.commit_requested.connect(lambda token: self._commit(token, context, recovery=recovery))
         dialog.rejected.connect(lambda: self._close(context))
-        dialog.open()
+        if package:
+            dialog.show()
+        else:
+            dialog.open()
 
     def _discover(self, paths, directory) -> None:
         dialog = self._dialog
@@ -98,15 +123,22 @@ class SourceUpdateCoordinator:
             dialog.show_discovery,
         )
 
-    def _prepare(self, path, pairs, context, *, recovery: bool) -> None:
+    def _prepare(self, path, pairs, context, *, recovery: bool, adaptation=None) -> None:
+        if self._package and (adaptation is None or not self._package.is_current()):
+            self._error("工程或所选文件已更改，请重新核对文件。")
+            return
         self._dialog.set_busy(True, "正在准备差异预览…")
 
         def prepare(saved=True):
             if not saved:
                 self._error("工程尚未保存。请先完成保存，再预览差异。")
                 return
+            if self._package and not self._package.is_current():
+                self._error("工程或账号已更改，请重新选择原版。")
+                return
+            options = {"nexus_adaptation": adaptation} if adaptation is not None else {}
             self._dispatch(
-                lambda: self._service().prepare_batch(path, pairs, context),
+                lambda: self._service().prepare_batch(path, pairs, context, **options),
                 "正在比较所选来源和全部翻译版本…",
                 self._preview,
             )
@@ -128,6 +160,10 @@ class SourceUpdateCoordinator:
         self._dialog.show_pairing()
 
     def _commit(self, token, context, *, recovery: bool) -> None:
+        if self._package and (token != self._preview_token or not self._package.is_current()):
+            self._back(self._preview_token, context)
+            self._error("预览已失效，请重新选择原版并核对文件。")
+            return
         self._dialog.set_busy(True, "正在备份工程并更新全部翻译版本…")
         workbench_context = self._host.context
         view_token = None
@@ -164,6 +200,7 @@ class SourceUpdateCoordinator:
 
     def _close(self, context, *, accepted: bool = False) -> None:
         dialog, self._dialog = self._dialog, None
+        self._package = None
         token, self._preview_token = self._preview_token, None
         if token is not None:
             self._service().discard(token, context)
@@ -174,11 +211,14 @@ class SourceUpdateCoordinator:
             dialog.deleteLater()
 
     def _finish(self, value, context, *, recovery: bool, view_token=None) -> None:
+        package = self._package
+        preview = self._dialog.preview if package else None
         self._close(context, accepted=True)
         self._host.show_message(f"源文件已更新，全部版本已迁移。更新前备份：{value.backup_path}")
         active_id = self._host.context.active_project_id
         if (token := getattr(value, "active_token", None)) is not None:
-            self._host.project_coordinator.refresh_committed_sources(token, context, view_token=view_token)
+            options = {"on_finished": lambda ready: package.refreshed() if ready else None} if package else {}
+            self._host.project_coordinator.refresh_committed_sources(token, context, view_token=view_token, **options)
         elif not recovery or active_id in (None, context.project_id):
             self._host.project_coordinator.open_project_path(value.project_path)
         else:
@@ -188,6 +228,8 @@ class SourceUpdateCoordinator:
                 f"全部翻译版本已迁移。\n更新前备份：{value.backup_path}\n"
                 "可在恢复窗口点击“重新检查来源”打开更新后的工程。",
             )
+        if package:
+            package.committed(preview)
 
     def _dispatch(self, operation, message, callback, *, on_error=None, before_start=None) -> None:
         fail = on_error or self._error
@@ -216,4 +258,4 @@ class SourceUpdateCoordinator:
         QMessageBox.warning(self._host, "源文件更新未完成", message)
 
 
-__all__ = ["SourceUpdateCoordinator"]
+__all__ = ["SourcePackageFlow", "SourceUpdateCoordinator"]
