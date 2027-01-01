@@ -106,8 +106,8 @@ def test_filter_wait_and_capture_keeps_actual_view_revision():
     peer = Endpoint(
         HELLO,
         ("workbench.filter", {"id": "filter", "status": "pending"}),
-        ("history.status", {"id": "filter", "status": "completed", "view_revision": 44, "count": 3, "partial": True}),
-        ("context.capture_filtered", {"scope_id": "scope", "count": 3, "for_edit": False, "partial": True}),
+        ("history.status", {"id": "filter", "status": "completed", "view_revision": 44, "count": 3, "partial": False}),
+        ("context.capture_filtered", {"scope_id": "scope", "count": 3, "for_edit": False, "partial": False}),
         ("entries.scan", {"rows": [{"ref": "a"}, {"ref": "b"}], "cursor": "page"}),
         ("entries.close", {}),
         ("workbench.select", {"id": "select", "status": "completed", "view_revision": 45}),
@@ -119,9 +119,9 @@ def test_filter_wait_and_capture_keeps_actual_view_revision():
         with pytest.raises(tb.WorkbenchError, match="TIMEOUT"):
             op.wait(timeout=0)
         view = op.wait(timeout=10)
-        assert view.partial and view.count == 3
+        assert not view.partial and view.count == 3
         scope = app.context.capture_filtered(expected_view=view.view_revision)
-        assert scope.partial and scope.count == 3
+        assert not scope.partial and scope.count == 3
         refs = [row.ref for row in islice(scope.entries(), 2)]
         selected = workbench.select(refs, mode="replace", expected_view=view.view_revision).wait(timeout=10)
         with pytest.raises(tb.WorkbenchError, match="VIEW_CHANGED"):
@@ -130,6 +130,63 @@ def test_filter_wait_and_capture_keeps_actual_view_revision():
     assert peer.requests[4]["params"]["scope"] == "scope"
     assert peer.requests[6]["params"]["refs"] == ["a", "b"]
     assert peer.requests[7]["params"] == {"ref": "a", "select": False, "expected_view": 45}
+
+
+def test_task_catalog_and_wait_observe_only_the_started_task():
+    action = "fomod.analyze"
+    params = {"new_archive": "原版.zip"}
+    schema = {"type": "object", "required": ["new_archive"]}
+    running = {
+        "id": "job",
+        "action": action,
+        "status": "running",
+        "progress": "正在分析",
+        "result": None,
+        "error": None,
+    }
+    peer = Endpoint(
+        HELLO,
+        ("tasks.actions", {action: {"description": "分析", "parameters": schema, "write": False}}),
+        ("tasks.start", running),
+        ("tasks.status", {**running, "status": "completed", "result": {"status": "analysis"}}),
+    )
+    with _client(peer) as app:
+        actions = app.ops.tasks.actions()
+        assert isinstance(actions, tb.Record)
+        assert set(actions) == {action} and actions[action].parameters.required == ("new_archive",)
+        job = app.ops.tasks.start(action, params, operation_id="job")
+        assert isinstance(job, tb.Task) and (job.id, job.action, job.status) == ("job", action, "running")
+        assert job.progress == "正在分析" and job.result is None
+        with pytest.raises(tb.WorkbenchError, match="TIMEOUT"):
+            job.wait(timeout=0)
+        assert peer.requests[-1]["method"] == "tasks.start"
+        assert peer.requests[-1]["operation_id"] == "job"
+        assert peer.requests[-1]["params"] == {"action": action, "params": params}
+        result = job.wait()
+        assert result.status == "completed" and result.result.status == "analysis"
+        assert peer.requests[-1]["params"] == {"id": "job"}
+
+
+def test_task_cancel_has_an_independent_operation_id_and_failures_are_structured():
+    task = {"id": "job", "action": "nexus.check", "progress": "", "result": None, "error": None}
+    error = {"code": "LOGIN_REQUIRED", "message": "请先登录。"}
+    peer = Endpoint(
+        HELLO,
+        ("tasks.cancel", {**task, "status": "cancelled"}),
+        ("tasks.cancel", {**task, "status": "cancelled"}),
+        ("tasks.status", {**task, "status": "failed", "error": error}),
+    )
+    with _client(peer) as app:
+        assert app.ops.tasks.cancel("job").wait().status == "cancelled"
+        assert peer.requests[-1]["operation_id"] != "job"
+        assert app.ops.tasks.cancel("job", operation_id="stop").status == "cancelled"
+        assert peer.requests[-1]["operation_id"] == "stop"
+        failure = app.ops.tasks.status("job")
+        assert failure.status == "failed" and failure.error.code == error["code"]
+        with pytest.raises(tb.WorkbenchError, match="LOGIN_REQUIRED") as caught:
+            failure.wait()
+        assert caught.value.message == error["message"]
+        assert all(request["params"] == {"id": "job"} for request in peer.requests[1:])
 
 
 def test_publish_large_results_only_after_all_parts():
@@ -161,12 +218,40 @@ def test_publish_large_results_only_after_all_parts():
     assert interrupted.closed and interrupted.requests[-1]["method"] == "workbench.stage_results"
 
 
-def test_lost_proposal_response_is_recovered_by_status_only():
+def test_apply_and_undo_return_results_without_a_review_round_trip():
     peer = Endpoint(
         HELLO,
-        ("context.capture_selection", {"scope_id": "target", "count": 1, "for_edit": True, "partial": True}),
+        ("context.capture_selection", {"scope_id": "target", "count": 1, "for_edit": True, "partial": False}),
         ("entries.scan", {"rows": [{"ref": "a", "translation": "矮人遗迹"}], "cursor": None}),
-        ("translation.propose", BrokenPipeError()),
+        ("translation.apply", {"id": "edit", "status": "staged", "count": 1}),
+        ("history.undo", {"id": "inverse", "status": "staged", "count": 1}),
+    )
+    with _client(peer) as app:
+        target = app.context.capture_selection(at="current", for_edit=True)
+        (row,) = target.entries()
+        edit = app.ops.translation.apply(target, [tb.TranslationEdit(row.ref, "锻莫遗迹")], operation_id="edit")
+        assert (edit.id, edit.status, edit.count) == ("edit", "staged", 1)
+        undo = app.ops.history.undo(edit.id, operation_id="inverse")
+        assert (undo.id, undo.status, undo.count) == ("inverse", "staged", 1)
+    assert peer.requests[-1]["params"] == {"id": "edit"}
+    assert peer.requests[-1]["operation_id"] == "inverse"
+
+
+@pytest.mark.parametrize("code", ["TIMEOUT", "RECEIPT_PENDING"])
+def test_undo_exposes_the_generated_id_if_the_worker_cannot_confirm_the_result(code):
+    peer = Endpoint(HELLO, ("history.undo", tb.WorkbenchError(code)))
+    with _client(peer) as app, pytest.raises(tb.WorkbenchError, match=code) as error:
+        app.ops.history.undo("edit")
+    identifier = peer.requests[-1]["operation_id"]
+    assert error.value.__notes__ == [f"operation_id={identifier}"]
+
+
+def test_lost_apply_response_is_recovered_by_status_only():
+    peer = Endpoint(
+        HELLO,
+        ("context.capture_selection", {"scope_id": "target", "count": 1, "for_edit": True, "partial": False}),
+        ("entries.scan", {"rows": [{"ref": "a", "translation": "矮人遗迹"}], "cursor": None}),
+        ("translation.apply", BrokenPipeError()),
     )
     identifier = tb.new_operation_id()
     with _client(peer) as app:
@@ -175,16 +260,16 @@ def test_lost_proposal_response_is_recovered_by_status_only():
             tb.TranslationEdit(row.ref, row.translation.replace("矮人遗迹", "锻莫遗迹")) for row in target.entries()
         ]
         with pytest.raises(tb.WorkbenchError, match="DISCONNECTED") as error:
-            app.ops.translation.propose(target, edits, operation_id=identifier)
+            app.ops.translation.apply(target, edits, operation_id=identifier)
         assert error.value.__notes__ == [f"operation_id={identifier}"]
     assert peer.requests[1]["params"] == {"at": "launch", "for_edit": True}
     assert peer.requests[-1]["operation_id"] == identifier
     assert peer.requests[-1]["params"] == {"scope_id": "target", "changes": [{"ref": "a", "translation": "锻莫遗迹"}]}
-    second = Endpoint(HELLO, ("history.status", {"id": identifier, "status": "awaiting_review"}))
+    second = Endpoint(HELLO, ("history.status", {"id": identifier, "status": "staged"}))
     with Client(Session(peer.requests[0]["grant_id"], second)) as app:
-        assert app.ops.history.status(identifier).status == "awaiting_review"
+        assert app.ops.history.status(identifier).status == "staged"
         with pytest.raises(tb.WorkbenchError, match="SCOPE_DENIED"):
-            app.ops.translation.propose(target, edits, operation_id=identifier)
+            app.ops.translation.apply(target, edits, operation_id=identifier)
     assert second.requests[-1]["params"] == {"id": identifier}
 
 

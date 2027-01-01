@@ -72,55 +72,46 @@ def test_concurrent_retry_creates_one_request_and_keeps_canonical_values(store, 
     assert _register(store, grant_id="another")[0].project_operation_id != expected.project_operation_id
 
 
-def test_approval_is_the_exact_current_subset_and_cancel_cannot_race_it(store):
+def test_registration_reserves_the_entire_batch_and_conflicts_are_final(store):
     record, _ = _register(store)
     first, second = record.proposals
-    for selected in ((), (first, first), (replace(second, edit=first.edit),)):
-        with pytest.raises(WorkbenchError, match="ENTRY_CONFLICT"):
-            store.approve(record, selected)
-    changed = store.update(record, "awaiting_review", conflicts=("a 被编辑",))
+    assert record.approved == (first, second)
+    assert record.status == "committing" and not record.after
+    for duplicate in (replace(second, ref=first.ref), replace(second, edit=first.edit)):
+        with pytest.raises(WorkbenchError, match="DUPLICATE_TARGET"):
+            _register(store, "duplicate", proposals=(first, duplicate))
+    assert not store.get("g", "duplicate")
+    rejected = store.update(record, "rejected", conflicts=("a 被编辑",))
+    assert rejected.public()["count"] == 0 and rejected.public()["conflict_count"] == 1
+    assert _register(store) == (rejected, False)
     with pytest.raises(WorkbenchError, match="OPERATION_CONFLICT"):
-        store.approve(record, (second,))
-    approved = store.approve(changed, (second,))
-    assert approved.status == "committing" and not approved.after
+        store.update(rejected, "staged")
     with pytest.raises(WorkbenchError, match="OPERATION_CONFLICT"):
-        store.cancel("g", "cancel", "op", {"id": "op"})
-    assert not store.get("g", "cancel")
-    again = store.update(approved, "awaiting_review")
-    assert not again.approved
-    cancelled = store.cancel("g", "cancel", "op", {"id": "op"})
-    assert store.cancel("g", "cancel", "op", {"id": "op"}) == cancelled
-    assert store.get("g", "op").status == "cancelled"
-    with pytest.raises(WorkbenchError, match="OPERATION_CONFLICT"):
-        _register(store, "cancel")
-    with pytest.raises(WorkbenchError, match="OPERATION_CONFLICT"):
-        store.approve(again, (second,))
+        store.update(record, "staged")
 
 
-def test_concurrent_cancel_and_approve_are_mutually_exclusive(store):
+def test_concurrent_outcomes_are_mutually_exclusive(store):
     record, _ = _register(store)
     barrier = Barrier(2, timeout=5)
 
-    def decide(approve):
+    def decide(status):
         separate = OperationStore(store.path)
         barrier.wait()
         try:
-            if approve:
-                return separate.approve(record, record.proposals).status
-            return separate.cancel("g", "cancel", "op", {"id": "op"}).status
+            return separate.update(record, status).status
         except WorkbenchError as error:
             return error.code
 
     with ThreadPoolExecutor(max_workers=2) as pool:
-        results = list(pool.map(decide, (True, False)))
+        results = list(pool.map(decide, ("staged", "cancelled")))
     settled = store.get("g", "op")
-    assert settled.status in {"committing", "cancelled"}
+    assert settled.status in {"staged", "cancelled"}
     assert sorted(results) == ["OPERATION_CONFLICT", settled.status]
-    assert bool(settled.approved) == (settled.status == "committing")
+    assert bool(settled.after) == (settled.status == "staged")
 
 
 @pytest.mark.parametrize("expire_on_lock", [True, False])
-def test_expired_request_leaves_no_registration_or_cancellation(store, expire_on_lock):
+def test_expired_request_leaves_no_registration(store, expire_on_lock):
     original, _ = _register(store)
 
     def deadline():
@@ -136,23 +127,19 @@ def test_expired_request_leaves_no_registration_or_cancellation(store, expire_on
 
     with pytest.raises(WorkbenchError, match="TIMEOUT"):
         _register(store, "late", check=deadline())
-    with pytest.raises(WorkbenchError, match="TIMEOUT"):
-        store.cancel("g", "cancel", "op", {"id": "op"}, check=deadline())
     assert store.get("g", "op") == original
     assert store.get("g", "late") is None
-    assert store.get("g", "cancel") is None
     assert store.history("p", "v", "s") == (original,)
 
 
 def test_unknown_does_not_retry_or_claim_evidence_and_receipt_must_match(store):
     record, _ = _register(store)
-    committing = store.approve(record, record.proposals)
-    unknown = store.update(committing, "unknown")
+    unknown = store.update(record, "unknown")
     reopened = OperationStore(store.path)
     assert _register(reopened, proposals=()) == (unknown, False)
     assert not unknown.after and unknown.public()["count"] is None
     with pytest.raises(WorkbenchError, match="OPERATION_CONFLICT"):
-        reopened.approve(unknown, record.proposals)
+        reopened.update(unknown, "committing")
     with pytest.raises(WorkbenchError, match="ENTRY_CONFLICT"):
         reopened.update(unknown, "saved", after=(_proposal("other").after,))
     staged = reopened.update(unknown, "staged")
@@ -164,41 +151,49 @@ def test_unknown_does_not_retry_or_claim_evidence_and_receipt_must_match(store):
     assert store.get("g", "op") == superseded
 
 
-def test_revoking_does_not_reopen_conflicts_or_rollback_committed_edits(store):
+def test_revoking_blocks_new_writes_without_rolling_back_commits(store):
     store.revoke("unused")
     assert not store.path.exists()
-    waiting, _ = _register(store)
     active, _ = _register(store, "active")
-    approved = store.approve(active, active.proposals)
     done, _ = _register(store, "done")
-    applied = store.update(store.approve(done, done.proposals), "staged")
+    applied = store.update(done, "staged")
     store.revoke("g")
-    assert store.get("g", "op").status == "cancelled"
     assert store.get("g", "done") == applied
-    assert store.update(approved, "awaiting_review").status == "cancelled"
-    with pytest.raises(WorkbenchError, match="OPERATION_CONFLICT"):
-        store.approve(waiting, waiting.proposals)
+    assert store.update(active, "cancelled").status == "cancelled"
     with pytest.raises(WorkbenchError, match="BINDING_EXPIRED"):
         _register(store, "late")
 
 
-def test_only_one_inverse_can_be_settled_across_grants(store):
+def test_old_unsubmitted_operations_are_inert_and_readable(store):
+    _register(store)
+    with closing(sqlite3.connect(store.path)) as db, db:
+        db.execute("UPDATE operation SET status='awaiting_review', approved='[]'")
+    legacy = store.get("g", "op")
+    assert legacy.public()["status"] == "cancelled"
+    assert not legacy.approved and not legacy.after
+    assert _register(store) == (legacy, False)
+    with pytest.raises(WorkbenchError, match="OPERATION_CONFLICT"):
+        store.update(legacy, "staged")
+
+
+def test_only_the_original_grant_can_commit_one_inverse(store):
     original, _ = _register(store)
     options = {"undo_of": original.project_operation_id}
     with pytest.raises(WorkbenchError, match="OPERATION_CONFLICT"):
         _register(store, "early", **options)
-    store.update(store.approve(original, original.proposals), "staged")
+    store.update(original, "staged")
+    with pytest.raises(WorkbenchError, match="OPERATION_CONFLICT"):
+        _register(store, "another", grant_id="new", **options)
     undo, _ = _register(store, "undo", **options)
     with pytest.raises(WorkbenchError, match="OPERATION_CONFLICT"):
-        _register(store, "duplicate", grant_id="new", **options)
+        _register(store, "duplicate", **options)
     store.update(undo, "rejected")
-    retry, _ = _register(store, "retry", grant_id="new", **options)
-    approved = store.approve(retry, retry.proposals[:1], conflicts=("保留用户修改",))
-    staged = store.update(approved, "staged")
-    assert store.get("new", "retry") == staged
+    retry, _ = _register(store, "retry", proposals=original.proposals[:1], conflicts=("保留用户修改",), **options)
+    staged = store.update(retry, "staged")
+    assert store.get("g", "retry") == staged
     assert staged.public()["count"] == staged.public()["conflict_count"] == 1
     with pytest.raises(WorkbenchError, match="OPERATION_CONFLICT"):
-        _register(store, "late", **options)
+        _register(store, "late", proposals=(), **options)
 
 
 def test_no_op_is_replayable_but_not_in_edit_history_and_storage_fails_closed(store):

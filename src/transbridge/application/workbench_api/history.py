@@ -1,16 +1,15 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Reconcile external operation evidence and prepare a locally confirmed inverse."""
+"""Apply or undo one script command and reconcile its durable receipt."""
 
 from collections.abc import Callable
-from dataclasses import dataclass, replace
-from uuid import uuid4
+from dataclasses import replace
 
 from transbridge.application.projects.storage_contracts import SaveReceipt
 from transbridge.application.workbench_edits import EntryEdit
 from transbridge.sdk.protocol import WorkbenchError
 
 from .operations import OperationRecord
-from .proposals import Proposal, review_proposals
+from .proposals import Proposal, build_proposals, review_proposals
 
 
 def _saved_evidence(record: OperationRecord, receipt: SaveReceipt):
@@ -72,7 +71,7 @@ def reconcile(store, commands, record: OperationRecord, *, save_failed: bool = F
         return store.update(record, status, after=after)
     except WorkbenchError as error:
         if error.code == "OPERATION_CONFLICT":
-            # A history refresh and a script status poll can observe the same receipt.
+            # Two status polls can observe the same receipt.
             current = store.get(record.grant_id, record.operation_id)
             if (
                 current is not None
@@ -83,102 +82,93 @@ def reconcile(store, commands, record: OperationRecord, *, save_failed: bool = F
         raise
 
 
-@dataclass(frozen=True, slots=True)
-class UndoPreview:
-    original: OperationRecord
-    request: OperationRecord | None
-    approved: tuple[Proposal, ...]
-    retained: tuple[str, ...]
+def apply_changes(
+    store, commit, *, grant_id, operation_id, project_id, variant_id, source, request, before, check
+) -> OperationRecord:
+    """Reserve the exact edits read by this script before touching the working copy."""
+    check()
+    proposals = build_proposals(before, request["changes"])
+    record, created = store.register(
+        grant_id=grant_id,
+        operation_id=operation_id,
+        project_id=project_id,
+        variant_id=variant_id,
+        source=source,
+        request=request,
+        proposals=proposals,
+        check=check,
+    )
+    return _commit(store, commit, record, check) if created and proposals else record
 
 
-def _inverse(record: OperationRecord) -> tuple[Proposal, ...]:
+def _inverse(commit, record: OperationRecord) -> tuple[tuple[Proposal, ...], tuple[str, ...]]:
     if record.undo_of or record.status not in {"staged", "save_failed", "saved", "superseded"}:
         raise WorkbenchError("UNDO_UNAVAILABLE", "该操作没有可核验的提交结果。")
+    if not record.after and record.status != "superseded":
+        raise WorkbenchError("UNDO_UNAVAILABLE", "该操作缺少提交回执，无法撤销。")
     evidence = {row.entry_key: row for row in record.after}
-    # Undo restores literal values, including leading spaces and placeholder-like text.
-    return tuple(
-        Proposal(item.ref, EntryEdit(item.after, item.before.translation, item.before.stage))
-        for item in record.approved
-        if evidence.get(item.key) == item.after
-    )
+    candidates = []
+    conflicts = []
+    for item in record.approved:
+        if evidence.get(item.key) != item.after:
+            conflicts.append(f"{item.before.legacy_id}　保存前被替换或缺少提交依据")
+            continue
+        # Restore literal values, including leading spaces and placeholder-like text.
+        candidates.append(Proposal(item.ref, EntryEdit(item.after, item.before.translation, item.before.stage)))
+    if not candidates:
+        return (), tuple(conflicts)
+    actual = commit.inspect(tuple(item.key for item in candidates))
+    edits = []
+    for row in review_proposals(candidates, actual.current, editing=actual.editing, conflicts=actual.conflicts):
+        if row.conflict:
+            conflicts.append(f"{row.proposal.before.legacy_id}　{row.conflict}")
+        else:
+            edits.append(row.proposal)
+    return tuple(edits), tuple(conflicts)
 
 
-def request_undo(store, grant_id: str, operation_id: str, record: OperationRecord, *, check=None) -> OperationRecord:
-    """Only register an inverse for review. Approval has no remote endpoint."""
+def undo(store, commit, record: OperationRecord, *, grant_id, operation_id, check) -> OperationRecord:
+    """Skip later manual edits, then commit the remaining inverse as one exact batch."""
     if grant_id != record.grant_id:
-        raise WorkbenchError("SCOPE_DENIED", "请在原工程的本机操作历史中核对。")
-    return _register(store, grant_id, operation_id, record, check=check)
-
-
-def _register(store, grant_id, operation_id, record, *, check):
-    proposals = _inverse(record)
-    if not proposals:
-        raise WorkbenchError("UNDO_UNAVAILABLE", "没有足够证据自动撤销这次修改，请手动核对。")
-    request, _ = store.register(
+        raise WorkbenchError("SCOPE_DENIED", "只能撤销本次连接下提交的修改。")
+    check()
+    proposals, conflicts = _inverse(commit, record)
+    inverse, created = store.register(
         grant_id=grant_id,
         operation_id=operation_id,
         project_id=record.project_id,
         variant_id=record.variant_id,
         source=record.source,
-        request={"method": "history.request_undo", "id": record.operation_id},
+        request={"method": "history.undo", "id": record.operation_id},
         proposals=proposals,
         undo_of=record.project_operation_id,
+        conflicts=conflicts,
         check=check,
     )
-    return request
+    return _commit(store, commit, inverse, check) if created and proposals else inverse
 
 
-def preview_undo(commit, original: OperationRecord, request: OperationRecord | None = None) -> UndoPreview:
-    """Compute one exact candidate set. Applying this set must never silently shrink it."""
-    if request is not None and (
-        request.status != "awaiting_review"
-        or request.undo_of != original.project_operation_id
-        or (request.project_id, request.variant_id, request.source, request.grant_id)
-        != (original.project_id, original.variant_id, original.source, original.grant_id)
-    ):
-        raise WorkbenchError("SCOPE_DENIED", "撤销请求与原操作不一致。")
-    inverse = _inverse(original)
-    eligible = {item.key for item in inverse}
-    retained = [
-        f"{item.before.legacy_id}　保存前被替换或缺少提交依据" for item in original.approved if item.key not in eligible
-    ]
-    approved = []
-    if inverse:
-        actual = commit.inspect(tuple(item.key for item in inverse))
-        for review in review_proposals(inverse, actual.current, editing=actual.editing, conflicts=actual.conflicts):
-            if review.conflict:
-                retained.append(f"{review.proposal.before.legacy_id}　{review.conflict}")
-            else:
-                approved.append(review.proposal)
-    return UndoPreview(original, request, tuple(approved), tuple(retained))
-
-
-def confirm_undo(store, commit, preview: UndoPreview, *, check: Callable[[], None]) -> OperationRecord:
-    """Persist the local decision, then let the same authority revalidate all targets atomically."""
-    if not preview.approved:
-        raise WorkbenchError("UNDO_UNAVAILABLE", "没有可以撤销的词条。")
-    check()
-    request = preview.request or _register(store, uuid4().hex, uuid4().hex, preview.original, check=check)
-    committing = store.approve(request, preview.approved, conflicts=preview.retained)
+def _commit(store, commit, record: OperationRecord, check: Callable[[], None]) -> OperationRecord:
+    """Only the worker which reserved this ID may publish the edit."""
     try:
         result = commit.apply(
-            tuple(item.edit for item in preview.approved), operation_id=committing.project_operation_id, check=check
+            tuple(item.edit for item in record.approved), operation_id=record.project_operation_id, check=check
         )
     except WorkbenchError as error:
         if error.code in {"ENTRY_CONFLICT", "ENTRY_EDITING", "WORKBENCH_NOT_EDITABLE", "READ_STALE"}:
-            store.update(committing, "awaiting_review" if preview.request else "rejected")
-        elif error.code in {"BINDING_EXPIRED", "SCOPE_DENIED"}:
-            store.update(committing, "cancelled")
+            store.update(record, "rejected")
+        elif error.code in {"BINDING_EXPIRED", "SCOPE_DENIED", "TIMEOUT"}:
+            store.update(record, "cancelled")
         else:
-            store.update(committing, "unknown")
+            store.update(record, "unknown")
         raise
     except Exception as exc:
-        store.update(committing, "unknown")
-        raise WorkbenchError("COMMIT_UNKNOWN", "撤销结果待核对，请检查工作台与操作记录。") from exc
+        store.update(record, "unknown")
+        raise WorkbenchError("COMMIT_UNKNOWN", "提交结果待核对，请用原操作 ID 查询状态。") from exc
     try:
-        staged = store.update(committing, "staged")
+        staged = store.update(record, "staged")
     except Exception as exc:
-        raise WorkbenchError("RECEIPT_PENDING", "撤销已提交，回执未登记。请核对工程，不要重复撤销。") from exc
+        raise WorkbenchError("RECEIPT_PENDING", "修改已提交，回执未登记。请用原操作 ID 查询状态，勿重复提交。") from exc
     if result.projection_failed:
-        raise WorkbenchError("PROJECTION_FAILED", "撤销已提交，请重新加载工作台核对。")
+        raise WorkbenchError("PROJECTION_FAILED", "修改已提交，请重新加载工作台核对。")
     return staged

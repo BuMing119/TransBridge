@@ -3,13 +3,38 @@
 
 from dataclasses import dataclass
 from importlib.resources import files
-import os
 from pathlib import Path
 import re
 import sys
 from urllib.parse import quote, urlencode
 
+from PyQt6.QtCore import QStandardPaths
+
 from transbridge.config.storage_location import location_directory
+
+from .codex_workspace import ensure_directory, project_workspace
+
+_PROMPT = (
+    "请连接 TransBridge，告诉我当前文件和选中的词条数。你可以读取整个文件，只有我要求修改或撤销时才写入。\n"
+    "先读 {guide}，再在工作区根目录用 PowerShell 运行以下命令。换脚本时只替换末尾的路径。"
+)
+_ENGLISH_PROMPT = (
+    "Connect to TransBridge and tell me which file is open and how many entries are selected. "
+    "You may read the entire file. Only make changes or undo them when I ask.\n"
+    "Read {guide}, then run the following PowerShell command from the workspace root. "
+    "To run a different script, replace only the path at the end."
+)
+
+
+def prompt_template_for(locale_service) -> str:
+    """Resolve the current UI language before handing the template to the worker."""
+    if locale_service is None:
+        return _PROMPT
+    translated = locale_service.gettext(_PROMPT)
+    if translated != _PROMPT and translated.count("{guide}") == 1:
+        return translated
+    language = locale_service.snapshot.active_locale.partition("-")[0].casefold()
+    return _ENGLISH_PROMPT if language == "en" else _PROMPT
 
 
 @dataclass(frozen=True)
@@ -19,11 +44,12 @@ class CodexLaunch:
     url: str
 
 
-def _directory(path: Path) -> Path:
-    if path.is_symlink() or path.is_junction():
-        raise ValueError("工作区目录不能使用链接或联接点。请检查本地数据目录。")
-    path.mkdir(exist_ok=True)
-    return path
+def documents_directory() -> Path:
+    """Follow Windows' Documents location, including folder redirection."""
+    location = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DocumentsLocation)
+    if not location:
+        raise ValueError("找不到系统文档目录，请检查 Windows 的文档文件夹设置。")
+    return Path(location)
 
 
 def _install_guide(directory: Path) -> Path:
@@ -32,7 +58,7 @@ def _install_guide(directory: Path) -> Path:
     # Keep a modified guide intact, including scripts the user may have edited.
     # Exclusive creation also keeps two windows from overwriting each other's files.
     for version in range(1, 101):
-        guide = _directory(directory / f"sdk-{version}")
+        guide = ensure_directory(directory / f"sdk-{version}")
         for name, content in templates.items():
             path = guide / name
             try:
@@ -59,29 +85,17 @@ def _interpreter() -> Path:
     return executable
 
 
-def prepare_launch(project_id: str, launch_id: str) -> CodexLaunch:
-    """Create static examples only. Neither commands nor launch IDs go on disk."""
+def prepare_launch(project_id: str, launch_id: str, project_name: str, prompt_template: str = _PROMPT) -> CodexLaunch:
+    """Reuse the project's workspace without persisting the command or launch ID."""
     if not re.fullmatch("[0-9a-f]{32}", launch_id):
-        raise ValueError("启动标识无效，请断开后重试。")
-    # Hex keeps both path separators and Windows case folding out of project identity.
-    segment = project_id.encode().hex()
-    if not segment or len(segment) > 240:
-        raise ValueError("当前工程标识无法用作本地工作区。")
+        raise ValueError("启动标识无效，请从工作台重新打开 Codex。")
     executable = _interpreter()
-    root = location_directory()
-    if not root.is_absolute() or (os.name == "nt" and root.drive.startswith("\\\\")):
-        raise ValueError("请使用本机用户数据目录。")
-    root.parent.mkdir(parents=True, exist_ok=True)
-    projects = _directory(_directory(root) / "Codex")
-    workspace = _directory(projects / f"project-{segment}")
-    _directory(workspace / "scripts")
-    _directory(workspace / "knowledge")
-    guide = _install_guide(_directory(workspace / "guides")).relative_to(workspace)
+    with project_workspace(documents_directory(), location_directory(), project_id, project_name) as workspace:
+        ensure_directory(workspace / "scripts")
+        ensure_directory(workspace / "knowledge")
+        guide = _install_guide(ensure_directory(workspace / "guides")).relative_to(workspace)
     interpreter = str(executable).replace("'", "''")
     command = f"& '{interpreter}' -I -m transbridge.sdk --launch {launch_id} '{guide / 'check.py'}'"
-    prompt = (
-        f"请先阅读 {guide / 'API.md'}，查看本次授权的能力。"
-        f"在工作区根目录使用 PowerShell 执行以下连接命令。编写脚本时只替换末尾脚本路径。\n{command}"
-    )
+    prompt = prompt_template.replace("{guide}", str(guide / "API.md")) + "\n" + command
     query = urlencode({"path": str(workspace), "prompt": prompt}, quote_via=quote)
     return CodexLaunch(workspace, command, "codex://threads/new?" + query)

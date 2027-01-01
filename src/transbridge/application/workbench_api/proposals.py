@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Build external review items strictly from the rows disclosed for editing."""
+"""Resolve script edits against the exact rows it read for editing."""
 
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
@@ -45,9 +45,9 @@ def build_proposals(before: Mapping[str, EntrySnapshot], changes: Sequence[dict]
         ref = change["ref"]
         row = before.get(ref)
         if row is None:
-            raise WorkbenchError("SCOPE_DENIED", "请在获准送审的选区内先读取所有目标。")
+            raise WorkbenchError("SCOPE_DENIED", "请使用 for_edit=True 重新读取要修改的词条。")
         if row.entry_key in seen:
-            raise WorkbenchError("DUPLICATE_TARGET", "同一词条只能提交一条修改建议。")
+            raise WorkbenchError("DUPLICATE_TARGET", "同一批次不能重复修改同一词条。")
         seen.add(row.entry_key)
         try:
             edit = (
@@ -56,7 +56,7 @@ def build_proposals(before: Mapping[str, EntrySnapshot], changes: Sequence[dict]
                 else stage_edit(row, change["stage"])
             )
         except ValueError as exc:
-            raise WorkbenchError("INVALID_STAGE", "建议中的译文阶段无效。") from exc
+            raise WorkbenchError("INVALID_STAGE", "译文阶段无效。") from exc
         if edit.changed:
             proposals.append(Proposal(ref, edit, change.get("reason", "")))
     return tuple(proposals)

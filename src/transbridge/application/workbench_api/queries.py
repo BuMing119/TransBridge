@@ -118,7 +118,7 @@ class Queries:
     def before(self, scope_id: str) -> dict[str, EntrySnapshot]:
         captured = self._edits.get(scope_id)
         if captured is None:
-            raise WorkbenchError("READ_REQUIRED", "缺少完整的送审依据，请重新捕获并读取送审选区。")
+            raise WorkbenchError("READ_REQUIRED", "修改前请重新捕获并完整读取目标词条。")
         return dict(captured)
 
     def _charge(self, size: int) -> None:
@@ -151,15 +151,15 @@ class Queries:
             raise WorkbenchError("INVALID_PARAMS", "分页条数无效。")
         if edit_scope is not None:
             if keys is None or len(keys) > MAX_CHANGES:
-                raise WorkbenchError("LIMIT_EXCEEDED", "送审须选择明确的词条，请分批读取。")
+                raise WorkbenchError("LIMIT_EXCEEDED", "请分批选择并读取要修改的词条。")
             if len(set(keys)) != len(keys):
-                raise WorkbenchError("INVALID_PARAMS", "送审选区包含重复目标，请重新选择。")
+                raise WorkbenchError("INVALID_PARAMS", "要修改的词条有重复，请重新选择。")
             if not _EDIT_FIELDS.issubset(fields):
-                raise WorkbenchError("READ_REQUIRED", "送审前请读取原文、译文和阶段。")
+                raise WorkbenchError("READ_REQUIRED", "修改前请读取原文、译文和阶段。")
             if edit_scope in self._edits:
-                raise WorkbenchError("READ_STALE", "此送审范围已读取过，请重新捕获。")
+                raise WorkbenchError("READ_STALE", "这批词条已读取过，请重新捕获。")
             if len(self._edits) >= self.limits["max_edit_scopes"]:
-                raise WorkbenchError("LIMIT_EXCEEDED", "送审范围过多，请先处理已读取的建议。")
+                raise WorkbenchError("LIMIT_EXCEEDED", "已读取的修改批次过多，请重新连接后分批处理。")
             self._edits[edit_scope] = None
         cursor = _Cursor(
             reader,

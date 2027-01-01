@@ -38,7 +38,7 @@ class Context:
         return self._session.call("context.snapshot", {})
 
     def capture_selection(self, *, at: Literal["current", "launch"] = "current", for_edit: bool = False) -> Capture:
-        """Freeze the actual selection. A capture for proposals must opt into for_edit before reading."""
+        """Freeze the actual selection. Set for_edit before reading entries you intend to change."""
         result = self._session.call("context.capture_selection", {"at": at, "for_edit": for_edit})
         return Capture(self._session, result.scope_id, result.count, result.for_edit, result.partial)
 

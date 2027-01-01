@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Durable decisions about one external edit or its separately reviewed inverse."""
+"""Durable outcomes for an external edit or its inverse."""
 
 from __future__ import annotations
 
@@ -12,8 +12,7 @@ from .proposals import Proposal
 
 _RECEIPTS = {"staged", "save_failed", "saved", "superseded"}
 _TRANSITIONS = {
-    "awaiting_review": {"cancelled", "rejected", "awaiting_review"},
-    "committing": {"cancelled", "rejected", "awaiting_review", "unknown", *_RECEIPTS},
+    "committing": {"cancelled", "rejected", "unknown", *_RECEIPTS},
     "staged": {"unknown", *_RECEIPTS},
     "save_failed": {"unknown", *_RECEIPTS},
     "unknown": _RECEIPTS,
@@ -48,24 +47,6 @@ class OperationRecord:
             "conflict_count": len(self.conflicts),
         }
 
-    def approve(self, approved: tuple[Proposal, ...], conflicts: tuple[str, ...] | None = None) -> OperationRecord:
-        if self.status != "awaiting_review":
-            raise WorkbenchError("OPERATION_CONFLICT", "建议已处理，请重新查看操作记录。")
-        proposals = {item.ref: item for item in self.proposals}
-        if (
-            not approved
-            or len({item.ref for item in approved}) != len(approved)
-            or any(proposals.get(item.ref) != item for item in approved)
-        ):
-            raise WorkbenchError("ENTRY_CONFLICT", "批准内容与送审内容不一致，请重新核对。")
-        return replace(
-            self,
-            status="committing",
-            revision=self.revision + 1,
-            approved=tuple(approved),
-            conflicts=self.conflicts if conflicts is None else tuple(conflicts),
-        )
-
     def advance(
         self,
         status: str,
@@ -74,7 +55,7 @@ class OperationRecord:
         conflicts: tuple[str, ...] | None,
     ) -> OperationRecord:
         if status not in _TRANSITIONS.get(self.status, ()):
-            raise WorkbenchError("OPERATION_CONFLICT", "操作状态已变化，请刷新历史记录后核对。")
+            raise WorkbenchError("OPERATION_CONFLICT", "操作状态已变化，请重新查询结果。")
         evidence = self.after
         if status in _RECEIPTS:
             expected = {item.key: item.after for item in self.approved}
@@ -84,14 +65,13 @@ class OperationRecord:
                 or (status != "superseded" and len(evidence) != len(expected))
                 or any(expected.get(row.entry_key) != row for row in evidence)
             ):
-                raise WorkbenchError("ENTRY_CONFLICT", "回执与本机批准内容不一致，请核对工程。")
+                raise WorkbenchError("ENTRY_CONFLICT", "回执与提交内容不一致，请核对工程。")
         elif after is not None:
             raise WorkbenchError("OPERATION_CONFLICT", "当前状态不能登记提交结果。")
         return replace(
             self,
             status=status,
             revision=self.revision + 1,
-            approved=() if status == "awaiting_review" else self.approved,
             after=evidence,
             conflicts=self.conflicts if conflicts is None else tuple(conflicts),
         )

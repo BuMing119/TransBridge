@@ -62,7 +62,7 @@ def listener(handler=lambda payload: payload):
 @pytest.mark.parametrize("during_publish", [True, False])
 def test_fatal_listener_exit_revokes_and_reports_failure_once(monkeypatch, during_publish):
     failure, reported = Event(), Event()
-    grant = SimpleNamespace(id=secrets.token_hex(16), revoked=Event(), deadline=monotonic() + 60)
+    grant = SimpleNamespace(id=secrets.token_hex(16), revoked=Event())
     session = SimpleNamespace(grant=grant, handle=bytes, connected=lambda: None, disconnected=lambda: None)
     statuses, retired = [], []
 

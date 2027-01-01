@@ -7,6 +7,7 @@ from tests.conftest import make_entry
 from transbridge.application.io import EntryKey, FormatId, SourceNamespace
 from transbridge.application.terminology.effective import EffectiveSnapshotStatus, EffectiveTerminologySnapshot
 from transbridge.application.terminology.models import DecisionStatus, TermDecision, TermScope
+from transbridge.application.workbench_api.proposals import build_proposals
 from transbridge.application.workbench_api.queries import EntryReader, FrozenRow, Queries
 from transbridge.application.workbench_api.scopes import Grant, Scopes
 from transbridge.application.workbench_api.session import WorkbenchSession
@@ -38,55 +39,58 @@ def _reply(name, topic="00000001", quest="00000005"):
     )
 
 
-@pytest.mark.parametrize("authorized", [False, True])
-def test_handshake_and_reference_reads_honor_explicit_grant(authorized):
+@pytest.mark.parametrize("reselected", [False, True], ids=["empty-selection", "changed-selection"])
+def test_source_references_are_independent_of_selection(reselected):
     first, second = _reply("first"), _reply("second")
-    grant = Grant("binding", "selection", (first.identity,), references=authorized)
+    grant = Grant("binding", (first.identity,) if reselected else ())
+    current = (second.identity,) if reselected else ()
     reader = _reader(first, second)
+    terms = _Terms(_published())
+    terms.ready = True
     port = SimpleNamespace(
         verify=lambda check, **kwargs: check(),
-        keys=lambda scope, check, **kwargs: grant.launch,
+        keys=lambda scope, check, **kwargs: grant.launch if scope == "launch" else current,
         editing=lambda check: frozenset(),
         revision=lambda check: 1,
         reader=lambda check: reader,
-        references=lambda check: freeze_references(_ctx(), reader, check=check),
+        references=lambda check: freeze_references(_ctx(terms), reader, check=check),
     )
     session = WorkbenchSession(grant, port, None, lambda message: None)
 
-    def request(method, **params):
-        payload = encode_request(method, params, grant_id=grant.id, request_id=method)
+    def request(method, *, operation_id=None, **params):
+        payload = encode_request(method, params, grant_id=grant.id, request_id=method, operation_id=operation_id)
         return decode_response(session.handle(payload), request_id=method)
 
     session.connected()
     try:
-        capabilities = request("hello")["capabilities"]
-        rows = request("entries.scan", scope="launch", fields=["original"], page_size=1)["rows"]
-        assert [row["original"] for row in rows] == ["first"]
-        ref = rows[0]["ref"]
-        methods = {"dialogue.context", "terminology.lookup"}
-        if authorized:
-            assert methods.issubset(capabilities)
-            assert request("dialogue.context", ref=ref)["rows"][0]["original"] == "second"
-            assert request("terminology.lookup", term="Sword")["status"] == "missing"
-        else:
-            assert methods.isdisjoint(capabilities)
-            with pytest.raises(WorkbenchError, match="SCOPE_DENIED"):
-                request("dialogue.context", ref=ref)
-            with pytest.raises(WorkbenchError, match="SCOPE_DENIED"):
-                request("terminology.lookup", term="Sword")
+        info = request("hello")
+        assert info["scope"] == "source" and not info["can_edit"]
+        assert {"dialogue.context", "terminology.lookup"}.issubset(info["capabilities"])
+        assert {"translation.apply", "history.undo"}.isdisjoint(info["capabilities"])
+        with pytest.raises(WorkbenchError, match="SCOPE_DENIED"):
+            request("context.capture_selection", at="current", for_edit=True)
+        with pytest.raises(WorkbenchError, match="SCOPE_DENIED"):
+            request("history.undo", operation_id="inverse", id="edit")
+        selected = request("entries.scan", scope="selection", fields=["original"], page_size=2)["rows"]
+        assert [row["original"] for row in selected] == (["second"] if reselected else [])
+        rows = request("entries.scan", scope="source", fields=["original"], page_size=2)["rows"]
+        assert [row["original"] for row in rows] == ["first", "second"]
+        assert request("dialogue.context", ref=rows[0]["ref"])["rows"][0]["original"] == "second"
+        assert request("terminology.lookup", term="Dwemer")["rows"][0]["translation"] == "锻莫"
+        with pytest.raises(WorkbenchError, match="SCOPE_DENIED"):
+            request("dialogue.context", ref="unknown")
     finally:
         session.close()
 
 
-def test_source_reference_grant_does_not_expand_three_row_edit_capture():
+def test_source_references_do_not_expand_three_row_edit_capture():
     question = make_entry("Topic:00000001|0~DIAL:FULL", "question", context="DIAL:FULL|00000005")
     targets = (question, _reply("other topic", "00000002"), _reply("other quest", quest="00000006"))
     replies = (_reply("first"), _reply("second"))
     reader = _reader(*targets, replies[0], *(make_entry(f"x{i}") for i in range(MAX_PAGE_SIZE)), replies[1])
     keys = tuple(row.identity for row in targets)
-    grant = Grant("binding", "selection", keys, references=True, propose=True)
-    scopes = Scopes(grant)
-    capture = scopes.capture(scopes.restrict(keys), 1, for_edit=True)
+    grant = Grant("binding", keys)
+    capture = Scopes().capture(keys, 1, for_edit=True)
     queries = Queries()
     queries.scan(reader, keys, 1, fields=("original", "translation", "stage"), edit_scope=capture["scope_id"])
     refs = freeze_references(_ctx(), reader, check=grant.check)
@@ -101,9 +105,11 @@ def test_source_reference_grant_does_not_expand_three_row_edit_capture():
             {"original": "second", "translation": "  token  ", "speaker": None},
         ],
     }
-    assert tuple(row.entry_key for row in queries.before(capture["scope_id"]).values()) == keys
+    (reference,) = queries.scan(reader, (replies[0].identity,), 1, fields=("original", "translation", "stage"))["rows"]
+    before = queries.before(capture["scope_id"])
+    assert tuple(row.entry_key for row in before.values()) == keys
     with pytest.raises(WorkbenchError, match="SCOPE_DENIED"):
-        scopes.restrict((replies[0].identity,))
+        build_proposals(before, [{"ref": reference["ref"], "translation": "改写参考行"}])
 
 
 def test_missing_relation_is_distinct_from_empty_result_and_cross_source_or_stale_target():
@@ -122,7 +128,7 @@ def test_missing_relation_is_distinct_from_empty_result_and_cross_source_or_stal
 
 def test_revocation_or_store_change_during_scan_never_delivers_partial_context():
     first, second = _reply("first"), _reply("second")
-    grant = Grant("binding", "selection", (first.identity,), references=True)
+    grant = Grant("binding", (first.identity,))
     reader = _reader(first, second)
 
     def rows():

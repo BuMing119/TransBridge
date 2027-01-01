@@ -8,13 +8,13 @@ from transbridge.sdk.protocol import WorkbenchError
 
 from .ports import WorkbenchPort
 from .queries import Queries
-from .scopes import Grant, Scopes, deny
+from .scopes import Scopes
 
 
 class LiveContext:
-    def __init__(self, grant: Grant, port: WorkbenchPort):
+    def __init__(self, port: WorkbenchPort):
         self.port = port
-        self.scopes = Scopes(grant)
+        self.scopes = Scopes()
         self.queries = Queries()
         self._cursor = 0
         self._previous = {}
@@ -57,7 +57,7 @@ class LiveContext:
 
     def snapshot(self, check):
         current = self._sample(check)
-        data = self.port.snapshot(self.scopes.allowed, check)
+        data = self.port.snapshot(check)
         focus = data.pop("focus")
         data["focused_ref"] = None if focus is None else self.queries.ref(focus)
         data["cursor"] = self._cursor
@@ -75,27 +75,21 @@ class LiveContext:
                 return {"cursor": self._cursor, "changes": changed, "view_revision": current["view"]}
             sleep(min(0.1, max(0, deadline - monotonic())))
 
-    def _keys(self, scope, check, *, expected_view=None):
-        if scope == "source":
-            if self.scopes.allowed is not None:
-                deny()
-            return None
-        keys = self.port.keys(scope, check, expected_view=expected_view)
-        return self.scopes.restrict(keys, filtered=scope == "filtered")
-
     def capture(self, params, check):
         revision = self.port.revision(check)
         expected = params.get("expected_view")
         scope = "filtered" if expected is not None else "launch" if params["at"] == "launch" else "selection"
-        keys = self._keys(scope, check, expected_view=expected)
+        keys = self.port.keys(scope, check, expected_view=expected)
         self.port.verify(check, revision=revision, view=expected)
         return self.scopes.capture(keys, revision, for_edit=params.get("for_edit", False))
 
     def _scan(self, params, revision, editing, check):
         scope = params["scope"]
         edit_scope = None
-        if scope in ("source", "selection", "launch", "filtered"):
-            keys = self._keys(scope, check)
+        if scope == "source":
+            keys = None
+        elif scope in ("selection", "launch", "filtered"):
+            keys = self.port.keys(scope, check)
         else:
             capture = self.scopes.resolve(scope, revision)
             keys = capture.keys

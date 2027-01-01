@@ -46,7 +46,7 @@ def _probe(*, serve: bool) -> None:
         if serve:
             from transbridge.infra.workbench_ipc.discovery import publish, revoke
 
-            publish(launch_id, secret, time.time() + 120)
+            publish(launch_id, secret)
             try:
                 print(f"Waiting up to 120s for --launch {launch_id}", flush=True)
                 if not disconnected.wait(120):

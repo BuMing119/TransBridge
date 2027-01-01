@@ -197,7 +197,7 @@ def test_offscreen_selection_and_streaming_cost(tmp_path, monkeypatch, total, na
             heartbeat()
             timer.start(5)
             launch = perf_counter()
-            launch_id = bridge.start(scope="source", control=False, references=False, propose=False)
+            launch_id = bridge.start()
             launch_ms = (perf_counter() - launch) * 1000
             _wait_until(app, lambda: bridge.status == "等待连接" or not bridge.active)
             assert bridge.active, bridge.status

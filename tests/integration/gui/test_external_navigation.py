@@ -1,4 +1,4 @@
-"""Use the actual paged table, its filter worker, and the window's authorized row counts."""
+"""Use the actual paged table, its filter worker, and the window's live row counts."""
 
 from dataclasses import replace
 
@@ -16,10 +16,12 @@ from tests.integration.gui.test_project_paged_workbench import (
     _wait_until,
     _workbench,
 )
-from transbridge.application.workbench_api.scopes import Grant, Scopes
+from transbridge.application.workbench_api.scopes import Grant
 from transbridge.sdk.protocol import WorkbenchError
+from transbridge.ui.coordinators.workbench_dispatch import GuiDispatch
 from transbridge.ui.dialogue.controller import DialogueEditorController
 from transbridge.ui.workbench.external_control.navigation import Navigation
+from transbridge.ui.workbench.external_control.port import WindowPort
 from transbridge.ui.workbench.external_control.state_reader import StateReader
 from transbridge.ui.workbench.resident_rows import ResidentTableRows
 from transbridge.ui.workbench.translation_table_columns import COL_ORIGINAL, COL_TRANSLATION
@@ -82,7 +84,7 @@ def test_replace_validates_every_identity_then_focus_preserves_offscreen_selecti
     assert not host.context.dirty
 
 
-def test_filter_waits_for_install_and_only_counts_authorized_matches(window):
+def test_filter_waits_for_install_and_counts_all_matches_regardless_of_launch_selection(window):
     app, host, services, reader, navigation = window
     keys = reader.filtered()
     targets = keys[10], keys[100], keys[200], keys[-1]
@@ -92,16 +94,21 @@ def test_filter_waits_for_install_and_only_counts_authorized_matches(window):
     assert result.is_success
     _wait_until(app, reader.ready)
     navigation.select(targets[:3])
-    grant = Grant(reader.binding(), "selection", reader.freeze_selection(), control=True)
+    grant = Grant(reader.binding(), reader.freeze_selection())
+    port = WindowPort(
+        grant, ctx=host.context, state=reader, navigation=navigation, results=None, dispatch=GuiDispatch()
+    )
     request = navigation.filter(labels=["Review"])
     assert not request.ready()
     with pytest.raises(WorkbenchError, match="QUERY_PENDING"):
         navigation.select(targets)
     _wait_until(app, request.ready)
     assert reader.filtered() == targets
-    assert reader.filtered_count(Scopes(grant).allowed) == 3
-    assert reader.filtered_count(Scopes(replace(grant, scope="source")).allowed) == 4
     navigation.select(targets[:3])
+    navigation.focus(targets[-1])
+    view = port.snapshot(grant.check, expected_view=reader.view_revision())
+    assert view["count"] == 4 and view["selected_count"] == 3 and not view["partial"]
+    assert view["focus"] == targets[-1]
     navigation.focus(targets[0])
     with pytest.raises(WorkbenchError, match="ENTRY_OUTSIDE_FILTER"):
         navigation.focus(keys[0])

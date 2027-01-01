@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Encode proposal values once. Approval and commit evidence reference immutable proposals."""
+"""Encode edit values once. Commit evidence references immutable edits."""
 
 import json
 import sqlite3
@@ -77,7 +77,8 @@ def decode_record(row: sqlite3.Row) -> OperationRecord:
         variant_id=row["variant_id"],
         source=row["source"],
         project_operation_id=row["project_operation_id"],
-        status=row["status"],
+        # Unsubmitted requests in legacy journals can never be executed.
+        status="cancelled" if row["status"] == "awaiting_review" else row["status"],
         proposals=proposals,
         created_at=row["created_at"],
         undo_of=row["undo_of"],

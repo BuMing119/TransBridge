@@ -20,9 +20,7 @@ class WorkbenchPort(Protocol):
 
     def verify(self, check: Check, *, revision: object = None, view: int | None = None) -> None: ...
     def observe(self, check: Check) -> dict: ...
-    def snapshot(
-        self, allowed: frozenset[EntryKey] | None, check: Check, *, expected_view: int | None = None
-    ) -> dict: ...
+    def snapshot(self, check: Check, *, expected_view: int | None = None) -> dict: ...
     def keys(self, scope: str, check: Check, *, expected_view: int | None = None) -> Sequence[EntryKey]: ...
     def revision(self, check: Check) -> object: ...
     def reader(self, check: Check) -> EntryReader: ...
@@ -33,10 +31,24 @@ class WorkbenchPort(Protocol):
     ) -> int: ...
 
 
-class ReviewPort(Protocol):
-    """Accept proposals and history requests. Only the local review UI may approve."""
+class TaskPort(Protocol):
+    """Keep long-running tasks bound to the grant after the submitting request expires."""
 
-    def propose(
+    def handle(
+        self,
+        grant_id: str,
+        method: str,
+        params: dict,
+        operation_id: str | None,
+        check: Check,
+        request_check: Check,
+    ) -> dict: ...
+
+
+class EditPort(Protocol):
+    """Apply edits and process operation history requests for the bound workbench."""
+
+    def apply(
         self,
         grant_id: str,
         operation_id: str,

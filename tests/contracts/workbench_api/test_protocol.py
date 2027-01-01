@@ -10,6 +10,8 @@ from transbridge.sdk.protocol import (
     MAX_CHANGES,
     MAX_FRAME,
     MAX_PAGE_SIZE,
+    MAX_TASK_BYTES,
+    MAX_TASK_DEPTH,
     MAX_TIMEOUT_MS,
     METHODS,
     VERSION,
@@ -37,6 +39,8 @@ _READS = {
     "dialogue.context": {"ref": "r3"},
     "events.changes_since": {"cursor": 0, "timeout_ms": 0},
     "history.status": {"id": "op9"},
+    "tasks.actions": {},
+    "tasks.status": {"id": "task-1"},
 }
 _WRITES = {
     "workbench.filter": {**_VIEW, "search_field": "original", "search_query": "Dwemer", "stages": [-1, 0]},
@@ -45,9 +49,11 @@ _WRITES = {
     "workbench.stage_results": {"batch_id": "b1", "index": 0, "refs": ["r3", "r4"]},
     "workbench.show_results": {**_RESULTS, "batch_id": "b1", "parts": 1},
     "workbench.restore_view": _VIEW,
-    "translation.propose": {"scope_id": "s1", "changes": [_EDIT, {"ref": "r4", "stage": 0}]},
+    "translation.apply": {"scope_id": "s1", "changes": [_EDIT, {"ref": "r4", "stage": 0}]},
     "history.cancel": {"id": "op8"},
-    "history.request_undo": {"id": "op8"},
+    "history.undo": {"id": "op8"},
+    "tasks.start": {"action": "fomod.analyze", "params": {"groups": [{"name": "选项", "ids": [1, 2]}]}},
+    "tasks.cancel": {"id": "task-1"},
 }
 
 
@@ -71,8 +77,25 @@ def test_allowlist_does_not_expose_host_or_approval_methods():
 
 
 @pytest.mark.parametrize(
+    ("legacy_method", "command"),
+    [("translation.propose", "translation.apply"), ("history.request_undo", "history.undo")],
+)
+def test_legacy_review_requests_never_execute_as_direct_edits(legacy_method, command):
+    params = _WRITES[command]
+    with pytest.raises(WorkbenchError, match="UNKNOWN_METHOD"):
+        encode_request(legacy_method, params, grant_id="g4", request_id="r17", operation_id="op9")
+    with pytest.raises(WorkbenchError, match="UNKNOWN_METHOD"):
+        decode_request(json.dumps(_request(legacy_method, params, operation_id="op9")).encode())
+
+
+@pytest.mark.parametrize(
     ("method", "params"),
-    [*_READS.items(), *_WRITES.items(), ("workbench.show_results", {**_RESULTS, "refs": []})],
+    [
+        *_READS.items(),
+        *_WRITES.items(),
+        ("workbench.show_results", {**_RESULTS, "refs": []}),
+        ("tasks.start", {"action": "nexus.check", "params": {}}),
+    ],
 )
 def test_closed_arguments_and_stable_operation_ids(method, params):
     request = _request(method, params)
@@ -80,9 +103,46 @@ def test_closed_arguments_and_stable_operation_ids(method, params):
     assert decode_request(data) == request
     with pytest.raises(WorkbenchError, match="INVALID_PARAMS"):
         decode_request(json.dumps(_request(method, params | {"approve": True})).encode())
+    extra = {} if method in _WRITES else {"operation_id": "op9"}
     with pytest.raises(WorkbenchError, match="INVALID_REQUEST"):
-        extra = {} if method in _WRITES else {"operation_id": "op9"}
         encode_request(method, params, grant_id="g4", request_id="r17", **extra)
+    request.pop("operation_id", None)
+    with pytest.raises(WorkbenchError, match="INVALID_REQUEST"):
+        decode_request(json.dumps(request | extra).encode())
+
+
+@pytest.mark.parametrize(
+    ("method", "params"),
+    [
+        ("tasks.status", {"id": "../task"}),
+        ("tasks.cancel", {"id": 1}),
+        ("tasks.start", {"params": {}}),
+        ("tasks.start", {"action": "nexus.check"}),
+        ("tasks.start", {"action": "nexus.check", "params": []}),
+        ("tasks.start", {"action": "check", "params": {}}),
+        ("tasks.start", {"action": "Nexus.check", "params": {}}),
+        ("tasks.start", {"action": "nexus/check", "params": {}}),
+        (
+            "tasks.start",
+            {"action": "nexus.check", "params": {"ids": json.loads("[" * MAX_TASK_DEPTH + "]" * MAX_TASK_DEPTH)}},
+        ),
+        ("tasks.start", {"action": "nexus.check", "params": {"text": "中" * (MAX_TASK_BYTES // 3)}}),
+    ],
+)
+def test_invalid_task_requests_are_rejected_at_both_ends(method, params):
+    request = _request(method, params)
+    with pytest.raises(WorkbenchError, match="INVALID_PARAMS"):
+        encode_request(method, params, grant_id="g4", request_id="r17", operation_id=request.get("operation_id"))
+    with pytest.raises(WorkbenchError, match="INVALID_PARAMS"):
+        decode_request(json.dumps(request).encode())
+
+
+@pytest.mark.parametrize("params", [{42: "key"}, {"values": (1, 2)}, {"value": float("inf")}])
+def test_task_arguments_cannot_silently_change_types_on_the_wire(params):
+    with pytest.raises(WorkbenchError, match="INVALID_PARAMS"):
+        encode_request(
+            "tasks.start", {"action": "nexus.check", "params": params}, grant_id="g4", request_id="r", operation_id="op"
+        )
 
 
 @pytest.mark.parametrize("mode", ["replace", "add", "remove"])
@@ -186,11 +246,11 @@ def test_untrusted_requests_fail_closed_without_echoing_input(request_data, capl
         [_EDIT | {"approve": True}],
     ],
 )
-def test_same_proposal_shape_is_required_at_the_review_boundary(changes):
+def test_same_edit_shape_is_required_before_application(changes):
     with pytest.raises(WorkbenchError, match="INVALID_PARAMS"):
         validate_changes(changes)
     with pytest.raises(WorkbenchError, match="INVALID_PARAMS"):
-        decode_request(json.dumps(_request("translation.propose", {"scope_id": "s1", "changes": changes})).encode())
+        decode_request(json.dumps(_request("translation.apply", {"scope_id": "s1", "changes": changes})).encode())
 
 
 def test_response_binds_request_and_preserves_business_text():
