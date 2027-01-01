@@ -1,6 +1,6 @@
 # 用户请求生命周期与长会话上下文
 
-- 状态　原计划 S01～S08 已于 2026-09-12 实现，长期终态归档与离线附件维护已接入。生产上下文已改用 [ADR-041](../../docs/adr/041-assistant-context-compaction.md) 的分段摘要。真实模型语料评估未执行。统一会话格式与移除旧摘录导入由[首发计划 S01](../assistant-conversation-interaction/plan.md#session-format)跟踪，排队输入与模型绑定由[首发计划 S07](../assistant-conversation-interaction/plan.md#input-model)跟踪，均待实施。
+- 状态　原计划 S01～S08 已于 2026-09-12 实现，长期终态归档与离线附件维护已接入。生产上下文已改用 [ADR-041](../../docs/adr/041-assistant-context-compaction.md) 的分段摘要。真实模型语料评估未执行。[首发计划 S01](../assistant-conversation-interaction/plan.md#session-format) 已统一会话格式并移除旧摘录导入，[S07](../assistant-conversation-interaction/plan.md#input-model) 已接入排队输入与模型绑定。
 - 日期：2026-09-12
 - 需求：[FR30](../../docs/requirements.md#fr30智能助手用户请求生命周期与长会话上下文)
 - 架构：[ADR-040](../../docs/adr/040-assistant-user-request-lifecycle.md)
@@ -36,7 +36,7 @@
 
 - 完整历史和预算投影分开；旧 20 轮兼容投影已废除，原始工具结果按请求归属回查。
 - 输入经后台队列保存后显示接纳；请求、执行与模型轮次分别拥有身份。
-- RequestService 统一提交 Session 变更。条件保存冲突时重载并重新归约一次，保留未保存的本地修改。开发版仍按委派标记选择[会话存储版本](../../src/transbridge/persistence/v2/schema_versions.py)，首发将统一普通任务与委派任务的会话格式。
+- RequestService 统一提交 Session 变更。条件保存冲突时重载并重新归约一次，保留未保存的本地修改。普通任务与委派任务共用[会话存储版本](../../src/transbridge/persistence/v2/schema_versions.py)，启用委派不会切换格式。
 - 请求清单接通继续、暂停、取消、澄清、事项调整和未知结果核对。恢复确认生成新调用身份。
 - 重启重验审批，未知写入不重放；删除会话先保存停止意图，等待工作收敛。
 

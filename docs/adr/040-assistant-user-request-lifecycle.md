@@ -1,6 +1,6 @@
 # ADR-040：助手用户请求、执行归属与上下文投影
 
-- 状态　请求生命周期、长期归档与离线附件维护已实施。生产摘要采用 [ADR-041](041-assistant-context-compaction.md) 的分段压缩。首发会话格式调整待实施，真实模型语料评估未执行。
+- 状态　请求生命周期、长期归档与离线附件维护已实施。生产摘要采用 [ADR-041](041-assistant-context-compaction.md) 的分段压缩。首发会话格式已统一，真实模型语料评估未执行。
 - 日期：2026-09-12
 - 需求：[FR30](../requirements.md#fr30智能助手用户请求生命周期与长会话上下文)
 - Plan：[assistant-user-request-lifecycle](../../plans/assistant-user-request-lifecycle/plan.md)、[聊天与工作分流](../../plans/assistant-conversation-routing/plan.md)（2026-09-13 演进方案草稿，用户已授权本地实施）。
@@ -95,7 +95,7 @@ REPLACE 记录旧请求停止意图和后继目标。同一资源上的新写操
 
 ### 模型与程序的协议边界
 
-现有路由与问答协议已实现。ADR-057 委派扩展待实施。用户输入通过现有 LLM 原生工具传输能力生成结构化提案，应用层接收、验证并保存；不提供文件写入或 `set_request_state` 能力。
+现有路由与问答协议已实现。ADR-057 委派扩展已接入桌面开发版。用户输入通过现有 LLM 原生工具传输能力生成结构化提案，应用层接收、验证并保存；不提供文件写入或 `set_request_state` 能力。
 
 - 路由阶段仅暴露 `submit_request_routing`。一次完整调用提交一个批次提案，不允许混合业务工具、propose_plan 或回答终结调用；格式/阶段违规整轮拒绝，零业务执行。普通说明文字不构成已应用请求变更。此控制调用交独立解析器和 routing validator，不转成 GraphExecutor steps。
 - 程序先创建 routing_batch_id、输入集合摘要、候选请求/revision 和当前 turn epoch。模型返回协议版本、批内局部编号、原文引用和操作建议；RESPOND 同时返回完整回复。正式 request/directive ID 由程序签发。首份合法 proposal、局部编号映射、逐项状态和直接回复原子保存；重放复用已保存提案。schema 校验失败整批不接纳；合法提案中的目标歧义可逐项等待。

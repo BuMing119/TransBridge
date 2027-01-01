@@ -1,11 +1,11 @@
 # ADR-058 智能助手对话、任务控制与共享模型预设
 
-- **状态**　提议（2026-12-25）。产品范围已确认，技术方案待实施与验证。对应 [FR7.18](../requirements.md#fr7-18)、[FR7.19](../requirements.md#fr7-19) 和[首发实施计划](../../plans/assistant-conversation-interaction/plan.md)。
+- **状态**　提议（2026-12-25）。产品范围已确认，2026-12-26 开发版已接入，发布验证未完成。对应 [FR7.18](../requirements.md#fr7-18)、[FR7.19](../requirements.md#fr7-19) 和[首发实施计划](../../plans/assistant-conversation-interaction/plan.md)。
 - 修订 [ADR-040](040-assistant-user-request-lifecycle.md)、[ADR-041](041-assistant-context-compaction.md) 和 [ADR-057](057-assistant-agent-delegation.md) 的首发会话、可见交互及选模边界。沿用 [ADR-043 提交与撤销](043-assistant-turn-results-and-undo.md) 和 [ADR-046 数据展示边界](046-purpose-aware-data-projection.md)。不改变 CLI、MCP、任务所有权、预算或项目格式。
 
 ## 问题与选择
 
-桌面开发版（`b37a5d19`）通过 [调查进度行](../../src/transbridge/ui/tools/smart_assistant/agent_progress_view.py)展示可复制的命令。[继续调查](../../src/transbridge/application/assistant_requests/agent_resume.py)会比对实际用户输入和运行编号，[补充材料](../../src/transbridge/application/assistant_requests/agent_messages.py)会校验消息原文与归属。错误路径又可能把[模型工具回执](../../src/transbridge/application/assistant_requests/control_results.py)直接拼进[系统消息](../../src/transbridge/ui/tools/smart_assistant/request_control_binding.py)。因此，交互调整需要同时覆盖输入来源、操作授权和消息展示。
+基线 `b37a5d19` 的 `agent_progress_view.py` 曾展示可复制的命令。开发版已改用[对话内检查进度](../../src/transbridge/ui/tools/smart_assistant/check_progress.py)。[继续调查](../../src/transbridge/application/assistant_requests/agent_resume.py)曾比对实际用户输入和运行编号，[补充材料](../../src/transbridge/application/assistant_requests/agent_messages.py)会校验消息原文与归属。旧错误路径还可能把[模型工具回执](../../src/transbridge/application/assistant_requests/control_results.py)直接拼进[系统消息](../../src/transbridge/ui/tools/smart_assistant/request_control_binding.py)。因此，交互调整需要同时覆盖输入来源、操作授权和消息展示。
 
 | 方案 | 取舍 |
 |---|---|

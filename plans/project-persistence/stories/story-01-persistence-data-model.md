@@ -80,7 +80,7 @@ class WorkspaceState:
     
     @property
     def settings(self) -> dict:
-        """save_behavior / auto_save_interval_minutes / write_back"""
+        """write_back"""
     
     @property
     def last_session(self) -> dict:

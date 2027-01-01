@@ -2,7 +2,7 @@
 
 - Epic：`assistant-context-compaction`。
 - 状态　S01～S08、S10～S11、S13 已完成本地实现与离线验证。S12 已通过[综合计划](../assistant-task-context-consistency/plan.md)的后台提交和界面回归。2026-09-22 第一版相关回归 1,263 项通过。S09 真实模型收益与重复性能样本待评估。
-- 首发调整　[首发实施计划 S01](../assistant-conversation-interaction/plan.md#session-format)负责移除旧摘录导入，并复验当前会话恢复。这部分尚未实施。
+- 首发调整　[首发实施计划 S01](../assistant-conversation-interaction/plan.md#session-format)已移除旧摘录导入，当前会话恢复已通过[离线复验](../../docs/test-reports/desktop-assistant-and-local-logs-2026-12-26.md)。
 - 需求：[FR30.16～FR30.22](../../docs/requirements.md#fr30-stable-context)。
 - 架构：[ADR-041](../../docs/adr/041-assistant-context-compaction.md)。
 - 证据：[实施验证报告](../../docs/test-reports/assistant-context-compaction.md)。
@@ -28,7 +28,7 @@
 查询不接收任意请求 ID/路径，取消或迟到结果不能交付；无静默修复损坏版本；服务端缓存收益单独标为未测。
 保留原始选择范围，避免猜测用户输入时的筛选/选择语义；超大活跃工作集和全部摘要链仍可能明确容量等待。
 
-状态消息使用 `request_decision_context` 和单调递增的 `state_seq`。普通追加保留已有消息，工具定义变化时可重建配置。开发版仍能识别无序号的 `current_request_state`，该记录只能作为历史材料。首发按当前格式恢复完整摘要链，不依赖旧格式转换。
+状态消息使用 `request_decision_context` 和单调递增的 `state_seq`。普通追加保留已有消息，工具定义变化时可重建配置。开发版仅按当前会话格式恢复完整摘要链，不导入未发布的旧摘录。
 
 S12 完成范围：原 `request_state_binding.display` 的前台全 section 复验与同步保存已移除；
 8000 字分页之外的核验/保存由后台应用用例统一裁决，前台仅投影持久回执。
@@ -167,9 +167,9 @@ ContextHead 是 assistant_state 中带 schema、epoch、revision 和 artifact �
 
 ### S08　上下文恢复和用户反馈
 
-原实现已通过离线验证。首发调整待实施。
+当前格式的会话恢复与反馈已通过离线验证。
 
-从 `smart_assistant/context_runtime.py` 移除对 `application/assistant_context/migration.py` 中 `import_legacy_summary` 的调用，清理专用导入逻辑。首次使用从完整历史建立上下文，重启后按原身份、内容及顺序恢复全部已提交的摘要段。失去权限或来源缺失时停止注入，不能重新生成不同正文冒充原段。
+已移除旧摘录导入模块及其调用。首次使用从完整历史建立上下文，重启后按原身份、内容及顺序恢复全部已提交的摘要段。失去权限或来源缺失时停止注入，不能重新生成不同正文冒充原段。
 
 助手已移除逐轮 refresh 接线。关闭缓存和暂停自动整理的配置可读写、默认开启；失败/容量不足通过现有请求继续入口重试。
 

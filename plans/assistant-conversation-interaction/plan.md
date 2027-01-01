@@ -1,6 +1,18 @@
 # 智能助手首发实施计划 · 对话简化与共享模型预设
 
-**状态**　2026-12-25 产品范围已确认，实施计划为草稿。S01～S09 均待实施，尚未通过首发验收。
+**状态**　2026-12-25 产品范围已确认，实施计划为草稿。2026-12-26 S01～S08 已接入桌面开发版，S09 完成离线场景验证。真实模型和实机发布检查未完成。见[本轮增量](../../docs/changelogs/assistant-conversation-interaction/story-01-to-09/2026-12-26-001-conversation-and-models.md)和[联验报告](../../docs/test-reports/desktop-assistant-and-local-logs-2026-12-26.md)。
+
+| 任务 | 开发版结果和限制 |
+|---|---|
+| S01 | 会话统一使用 schema 7，归档使用 v2。旧会话保留原位，不迁移。工程、版本和图检查点另行管理 |
+| S02 | 删除跨工程分享与模板角色。图执行和恢复仍使用 `ActionNode.agent` 与 `StepResult.agent_instance_id`，清理须等图格式迁移 |
+| S03 | 读取和已授权检查免确认，修改保留确认。计划进度、错误和重试按操作显示 |
+| S04 | 通过真实用户原文、目标、版本和消费状态核对操作。保留内部 `resume_agent`，直至普通委派能在一次事务内验证前次证据、单次授权、执行关联和费用归属。过期或未确认的控制不自动重发 |
+| S05 | 在原对话查看进度，任务中心按项操作。后续修改只采用授权交集内的建议，确认前复验，可撤销 |
+| S06 | 设置支持服务账户、模型预设、默认值和子任务许可。保留单模型入口 |
+| S07 | 输入与选择一起保存。A/B/A 排队、已建批次恢复、原任务重试已用模拟服务验证。跨账户无法安全定位时需澄清 |
+| S08 | 本轮选择键在本地解析。按用户原话核对显式指定，每次发送前复验配置及权限。未覆盖的自然语言可能要求用户澄清 |
+| S09 | 真实 Qt 面板配合模拟服务验证选模、分工、单项超时、拒绝、手工改译、确认和撤销。真实模型选择质量、联网费用对照和物理显示器仍待验证 |
 
 **需求与架构**　[FR7.18 对话检查与修改](../../docs/requirements.md#fr7-18)和 [FR7.19 共享模型预设](../../docs/requirements.md#fr7-19)规定用户可见行为。[ADR-057](../../docs/adr/057-assistant-agent-delegation.md)规定委派与恢复边界，[ADR-058](../../docs/adr/058-assistant-conversation-interaction.md)提出交互和选模方案。
 
@@ -8,7 +20,7 @@
 
 译者在原会话中提出检查要求、补充语境、查看建议并决定哪些修改可以提交。主助手按任务选择获准的模型，用户也可以明确指定。查看依据、切换模型和恢复会话均不启动额外检查。
 
-[桌面开发版](../../docs/dev/assistant-agent-templates.md)（`b37a5d19`）已支持并行检查和确认修改，仍使用独立进度窗口、编号指令、本地模板和同一服务下的模型别名。[动态委派计划](../assistant-agent-delegation/plan.md)的 S01～S18 记录底层能力，本文的 S01～S09 跟踪首发调整，两组任务分别验收。
+实施前的基线 `b37a5d19` 支持并行检查和确认修改，当时采用独立进度窗口、编号指令、本地模板和单服务别名。[当前桌面说明](../../docs/dev/assistant-agent-templates.md)介绍会话和模型预设。[动态委派计划](../assistant-agent-delegation/plan.md)的 S01～S18 记录底层能力，本文的 S01～S09 跟踪首发调整，两组任务分别验收。
 
 ## 首发范围
 
@@ -104,7 +116,7 @@
 - 按 [ADR-058 第 3 节](../../docs/adr/058-assistant-conversation-interaction.md#确认策略) 在应用层统一判断权限与确认要求。核对 `smart_assistant/session_controller.py` 的手动确认分支、`smart_assistant/tool_execution_handler.py`、`smart_assistant/graph_executor.py` 及界面 `request_confirmation_binding.py`。保留委派控制由 `request_binding.py` 单独接收的路径。计划执行仍须创建执行引擎，不能把跳过卡片当作已执行。
 - 在请求层 `control_results.py`、`agent_delegation.py`、`agent_findings.py` 和运行器 `agent_loop.py` 保留分类原因。界面 `request_control_binding.py`、`message_history_view.py` 及结果页按同一规则说明操作、影响和下一步。技术回执及异常仅进入脱敏诊断。
 - 将主对话 `smart_assistant/conversation_orchestrator.py` 的启动、调用失败和重试，`smart_assistant/service_readiness.py` 的服务检查，界面 `request_context_preparation.py`、`request_context_status.py` 的上下文错误，以及 `ui/tools/ai_translator/llm_connection_controller.py` 的连接测试纳入同一提示规则。请求暂停仍由 `RequestBinding.fail()` 保存状态。编排器、暂停回调与重试入口对同一失败只更新一条提示，重试按钮附在原提示上。
-- `request_timeline_view.py` 按真实状态描述结束、失败和停止，覆盖 `agent.terminal`。无业务影响的事件仅供诊断。复用 `input_view.py` 的观测开关和 `session_binding/conversation.py` 的用量入口。隐藏内部投递数、轮次、工具、权限检查、模型计费过程及常规免责声明，不影响实际记录。
+- `request_timeline_view.py` 按真实状态描述结束、失败和停止，覆盖 `agent.terminal`。本项负责修改 `ui/tools/smart_assistant/plan_execution_binding.py`，移除聊天中的计划任务编号播报，保留实际进度。无业务影响的事件仅供诊断。复用 `input_view.py` 的观测开关和 `session_binding/conversation.py` 的用量入口。隐藏内部投递数、轮次、工具、权限检查、模型计费过程及常规免责声明，不影响实际记录。[全软件计划](../desktop-interaction-and-logging/plan.md) S06 只核对聊天反馈，S08 记录主、子任务每次实际调用，S10 处理删除会话后的明细清理。
 - 扩展 `test_session_controller.py`、`test_request_execution.py` 和 `test_confirmation_lifecycle.py`。分别在自动模式关闭和开启时运行普通只读、已授权委派、可选确认、强制确认、越权及混合计划。前两类均零确认，可选确认分别为一次和零次，强制确认始终一次，越权零执行。拒绝后不得产生业务写入。
 - 用 `test_conversation_orchestrator_lifecycle.py`、`test_network_retry_recovery.py`、`test_service_readiness_view.py`、`test_llm_connection_controller.py` 和 `test_settings_connection_feedback.py` 覆盖密钥无效、网络中断、上下文超限、重试和写入结果未知。断言同一失败仅一条可见提示，独立失败分别显示，已保存状态可回查，结果未知不重发。
 - 扩展 `test_request_control_binding.py`、`test_request_history_binding.py`、`test_request_timeline_view.py`。验证拒绝、额度耗尽、缺材料、未知异常、重开、提示、复制与无障碍名称。错误不得泄漏 JSON、异常名、运行 ID 或凭据。原译文包含这些字面量时须原样显示。

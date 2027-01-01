@@ -94,7 +94,7 @@
 
 **验收标准**:
 - [x] `SettingsSection` 与 `SECTION_LABELS` 中将 `SettingsSection.TERMINOLOGY` 显示名由「术语与词典」改为「术语库」；新增 `SettingsSection.DICTIONARY`（「翻译词典」），放在「术语库」之后（兼容旧别名 `"dictionary"`）。
-- [x] 新增 `DictionarySettingsPage`（独立模块 `src/transbridge/ui/settings/dictionary_page.py`）：只读显示当前游戏/源语言/目标语言分区；提供「保存工程时将译文存入词典」「打开插件时自动套用词典」复选框；提供具名主库列表（含条数与当前激活标记）、切换激活 / 取消激活、新建或追加导入外部文件弹窗、删除主库（含二次确认）。
+- [x] 新增 `DictionarySettingsPage`（独立模块 `src/transbridge/ui/settings/dictionary_page.py`）：只读显示当前游戏/源语言/目标语言分区；提供「保存工程时自动存入个人库」「打开文件或新建工程时自动套用词典」复选框；提供具名主库列表（含条数与当前激活标记）、切换激活 / 取消激活、新建或追加导入外部文件弹窗、删除主库（含二次确认）。
 - [x] 主库导入弹窗支持选择「新建主库（输入名称）」或「追加到现有主库」、主文件浏览；当主文件为插件（`.esp/.esm/.esl`）时**强制要求**勾选并填写配对译文来源与格式（否则提示补齐并禁用提交），原生双语单文件无需强制配对；后台 `ApiWorker` 执行解析与入库，支持取消且不阻塞设置对话框。
 - [x] 通用设置与菜单栏「设置 → 翻译词典」（`DictionarySettingsMenu`）状态双向同步；菜单新增「打开翻译词典设置…」快捷跳转动作（打开 `SettingsDialog("dictionary")`）；同步更新 `context_help_topics.py` 中 `general-settings` 词条描述。
 

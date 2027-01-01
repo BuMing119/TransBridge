@@ -1,13 +1,17 @@
 # 方案索引 (Plans Index)
 
+[当前待办与验收清单](../docs/MEMO.md) · [需求正文](../docs/requirements.md) · [交付记录](../docs/changelogs/INDEX.md)
+
 ## 智能助手首发（2026-12-25）
 
-- [对话简化与共享模型预设](assistant-conversation-interaction/plan.md)的产品范围已确认。计划为草稿，S01～S09 待实施。对应 [FR7.18](../docs/requirements.md#fr7-18)、[FR7.19](../docs/requirements.md#fr7-19) 和 [ADR-058 提议](../docs/adr/058-assistant-conversation-interaction.md)。
-- [动态委派](assistant-agent-delegation/plan.md)已接入桌面开发版。旧会话兼容、跨工程汇总和自定义角色的移除工作由首发计划跟踪。[S12 的五项发布检查](assistant-agent-delegation/plan.md#s12-release)尚未完成。
+- [对话简化与共享模型预设](assistant-conversation-interaction/plan.md)的产品范围已确认。计划为草稿，S01～S08 已接入开发版，S09 离线场景已通过，真实模型与实机验收待完成。对应 [FR7.18](../docs/requirements.md#fr7-18)、[FR7.19](../docs/requirements.md#fr7-19) 和 [ADR-058 提议](../docs/adr/058-assistant-conversation-interaction.md)。
+- [动态委派](assistant-agent-delegation/plan.md)已在桌面开发版启用。首发已统一会话格式，移除跨工程汇总、临时分享及自定义角色。[S12 五项检查](../docs/test-reports/desktop-assistant-and-local-logs-2026-12-26.md)离线通过，待正式发布验收。
 
-## 新增规划（草稿）
+## 近期实施与验收
 
-- [热点模块职责复审](hotspot-modularity-governance/plan.md)（2026-12-11）。覆盖 S01–S13 及 S14–S19 全库职责治理与回归。
+- [全软件交互简化与本地排障日志](desktop-interaction-and-logging/plan.md)（2026-12-25）。[FR35](../docs/requirements/desktop-interaction-and-logging.md) 独立立项，[ADR-059](../docs/adr/059-desktop-interaction-and-logging.md) 提议，S01～S10 已接入开发版，S11 离线复查完成，待跨平台实机验收。
+
+- [热点模块职责复审](hotspot-modularity-governance/plan.md)（2026-12-11）。S01～S19 已实施并完成[联合复验](../docs/changelogs/hotspot-modularity-governance/maintainability/2026-12-11-003-full-library.md)。
 
 - [translation-memory（词典 UX 模式重构：S14～S18）](translation-memory/plan.md#词典-ux-模式重构计划s14s18已实现)：对应已确认的[翻译词典 UX 模式重构需求](../docs/requirements/dictionary-ux-overhaul.md)，S14～S18 共 5 个 Story（5/5 已实现），覆盖套用分级阶段（路线 A）、排除有疑问入库与 SQLite Schema v4（废除旧库）、手动弹窗反馈、通用设置「术语库 / 翻译词典」拆分与主库外部导入、统一双视图只读搜索窗口及 FOMOD 对齐 Schema v4 精确匹配，见[交付记录](../docs/changelogs/translation-memory/story-14-to-18/2026-12-07-001-dictionary-ux-overhaul.md)及[主库导入与 FOMOD 词典快照修复](../docs/changelogs/translation-memory/story-14-to-18/2026-12-11-006-main-import-and-fomod-snapshot.md)。
 
@@ -15,9 +19,11 @@
 
 - [paratranz-openapi-070](paratranz-openapi-070/plan.md)：ParaTranz 0.7.0 接口、导出状态、HTTP 错误与分页。实现与复验证据见[增量记录](../docs/changelogs/paratranz-openapi-070/story-01-to-03/2026-11-16-001-openapi-070.md)。
 
-- [assistant-durable-memory](assistant-durable-memory/plan.md)：助手项目作用域长期记忆；[FR31](../docs/requirements.md#fr31-assistant-memory) 为草稿，10 个 Story，0/10 实现；[ADR-042](../docs/adr/042-assistant-durable-memory.md) 为提议。2026-09-13 规划：首个用户版本包含自动提取、校验、保存、更新与纠错/遗忘，无需逐条确认；不恢复旧记忆系统。
+## 暂时取消的计划
 
-## 当前实施
+- [助手自动长期记忆](assistant-durable-memory/plan.md)（[FR31](../docs/requirements.md#fr31-assistant-memory)）于 2027-01-01 暂时取消。原计划的 10 个 Story 均未实施，不计入当前待办或发布验收。[ADR-042](../docs/adr/042-assistant-durable-memory.md) 保留供参考。
+
+## 各功能实施记录
 
 - [terminology-workbench-ux-overhaul](terminology-workbench-ux-overhaul/plan.md)：项目术语工作台内容优先 UX 重构与视觉/零布局偏移统一（S01～S03 已完成；`tests/ui/tools/terminology` 与视觉一致性测试 360 passed，Ruff 与格式检查通过，见[增量记录](../docs/changelogs/terminology-workbench-ux-overhaul/story-01-to-03/2026-12-07-001-content-first-terminology-workbench.md)）。[草稿筛选栏窄屏修复](../docs/changelogs/terminology-workbench-ux-overhaul/story-01-to-03/2026-12-11-003-draft-filter-wrapping.md)。
 
@@ -51,15 +57,15 @@
 
 - [sst-integration](sst-integration/plan.md)：完整 SSU8/SSU9 来源与写回、插件新建 SSU9、单个/批量 GUI 与助手流程；本地实现，保持实验性，验证与限制见计划。
 
-- [project-self-contained-storage](project-self-contained-storage/plan.md)：S01～S04 本地实现与相关 QA 完成；schema 5 来源捕获状态、部分保存反馈与导航、归档及换源备份依赖闭包。S01～S03 单次联合 999 通过、1 项环境跳过，见[原增量](../docs/changelogs/project-self-contained-storage/story-01-to-03/2026-11-03-001-self-contained-project-storage.md)；S04 最终聚焦 50 通过，广域 1158 通过/4 失败/1 跳过（一次权限失败复跑通过，其余既有断言/硬链接环境失败），全库 Ruff/2349 文件格式通过，见[恢复增量](../docs/changelogs/project-self-contained-storage/story-04/2026-11-03-001-automatic-source-content-repair.md)和 [ADR-051](../docs/adr/051-self-contained-project-storage.md)（2026-11-03）。
+- [project-self-contained-storage](project-self-contained-storage/plan.md)：历史方案，插件留存与旧工程升级已由 [FR32](../docs/requirements/project-storage-redesign.md) 取代。S01～S04 当时已实现并完成相关 QA；schema 5 来源捕获状态、部分保存反馈与导航、归档及换源备份依赖闭包。S01～S03 单次联合 999 通过、1 项环境跳过，见[原增量](../docs/changelogs/project-self-contained-storage/story-01-to-03/2026-11-03-001-self-contained-project-storage.md)；S04 最终聚焦 50 通过，广域 1158 通过/4 失败/1 跳过（一次权限失败复跑通过，其余既有断言/硬链接环境失败），全库 Ruff/2349 文件格式通过，见[恢复增量](../docs/changelogs/project-self-contained-storage/story-04/2026-11-03-001-automatic-source-content-repair.md)和 [ADR-051](../docs/adr/051-self-contained-project-storage.md)（2026-11-03）。
 
 - [application-preflight](application-preflight/plan.md)：S01～S10 本地实现、相关验证与清理完成；S10 写回输入清单、批量补充、明确部分范围和验证限制见[S10 增量](../docs/changelogs/application-preflight/story-10/2026-10-29-001-batch-source-inputs.md)。助手原请求恢复见[增量 003](../docs/changelogs/application-preflight/story-09/2026-10-29-003-assistant-source-inputs.md)，无损物化、桌面范围和两项既有合同失败见[增量 002](../docs/changelogs/application-preflight/story-05-to-08/2026-10-28-002-on-demand-source-inputs.md)。历史证据与 [ADR-050](../docs/adr/050-application-preflight-and-optional-source-reference.md) 提议标签保留（2026-10-29）。
 
-- [task-result-lifecycle](task-result-lifecycle/plan.md)：第九轮统一工程恢复与持久来源成果已实现验证；来源/包/下游读取统一，补修 codec 遍历及 schema 执行成本。真实“老滚5”准备中位减少约44%，完整重开仍约92秒，按需物化为明确后续切片；验证、首次成本和基线限制见[增量 010](../docs/changelogs/task-result-lifecycle/story-01-to-05/2026-10-26-010-durable-source-restoration.md)（2026-10-27）。
+- [固定任务输入与独立成果](task-result-lifecycle/plan.md)已实现。第九轮的来源恢复与性能数据见[历史记录](../docs/changelogs/task-result-lifecycle/story-01-to-05/2026-10-26-010-durable-source-restoration.md)。[FR32](project-storage-redesign/plan.md) 已采用独立任务存储，取消旧包自动升级。
 
 - [ai-project-concurrency / 默认 100 并发](ai-project-concurrency/concurrency-100-plan.md)：S19～S23 已实现，默认/界面统一、有界日志、增量解析/检测及五轮高并发对照完成；1,457 项通过，7 项旧失败排除。全库 lint 和极快流响应的 UI 延迟限制见交付记录（2026-10-25）。
 
-- [ai-task-recovery](ai-task-recovery/plan.md)：完整翻译/混合恢复、旧检查点兼容、后处理阶段接续、结果与决定持久化正在实施验证（2026-10-24）。
+- [AI 任务恢复](ai-task-recovery/plan.md) S1～S5 已实现并通过本地回归。翻译、混合及后处理阶段支持接续，旧任务沿用计划所列兼容范围。真实模型未调用。
 
 - [ai-project-concurrency](ai-project-concurrency/plan.md)：S14～S16 已完成术语快照复用、增量检查点和 GUI 最新状态轮询，1901 项相关回归及五轮大样本对照通过，详见[响应性计划](ai-project-concurrency/progress-responsiveness-plan.md)和[增量记录](../docs/changelogs/ai-project-concurrency/story-14-to-16/2026-10-24-001-progress-responsiveness.md)。S11～S13 已完成术语参考化、AI 综合校对、后台报告及 Excel 标注，1849 项扩大回归和最后 339 项兼容矩阵通过（范围有重叠），详见 [实施计划](ai-project-concurrency/terminology-advisory-plan.md)及[增量记录](../docs/changelogs/ai-project-concurrency/story-11-to-13/2026-10-24-001-terminology-advisory-review.md)。S01～S06、启动卡顿及并发进度展示修复本地完成；S10 已改为剩余名称模型请求前先写任务草稿，接续后处理和项目参考差异评估。S10 专项 107 项、来源集成 108 项、后端 830 项通过，扩大 UI 回归及并发工作线检查限制见 [QA](../docs/test-reports/ai-name-immediate-reuse-qa-2026-10-24.md)；S07～S09 已完成启动、结果与辅助窗口后台化，1846 项相关回归通过，2 项既有布局失败排除，见 [生命周期记录](../docs/changelogs/ai-project-concurrency/story-07-to-09/2026-10-24-001-background-lifecycle.md)；已修复真实配置启动时复制 RLock 失败，291 项相关回归通过，见 [配置快照记录](../docs/changelogs/ai-project-concurrency/story-07-to-09/2026-10-24-002-launch-config-snapshot.md)。名称发布自身写入误判外部修改已修复，893 项回归通过，见 [原生术语往返记录](../docs/changelogs/ai-project-concurrency/story-05/2026-10-24-004-native-term-roundtrip.md)。见 [S10 增量](../docs/changelogs/ai-project-concurrency/story-10/2026-10-24-001-immediate-name-draft-reuse.md)、[响应修复记录](../docs/changelogs/ai-project-concurrency/story-06/2026-10-24-001-ui-feedback-and-term-lookup.md)与 [ADR-048](../docs/adr/048-ai-project-concurrency-and-terms.md)（2026-10-24）。
 
@@ -67,7 +73,7 @@
 
 - [plugin-drop-project-choice](plugin-drop-project-choice/plan.md)：S01～S02 本地实现与验证完成；插件拖放按当前工程选择新建/加入，重复提示、未保存内容保护及失败恢复。扩大回归 324 通过、1 跳过、1 项范围外同步断言失败；见[增量记录](../docs/changelogs/plugin-drop-project-choice/story-01-to-02/2026-10-23-001-plugin-drop-project-choice.md)（2026-10-23）。
 
-- [project-open-performance](project-open-performance/plan.md)：S06～S09 本地实现、回归与对照完成；普通恢复重复计算、后台一致性证据、指定包启动及归档预检，7 个既有失败已用起点源码复现，Ruff 通过。五轮重载中位 40.10→36.09 秒，GUI 2.10→0.49 秒，心跳 2.67→2.76 秒未改善、200 ms 预算未达；按来源懒加载为后续独立架构，见[本轮增量](../docs/changelogs/project-open-performance/story-06-to-09/2026-11-09-001-project-restore-work.md)（2026-11-09）。S01～S05 本地实现；完整后台打开、重复校验消除、一致视图安装与按需表格模型。旧来源身份按哈希恢复，无法可靠匹配的词条保留在只读恢复中；历史验证结果及性能预算边界见[增量记录](../docs/changelogs/project-open-performance/story-01-to-05/2026-10-19-001-project-open-performance.md)（2026-10-19）。
+- [工程打开性能](project-open-performance/plan.md) S01～S09 已完成。[原方案的测量](../docs/changelogs/project-open-performance/story-06-to-09/2026-11-09-001-project-restore-work.md)覆盖改造前的恢复路径。现行 FR32 已实现[首屏展示和当前来源后台完整加载](../docs/changelogs/project-storage-redesign/story-04/2026-11-09-002-resident-workbench-source.md)，真实工程冷启动仍待复测。
 
 - [assistant-ui-remediation](assistant-ui-remediation/plan.md)：S01～S26 已在本地实现，补齐固定工程/版本绑定、跨工程只读浏览、统一执行前确认、侧栏分组及系统默认窗口外框。后端 170 项、原生窗口 15 项通过，完整 UI 组合保留 1 项超时。首发会话调整由[新计划 S01](assistant-conversation-interaction/plan.md#session-format)跟踪。见[最新增量记录](../docs/changelogs/assistant-ui-remediation/story-24-to-26/2026-10-20-001-project-bound-conversations.md)与[验证报告](../docs/test-reports/assistant-project-conversations-qa-2026-10-19.md)（2026-10-20）。
 
@@ -109,8 +115,8 @@
 
 | Epic | 状态 | Stories | 文档 |
 |---|---|---:|---|
-| project-schema-auto-upgrade | 已实现并完成聚焦 QA（2026-09-12；开发前流程已补录） | 2/2 | [plan](project-schema-auto-upgrade/plan.md) · [ADR-018](../docs/adr/018-project-session-persistence-v2.md) · [ADR-024](../docs/adr/024-rebuildable-project-catalog-index.md) · [增量记录](../docs/changelogs/project-schema-auto-upgrade/story-01-to-02-implementation/2026-09-12-001-旧模式工程发现与安全自动升级.md) |
-| assistant-context-compaction | S11～S13 本地完成；S12 已在综合计划完成后台提交与 Qt 验证，S09 真实收益待验收。移除旧摘录导入见[首发计划 S01](assistant-conversation-interaction/plan.md#session-format) | 12/13，S09 未完整验收 | [plan](assistant-context-compaction/plan.md) · [ADR-041](../docs/adr/041-assistant-context-compaction.md) · [验证报告](../docs/test-reports/assistant-context-compaction.md) · [S11～S13 增量](../docs/changelogs/assistant-context-compaction/story-11-to-13-decision-context/2026-09-22-001-decision-context.md) |
+| project-schema-auto-upgrade | 历史实现，旧工程自动升级已由 [FR32](../docs/requirements/project-storage-redesign.md) 取消 | 2/2 | [plan](project-schema-auto-upgrade/plan.md) · [ADR-018](../docs/adr/018-project-session-persistence-v2.md) · [ADR-024](../docs/adr/024-rebuildable-project-catalog-index.md) · [增量记录](../docs/changelogs/project-schema-auto-upgrade/story-01-to-02-implementation/2026-09-12-001-旧模式工程发现与安全自动升级.md) |
+| assistant-context-compaction | S11～S13 本地完成；S12 已在综合计划完成后台提交与 Qt 验证，S09 真实收益待验收。旧摘录导入已移除，见[首发计划 S01](assistant-conversation-interaction/plan.md#session-format) | 12/13，S09 未完整验收 | [plan](assistant-context-compaction/plan.md) · [ADR-041](../docs/adr/041-assistant-context-compaction.md) · [验证报告](../docs/test-reports/assistant-context-compaction.md) · [S11～S13 增量](../docs/changelogs/assistant-context-compaction/story-11-to-13-decision-context/2026-09-22-001-decision-context.md) |
 | assistant-request-observability | 已实现并完成现有链路收尾（2026-09-12；1336 项相关回归通过，真实模型未采集） | 3/3 | [plan](assistant-request-observability/plan.md) · [语料与回放说明](../tests/fixtures/assistant_request_routing/README.md) · [实现增量记录](../docs/changelogs/assistant-request-observability/story-01-to-03-implementation/2026-09-12-001-请求生命周期过程记录与对话验收.md) · [收尾修复记录](../docs/changelogs/assistant-request-observability/story-01-to-03-implementation/2026-09-12-002-请求上下文与确认生命周期收尾.md) |
 | assistant-user-request-lifecycle | 摘要及长期存储已补齐，1,410 项相关回归通过；真实模型评估未执行（2026-09-12）。统一会话格式见[首发计划 S01](assistant-conversation-interaction/plan.md#session-format) | 原计划 8/8 | [plan](assistant-user-request-lifecycle/plan.md) · [ADR-040](../docs/adr/040-assistant-user-request-lifecycle.md) · [实现增量记录](../docs/changelogs/assistant-user-request-lifecycle/story-01-to-08-implementation/2026-09-12-001-用户请求生命周期与长上下文实现.md) · [摘要与存储补齐](../docs/changelogs/assistant-user-request-lifecycle/story-01-to-08-implementation/2026-09-12-002-请求摘要接线与长期存储补齐.md) · [设计增量记录](../docs/changelogs/assistant-user-request-lifecycle/design/2026-09-12-001-用户请求生命周期需求架构与实施规划.md) |
 | assistant-cancellation-lifecycle | 已完成（2026-09-12，799 项相关回归及 Ruff 检查通过） | 4 + QA | [plan](assistant-cancellation-lifecycle/plan.md) · [增量记录](../docs/changelogs/assistant-cancellation-lifecycle/implementation/2026-09-12-001-助手取消与生命周期快照闭环.md) |
@@ -227,5 +233,5 @@
 ## 统计
 
 - 历史已实现记录：195 Story（含 FR16 agent-infra-tools 5 Story + FR15 fomod-translation 4 Story）。
-- 综合整改 V2：37 Story，37 个 Story 已全部完成增量验证、0 待实现；不计入历史已实现数量，最终状态由综合 QA 决定。
+- 综合整改 V2 的 37 个 Story 已完成增量验证并通过综合 QA，单独统计。
 - 历史状态纠偏：已按各 V2 Plan 的追溯表增量写回，不重写历史正文。

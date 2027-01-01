@@ -1,6 +1,6 @@
 # 智能助手动态多 Agent 分阶段实施计划
 
-**状态**　2026-12-25 桌面开发版已默认启用动态委派，原 S01～S18 的接入情况见[开发版记录](../../docs/changelogs/assistant-agent-delegation/desktop/2026-12-25-001-desktop-defaults.md)。[首发实施计划](../assistant-conversation-interaction/plan.md)另行跟踪会话格式统一、对话控制和共享模型预设。修订后的 [S12 发布检查](#s12-release)尚未完成。
+**状态**　2026-12-25 桌面开发版已默认启用动态委派，原 S01～S18 的接入情况见[开发版记录](../../docs/changelogs/assistant-agent-delegation/desktop/2026-12-25-001-desktop-defaults.md)。[首发实施计划](../assistant-conversation-interaction/plan.md)已完成会话格式统一、对话控制和共享模型预设接入。[S12 五项检查](#s12-release)已有[离线通过记录](../../docs/test-reports/desktop-assistant-and-local-logs-2026-12-26.md)，正式发布仍待验收。
 
 **依据**　[FR7.13.6 主代理与动态子代理协作](../../docs/requirements.md#fr7-13-6)、FR7.13.1／7／8／9、FR9.9、FR11、FR30 与 [ADR-057](../../docs/adr/057-assistant-agent-delegation.md)。本计划接替 [agent-upgrade](../agent-upgrade/plan.md) S06 的授权设计和 S07，保留其余已交付能力。
 
@@ -211,7 +211,7 @@ ConversationOrchestrator、GraphExecutor、RequestExecutionGate、ToolExecutionH
 
 **验收与测试**　把有效断言迁至对话、任务中心和结果页。覆盖缩放、不同 DPI、键盘操作、快速切换、关闭和大量进度事件。对照最终报告和重开后的证据。通过模拟测试后单列真实模型结果与未验证限制。
 
-**首版发布条件（待验收）**　以下五项均须有通过记录。桌面开发版本默认启用，正式发布仍需记录测试版本、样本、断言和结果，按文末场景复测。缺失或失败的检查不得标为已验收。
+**首版发布条件（五项离线通过，待发布验收）**　以下五项均须有通过记录。桌面开发版本默认启用，正式发布仍需记录测试版本、样本、断言和结果，按文末场景复测。缺失或失败的检查不得标为已验收。
 
 | 检查项 | 必须观察到的结果 |
 |---|---|

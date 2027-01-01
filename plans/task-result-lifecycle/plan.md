@@ -1,6 +1,6 @@
 # 固定任务输入、独立成果与局部合入
 
-状态：第九轮统一工程恢复与持久来源成果已实现、验证；大型工程完整打开仍慢，明确限制与后续契约见[增量 010](../../docs/changelogs/task-result-lifecycle/story-01-to-05/2026-10-26-010-durable-source-restoration.md)。用户已通过 bm-pilot 授权；此前第八轮记录保留。
+固定任务输入、独立成果与局部合入已实现。第九轮工程恢复的性能与限制见[增量 010](../../docs/changelogs/task-result-lifecycle/story-01-to-05/2026-10-26-010-durable-source-restoration.md)。旧包自动升级已取消，现行存储和恢复规则见 [FR32](../../docs/requirements/project-storage-redesign.md)。
 需求：[FR19.15](../../docs/requirements.md)；架构：[ADR-049](../../docs/adr/049-task-result-lifecycle.md)。
 
 ## 目标与非目标

@@ -1,7 +1,7 @@
 # 聊天与工作请求分流
 
 - 原计划 S01、S02 已实现并完成离线 QA（2026-09-13），真实模型语义评测未执行。
-- 首发调整待实施。当前格式恢复、按名称澄清及模型绑定分别见[首发计划](../assistant-conversation-interaction/plan.md) S01、S04、S07。
+- 首发调整已接入开发版并完成离线回放。当前格式恢复、按名称澄清及模型绑定分别见[首发计划](../assistant-conversation-interaction/plan.md) S01、S04、S07。
 - 关联：[FR30](../../docs/requirements.md#fr30智能助手用户请求生命周期与长会话上下文)、[ADR-040](../../docs/adr/040-assistant-user-request-lifecycle.md)。
 
 ## 目标与当前事实

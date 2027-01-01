@@ -1,6 +1,6 @@
 # ADR-057 主代理动态委派与子代理运行边界
 
-- **状态**　动态委派机制已接受，桌面开发版默认启用。[首版发布检查](../../plans/assistant-agent-delegation/plan.md#s12-release)尚未完成。2026-12-25 确认的会话格式、对话控制与模型预设调整待实施，见 [FR7.18](../requirements.md#fr7-18)、[FR7.19](../requirements.md#fr7-19) 和 [ADR-058 提议](058-assistant-conversation-interaction.md)。
+- **状态**　动态委派机制已接受，桌面开发版默认启用。[首版发布检查](../../plans/assistant-agent-delegation/plan.md#s12-release)中的五项均已[离线通过](../test-reports/desktop-assistant-and-local-logs-2026-12-26.md)，真实模型与实机验收待完成。会话格式、对话控制与模型预设调整已接入开发版，见 [FR7.18](../requirements.md#fr7-18)、[FR7.19](../requirements.md#fr7-19) 和 [ADR-058 提议](058-assistant-conversation-interaction.md)。
 - 依据为 [FR7.13.6](../requirements.md#fr7-13-6)、FR9.9 与 FR30。落地顺序见[实施计划](../../plans/assistant-agent-delegation/plan.md)。
 - 局部取代 [ADR-008](008-smart-assistant-code-layering.md) 的固定角色分派、共享 AppContext 和 AgentWorker 线程模型。明确 [ADR-011](011-graph-orchestration-engine.md) 中历史角色字段的兼容语义。扩展 [ADR-012](012-safety-observability-mcp.md)、[ADR-031](031-native-llm-function-calling.md)、[ADR-040](040-assistant-user-request-lifecycle.md) 与 [ADR-041](041-assistant-context-compaction.md) 的工具、请求及上下文边界。
 - 沿用 [ADR-019](019-unified-task-runtime.md) 的运行权威、[ADR-043](043-assistant-turn-results-and-undo.md) 的回执与撤销、[ADR-046](046-purpose-aware-data-projection.md) 的业务数据保真和 [ADR-054](054-project-storage-and-independent-tasks.md) 的条目身份与项目存储。

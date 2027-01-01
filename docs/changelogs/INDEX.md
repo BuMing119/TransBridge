@@ -1,5 +1,29 @@
 # 变更日志索引
 
+- 2027-01-01 [MEMO-001 批量存入词典的配对操作与提示](translation-memory/memo-001/2027-01-01-002-batch-dictionary-ui.md)。
+
+- 2027-01-01 [MEMO-001 批量存入个人词典](translation-memory/memo-001/2027-01-01-001-batch-personal-dictionary.md)。
+
+- 2026-12-30 [术语向量请求重试、取消与增量复用](ai-translation/fr5.12-embedding-optimization/2026-12-30-007-embedding-retry-cancel-reuse.md)。
+
+- 2026-12-27 [工程失败提示、导出文案与日志目录名](desktop-interaction-and-logging/story-01-to-11/2026-12-27-003-project-feedback-and-log-names.md)。
+
+- 2026-12-26 [Windows 可见窗口 10,000 词条性能验收](ui-foundation-framework/implementation/2026-12-26-003-windows-visible-10000.md)。
+
+- 2026-12-26 [弃用警告与主题切换性能复测](maintenance/regression-suite/2026-12-26-001-deprecation-and-theme-performance.md)。
+
+- 2026-12-26 [助手 Qt 用例隔离与全仓离线复测](assistant-conversation-interaction/story-01-to-09/2026-12-26-002-qt-lifetime-and-offline-suite.md)。
+
+- 2026-12-26 [术语列表刷新时保留翻页目标](desktop-interaction-and-logging/story-01-to-11/2026-12-26-002-terminology-navigation.md)。
+
+- 2026-12-26 [桌面反馈、失败恢复与本地排障日志 S01～S11](desktop-interaction-and-logging/story-01-to-11/2026-12-26-001-desktop-feedback-and-local-logs.md)。
+
+- 2026-12-26 [智能助手对话与共享模型预设 S01～S09](assistant-conversation-interaction/story-01-to-09/2026-12-26-001-conversation-and-models.md)。
+
+- 2026-12-25 [FR35 调用还原、日志目录与会话清理](desktop-interaction-and-logging/design/2026-12-25-002-local-log-contract.md)。
+
+- 2026-12-25 [全软件交互简化与本地排障日志立项](desktop-interaction-and-logging/design/2026-12-25-001-scope-and-handoff.md)。
+
 - 2026-12-25 [智能助手首发确认策略、凭据隔离与消息路由](assistant-conversation-interaction/design/2026-12-25-004-confirmation-credentials-and-routing.md)。
 
 - 2026-12-25 [智能助手首发范围与实施状态整理](assistant-conversation-interaction/design/2026-12-25-003-release-documentation.md)。

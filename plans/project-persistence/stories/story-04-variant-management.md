@@ -11,7 +11,7 @@
 - Story-03（同 plan）：项目管理已实现，ProjectBar 已就位
 
 ### 引用的架构决策
-- ADR-006: Variant 子目录模型、版本数据 current.json 结构、版本切换保存行为配置
+- ADR-006: Variant 子目录模型、版本数据 current.json 结构
 
 ## 验收标准
 
@@ -19,7 +19,7 @@
 - [ ] 「版本 → 新建版本」创建空白新版本
 - [ ] 「版本 → 复制版本」从当前版本继承全部译文+标签创建新版本
 - [ ] 版本切换下拉显示所有版本，切换时更新 Step2 表格
-- [ ] 版本切换保存行为：根据配置自动保存或弹出提示对话框
+- [x] 切换版本时，没有修改则直接切换。有修改则询问是否保存，取消或保存失败时保留当前版本及修改。
 - [ ] 版本删除（至少保留一个版本）
 - [ ] 标签库随版本切换（每个版本独立的 label_library）
 
@@ -43,10 +43,11 @@
 版本切换:
   用户选择目标版本
     → 检查 dirty 标记
-    ├─ dirty + save_behavior="auto" → 自动保存当前版本 → 切换
-    ├─ dirty + save_behavior="prompt" → 弹出对话框 → 切换
-    └─ 不 dirty → 直接切换
-    → VariantStore.save(current_path)
+    ├─ 有修改 → 询问是否保存
+    │   ├─ 保存 → 保存成功后继续，失败时保留当前版本及修改并结束
+    │   ├─ 放弃 → 放弃未保存的修改并继续
+    │   └─ 取消 → 保留当前版本及修改并结束
+    └─ 无修改 → 直接继续
     → VariantStore.load(new_path)
     → VariantStore.apply_to(entries)
     → 重新加载 label_library 到 Step2
@@ -124,7 +125,7 @@ class MainWindow:
 **涉及文件**: `src/transbridge/ui/main_window.py`（修改）, `src/transbridge/ui/context.py`（修改）
 
 **实现要点**:
-- `_on_switch_variant(name)`: 保存行为判断 → collect_from → save → load → apply_to → 刷新
+- `_on_switch_variant(name)`: 处理未保存的修改，确认可切换后加载目标版本并刷新表格
 - ctx.active_variant setter 触发 variant_changed 信号
 - Step2 监听 variant_changed → 重新加载表格数据
 - 标签库切换：从 VariantStore.label_library 恢复到 Step2._label_library

@@ -1,10 +1,10 @@
 # 助手长期记忆：详细实施计划
 
 - Feature：`assistant-durable-memory`
-- 状态：草稿；2026-09-13 用户授权规划与流程图，尚未开始实现。
-- 架构：[ADR-042](../../docs/adr/042-assistant-durable-memory.md)（提议）。
+- **状态**　2027-01-01 暂时取消。S01～S10 均未实施，退出当前开发与发布验收范围。以下保留 2026-09-13 的规划与流程图供参考。
+- 架构：[ADR-042](../../docs/adr/042-assistant-durable-memory.md)（原提议，未实施）。
 - 现有约束：[ADR-040](../../docs/adr/040-assistant-user-request-lifecycle.md)、[ADR-041](../../docs/adr/041-assistant-context-compaction.md)。
-- 需求：[FR31.1～FR31.10：智能助手自动长期记忆](../../docs/requirements.md#fr31-assistant-memory)（草稿）；需求文档拥有行为与验收合同，本计划负责实施拆分。旧 FR7.13.3 / FR10.5 保持退役。
+- 原需求见 [FR31.1～FR31.10](../../docs/requirements.md#fr31-assistant-memory)。旧 FR7.13.3 / FR10.5 保持退役。
 
 ## 1. 目标与交付边界
 

@@ -126,9 +126,6 @@ data/projects/dragonborn/
     "dragonborn": "data/projects/dragonborn/project.json"
   },
   "settings": {
-    "save_behavior": "prompt",
-    "auto_save_interval_minutes": 5,
-    "auto_save_on_edit": true,
     "write_back": {
       "mode": "current_variant",
       "output_base_dir": null

@@ -2,7 +2,7 @@
 
 **所属方案**: `plans/project-persistence/plan.md`
 **技术模块**: `src/transbridge/ui/` (修改)
-**状态**: 已确认
+**状态**　启动恢复部分保留历史设计，现行流程见 [FR32](../../../docs/requirements/project-storage-redesign.md)。[FR8.6](../../../docs/requirements.md) 已按现有默认行为实现。
 **创建日期**: 2026-05-08
 
 ## 前置依赖
@@ -18,9 +18,9 @@
 - [ ] 启动时读取 workspace.json，恢复上次活跃项目+版本
 - [ ] 启动时重新解析源文件，加载对应版本的 current.json
 - [ ] 启动时恢复 Step2 筛选状态（stage/category/search）
-- [ ] 定时自动保存：可配置间隔（默认 5 分钟），后台 QTimer
-- [ ] 操作触发自动保存：编辑译文/修改标签后防抖 2 秒
-- [ ] 脏标记管理：无修改时不触发保存
+- [x] 每 5 分钟检查一次，有未保存的修改时启动空闲计时。
+- [x] 编辑译文或修改标签时重新计时，空闲 10 秒后在后台保存。
+- [x] 没有未保存的修改时跳过自动保存。
 - [ ] 关闭应用时自动保存当前版本
 - [ ] 手动保存入口：工具栏「保存」按钮 / Ctrl+S
 
@@ -39,50 +39,16 @@
         │     └─ Step2 恢复 label_library (VariantStore.label_library)
         └─ ws.active_project 为空 → 空白启动
 
-自动保存:
-  AutoSaveManager:
-    ├─ QTimer(interval=settings.auto_save_interval_minutes * 60000)
-    │     → timeout → _auto_save()
-    └─ QTimer(singleShot, interval=2000)  # 防抖
-          → 操作触发 → restart → timeout → _auto_save()
-
-  _auto_save():
-    if not ctx.variant_store or not ctx.variant_store.dirty:
-        return
-    ctx.variant_store.collect_from(entries, entry_labels, label_library)
-    ctx.variant_store.save()
-    ctx.variant_store.dirty = False
-    status_bar → "已自动保存"
+自动保存
+  每 5 分钟检查一次，或收到编辑通知
+    → 没有未保存的修改时停止计时
+    → 有修改时重新计时，空闲 10 秒后再次检查
+    → 仍有修改时在后台保存
 ```
 
 ## 关键接口
 
 ```python
-class AutoSaveManager(QObject):
-    """管理自动保存定时器"""
-    
-    def __init__(self, ctx: AppContext, parent=None):
-        self._ctx = ctx
-        self._interval_timer = QTimer(self)
-        self._debounce_timer = QTimer(self)
-        self._debounce_timer.setSingleShot(True)
-        self._interval_timer.timeout.connect(self._auto_save)
-        self._debounce_timer.timeout.connect(self._auto_save)
-    
-    def start(self, interval_minutes: int = 5): ...
-    def stop(self): ...
-    def trigger_debounce(self):
-        """操作触发防抖——重启 2s 定时器"""
-        self._debounce_timer.start(2000)
-    
-    def _auto_save(self):
-        if not self._ctx.variant_store or not self._ctx.variant_store.dirty:
-            return
-        # 需要从 Step2 收集数据
-        # variant_store.collect_from(entries, entry_labels, label_library)
-        self._ctx.variant_store.save()
-        self._ctx.variant_store.dirty = False
-
 class MainWindow:
     def _restore_workspace(self) -> None:
         """启动恢复：workspace → project → variant → data → UI"""
@@ -116,18 +82,11 @@ class MainWindow:
 
 ### 步骤 2: AutoSaveManager 实现
 
-**涉及文件**: `src/transbridge/ui/main_window.py`（修改，内嵌或独立文件）
+[工作台生命周期](../../../src/transbridge/ui/shell/window_lifecycle/lifecycle.py)负责启动和停止[自动保存管理器](../../../src/transbridge/ui/shell/window_lifecycle/auto_save.py)。
 
-**实现要点**:
-- 定时器间隔从 workspace.settings.auto_save_interval_minutes 读取
-- 防抖定时器 2s，每次编辑/标签操作后调用 trigger_debounce()
-- 仅 dirty=True 时执行实际保存
-- 状态栏显示"已自动保存"提示（3 秒后消失）
-
-**边界条件**:
-- variant_store 为 None → 跳过
-- 保存过程中用户继续编辑 → 下次防抖触发时再保存（不阻塞 UI）
-- 关闭应用时 stop() 定时器，在 closeEvent 中执行最终保存
+- 自动保存成功时保持静默，失败时保留修改并提示用户。
+- 保存期间继续编辑时，新修改留待下次保存。
+- 后台暂时无法接收保存任务时，重新计时后重试。
 
 ### 步骤 3: Ctrl+S 手动保存
 
@@ -151,11 +110,11 @@ class MainWindow:
 
 | 文件 | 操作 | 说明 |
 |------|------|------|
-| `src/transbridge/ui/main_window.py` | 修改 | 启动恢复 + AutoSaveManager + Ctrl+S |
+| `src/transbridge/ui/main_window.py` | 修改 | 启动恢复 + Ctrl+S |
 | `src/transbridge/ui/context.py` | 修改 | dirty 标记联动 |
 | `src/transbridge/persistence/project.py` | 修改 | 源文件哈希记录 |
 
 ## 风险与注意事项
 
-- **防抖与定时保存竞态**: 防抖和定时器可能同时触发。VariantStore.save() 本身是幂等的，dirty=False 后跳过即可
-- **大集合保存耗时**: JSON 序列化 10 万条目约 0.5s，不阻塞 UI（在 QTimer 回调中执行，主线程但极短）。如需异步，可用 QThread
+- **定时检查与编辑同时发生**。两个入口共用同一个空闲计时器，避免重复提交保存任务。
+- **大集合保存**。定时器只负责调度，实际保存通过后台任务执行。

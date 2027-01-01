@@ -1,8 +1,8 @@
 # 项目自包含保存实施计划
 
-- **状态**：已确认；S01～S03 本地实现与相关 QA 完成；S04 自动恢复扩展本地实现与相关 QA 完成（2026-11-03）。
+- **状态**　历史方案。S01～S04 在 2026-11-03 完成本地实现与相关 QA。保存完整插件、修复旧来源快照和旧工程升级已退出当前范围。[FR32](../../docs/requirements/project-storage-redesign.md) 保存翻译内容与来源路径引用，需要写回时再校验插件。
 - **日期**：2026-11-03
-- **需求**：[FR8.3～FR8.4、FR8.8、FR19.7、FR19.10～FR19.11、FR19.14.5](../../docs/requirements.md)。
+- **原对应需求**：[FR8.3～FR8.4、FR8.8、FR19.7、FR19.10～FR19.11、FR19.14.5](../../docs/requirements.md)。
 - **架构**：[ADR-051](../../docs/adr/051-self-contained-project-storage.md)，复用 ADR-018、ADR-035 的持久化边界。
 - **Feature slug**：`project-self-contained-storage`。
 

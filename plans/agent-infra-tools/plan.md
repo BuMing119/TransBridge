@@ -3,7 +3,7 @@
 **对应需求**: FR16（通用文件与词条工具，Agent 可调用）
 **技术模块**: backend + infra
 **业务域**: 翻译基础设施
-**状态**: 已确认
+**状态**　原 S01～S05 已实现。现行归档规则见 [FOMOD 流水线 V2](../fomod-pipeline-v2/plan.md)，工具增删及验收见[桌面功能复用计划](../assistant-shared-business-tools/plan.md)。下文保留早期登记清单。
 **创建日期**: 2026-08-14
 
 ## 功能边界

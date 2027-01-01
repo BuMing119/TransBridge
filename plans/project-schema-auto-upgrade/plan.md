@@ -1,7 +1,7 @@
 # Project/Variant 旧模式安全自动升级实施计划
 
-- **状态**：已确认；实现与聚焦 QA 完成（2026-09-12，开发前产物按真实差异补录）
-- **对应需求**：[FR19.7～FR19.8](../../docs/requirements.md)
+- **状态**　历史方案。2026-09-12 完成实现与聚焦 QA。[FR32](../../docs/requirements/project-storage-redesign.md) 已取消旧项目自动升级。现行入口拒绝旧格式、保留原件，仅对新格式项目提供目录重建。
+- **原对应需求**　FR19.7～FR19.8。下文记录当时的实现与验收。
 - **架构约束**：[ADR-018](../../docs/adr/018-project-session-persistence-v2.md)、[ADR-024](../../docs/adr/024-rebuildable-project-catalog-index.md)
 - **Feature slug**：`project-schema-auto-upgrade`
 

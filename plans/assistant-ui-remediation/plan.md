@@ -1,6 +1,6 @@
 # 智能助手使用体验修复
 
-**状态**　S01～S26 已在本地实现。S24～S26 覆盖工程与版本绑定、只读浏览、执行前切换、侧栏分组及系统默认外框。完整 UI 组合仍有一次 6 秒终态等待超时，见第五阶段交付证据。首发会话格式调整待实施，由[首发计划 S01](../assistant-conversation-interaction/plan.md#session-format)跟踪。
+**状态**　S01～S26 已在本地实现。S24～S26 覆盖工程与版本绑定、只读浏览、执行前切换、侧栏分组及系统默认外框。第五阶段记录保留当时的超时结果。[首发计划 S01](../assistant-conversation-interaction/plan.md#session-format) 已统一会话格式，后续助手界面与会话恢复验证见[联验报告](../../docs/test-reports/desktop-assistant-and-local-logs-2026-12-26.md)。
 
 关联：[对话式界面](../assistant-conversation-ui/plan.md)、[ADR-040](../../docs/adr/040-assistant-user-request-lifecycle.md)、[ADR-041](../../docs/adr/041-assistant-context-compaction.md)、[ADR-043](../../docs/adr/043-assistant-turn-results-and-undo.md)。
 

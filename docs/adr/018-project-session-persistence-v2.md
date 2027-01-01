@@ -1,6 +1,6 @@
 # ADR-018：Project/Variant/Session 状态所有权与持久化 V2
 
-- **状态**　2026-08-18 已接受。[ADR-054](054-project-storage-and-independent-tasks.md) 已取代 Project/Variant 的 JSON 全量持久化方案。Session 的归属与隔离规则继续有效，2026-12-25 修订的[首发会话格式](057-assistant-agent-delegation.md)待实施。
+- **状态**　2026-08-18 已接受。[ADR-054](054-project-storage-and-independent-tasks.md) 已取代 Project/Variant 的 JSON 全量持久化方案。Session 的归属与隔离规则继续有效，2026-12-25 修订的[首发会话格式](057-assistant-agent-delegation.md)已在开发版统一。
 - **日期**：2026-08-18
 - **对应需求**：FR13.1～FR13.7、FR19、FR20.3、NFR2.1、NFR4.1
 - **实施契约补录**：2026-10-19～20，第 1、5、6 节明确桌面会话固定绑定、只读浏览、后台目录与执行前精确切换；用户已确认产品行为，本次补录现有实现的跨模块合同，不新增独立技术选型，也不改变原接受日期
