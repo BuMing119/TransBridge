@@ -26,6 +26,12 @@ TransBridge brings together plugin parsing, translation migration, editing, term
 - **ParaTranz Integration** — Manage and synchronize remote translation projects.
 - **FOMOD Translation** — Localize mod installation wizards.
 
+## Workbench Python API for Windows development builds
+
+In PowerShell, set `$env:TRANSBRIDGE_WORKBENCH_API = "1"` and run `uv run --frozen transbridge gui` from the repository. Open a synthetic local project, select entries and use **智能助手 → 在 Codex 中打开**. Only the launch selection is shared by default. Check the project and permissions before running [scripts](src/transbridge/resources/codex/API.md). Scripts retain their host permissions and may share queried text with an external model.
+
+Set `TRANSBRIDGE_CODEX=0` for manual launch or `TRANSBRIDGE_WORKBENCH_EDITS=1` to enable local proposal review and history. Each edit batch needs explicit approval in the original window. The feature is off by default. Standalone Python connections have been tested on Windows. The Codex desktop handoff and release installer still require validation.
+
 ## Supported Formats
 
 | Type | File Formats |

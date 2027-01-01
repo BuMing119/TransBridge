@@ -4,13 +4,13 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QSize, Qt, pyqtSignal
-from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy
+from PyQt6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy
 
 from transbridge.smart_assistant.service_readiness import ServiceAvailability
 from transbridge.ui.foundation.components import ElidedLabel
 from transbridge.ui.foundation.tabler_icons import tabler_icon
 
-from .theme_support import HEADER_STRUCTURE_STYLE, TRANSPARENT_STRUCTURE_STYLE, SmartAssistantTheme
+from .theme_support import HEADER_STRUCTURE_STYLE, QUIET_BUTTON_STYLE, TRANSPARENT_STRUCTURE_STYLE, SmartAssistantTheme
 
 
 class _HeaderSummary(QFrame):
@@ -129,7 +129,7 @@ class AssistantPanelHeader(QFrame):
 
     settings_requested = pyqtSignal()
 
-    def __init__(self, *, theme: SmartAssistantTheme | None = None) -> None:
+    def __init__(self, *, theme: SmartAssistantTheme | None = None, open_codex=None) -> None:
         super().__init__()
         self._theme = theme or SmartAssistantTheme()
         self._model_configured = False
@@ -154,6 +154,14 @@ class AssistantPanelHeader(QFrame):
         self._title.setAccessibleName("当前会话")
         self._title.setStyleSheet(TRANSPARENT_STRUCTURE_STYLE + " font-weight: 600;")
         layout.addWidget(self._title, 1)
+
+        if open_codex is not None:
+            codex = QPushButton("在 Codex 中打开")
+            codex.setStyleSheet(QUIET_BUTTON_STYLE)
+            codex.setToolTip("查看当前工作台的共享范围、连接和外部操作")
+            codex.setAutoDefault(False)
+            codex.clicked.connect(open_codex)
+            layout.addWidget(codex)
 
         self._model = _HeaderSummary("模型", "模型未配置", theme=self._theme)
         self._model.setMinimumWidth(0)

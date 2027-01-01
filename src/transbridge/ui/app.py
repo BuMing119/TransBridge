@@ -239,6 +239,8 @@ def _run_logged_window(app, runtime, initial_project_path, initial_import_path):
             hang_watchdog.close()
         # Destroy the owned widget tree on the GUI thread while its services are still alive.
         if window is not None and not sip.isdeleted(window):
+            if (bridge := getattr(window, "workbench_bridge", None)) is not None:
+                bridge.close()
             sip.delete(window)
         if ui_foundation is not None:
             ui_foundation.close()
