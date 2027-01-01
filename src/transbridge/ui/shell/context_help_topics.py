@@ -25,19 +25,19 @@ def build_default_help_topics(topic_cls: type) -> tuple:
         topic_cls(
             "quick-start",
             "快速上手",
-            "通过五步主链路完成从源文件解析到译文导出的完整翻译工作。",
+            "从创建工程到导出译文，了解翻译一个 Mod 的基本步骤。",
             "首次使用 TransBridge，或需要快速回顾标准工作流程时使用。",
             aliases=("新手引导", "入门", "流程", "怎么用"),
             section=HelpSection.GETTING_STARTED,
             entry_hint="开始中心，或顶部菜单「工程」「翻译」「ParaTranz」",
             steps=(
                 (
-                    "1. 建立工程：在开始中心选择游戏插件或翻译文件，创建新的本地翻译工程，"
-                    "或打开已有工程 / 导入 .transbridge 工程包。"
+                    "1. 在开始页选择 ESP、ESM 或 ESL 插件。只有其他格式的文件时，先选择「创建空工程」，"
+                    "再在创建工程页选择「导入其他格式…」。"
                 ),
                 (
                     "2. 补齐已有译文（可选）：若已有 EET、xTranslator XML/SST、DSD JSON "
-                    "或 ParaTranz JSON 译文，可在创建时关联或在菜单「翻译 → 导入译文…」中导入。"
+                    "或 ParaTranz JSON 译文，可勾选「同时导入已有译文」，或在建好工程后选择「翻译 → 导入译文…」。"
                 ),
                 "3. 生成与编辑译文：在工作台直接行内编辑、套用词典，或运行「翻译 → AI 翻译…」批量初译与润色。",
                 "4. 统一术语与复核：对较大项目可打开「翻译 → 构建术语库…」校验异译，并筛选「有疑问」词条逐条确认。",
@@ -47,7 +47,7 @@ def build_default_help_topics(topic_cls: type) -> tuple:
                 ),
             ),
             notes=(
-                "TransBridge 会把工程、译文状态与历史记录保存在本地工程数据库中，可随时按 Ctrl+S 保存。",
+                "按 Ctrl+S 可将当前工程保存在本机。",
                 "如果只是快速处理单个文件，可点击顶栏右上角切换到「简易模式」。",
             ),
             related_topics=("workspace-modes", "local-project", "open-translation-file", "write-back"),
@@ -66,7 +66,7 @@ def build_default_help_topics(topic_cls: type) -> tuple:
                 "3. 同一工程包含多个文件时，可在简易模式顶部的来源切换器中切换当前文件，或展开最近打开的文件。",
             ),
             notes=(
-                "两种模式共享同一个本地翻译工程和后端状态，在简易模式下做的修改切换到标准模式后同样可见。",
+                "两种模式使用同一个工程，在简易模式下做的修改切换到标准模式后同样可见。",
                 "术语库构建、完整词条表格筛选、历史还原点管理等高阶功能建议切回标准模式使用。",
             ),
             related_topics=("quick-start", "local-project", "translation-content"),
@@ -115,14 +115,14 @@ def build_default_help_topics(topic_cls: type) -> tuple:
             "本地翻译工程",
             "在本机保存同一项翻译工作的来源、翻译版本和历史还原点。",
             "需要继续此前工作、切换翻译版本或保存当前翻译时使用。",
-            aliases=("工程", "Project", ".transbridge", "工程包"),
+            aliases=("工程", "Project", ".transbridge", "工程包", "导入其他格式", "同时导入已有译文"),
             related_intents=(IntentId.PROJECT_OPEN, IntentId.PROJECT_SAVE),
             section=HelpSection.PROJECTS_FILES,
             entry_hint="开始中心，或顶部菜单「工程 → 新建工程… / 打开工程… / 导入工程包… / 导出工程包…」",
             steps=(
                 (
-                    "1. 创建工程：通过「工程 → 新建工程…」选择插件或非插件翻译文件，"
-                    "系统会在本机创建工程数据库（project.sqlite3）。"
+                    "1. 在「工程 → 新建工程…」选择插件。只有其他格式的文件时，选择「创建空工程」，"
+                    "再在创建工程页选择「导入其他格式…」。如果只想为插件补充译文，勾选「同时导入已有译文」。"
                 ),
                 (
                     "2. 备份与分享：通过「工程 → 导出工程包…」生成可跨电脑迁移的 .transbridge 归档包；"
@@ -132,9 +132,10 @@ def build_default_help_topics(topic_cls: type) -> tuple:
             ),
             notes=(
                 (
-                    "本地翻译工程保存的是你本机的全部翻译工作；ParaTranz 云端项目则是远程协作空间，"
-                    "两者通过绑定或上传下载产生关联，并非同一个实体。"
+                    "EET、XML、SST、JSON 和 Strings 等来源缺少完整的插件结构，"
+                    "无法查看任务与对话树或直接写回插件。其他功能也可能受格式限制。"
                 ),
+                "本地建项无需登录。与他人协作时可以再连接 ParaTranz。",
             ),
             related_topics=("paratranz-project", "translation-version", "restore-point", "text-encoding"),
         ),
@@ -164,12 +165,12 @@ def build_default_help_topics(topic_cls: type) -> tuple:
             "表示当前可编辑的词条集合，也可来自 JSON、ESP-ESM Translator XML、ESP-ESM Translator EET、"
             "xTranslator XML 或 xTranslator SST。",
             "来源不是插件、来源类型不确定或多个来源合并时使用这个称呼。",
-            aliases=("词条", "CollectionSlot", "XML", "EET", "SST", "DSD", "Strings"),
+            aliases=("词条", "XML", "EET", "SST", "DSD", "Strings"),
             related_intents=(IntentId.WORKBENCH_MANAGE,),
             section=HelpSection.PROJECTS_FILES,
             entry_hint="工作台来源切换栏、或「工程 → 添加翻译文件…」",
             steps=(
-                "1. 一个本地工程可以包含一个或多个独立的翻译内容槽位（例如主插件与补丁、或不同格式文件）。",
+                "1. 同一个工程可以包含多个文件，例如主插件和补丁。",
                 (
                     "2. 支持作为翻译内容打开的格式包括：Bethesda 插件、EET、EET XML、"
                     "xTranslator XML、SST (SSU8/SSU9)、DSD JSON、ParaTranz JSON 及 Strings。"
@@ -188,7 +189,7 @@ def build_default_help_topics(topic_cls: type) -> tuple:
             "open-translation-file",
             "打开翻译文件",
             "把插件、XML、EET、SST、DSD JSON 或 ParaTranz JSON 打开为当前工程的新翻译内容。",
-            "首次打开文件时使用；已有译文为可选来源，勾选后启用固定区域，不改变窗口高度。",
+            "想在当前工程中再翻译一个文件时使用。",
             aliases=("解析插件", "打开文件", "添加新插件", "添加翻译文件"),
             related_intents=(IntentId.WORKBENCH_CONTENT_PREPARE,),
             section=HelpSection.PROJECTS_FILES,
@@ -196,7 +197,7 @@ def build_default_help_topics(topic_cls: type) -> tuple:
             steps=(
                 "1. 在已打开的工程中点击「工程 → 添加翻译文件…」。",
                 "2. 选择待翻译的源文件（通常可保留「自动识别文件内容」，也可手动指定具体格式）。",
-                "3. 如手头已有一份旧译文，可勾选「已有译文」一并对齐导入；确认后该文件会作为新的翻译内容加入当前工程。",
+                "3. 有旧译文时，可勾选「同时导入已有译文」并选择译文文件。确认后会将新文件加入当前工程。",
             ),
             notes=(
                 (
@@ -340,12 +341,13 @@ def build_default_help_topics(topic_cls: type) -> tuple:
         topic_cls(
             "dictionary",
             "翻译词典",
-            "本地双语词典，支持手动查词、将当前文件的双语词条存入词典，以及一键补全空白译文。",
+            "本地双语词典，支持查词、存入当前文件、批量存入历史译文和补全空白译文。",
             "需要在多个 Mod 之间复用固定译法、查某条常见词缀或批量填充空白词条时使用。",
-            aliases=("词典查询", "存入词典", "套用词典", "词库"),
+            aliases=("词典查询", "存入词典", "批量存入词典", "批量转换词典", "套用词典", "词库"),
             related_intents=(
                 IntentId.TRANSLATION_DICTIONARY,
                 IntentId.TRANSLATION_DICTIONARY_SAVE,
+                IntentId.TRANSLATION_DICTIONARY_SAVE_BATCH,
                 IntentId.TRANSLATION_DICTIONARY_APPLY,
             ),
             section=HelpSection.WORKBENCH_TOOLS,
@@ -358,11 +360,16 @@ def build_default_help_topics(topic_cls: type) -> tuple:
                     "在「当前词典」页检索个人库与已导入主库并按库过滤或复制译文。"
                 ),
                 (
-                    "2. 存入词典：点击「翻译 → 存入词典」把当前已翻译/已检查/已审校词条存入个人库"
+                    "2. 选择「翻译 → 存入词典 → 存入当前文件」，把当前已翻译、已检查或已审校的词条存入个人库"
                     "（不会收录「有疑问」词条，也可在通用设置中开启保存工程时自动存入）。"
                 ),
                 (
-                    "3. 套用词典：点击「翻译 → 套用词典」或打开新文件自动套用时，仅填补未翻译空白词条；"
+                    "3. 无需打开工程即可选择「翻译 → 存入词典 → 批量存入词典…」。"
+                    "将 XML、SST、EET 等译文文件与对应的原文插件配对，确认后存入个人库并逐项核对结果。"
+                    "默认保留个人库已有译文。"
+                ),
+                (
+                    "4. 点击「翻译 → 套用词典」或打开新文件自动套用时，仅填补未翻译空白词条。"
                     "精确记录匹配会标记为「已翻译」，仅原文相同回退匹配会标记为「有疑问」。"
                 ),
             ),
@@ -416,7 +423,7 @@ def build_default_help_topics(topic_cls: type) -> tuple:
         topic_cls(
             "ai-translation",
             "AI 自动翻译",
-            "按当前翻译内容和作用域创建一次独立的 AI 翻译任务。",
+            "选择翻译内容和处理范围，批量翻译、润色或校对。",
             "已经选好要处理的翻译内容，并希望批量生成或润色译文时使用；长期服务配置在高级设置中修改。",
             aliases=("大模型", "LLM", "润色", "AI 翻译", "校对"),
             related_intents=(IntentId.TRANSLATION_AI,),
@@ -425,9 +432,9 @@ def build_default_help_topics(topic_cls: type) -> tuple:
             steps=(
                 (
                     "1. 打开「AI 翻译…」，勾选本次要处理的一个或多个翻译内容，"
-                    "并设定词条作用域（如仅未翻译、含已有译文润色等）。"
+                    "并选择要处理的词条，例如只翻译空白词条，或润色已有译文。"
                 ),
-                "2. 选择工作流预设与模型参数（初译、混合润色、校对或自定义流程），确认任务预检信息后启动。",
+                "2. 选择翻译方式和模型，核对处理范围及是否覆盖已有译文后启动。",
                 "3. 任务将在后台独立运行，可在任务活动中心或进度窗观察进度；支持随时停止并保留已完成的结果。",
             ),
             notes=(
@@ -469,7 +476,7 @@ def build_default_help_topics(topic_cls: type) -> tuple:
                     "即可一次生成按方案分目录的多个成品。"
                 ),
             ),
-            notes=("译名方案作用于术语映射投影，不会破坏基础译文存储。",),
+            notes=("切换译名方案不会修改原来的译文。",),
             related_topics=("project-terminology", "write-back", "translation-version"),
         ),
         topic_cls(
@@ -533,7 +540,7 @@ def build_default_help_topics(topic_cls: type) -> tuple:
             "paratranz-sync",
             "ParaTranz 同步",
             "在本地翻译内容与 ParaTranz 云端项目之间上传或下载译文。",
-            "需要和云端协作结果对齐时使用；提交前先检查计划、权限和覆盖影响。",
+            "需要与其他译者同步进度时使用。提交前请核对目标项目和将要覆盖的内容。",
             aliases=("上传", "下载", "合并", "下载并合并", "分类上传"),
             related_intents=(IntentId.SYNC_UPLOAD, IntentId.SYNC_DOWNLOAD),
             section=HelpSection.PARATRANZ,
@@ -571,7 +578,7 @@ def build_default_help_topics(topic_cls: type) -> tuple:
                     "2. 批量或分方案导出：点击「批量导出文件…」可一次导出工程内多个来源；"
                     "若设置了多个译名方案，可勾选方案分别输出到子目录。"
                 ),
-                "3. 导出前系统会自动执行预检并提示覆盖或备份注意事项；如有缺失源或编码风险会直接显示原因。",
+                "3. 点击「导出」后会自动检查文件和编码。目标已存在时，请核对文件名再决定是否替换。",
             ),
             notes=(
                 "如果原文件为非插件格式（如 XML/JSON），只能导出为支持的译文交换格式，无法凭空生成缺失结构的游戏插件。",
@@ -610,16 +617,16 @@ def build_default_help_topics(topic_cls: type) -> tuple:
         topic_cls(
             "task",
             "任务",
-            "表示有 Run ID、所属对象和可观察终态的一次后台执行。",
+            "翻译、同步和导出可以在后台进行。打开任务中心查看进度和结果。",
             "运行 AI 翻译、同步、写回或 FOMOD，并需要查看进度、日志或结果时使用。",
-            aliases=("运行", "Run ID", "任务中心", "任务活动", "取消任务"),
+            aliases=("运行", "后台任务", "任务中心", "任务活动", "取消任务"),
             related_intents=(IntentId.TASK_OPEN_ACTIVITY,),
             section=HelpSection.EXPORT_SYSTEM,
             entry_hint="顶部菜单「视图 → 任务与结果…」",
             steps=(
-                "1. AI 翻译、ParaTranz 同步和导出等耗时操作都会作为带 Run ID 的任务在后台执行，不阻塞界面操作。",
-                "2. 打开「视图 → 任务与结果…」可查看进行中任务、历史终态、所属对象与错误原因。",
-                "3. 需要中止正在运行的任务时，可在任务中心主动点击停止；已完成的部分成果会按任务规则保留或支持恢复。",
+                "1. 打开「视图 → 任务与结果…」，找到要查看的任务。",
+                "2. 选择任务，查看处理进度、结果或未完成的原因。",
+                "3. 需要中止时，选择该任务提供的停止或取消操作。",
             ),
             notes=("在任务中心窗口按 Esc 只会关闭窗口，不会意外停止正在执行的后台任务。",),
             related_topics=("ai-translation", "paratranz-sync", "write-back"),

@@ -84,6 +84,9 @@ def test_original_menu_search_terms_still_find_the_same_operations() -> None:
     for term, intent in (
         ("新建本地翻译工程", IntentId.PROJECT_CREATE),
         ("打开翻译文件", IntentId.WORKBENCH_CONTENT_PREPARE),
+        ("存入词典", IntentId.TRANSLATION_DICTIONARY_SAVE),
+        ("批量存入词典", IntentId.TRANSLATION_DICTIONARY_SAVE_BATCH),
+        ("批量转换词典", IntentId.TRANSLATION_DICTIONARY_SAVE_BATCH),
         ("刷新工程列表", IntentId.PROJECT_REFRESH),
         ("从paratranz上同步", IntentId.SYNC_DOWNLOAD),
         ("服务与 API 配置", IntentId.SETTINGS_SERVICES),
@@ -197,7 +200,48 @@ def test_disappeared_dynamic_result_cannot_activate_from_an_old_snapshot() -> No
     activation = controller.activate(old_result_id)
 
     assert activation.request is None
-    assert activation.blocked_reason == "搜索结果已失效，请重新搜索"
+    assert activation.blocked_reason == "所选搜索结果已不可用。"
+
+
+def test_qt_palette_refreshes_stale_selection_without_redirecting_an_old_click():
+    def candidate(key, version):
+        return DynamicCommandCandidate(
+            key,
+            CommandCandidateKind.RECENT_PROJECT,
+            f"Sample {key}",
+            IntentId.PROJECT_OPEN,
+            payload={"project_id": key, "version_id": version},
+        )
+
+    candidates = [candidate(str(index), "original") for index in range(50)]
+    controller = CommandPaletteController(CommandPaletteModel(_availability, dynamic_source=lambda: candidates))
+    dialog = CommandPaletteDialog(controller)
+    requests = []
+    dialog.intent_requested.connect(requests.append)
+    dialog.open_palette("Sample")
+    try:
+        QApplication.processEvents()
+        dialog._results.setCurrentRow(30)
+        bar = dialog._results.verticalScrollBar()
+        bar.setValue(20)
+        position = bar.value()
+        candidates[30] = candidate("30", "changed")
+        dialog._activate_current()
+        assert not requests and dialog._search.text() == "Sample"
+        assert bar.value() == position
+        assert dialog._results.currentItem() is None
+        dialog._results.setCurrentRow(30)
+        del candidates[30]
+        dialog._activate_current()
+        assert dialog._results.count() == 49 and dialog._results.currentItem() is None
+        assert "不可用" in dialog._reason.text() and "重新搜索" not in dialog._reason.text()
+        dialog._activate_current()
+        assert not requests
+        dialog._results.setCurrentRow(30)
+        dialog._activate_current()
+        assert requests[0].payload["project_id"] == "31"
+    finally:
+        dialog.close()
 
 
 def test_context_help_uses_user_terms_and_stays_in_current_context() -> None:
@@ -213,6 +257,19 @@ def test_context_help_uses_user_terms_and_stays_in_current_context() -> None:
     assert not hasattr(controller, "navigate")
     controller.close()
     assert controller.current is None
+
+
+def test_help_describes_creation_and_background_tasks_without_internal_details() -> None:
+    for query in ("EET", "SST", "xTranslator XML", "DSD JSON", "ParaTranz JSON", "Strings", "导入其他格式"):
+        assert DEFAULT_CONTEXT_HELP.search(query), query
+    project = DEFAULT_CONTEXT_HELP.get("local-project")
+    instructions = "".join((*project.steps, *project.notes))
+    assert "导入其他格式…" in instructions and "同时导入已有译文" in instructions
+    assert "任务与对话树" in instructions and "直接写回插件" in instructions
+    assert "后台" in DEFAULT_CONTEXT_HELP.get("task").purpose
+    for topic in DEFAULT_CONTEXT_HELP.all():
+        for jargon in ("不安全导入", "Run ID", "可观察终态", "project.sqlite3", "作用域"):
+            assert jargon not in str(topic)
 
 
 def test_context_help_can_be_resolved_from_the_current_intent() -> None:

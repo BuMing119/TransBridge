@@ -59,6 +59,7 @@ class IntentId(StrEnum):
     TRANSLATION_AI_BATCH = "translation.ai-batch"
     TRANSLATION_DICTIONARY = "translation.dictionary"
     TRANSLATION_DICTIONARY_SAVE = "translation.dictionary.save"
+    TRANSLATION_DICTIONARY_SAVE_BATCH = "translation.dictionary.save-batch"
     TRANSLATION_DICTIONARY_APPLY = "translation.dictionary.apply"
     TRANSLATION_HISTORY_SEARCH = "translation.history-search"
     TRANSLATION_REVIEW = "translation.review"
@@ -80,6 +81,7 @@ class IntentId(StrEnum):
     SETTINGS_ACCOUNT = "settings.account"
     SETTINGS_MESSAGES = "settings.messages"
     HELP_CONTEXT = "help.context"
+    HELP_OPEN_LOG_FOLDER = "help.open-log-folder"
     HELP_ABOUT = "help.about"
     HELP_CHECK_UPDATE = "help.check-update"
     APP_EXIT = "app.exit"
@@ -245,10 +247,17 @@ DEFAULT_ACTION_CATALOG = ActionCatalog((
     ),
     ActionDescriptor(
         IntentId.TRANSLATION_DICTIONARY_SAVE,
-        "存入词典",
+        "存入当前文件",
         ActionSection.TRANSLATION,
-        aliases=("存为词典",),
+        aliases=("存入词典", "存为词典"),
         status_tip="将当前文件的双语词条存入词典",
+    ),
+    ActionDescriptor(
+        IntentId.TRANSLATION_DICTIONARY_SAVE_BATCH,
+        "批量存入词典…",
+        ActionSection.TRANSLATION,
+        aliases=("批量转换词典", "批量存入个人库"),
+        status_tip="配对原文插件与译文文件，批量存入个人库",
     ),
     ActionDescriptor(
         IntentId.TRANSLATION_DICTIONARY_APPLY,
@@ -392,6 +401,13 @@ DEFAULT_ACTION_CATALOG = ActionCatalog((
         shortcut="F1",
         aliases=("帮助", "术语", "使用指南", "快捷键"),
         status_tip="打开功能与术语帮助，浏览或搜索使用说明",
+    ),
+    ActionDescriptor(
+        IntentId.HELP_OPEN_LOG_FOLDER,
+        "打开日志文件夹",
+        ActionSection.HELP,
+        aliases=("排障", "运行日志"),
+        status_tip="在本机查看日志，打开文件夹不会发送日志",
     ),
     ActionDescriptor(
         IntentId.HELP_ABOUT,

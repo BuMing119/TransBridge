@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from transbridge.ui.foundation.locale_service import (
+    GettextCatalogLoader,
     LocaleDiagnosticCode,
     LocaleService,
 )
@@ -180,6 +181,26 @@ def test_source_template_covers_menu_catalog_and_critical_settings_msgids() -> N
         "恢复默认",
         "取消",
         "所选主题当前不可用，请选择其他主题。",
-        "无法应用所选主题；当前主题保持不变。",
+        "无法应用所选主题。",
+        "当前使用{name}（{scheme}）。",
     }
     assert menu_msgids | settings_msgids <= msgids
+
+
+def test_creation_labels_and_theme_feedback_use_source_fallback(tmp_path):
+    template = source_template().read_text(encoding="utf-8")
+    catalog = (catalog_root() / "zh-CN" / "LC_MESSAGES" / "transbridge.po").read_text(encoding="utf-8")
+    service = LocaleService(_Preferences("en-US"), GettextCatalogLoader(tmp_path / "locales"))
+    assert service.start().fallback
+    for label in (
+        "导入其他格式…",
+        "同时导入已有译文",
+        "导入其他格式（可多选）",
+        "选择已有译文（可多选）",
+        "当前使用{name}（{scheme}）。",
+    ):
+        assert service.gettext(label) == label
+        assert f'msgid "{label}"' in template and f'msgid "{label}"' in catalog
+    for text in (template, catalog):
+        assert "不安全导入" not in text and "安全回退主题" not in text
+    service.close()

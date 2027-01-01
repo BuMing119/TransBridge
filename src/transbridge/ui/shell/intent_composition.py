@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+import logging
 
 from PyQt6.QtCore import QRect, Qt
 from PyQt6.QtGui import QKeySequence, QShortcut
@@ -29,6 +30,7 @@ from .context_help_qt import ContextHelpPanel
 from .dictionary_commands import DictionaryCommands
 from .drop_controller import ShellDropController
 from .intent_router import IntentDispatchResult, IntentRouter
+from .log_folder import open_log_folder
 from .menu_builder import MenuCallbacks, MenuHandles
 from .overlay_geometry import workspace_overlay_rect
 from .task_center import TaskCenterController, TaskCenterPanel
@@ -87,6 +89,7 @@ class ShellIntentComposition:
             toggle_smart_assistant=callback(IntentId.VIEW_SMART_ASSISTANT),
             open_dictionary=callback(IntentId.TRANSLATION_DICTIONARY),
             save_dictionary=callback(IntentId.TRANSLATION_DICTIONARY_SAVE),
+            save_dictionary_batch=callback(IntentId.TRANSLATION_DICTIONARY_SAVE_BATCH),
             apply_dictionary=callback(IntentId.TRANSLATION_DICTIONARY_APPLY),
             open_history_search=callback(IntentId.TRANSLATION_HISTORY_SEARCH),
             open_terminology=callback(IntentId.TERMINOLOGY_WORKBENCH),
@@ -97,6 +100,7 @@ class ShellIntentComposition:
             check_update=callback(IntentId.HELP_CHECK_UPDATE),
             manual_save=callback(IntentId.PROJECT_SAVE),
             show_context_help=callback(IntentId.HELP_CONTEXT),
+            open_log_folder=callback(IntentId.HELP_OPEN_LOG_FOLDER),
             show_task_activity=callback(IntentId.TASK_OPEN_ACTIVITY),
             rename_project=callback(IntentId.PROJECT_RENAME),
             update_source=callback(IntentId.PROJECT_SOURCE_UPDATE),
@@ -112,7 +116,7 @@ class ShellIntentComposition:
         menu.dictionary_settings.bind_context(self._host.context)
 
         def update() -> None:
-            for action in (menu.save_dictionary, menu.apply_dictionary):
+            for action in (menu.save_dictionary, menu.save_dictionary_batch, menu.apply_dictionary):
                 action.setEnabled(self.router.availability(IntentId(action.data())).enabled)
 
         self._host.context.collection_changed.connect(update)
@@ -276,6 +280,11 @@ class ShellIntentComposition:
             availability=self._has_dictionary_content,
         )
         register(
+            IntentId.TRANSLATION_DICTIONARY_SAVE_BATCH,
+            _call(self._dictionary_commands.save_batch),
+            availability=self._dictionary_available,
+        )
+        register(
             IntentId.TRANSLATION_DICTIONARY_APPLY,
             _call(self._dictionary_commands.apply),
             availability=self._has_dictionary_content,
@@ -320,6 +329,7 @@ class ShellIntentComposition:
         register(IntentId.TASK_OPEN_ACTIVITY, _call(self._show_task_center), availability=self._has_task_runtime)
         register(IntentId.TASK_RETRY, _call(self._show_task_center), availability=self._has_task_runtime)
         register(IntentId.HELP_CONTEXT, _call(self._show_context_help))
+        register(IntentId.HELP_OPEN_LOG_FOLDER, _call(lambda: open_log_folder(host)))
         register(IntentId.HELP_ABOUT, _call(host.show_about))
         register(IntentId.HELP_CHECK_UPDATE, _call(host.update_controller.check_manually))
         register(IntentId.APP_EXIT, _call(host.close))
@@ -390,10 +400,14 @@ class ShellIntentComposition:
         enabled = self._host.context.collection is not None
         return enabled, None if enabled else "请先选择可编辑的翻译内容"
 
-    def _has_dictionary_content(self) -> tuple[bool, str | None]:
+    def _dictionary_available(self) -> tuple[bool, str | None]:
         if self._dictionary_commands.busy:
             return False, "词典操作正在进行，请稍候"
-        return self._has_collection()
+        return True, None
+
+    def _has_dictionary_content(self) -> tuple[bool, str | None]:
+        available, reason = self._dictionary_available()
+        return self._has_collection() if available else (False, reason)
 
     def _has_ai_content(self) -> tuple[bool, str | None]:
         context = self._host.context
@@ -433,7 +447,7 @@ class ShellIntentComposition:
 
     def _has_task_runtime(self) -> tuple[bool, str | None]:
         enabled = self._host.app_runtime is not None and self._host.runtime_context is not None
-        return enabled, None if enabled else "当前入口未连接任务运行时"
+        return enabled, None if enabled else "任务中心暂不可用。"
 
     def _dynamic_candidates(self) -> tuple[DynamicCommandCandidate, ...]:
         output: list[DynamicCommandCandidate] = []
@@ -552,8 +566,11 @@ class ShellIntentComposition:
             if navigation is not None and navigation.dispatch(intent):
                 return
             self.dispatch(intent.target, dict(intent.parameters))
-        except (KeyError, TypeError, ValueError, RuntimeError) as exc:
-            self._host.show_message(f"任务结果入口当前不可用：{exc}")
+        except Exception:
+            logging.getLogger(__name__).exception(
+                "Could not open task action run=%s", dict(intent.parameters).get("run_id")
+            )
+            self._task_dock.widget().show_error("所选任务当前无法执行此操作，请核对任务和工程版本。")
 
 
 __all__ = ["ShellIntentComposition"]

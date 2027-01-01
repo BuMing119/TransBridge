@@ -4,15 +4,17 @@ import os
 from pathlib import Path
 import platform
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QPalette
+from PyQt6.QtGui import QDesktopServices, QPalette
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QMainWindow, QPushButton, QTabWidget
+from PyQt6.QtWidgets import QApplication, QMainWindow, QMessageBox, QPushButton, QTabWidget
 import pytest
 
+from transbridge.application.local_logs import runtime
 from transbridge.ui.foundation.builtins import DEFAULT_THEME_ID, create_builtin_registry
 from transbridge.ui.foundation.model import ThemeScheme
 from transbridge.ui.foundation.qt_palette import compile_palette
@@ -22,6 +24,9 @@ from transbridge.ui.shell.about_dialog import AboutDialog
 from transbridge.ui.shell.action_catalog import DEFAULT_ACTION_CATALOG, IntentId
 from transbridge.ui.shell.context_help import DEFAULT_CONTEXT_HELP, ContextHelpController, HelpSection
 from transbridge.ui.shell.context_help_qt import ContextHelpPanel
+from transbridge.ui.shell.intent_composition import ShellIntentComposition
+from transbridge.ui.shell.log_folder import open_log_folder
+from transbridge.ui.shell.menu_builder import MenuBuilder
 
 _APP = QApplication.instance() or QApplication([])
 
@@ -254,3 +259,74 @@ def test_help_context_action_has_f1_shortcut_and_update_descriptor() -> None:
     assert help_desc.shortcut == "F1"
     assert "快捷键" in help_desc.aliases
     assert update_desc.status_tip
+
+
+def test_log_folder_opens_only_the_local_root_and_never_overwrites_a_guide(tmp_path, monkeypatch):
+    log_root = tmp_path / "log"
+    monkeypatch.setattr(runtime, "log_root", lambda: log_root)
+    monkeypatch.setattr(runtime, "logging_incomplete", lambda: False)
+    calls = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: calls.append(url) or True)
+    window = QMainWindow()
+    window.context = SimpleNamespace(current_user=None, current_project=None, collection=None)
+    for name in (
+        "variant_coordinator",
+        "tool_windows",
+        "project_transfer_coordinator",
+        "parse_coordinator",
+        "operation_coordinator",
+        "update_controller",
+        "show_about",
+        "show_message",
+    ):
+        setattr(window, name, Mock())
+    composition = ShellIntentComposition(window)
+    MenuBuilder(window, composition.menu_callbacks()).build()
+    try:
+        help_menu = next(action.menu() for action in window.menuBar().actions() if action.text() == "帮助")
+        action = next(item for item in help_menu.actions() if item.data() == IntentId.HELP_OPEN_LOG_FOLDER.value)
+        assert action.isEnabled()
+        help_menu.popup(window.pos())
+        help_menu.setActiveAction(action)
+        QTest.keyClick(help_menu, Qt.Key.Key_Return)
+        guide = log_root / "日志说明.txt"
+        text = guide.read_text(encoding="utf-8")
+        assert "日志可能包含翻译内容、对话记录和本地文件路径。分享前请确认其中没有不希望公开的信息。" in text
+        assert all(word in text for word in ("assistant", "project", "translation", "export", "14 天", "5 GiB"))
+        guide.write_text("mine")
+        action.trigger()
+        assert guide.read_text() == "mine" and len(calls) == 2
+        assert all(url.isLocalFile() and Path(url.toLocalFile()) == log_root for url in calls)
+        assert not window.findChildren(QMessageBox)
+    finally:
+        composition.close()
+        window.close()
+
+
+@pytest.mark.parametrize("failure", ["directory", "shell", "incomplete"])
+def test_log_folder_failure_shows_one_selectable_path_and_esc_closes(tmp_path, monkeypatch, failure):
+    log_root = tmp_path / "log"
+    if failure == "directory":
+        log_root.write_text("user file")
+    monkeypatch.setattr(runtime, "log_root", lambda: log_root)
+    monkeypatch.setattr(runtime, "logging_incomplete", lambda: failure == "incomplete")
+    calls = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: calls.append(url) or failure != "shell")
+    window = QMainWindow()
+    window.resize(450, 320)
+    window.show()
+    try:
+        open_log_folder(window)
+        _APP.processEvents()
+        (dialog,) = window.findChildren(QMessageBox)
+        assert dialog.isVisible() and dialog.informativeText() == str(log_root)
+        assert dialog.textInteractionFlags() & Qt.TextInteractionFlag.TextSelectableByKeyboard
+        assert len(calls) == (0 if failure == "directory" else 1)
+        if failure == "directory":
+            assert log_root.read_text() == "user file"
+        if failure == "incomplete":
+            assert "部分日志" in dialog.text()
+        QTest.keyClick(dialog, Qt.Key.Key_Escape)
+        assert not dialog.isVisible()
+    finally:
+        window.close()

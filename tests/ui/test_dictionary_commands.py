@@ -4,7 +4,7 @@ from time import monotonic
 from types import SimpleNamespace
 
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QMessageBox
+from PyQt6.QtWidgets import QDialog, QMessageBox
 import pytest
 
 from tests.ui.fixtures.current_editing import current_project_factory as project_fixture
@@ -78,10 +78,12 @@ def test_desktop_save_and_apply_work_on_current_file(desktop):
 def test_desktop_command_failure_and_worker_error_show_warning_dialog(desktop):
     commands, _, _, popups, refreshed, _ = desktop
     commands._result(ToolResult.fail("写入服务不可用"))
-    assert popups[-1] == ("warning", "翻译词典操作失败", "写入服务不可用")
+    assert popups[-1][:2] == ("warning", "翻译词典操作失败")
+    assert "写入服务不可用" not in popups[-1][2]
     assert not refreshed
     commands._error("数据库连接异常")
-    assert popups[-1] == ("warning", "翻译词典操作失败", "数据库连接异常")
+    assert len(popups) == 2 and "数据库连接异常" not in popups[-1][2]
+    assert "翻译词典设置" in popups[-1][2]
 
 
 def test_closing_before_worker_commits_cancels_write(desktop):
@@ -91,3 +93,43 @@ def test_closing_before_worker_commits_cancels_write(desktop):
     wait_for_commands(commands)
     assert not list(lib.lookup_rows())
     assert not popups and not refreshed
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_batch_blocks_other_commands_and_refreshes_only_for_committed_changes(desktop, monkeypatch, changed):
+    commands, context, _, popups, refreshed, lib = desktop
+    states = []
+    commands.busy_changed.connect(lambda: states.append(commands.busy))
+
+    class BatchDialog(QDialog):
+        def __init__(self, source, parent):
+            super().__init__(parent)
+            assert source is context
+            self.changed = changed
+
+        def exec(self):
+            assert commands.busy
+            commands.save()
+            commands.apply()
+            commands.save_batch()
+            # Closing the dialog can leave earlier imports committed.
+            return self.DialogCode.Rejected
+
+    monkeypatch.setattr("transbridge.ui.dictionary_batch.BatchDictionaryDialog", BatchDialog)
+    commands.save_batch()
+    assert states == [True, False]
+    assert refreshed == ([True] if changed else [])
+    assert not popups and not list(lib.lookup_rows())
+
+
+def test_batch_reports_setup_failure_without_exposing_paths(desktop, monkeypatch):
+    commands, _, _, popups, refreshed, _ = desktop
+
+    def fail(*args, **kwargs):
+        raise OSError("private path")
+
+    monkeypatch.setattr("transbridge.ui.dictionary_batch.BatchDictionaryDialog", fail)
+    commands.save_batch()
+    assert not commands.busy and not refreshed
+    assert popups[-1][0:2] == ("warning", "批量存入词典")
+    assert "词典目录" in popups[-1][2] and "private path" not in popups[-1][2]

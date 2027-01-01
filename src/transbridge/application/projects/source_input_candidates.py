@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 import os
 from pathlib import Path, PureWindowsPath
@@ -40,7 +40,10 @@ class InputCandidates:
 
 
 def collect_input_files(
-    paths: Iterable[str] = (), *, directory: str | os.PathLike[str] | None = None
+    paths: Iterable[str] = (),
+    *,
+    directory: str | os.PathLike[str] | None = None,
+    checkpoint: Callable[[], None] | None = None,
 ) -> InputCandidates:
     """Keep explicit selections and enumerate a selected directory without reading content.
 
@@ -50,14 +53,18 @@ def collect_input_files(
     selected = list(paths)
     errors: list[str] = []
     if directory is not None:
-        _collect_directory(Path(directory), selected, errors)
+        _collect_directory(Path(directory), selected, errors, checkpoint)
     return InputCandidates(tuple(selected), tuple(errors))
 
 
-def _collect_directory(directory: Path, selected: list[str], errors: list[str]) -> None:
+def _collect_directory(
+    directory: Path, selected: list[str], errors: list[str], checkpoint: Callable[[], None] | None
+) -> None:
     pending = [directory]
     seen = set(selected)
     while pending:
+        if checkpoint:
+            checkpoint()
         current = pending.pop()
         try:
             metadata = current.lstat()
@@ -70,6 +77,8 @@ def _collect_directory(directory: Path, selected: list[str], errors: list[str]) 
             continue
         directories = []
         for entry in entries:
+            if checkpoint:
+                checkpoint()
             try:
                 metadata = entry.stat(follow_symlinks=False)
             except OSError as exc:

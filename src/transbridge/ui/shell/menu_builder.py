@@ -62,6 +62,8 @@ class MenuCallbacks:
     apply_dictionary: VoidCallback = lambda: None
     show_dictionary_settings: VoidCallback = lambda: None
     check_update: VoidCallback = lambda: None
+    open_log_folder: VoidCallback = lambda: None
+    save_dictionary_batch: VoidCallback = lambda: None
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,6 +91,7 @@ class MenuHandles:
     fomod: QAction
     appearance: QAction
     save_dictionary: QAction
+    save_dictionary_batch: QAction
     apply_dictionary: QAction
     dictionary_settings: DictionarySettingsMenu
 
@@ -167,8 +170,12 @@ class MenuBuilder:
         terminology = self._intent_action(translation_menu, IntentId.TERMINOLOGY_WORKBENCH, callbacks.open_terminology)
         dictionary = self._intent_action(translation_menu, IntentId.TRANSLATION_DICTIONARY, callbacks.open_dictionary)
         translation_menu.addSeparator()
+        save_menu = translation_menu.addMenu(self._gettext("存入词典"))
         save_dictionary = self._intent_action(
-            translation_menu, IntentId.TRANSLATION_DICTIONARY_SAVE, callbacks.save_dictionary
+            save_menu, IntentId.TRANSLATION_DICTIONARY_SAVE, callbacks.save_dictionary
+        )
+        save_dictionary_batch = self._intent_action(
+            save_menu, IntentId.TRANSLATION_DICTIONARY_SAVE_BATCH, callbacks.save_dictionary_batch
         )
         apply_dictionary = self._intent_action(
             translation_menu, IntentId.TRANSLATION_DICTIONARY_APPLY, callbacks.apply_dictionary
@@ -213,6 +220,7 @@ class MenuBuilder:
         settings_menu.addMenu(dictionary_settings)
         help_menu = bar.addMenu(self._gettext("帮助"))
         self._intent_action(help_menu, IntentId.HELP_CONTEXT, callbacks.show_context_help)
+        self._intent_action(help_menu, IntentId.HELP_OPEN_LOG_FOLDER, callbacks.open_log_folder)
         help_menu.addSeparator()
         self._intent_action(help_menu, IntentId.HELP_CHECK_UPDATE, callbacks.check_update)
         self._intent_action(help_menu, IntentId.HELP_ABOUT, callbacks.show_about)
@@ -250,6 +258,7 @@ class MenuBuilder:
             view_assistant=view_assistant,
             dictionary=dictionary,
             save_dictionary=save_dictionary,
+            save_dictionary_batch=save_dictionary_batch,
             apply_dictionary=apply_dictionary,
             dictionary_settings=dictionary_settings,
             history_search=history_search,

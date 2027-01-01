@@ -53,6 +53,7 @@ def prepare_migration_import(
     context: RequestContext | None = None,
     require_original_match: bool = False,
     for_main_library: bool = False,
+    for_personal_library: bool = False,
     input_encoding: str = DEFAULT_TEXT_ENCODING,
     source_language: str | None = None,
     text_read_policy: str = DEFAULT_READ_POLICY,
@@ -107,7 +108,7 @@ def prepare_migration_import(
             content, format_id, source, context, cancellation=cancellation
         )
     elif format_id is FormatId.BINARY_EET:
-        imported = _parse_binary_eet(content, cancellation=cancellation)
+        imported = _parse_binary_eet(content, allow_database=not for_personal_library, cancellation=cancellation)
     else:
         imported = _parse_sst(path, content, format_id, cancellation=cancellation)
     check_import_cancelled(cancellation)
@@ -117,14 +118,15 @@ def prepare_migration_import(
         raise MigrationImportError("MIGRATION_SOURCE_EMPTY", "迁移源中没有可导入的条目。")
 
     # Migration can promote stage 0 to translated. Check the original status before mapping.
+    for_dictionary = for_main_library or for_personal_library
     translated = tuple(
         item
         for item in imported
         if item.translation
-        and (not for_main_library or DEFAULT_STAGE_POLICY.allows_tm_write(item.stage, item.translation))
+        and (not for_dictionary or DEFAULT_STAGE_POLICY.allows_tm_write(item.stage, item.translation))
     )
     if not translated:
-        if for_main_library:
+        if for_dictionary:
             return MigrationImportDraft(str(path), format_id, (), skipped_conflicts=skipped_conflicts)
         code = "MIGRATION_SST_NO_TRANSLATIONS" if format_id in _SST_FORMATS else "MIGRATION_SOURCE_NO_TRANSLATIONS"
         raise MigrationImportError(code, "迁移源中没有非空译文，未修改当前版本。")
@@ -139,7 +141,7 @@ def prepare_migration_import(
         target,
         format_id=format_id,
         require_original_match=require_original_match and format_id is not FormatId.PLUGIN_SSE,
-        match_supplied_originals=for_main_library and format_id is not FormatId.PLUGIN_SSE,
+        match_supplied_originals=for_dictionary and format_id is not FormatId.PLUGIN_SSE,
         cancellation=cancellation,
     )
     skipped_conflicts += unproved
@@ -246,14 +248,21 @@ def _parse_sst(
     return tuple(imported)
 
 
-def _parse_binary_eet(content: bytes, *, cancellation: object | None = None) -> tuple[ImportedEntry, ...]:
+def _parse_binary_eet(
+    content: bytes, *, allow_database: bool, cancellation: object | None = None
+) -> tuple[ImportedEntry, ...]:
     from transbridge.converter.eet_entries import document_entries
     from transbridge.parser.eet_binary_codec import EetDocument
 
     check_import_cancelled(cancellation)
 
     try:
-        entries = document_entries(EetDocument.from_bytes(content))
+        document = EetDocument.from_bytes(content)
+        if not allow_database and document.type_dt == 2:
+            raise MigrationImportError("MIGRATION_EET_DATABASE", "BDD 词典数据库不能作为单个插件的配对译文。")
+        entries = document_entries(document, check_cancelled=lambda: check_import_cancelled(cancellation))
+    except MigrationImportError:
+        raise
     except (ValueError, TypeError) as exc:
         raise MigrationImportError("MIGRATION_EET_INVALID", f"EET 文件无法完整解析：{exc}") from exc
     return tuple(
