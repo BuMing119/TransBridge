@@ -2,6 +2,7 @@
 """Explicit command routing on the transport worker, with one active script per launch."""
 
 from collections.abc import Callable
+import json
 import logging
 from time import monotonic
 
@@ -10,8 +11,11 @@ from transbridge.sdk.protocol import (
     ENTRY_FIELDS,
     MAX_FRAME,
     MAX_PAGE_SIZE,
+    MAX_TASK_BYTES,
+    MAX_TASK_DEPTH,
     METHODS,
     PIPE_IDLE_SECONDS,
+    TASK_METHODS,
     VERSION,
     WorkbenchError,
     decode_request,
@@ -19,9 +23,9 @@ from transbridge.sdk.protocol import (
 )
 
 from .live_context import LiveContext
-from .ports import ReviewPort, WorkbenchPort
+from .ports import EditPort, TaskPort, WorkbenchPort
 from .queries import Queries
-from .scopes import GRANT_SECONDS, MAX_CAPTURED_KEYS, MAX_SCOPES, Grant, deny
+from .scopes import MAX_CAPTURED_KEYS, MAX_SCOPES, Grant
 from .view_operations import ViewOperations
 
 _LOG = logging.getLogger(__name__)
@@ -30,29 +34,31 @@ _MAX_REQUEST_BYTES = 16 * 1024 * 1024
 _MAX_DELIVERED = 128 * 1024 * 1024
 
 
-def _permitted(grant: Grant, method: str) -> bool:
-    if method in ("workbench.stage_results", "workbench.show_results", "workbench.restore_view"):
-        return grant.control and grant.result_view
-    if method.startswith("workbench."):
-        return grant.control
-    if method in ("terminology.lookup", "dialogue.context"):
-        return grant.references
-    if method in ("history.status", "history.cancel"):
-        return grant.control or grant.propose
-    if method in ("translation.propose", "history.request_undo"):
-        return grant.propose
-    return method in METHODS
-
-
 class WorkbenchSession:
     """The launch owns operation IDs. A connection owns cursors, snapshots and row references."""
 
-    def __init__(self, grant: Grant, port: WorkbenchPort, edits: ReviewPort | None, notify: Callable[[str], None]):
+    def __init__(
+        self,
+        grant: Grant,
+        port: WorkbenchPort,
+        edits: EditPort | None,
+        notify: Callable[[str], None],
+        *,
+        tasks: TaskPort | None = None,
+    ):
         self.grant = grant
         self.port = port
         self.edits = edits
+        self._tasks = tasks
         self._notify = notify
-        self._context = None
+        self._context = LiveContext(port)
+        self._capabilities = METHODS
+        if not grant.result_view:
+            self._capabilities -= {"workbench.stage_results", "workbench.show_results", "workbench.restore_view"}
+        if edits is None:
+            self._capabilities -= {"translation.apply", "history.undo"}
+        if tasks is None:
+            self._capabilities -= TASK_METHODS
         self._ready = False
         self._authenticated = False
         self._views = ViewOperations(port)
@@ -68,8 +74,7 @@ class WorkbenchSession:
         self._authenticated = False
         self._ready = False
         self._views.disconnected()
-        if self._context is not None:
-            self._context.disconnect()
+        self._context.disconnect()
         self._notify("已断开（授权仍有效）")
 
     def close(self):
@@ -80,20 +85,19 @@ class WorkbenchSession:
         if self._ready:
             raise WorkbenchError("ALREADY_CONNECTED", "本次连接已经完成握手。")
         self.port.verify(check)
-        if self._context is None:
-            self._context = LiveContext(self.grant, self.port)
-        self.port.verify(check)
         self._ready = True
         self._notify("已连接")
+        task_limits = {"max_task_bytes": MAX_TASK_BYTES, "max_task_depth": MAX_TASK_DEPTH}
         return {
             "version": list(VERSION),
             "app_version": __version__,
-            "capabilities": sorted(name for name in METHODS if _permitted(self.grant, name)),
+            "capabilities": sorted(self._capabilities),
             "fields": sorted(ENTRY_FIELDS),
-            "scope": self.grant.scope,
-            "can_propose": self.grant.propose,
+            "scope": "source",
+            "can_edit": self.edits is not None,
             "limits": {
                 **Queries.limits,
+                **(task_limits if self._tasks is not None else {}),
                 "max_frame": MAX_FRAME,
                 "max_selection": MAX_PAGE_SIZE,
                 "max_scopes": MAX_SCOPES,
@@ -101,12 +105,14 @@ class WorkbenchSession:
                 "max_operations": _MAX_OPERATIONS,
                 "max_request_bytes": _MAX_REQUEST_BYTES,
                 "max_delivered_bytes": _MAX_DELIVERED,
-                "grant_seconds": GRANT_SECONDS,
                 "pipe_idle_seconds": PIPE_IDLE_SECONDS,
             },
         }
 
     def _reserve(self, identifier, method, params, size):
+        if method == "tasks.start":
+            # Preserve the JSON types of action arguments (True == 1 in Python) and detach from the task runner.
+            params = json.dumps(params, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         if identifier in self._requests:
             if self._requests[identifier] != (method, params):
                 raise WorkbenchError("OPERATION_CONFLICT", "操作 ID 已用于其他请求，请核对原操作。")
@@ -120,6 +126,8 @@ class WorkbenchSession:
     def _operation(self, method, params, identifier, size, check):
         self.port.verify(check)
         first = identifier is not None and self._reserve(identifier, method, params, size)
+        if method in TASK_METHODS:
+            return self._tasks.handle(self.grant.id, method, params, identifier, self.grant.check, check)
         queries = self._context.queries
         if method.startswith("workbench."):
             return self._views.submit(identifier, method, params, self._context, check)
@@ -127,11 +135,11 @@ class WorkbenchSession:
             if method == "history.cancel":
                 return self._views.cancel(params["id"], queries)
             return self._views.status(params["id"], queries)
-        if not self.grant.propose or self.edits is None:
-            deny()
-        if method == "translation.propose":
+        if self.edits is None:
+            raise WorkbenchError("OPERATION_NOT_FOUND", "本次连接下找不到目标操作。")
+        if method == "translation.apply":
             before = queries.before(params["scope_id"]) if first else {}
-            return self.edits.propose(self.grant.id, identifier, before, params, self.grant.check, request_check=check)
+            return self.edits.apply(self.grant.id, identifier, before, params, self.grant.check, request_check=check)
         return self.edits.command(self.grant.id, identifier, method, params, self.grant.check, request_check=check)
 
     def _dispatch(self, request, size, check):
@@ -142,15 +150,15 @@ class WorkbenchSession:
             return self._hello(check)
         if not self._ready:
             raise WorkbenchError("HANDSHAKE_REQUIRED", "请先协商协议和权限。")
-        if not _permitted(self.grant, method):
-            deny()
+        if method not in self._capabilities or (params.get("for_edit") and self.edits is None):
+            raise WorkbenchError("SCOPE_DENIED", "当前工作台不支持此操作，请核对可用功能。")
         if method == "context.snapshot":
             return self._context.snapshot(check)
         if method in ("context.capture_selection", "context.capture_filtered"):
             return self._context.capture(params, check)
         if method == "events.changes_since":
             return self._context.changes(params["cursor"], params["timeout_ms"], check)
-        if method.startswith(("workbench.", "history.", "translation.")):
+        if method in TASK_METHODS or method.startswith(("workbench.", "history.", "translation.")):
             return self._operation(method, params, request.get("operation_id"), size, check)
         try:
             return self._context.read(method, params, check)
@@ -185,7 +193,7 @@ class WorkbenchSession:
                 self._delivered += len(response)
                 if self._delivered > _MAX_DELIVERED:
                     self._context.queries.clear()
-                    raise WorkbenchError("LIMIT_EXCEEDED", "本次授权读取量已满，请重新授权。")
+                    raise WorkbenchError("LIMIT_EXCEEDED", "本次连接的读取量已满，请从原工作台重新打开 Codex。")
             return response
         except WorkbenchError as error:
             return encode_response(request_id or error.request_id, error=error)

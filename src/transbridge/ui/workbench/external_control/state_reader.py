@@ -114,7 +114,6 @@ class StateReader:
             "project": ctx.project_name or "",
             "variant": ctx.active_variant or "",
             "source": active_source_name(ctx),
-            "selection_count": "" if error else str(len(self.freeze_selection())),
             "error": error,
         }
 
@@ -171,15 +170,6 @@ class StateReader:
 
     def filtered(self) -> tuple[EntryKey, ...]:
         return tuple(self.freeze_filtered())
-
-    def filtered_count(self, allowed: frozenset[EntryKey] | None) -> int:
-        matched = self.freeze_filtered()
-        if allowed is None:
-            return len(matched)
-        if len(allowed) <= len(matched):
-            find = self._surface.table.row_for_identity
-            return sum(find(key) >= 0 for key in allowed)
-        return sum(key in allowed for key in matched)
 
     def focus(self) -> EntryKey | None:
         table = self._surface.table

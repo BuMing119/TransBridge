@@ -1,11 +1,9 @@
-"""Sparse, locally confirmed inverses and durable per-operation evidence."""
+"""Sparse script inverses and durable per-operation evidence."""
 
 from contextlib import closing
 from dataclasses import replace
-from threading import get_ident
 from types import SimpleNamespace
 
-from PyQt6.QtWidgets import QApplication
 import pytest
 
 from tests.integration.gui.test_project_paged_workbench import (
@@ -21,9 +19,7 @@ from tests.ui.fixtures.current_editing import current_project_factory
 from transbridge.application.contracts import RequestContext
 from transbridge.application.io.identity import EntryKey, EntryRevision, SourceNamespace
 from transbridge.application.projects.assistant_undo import build_variant_inverse, capture_variant_undo
-from transbridge.application.workbench_api.history import confirm_undo, preview_undo, reconcile, request_undo
-from transbridge.application.workbench_api.proposals import Proposal
-from transbridge.application.workbench_edits import translation_edit
+from transbridge.application.workbench_api.history import apply_changes, reconcile, undo
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.persistence.project_store import reads
 from transbridge.persistence.v2.deferred_variant_rows import DeferredVariantRows
@@ -31,9 +27,7 @@ from transbridge.persistence.v2.ids import ProjectId, VariantId, VariantRef
 from transbridge.persistence.v2.variant import SourceFingerprint, VariantAggregate, VariantEntryState, VariantSnapshot
 from transbridge.persistence.workbench_operations import OperationStore
 from transbridge.sdk.protocol import WorkbenchError
-from transbridge.ui.coordinators.workbench_dispatch import GuiDispatch
 from transbridge.ui.workbench.external_control.commit import WorkbenchCommit
-from transbridge.ui.workbench.external_control.operation_history import OperationHistory
 from transbridge.ui.workbench.external_control.state_reader import StateReader
 
 __all__ = ["current_project_factory"]
@@ -42,20 +36,24 @@ pytestmark = pytest.mark.integration
 
 
 def _apply(store, command, snapshots, identity=("project", "variant", "fixture.esp")):
-    record, _ = store.register(
+    before = {f"r{i}": row for i, row in enumerate(snapshots)}
+    changes = [{"ref": ref, "translation": "建议 token"} for ref in before]
+    return apply_changes(
+        store,
+        command,
         grant_id="grant",
         operation_id="apply",
         project_id=identity[0],
         variant_id=identity[1],
         source=identity[2],
-        request={"method": "translation.propose"},
-        proposals=tuple(Proposal(str(i), translation_edit(row, "建议 token")) for i, row in enumerate(snapshots)),
+        request={"method": "translation.apply", "scope_id": "scope1", "changes": changes},
+        before=before,
+        check=lambda: None,
     )
-    record = store.approve(record, record.proposals)
-    command.apply(
-        tuple(item.edit for item in record.approved), operation_id=record.project_operation_id, check=lambda: None
-    )
-    return store.update(record, "staged")
+
+
+def _undo(store, command, record, *, operation_id="undo", grant_id="grant"):
+    return undo(store, command, record, grant_id=grant_id, operation_id=operation_id, check=lambda: None)
 
 
 def _state(project):
@@ -83,76 +81,78 @@ def test_inverse_restores_27_exact_images_keeps_manual_changes_and_rejects_repla
     ctx = project.context
     first = record.approved[0].key
     assert ctx.update_projected_entry(first, translation="用户修改").is_success
-    preview = preview_undo(command, record)
-    assert (len(preview.approved), len(preview.retained)) == (27, 1)
     unrelated = tuple(ctx.collection)[-1].identity
     assert ctx.update_projected_entry(unrelated, translation="无关词条").is_success
-    store.revoke(record.grant_id)
     revision = ctx.variant_revision
-    undone = confirm_undo(store, command, preview, check=lambda: None)
+    undone = _undo(store, command, record)
     assert ctx.variant_revision == revision + 1
     assert project.commands.result_is_staged(undone.project_operation_id)
     assert (undone.undo_of, undone.public()["count"]) == (record.project_operation_id, 27)
-    assert undone.conflicts == preview.retained
+    assert undone.public()["conflict_count"] == 1
     assert ctx.collection.get(first).translation == "用户修改"
     assert ctx.collection.get(unrelated).translation == "无关词条"
-    assert all(ctx.collection.get(item.key).translation == "  旧译文  " for item in preview.approved)
+    assert all(ctx.collection.get(item.key).translation == "  旧译文  " for item in undone.approved)
+    assert _undo(store, command, record) == undone
     with pytest.raises(WorkbenchError, match="OPERATION_CONFLICT"):
-        confirm_undo(store, command, preview, check=lambda: None)
+        _undo(store, command, record, operation_id="different")
+    with pytest.raises(WorkbenchError, match="UNDO_UNAVAILABLE"):
+        _undo(store, command, undone, operation_id="nested")
     assert ctx.variant_revision == revision + 1
 
 
-def test_a_second_late_edit_rejects_all_27_and_preserves_every_revision(applied):
+def test_a_second_late_edit_rejects_all_27_and_retry_must_use_a_new_id(applied, monkeypatch):
     project, store, command, record = applied
     ctx = project.context
     first, second = record.approved[:2]
     assert ctx.update_projected_entry(first.key, translation="第一次人工修改").is_success
-    preview = preview_undo(command, record)
-    assert len(preview.approved) == 27
-    assert ctx.update_projected_entry(second.key, translation="第二次人工修改").is_success
-    unchanged = project.aggregate.snapshot()
-    with pytest.raises(WorkbenchError, match="ENTRY_CONFLICT"):
-        confirm_undo(store, command, preview, check=lambda: None)
+    inspect = command.inspect
+    unchanged = None
+
+    def race(keys):
+        nonlocal unchanged
+        inspected = inspect(keys)
+        assert ctx.update_projected_entry(second.key, translation="第二次人工修改").is_success
+        unchanged = project.aggregate.snapshot()
+        return inspected
+
+    with monkeypatch.context() as patch:
+        patch.setattr(command, "inspect", race)
+        with pytest.raises(WorkbenchError, match="ENTRY_CONFLICT"):
+            _undo(store, command, record)
     assert project.aggregate.snapshot() == unchanged
-    assert store.history("project", "variant", "fixture.esp")[0].status == "rejected"
+    rejected = store.get(record.grant_id, "undo")
+    assert rejected.status == "rejected" and len(rejected.approved) == 27
+    assert _undo(store, command, record) == rejected
+    assert project.aggregate.snapshot() == unchanged
+    result = _undo(store, command, record, operation_id="retry")
+    assert (result.public()["count"], result.public()["conflict_count"]) == (26, 2)
+    assert ctx.collection.get(first.key).translation == "第一次人工修改"
+    assert ctx.collection.get(second.key).translation == "第二次人工修改"
 
 
-def test_same_text_and_pending_requests_do_not_prove_a_commit(applied):
+def test_same_text_does_not_prove_a_commit_or_allow_undo_from_another_grant(applied):
     project, store, command, record = applied
     with pytest.raises(WorkbenchError, match="SCOPE_DENIED"):
-        request_undo(store, "another", "undo", record)
-    pending = request_undo(store, record.grant_id, "undo", record)
-    assert request_undo(store, record.grant_id, "undo", record) == pending
-    assert pending.status == "awaiting_review"
-    preview = preview_undo(command, record, pending)
-    store.revoke(record.grant_id)
-    with pytest.raises(WorkbenchError, match="OPERATION_CONFLICT"):
-        confirm_undo(store, command, preview, check=lambda: None)
+        _undo(store, command, record, grant_id="another")
+    with pytest.raises(WorkbenchError, match="UNDO_UNAVAILABLE"):
+        _undo(store, command, replace(record, after=()))
     assert project.context.collection.snapshot(record.approved[0].key) == record.after[0]
     no_receipt = SimpleNamespace(result_receipt=lambda *_: None, result_is_staged=lambda _: False)
     unknown = reconcile(store, no_receipt, record)
     assert unknown.status == "unknown"
     with pytest.raises(WorkbenchError, match="UNDO_UNAVAILABLE"):
-        preview_undo(command, unknown)
-    missing = preview_undo(command, replace(record, after=()))
-    assert len(missing.retained) == 28 and not missing.approved
+        _undo(store, command, unknown)
+    assert store.get(record.grant_id, "undo") is None
 
 
-def test_script_request_can_be_reviewed_again_after_a_late_conflict(applied):
+def test_revoking_after_apply_blocks_even_an_unchanged_inverse(applied):
     project, store, command, record = applied
-    pending = request_undo(store, record.grant_id, "undo", record)
-    review = preview_undo(command, record, pending)
-    key = review.approved[0].key
-    assert project.context.update_projected_entry(key, translation="用户修改").is_success
-    with pytest.raises(WorkbenchError, match="ENTRY_CONFLICT"):
-        confirm_undo(store, command, review, check=lambda: None)
-    current = store.get(record.grant_id, "undo")
-    assert current.status == "awaiting_review"
-    refreshed = preview_undo(command, record, current)
-    assert len(refreshed.approved) == 27 and len(refreshed.retained) == 1
-    result = confirm_undo(store, command, refreshed, check=lambda: None)
-    assert result.public()["count"] == 27
-    assert project.context.collection.get(key).translation == "用户修改"
+    store.revoke(record.grant_id)
+    revision = project.context.variant_revision
+    with pytest.raises(WorkbenchError, match="BINDING_EXPIRED"):
+        _undo(store, command, record)
+    assert project.context.variant_revision == revision
+    assert store.get(record.grant_id, "undo") is None
 
 
 def test_project_receipt_recovery_checks_every_identity_and_outcome(tmp_path, monkeypatch):
@@ -207,14 +207,12 @@ def test_project_receipt_recovery_checks_every_identity_and_outcome(tmp_path, mo
 
         with monkeypatch.context() as patch:
             patch.setattr(reads, "decode_entry", watch)
-            preview = preview_undo(command, saved)
-            assert len(preview.retained) == 1
-            undo = confirm_undo(store, command, preview, check=lambda: None)
-            assert undo.public()["count"] == 1
+            undone = _undo(store, command, saved)
+            assert (undone.public()["count"], undone.public()["conflict_count"]) == (1, 1)
         assert set(seen) <= {keys[1]}
         assert ctx.collection.snapshot(keys[0]).translation == "保存前的人工修改"
         assert ctx.project_commands.save(_CONTEXT).is_success
-        assert reconcile(store, ctx.project_commands, undo).status == "saved"
+        assert reconcile(store, ctx.project_commands, undone).status == "saved"
 
 
 def test_sparse_assistant_receipt_and_inverse_never_open_full_deferred_range():
@@ -241,44 +239,3 @@ def test_sparse_assistant_receipt_and_inverse_never_open_full_deferred_range():
     aggregate.commit(inverse, RequestContext("test", run_id="undo"))
     assert aggregate.snapshot().entries.get(key) == replace(old, revision=EntryRevision(2))
     assert reads == [key]
-
-
-def test_history_dialog_reviews_on_demand_and_never_implicitly_approves(applied):
-    project, store, _, record = applied
-    app = QApplication.instance()
-    ui = GuiDispatch()
-    ui_thread = get_ident()
-    state = _state(project)
-    commit = WorkbenchCommit(project.context, state, on_ui=lambda callback: ui.call(callback, lambda: None))
-
-    def read_receipt(*_):
-        assert get_ident() != ui_thread
-
-    commands = SimpleNamespace(result_receipt=read_receipt, result_is_staged=project.commands.result_is_staged)
-    dialog = OperationHistory(
-        None,
-        store=store,
-        commands=commands,
-        commit=commit,
-        identity=lambda: ("project", "variant", "fixture.esp"),
-        binding=state.binding,
-        save_failed=lambda: False,
-        check_grant=lambda _: None,
-    )
-    pending = request_undo(store, record.grant_id, "undo", record)
-    revision = project.context.variant_revision
-    try:
-        dialog.resize(720, 440)
-        dialog.request_undo(pending, lambda: None)
-        _wait_until(app, dialog.preview_button.isEnabled)
-        assert not dialog.confirm.isEnabled()
-        dialog.preview_button.click()
-        _wait_until(app, dialog.confirm.isEnabled)
-        assert "28" in dialog.confirm.text() and "token" in dialog.detail.toPlainText()
-        assert project.context.variant_revision == revision
-        dialog.confirm.click()
-        _wait_until(app, lambda: dialog.refresh.isEnabled() and dialog.model.rows[0].status == "staged")
-        assert project.context.variant_revision == revision + 1
-        assert not dialog.confirm.isEnabled()
-    finally:
-        dialog.close()

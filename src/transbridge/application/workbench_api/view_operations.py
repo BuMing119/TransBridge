@@ -97,7 +97,6 @@ class ViewOperations:
 
     def submit(self, identifier, method, params, context, check):
         queries = context.queries
-        allowed = context.scopes.allowed
         read_revision = context.analysis_revision if method == "workbench.show_results" else None
         if identifier in self._jobs:
             return self.status(identifier, queries)
@@ -111,7 +110,7 @@ class ViewOperations:
         def run():
             guarded()
             revision = self._port.change_view(method, params, keys, guarded, read_revision=read_revision)
-            return self._port.snapshot(allowed, guarded, expected_view=revision)
+            return self._port.snapshot(guarded, expected_view=revision)
 
         if method == "workbench.stage_results":
             self._stage(params, context)

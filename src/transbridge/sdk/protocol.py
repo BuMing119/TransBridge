@@ -9,9 +9,12 @@ from ._schema import (
     ENTRY_FIELDS,
     MAX_CHANGES,
     MAX_PAGE_SIZE,
+    MAX_TASK_BYTES,
+    MAX_TASK_DEPTH,
     MAX_TIMEOUT_MS,
     METHODS,
     PARAMETERS,
+    TASK_METHODS,
     is_id,
     valid_changes,
 )
@@ -22,9 +25,12 @@ __all__ = [
     "MAX_CHANGES",
     "MAX_FRAME",
     "MAX_PAGE_SIZE",
+    "MAX_TASK_BYTES",
+    "MAX_TASK_DEPTH",
     "MAX_TIMEOUT_MS",
     "METHODS",
     "PIPE_IDLE_SECONDS",
+    "TASK_METHODS",
     "VERSION",
     "WorkbenchError",
     "decode_request",
@@ -109,9 +115,9 @@ def _version(version: object, *, negotiate: bool = False) -> None:
 
 
 def validate_changes(changes: list) -> None:
-    """Validate a proposal's shape independently of the local review and conflict checks."""
+    """Validate an edit's shape independently of conflict checks."""
     if not valid_changes(changes):
-        raise WorkbenchError("INVALID_PARAMS", "修改建议的字段、类型或数量不符合协议。")
+        raise WorkbenchError("INVALID_PARAMS", "修改内容的字段、类型或数量不符合协议。")
 
 
 def _check_request(obj: dict) -> None:

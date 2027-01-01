@@ -4,11 +4,9 @@
 import ctypes
 from ctypes import wintypes
 import json
-import math
 import os
 from pathlib import Path
 import stat
-import time
 
 from . import _credentials
 from ._pipe import pipe_name, validate_launch_id
@@ -70,19 +68,14 @@ def record_path(launch_id: str) -> Path:
     return path
 
 
-def record(launch_id: str, expires_at: float) -> bytes:
-    return json.dumps(
-        {"endpoint": pipe_name(launch_id), "protocol": VERSION[0], "expires_at": float(expires_at)}, allow_nan=False
-    ).encode("ascii")
+def record(launch_id: str) -> bytes:
+    return json.dumps({"endpoint": pipe_name(launch_id), "protocol": VERSION[0]}).encode("ascii")
 
 
 def resolve(launch_id: str) -> bytes:
-    """Verify all metadata against the local endpoint and protected expiry."""
+    """Verify the exact endpoint and protocol before retrieving this launch's credential."""
     with record_path(launch_id).open("rb") as stream:
         data = stream.read(1024)
-    expires_at, secret = _credentials.read(launch_id)
-    if not math.isfinite(expires_at) or expires_at <= time.time():
-        raise PermissionError("Workbench launch expired. Start a new connection.")
-    if data != record(launch_id, expires_at):
+    if data != record(launch_id):
         raise ValueError("Invalid or incompatible workbench discovery record")
-    return secret
+    return _credentials.read(launch_id)

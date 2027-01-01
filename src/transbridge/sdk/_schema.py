@@ -2,11 +2,14 @@
 """Closed request shapes shared by the SDK and the workbench dispatcher."""
 
 from collections.abc import Callable
+import json
 import re
 
 MAX_PAGE_SIZE = 200
 MAX_CHANGES = 200
 MAX_TIMEOUT_MS = 30_000
+MAX_TASK_BYTES = 256 * 1024
+MAX_TASK_DEPTH = 12
 ENTRY_FIELDS = frozenset({"original", "translation", "stage", "editing", "id", "key", "context", "revision", "labels"})
 
 type Check = Callable[[object], bool]
@@ -62,6 +65,29 @@ def _fields(value: object) -> bool:
     )
 
 
+def _action(value: object) -> bool:
+    return is_id(value) and re.fullmatch(r"[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", value) is not None
+
+
+def _json_value(value: object, depth: int) -> bool:
+    if type(value) is dict:
+        return depth > 0 and all(_text(k) and _json_value(v, depth - 1) for k, v in value.items())
+    if type(value) is list:
+        return depth > 0 and all(_json_value(v, depth - 1) for v in value)
+    return value is None or type(value) in (str, int, float, bool)
+
+
+def _task_params(value: object) -> bool:
+    """Bound the JSON envelope here. The selected action owns its field validation."""
+    if type(value) is not dict or not _json_value(value, MAX_TASK_DEPTH):
+        return False
+    try:
+        encoded = json.dumps(value, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")
+    except ValueError:
+        return False
+    return len(encoded) <= MAX_TASK_BYTES
+
+
 _edit = _shape({"ref": is_id}, {"translation": _text, "stage": _integer, "reason": _text})
 
 
@@ -92,6 +118,8 @@ _queries = {
     "dialogue.context": _shape({"ref": is_id}),
     "events.changes_since": _shape({"cursor": _index, "timeout_ms": lambda n: _index(n) and n <= MAX_TIMEOUT_MS}),
     "history.status": _shape({"id": is_id}),
+    "tasks.actions": _shape({}),
+    "tasks.status": _shape({"id": is_id}),
 }
 
 _effects = {
@@ -119,13 +147,16 @@ _effects = {
     }),
     "workbench.show_results": lambda params: _inline(params) or _staged(params),
     "workbench.restore_view": _shape(_view),
-    "translation.propose": _shape({
+    "translation.apply": _shape({
         "scope_id": is_id,
         "changes": valid_changes,
     }),
     "history.cancel": _shape({"id": is_id}),
-    "history.request_undo": _shape({"id": is_id}),
+    "history.undo": _shape({"id": is_id}),
+    "tasks.start": _shape({"action": _action, "params": _task_params}),
+    "tasks.cancel": _shape({"id": is_id}),
 }
 PARAMETERS = _queries | _effects
 METHODS = frozenset(PARAMETERS)
 EFFECT_METHODS = frozenset(_effects)
+TASK_METHODS = frozenset(method for method in METHODS if method.startswith("tasks."))

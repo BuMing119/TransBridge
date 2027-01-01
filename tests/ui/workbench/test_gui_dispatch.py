@@ -19,7 +19,7 @@ from transbridge.ui.coordinators.workbench_dispatch import GuiDispatch
 
 @contextmanager
 def _queued(dispatch, callback):
-    grant = Grant(binding="window", scope="selection", launch=())
+    grant = Grant(binding="window", launch=())
     admitted, waiting = Event(), Event()
 
     def check():

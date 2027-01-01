@@ -4,7 +4,6 @@
 import ctypes
 from ctypes import wintypes
 import os
-from struct import Struct
 
 from ._pipe import validate_launch_id
 
@@ -12,7 +11,6 @@ CRED_TYPE_GENERIC = 1
 CRED_PERSIST_SESSION = 1
 ERROR_NOT_FOUND = 1168
 SECRET_SIZE = 32
-LAUNCH_BLOB = Struct(f"!d{SECRET_SIZE}s")
 
 
 class Credential(ctypes.Structure):
@@ -43,7 +41,7 @@ def credential_api():
     return ctypes.WinDLL("advapi32.dll", use_last_error=True)
 
 
-def read(launch_id: str) -> tuple[float, bytes]:
+def read(launch_id: str) -> bytes:
     name = target(launch_id)
     api = credential_api()
     pointer = ctypes.POINTER(Credential)()
@@ -57,12 +55,8 @@ def read(launch_id: str) -> tuple[float, bytes]:
         raise ctypes.WinError(ctypes.get_last_error())
     try:
         entry = pointer.contents
-        if (
-            entry.Persist != CRED_PERSIST_SESSION
-            or entry.CredentialBlobSize != LAUNCH_BLOB.size
-            or not entry.CredentialBlob
-        ):
+        if entry.Persist != CRED_PERSIST_SESSION or entry.CredentialBlobSize != SECRET_SIZE or not entry.CredentialBlob:
             raise PermissionError("Invalid workbench credential")
-        return LAUNCH_BLOB.unpack(ctypes.string_at(entry.CredentialBlob, LAUNCH_BLOB.size))
+        return ctypes.string_at(entry.CredentialBlob, SECRET_SIZE)
     finally:
         api.CredFree(pointer)

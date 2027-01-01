@@ -17,9 +17,11 @@ from tests.integration.gui.test_project_paged_workbench import (
     _wait_until,
     _workbench,
 )
-from transbridge.application.workbench_api.scopes import Grant, Scopes
+from transbridge.application.workbench_api.scopes import Grant
 from transbridge.sdk.protocol import WorkbenchError
+from transbridge.ui.coordinators.workbench_dispatch import GuiDispatch
 from transbridge.ui.dialogue.controller import DialogueEditorController
+from transbridge.ui.workbench.external_control.port import WindowPort
 from transbridge.ui.workbench.external_control.state_reader import StateReader
 from transbridge.ui.workbench.translation_table_columns import COL_INDEX, COL_TRANSLATION
 
@@ -51,12 +53,16 @@ def test_frozen_selection_uses_all_selected_rows_and_never_uses_labels(opened):
     assert commands.replace_labels(label_keys, {"tag": {"name": "Tag"}}, _CONTEXT, only_listed=True).is_success
     _wait_until(app, reader.ready)
     assert reader.selection() == ()
+    description = reader.describe()
     table.select_rows((0, 250, 599))
     launch = reader.freeze_selection()
-    assert len(launch) == 3 and reader.describe()["selection_count"] == "3"
+    assert len(launch) == 3 and reader.describe() == description
     assert launch[:] == preview.selected_row_entry_keys()
-    assert reader.filtered_count(frozenset(launch)) == 3
-    assert reader.filtered_count(None) == 600
+    grant = Grant(reader.binding(), launch)
+    port = WindowPort(grant, ctx=context, state=reader, navigation=None, results=None, dispatch=GuiDispatch())
+    state = port.snapshot(grant.check)
+    assert state["scope"] == "source" and not state["partial"]
+    assert state["count"] == 600 and state["selected_count"] == 3
     version = reader.view_revision()
     revision = reader.revision()
     assert table.model().setData(table.model().index(0, COL_TRANSLATION), "unsaved", Qt.ItemDataRole.EditRole)
@@ -67,9 +73,11 @@ def test_frozen_selection_uses_all_selected_rows_and_never_uses_labels(opened):
     table.select_rows(range(10, 15))
     assert len(reader.selection()) == 5
     assert reader.view_revision() > version
-    scopes = Scopes(Grant(reader.binding(), "selection", launch))
-    with pytest.raises(WorkbenchError, match="SCOPE_DENIED"):
-        scopes.restrict(reader.selection())
+    assert port.snapshot(grant.check)["selected_count"] == 5
+    assert tuple(port.keys("launch", grant.check)) == launch[:]
+    assert tuple(port.keys("selection", grant.check)) == reader.selection()
+    with pytest.raises(WorkbenchError, match="VIEW_CHANGED"):
+        port.snapshot(grant.check, expected_view=version)
 
     before_sort = reader.freeze_filtered()
     table.scope_sort_requested.emit(COL_INDEX, True)
@@ -80,17 +88,21 @@ def test_frozen_selection_uses_all_selected_rows_and_never_uses_labels(opened):
 
 
 def test_reject_pending_query_and_distinguish_zero_results(opened):
-    app, _, preview, reader, _ = opened
+    app, context, preview, reader, _ = opened
+    grant = Grant(reader.binding(), reader.freeze_selection())
+    port = WindowPort(grant, ctx=context, state=reader, navigation=None, results=None, dispatch=GuiDispatch())
     revision = reader.view_revision()
     field = preview.workbench_surface.filters_view.search_all
     field.setText("not present")
     assert reader.view_revision() > revision
-    assert not reader.snapshot()["ready"]
+    pending = port.snapshot(grant.check)
+    assert not pending["ready"] and pending["count"] is None and pending["selected_count"] is None
     with pytest.raises(WorkbenchError, match="QUERY_PENDING"):
         reader.freeze_filtered()
     _wait_until(app, reader.ready)
     assert reader.filtered() == reader.selection() == ()
-    assert reader.focus() is None
+    empty = port.snapshot(grant.check)
+    assert empty["ready"] and empty["count"] == empty["selected_count"] == 0 and empty["focus"] is None
 
 
 def test_inline_composition_exposes_occupancy_only(opened):
@@ -153,7 +165,7 @@ def test_dialogue_editor_reports_active_and_parked_drafts_without_disclosing_tex
 
 def test_revocation_is_synchronous_and_not_undone_by_returning_to_the_same_source(opened):
     app, context, preview, reader, _ = opened
-    grant = Grant(reader.binding(), "selection", reader.freeze_selection())
+    grant = Grant(reader.binding(), reader.freeze_selection())
     detach = reader.observe(grant.revoked.set)
     source = context.active_key
     context.activate_slot(next(key for key in context.slots if key != source))

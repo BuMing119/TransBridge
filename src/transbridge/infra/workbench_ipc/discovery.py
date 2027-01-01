@@ -1,11 +1,9 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Publish and retire private, short-lived workbench discovery records on Windows."""
+"""Publish and retire a workbench session's private discovery record on Windows."""
 
 import ctypes
 from ctypes import wintypes
-import math
 from pathlib import Path
-import time
 
 from transbridge.sdk import _credentials, _discovery
 from transbridge.sdk._pipe import validate_secret
@@ -23,7 +21,7 @@ def _create_private_directory(path: Path) -> None:
             raise ctypes.WinError(ctypes.get_last_error())
 
 
-def _store(launch_id: str, secret: bytes, expires_at: float) -> None:
+def _store(launch_id: str, secret: bytes) -> None:
     api = _credentials.credential_api()
     try:
         _credentials.read(launch_id)
@@ -31,11 +29,11 @@ def _store(launch_id: str, secret: bytes, expires_at: float) -> None:
         pass
     else:
         raise FileExistsError("Workbench credential already registered")
-    blob = ctypes.create_string_buffer(_credentials.LAUNCH_BLOB.pack(expires_at, secret))
+    blob = ctypes.create_string_buffer(secret, len(secret))
     entry = _credentials.Credential(
         Type=_credentials.CRED_TYPE_GENERIC,
         TargetName=_credentials.target(launch_id),
-        CredentialBlobSize=_credentials.LAUNCH_BLOB.size,
+        CredentialBlobSize=len(secret),
         CredentialBlob=ctypes.addressof(blob),
         Persist=_credentials.CRED_PERSIST_SESSION,
     )
@@ -45,18 +43,16 @@ def _store(launch_id: str, secret: bytes, expires_at: float) -> None:
         raise ctypes.WinError(ctypes.get_last_error())
 
 
-def publish(launch_id: str, secret: bytes, expires_at: float) -> None:
+def publish(launch_id: str, secret: bytes) -> None:
     """Reserve this launch exclusively. A failed publication leaves no usable record."""
     validate_secret(secret)
-    if not math.isfinite(expires_at) or expires_at <= time.time():
-        raise ValueError("Future workbench expiry required")
     path = _discovery.record_path(launch_id)
-    data = _discovery.record(launch_id, expires_at)
+    data = _discovery.record(launch_id)
     _create_private_directory(path.parent)
     try:
         with path.open("xb") as stream:
             stream.write(data)
-        _store(launch_id, secret, expires_at)
+        _store(launch_id, secret)
     except BaseException:
         path.unlink(missing_ok=True)
         path.parent.rmdir()

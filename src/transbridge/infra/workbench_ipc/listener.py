@@ -1,10 +1,9 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Own one private pipe and its short-lived credentials on the launch worker."""
+"""Own one private pipe and its credentials for the active workbench launch."""
 
 import logging
 from secrets import token_bytes
 from threading import Lock
-from time import monotonic, time
 
 from .discovery import publish, revoke
 from .pipe import PipeServer
@@ -45,7 +44,7 @@ class Listener:
             self._server.start()
             if grant.revoked.is_set():
                 return
-            publish(grant.id, secret, time() + grant.deadline - monotonic())
+            publish(grant.id, secret)
             self._published = True
         except Exception as exc:
             _LOG.warning("Workbench listener unavailable (%s)", type(exc).__name__)

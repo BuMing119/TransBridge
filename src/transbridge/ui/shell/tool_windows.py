@@ -35,7 +35,7 @@ class ToolWindows:
     def __init__(self, host) -> None:
         self._host = host
         self.assistant_panel = None
-        self._codex_dialog = None
+        self._codex_launcher = None
         self._assistant_overlay_host_geometry: QRect | None = None
         self._terminology_launcher = None
         self._dictionary_window = None
@@ -346,11 +346,14 @@ class ToolWindows:
         panel.exec()
 
     def _open_codex(self) -> None:
-        from transbridge.ui.tools.smart_assistant.codex_dialog import CodexDialog
+        from transbridge.ui.coordinators.codex_launcher import CodexLauncher
 
-        if self._codex_dialog is None:
-            self._codex_dialog = CodexDialog(self._host.workbench_bridge, self._host)
-        self._codex_dialog.present()
+        if self._codex_launcher is None:
+            foundation = getattr(self._host, "ui_foundation", None)
+            self._codex_launcher = CodexLauncher(
+                self._host.workbench_bridge, self._host, locale_service=getattr(foundation, "locale", None)
+            )
+        self._codex_launcher.open()
 
     def get_assistant_panel(self):
         if self.assistant_panel is None or self.assistant_panel.is_disposed:
@@ -397,10 +400,9 @@ class ToolWindows:
             self._assistant_overlay_host_geometry = None
 
     def dispose(self, *, wait_for_worker: bool = True) -> None:
-        if self._codex_dialog is not None:
-            self._codex_dialog.close()
-            self._codex_dialog.deleteLater()
-            self._codex_dialog = None
+        if self._codex_launcher is not None:
+            self._codex_launcher.deleteLater()
+            self._codex_launcher = None
         if self._dictionary_window is not None:
             self._dictionary_window.close()
         history_windows = tuple(self._history_search_windows.values())

@@ -54,31 +54,24 @@ class WindowPort:
 
         return self._call(collect, check)
 
-    def snapshot(self, allowed, check, *, expected_view=None):
+    def snapshot(self, check, *, expected_view=None):
         def capture():
             state = self.state
             _check_view(state.view_revision(), expected_view)
             data = (
                 state.snapshot() if expected_view is None else {"view_revision": expected_view, "ready": state.ready()}
             )
-            if not data["ready"]:
-                return data, None, None, None
-            selected = state.freeze_selection()
-            if allowed is None or len(allowed) <= 200:
-                filtered = state.filtered_count(allowed)
-            else:
-                filtered = state.freeze_filtered()
-            return data, selected, filtered, state.focus()
+            ready = data["ready"]
+            data.update(
+                count=len(state.freeze_filtered()) if ready else None,
+                selected_count=len(state.freeze_selection()) if ready else None,
+                focus=state.focus() if ready else None,
+                partial=False,
+                scope="source",
+            )
+            return data
 
-        data, selected, filtered, focus = self._call(capture, check)
-        if selected is None:
-            data.update(count=None, selected_count=None)
-        else:
-            data["selected_count"] = len(selected) if allowed is None else sum(key in allowed for key in selected)
-            data["count"] = filtered if isinstance(filtered, int) else sum(key in allowed for key in filtered)
-        data["partial"] = allowed is not None
-        data["scope"] = self.grant.scope
-        data["focus"] = focus if allowed is None or focus in allowed else None
+        data = self._call(capture, check)
         if expected_view is not None:
             self.verify(check, view=expected_view)
         return data

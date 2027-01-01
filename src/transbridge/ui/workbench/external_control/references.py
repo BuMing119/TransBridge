@@ -32,7 +32,7 @@ def freeze_references(ctx, reader: EntryReader, *, check: Callable[[], None]) ->
     identity = ctx.active_version_identity
     slot = ctx.active_slot
     if not identity or not slot or not slot.source_namespace:
-        raise WorkbenchError("BINDING_EXPIRED", "请在当前工程重新授权。")
+        raise WorkbenchError("BINDING_EXPIRED", "请在当前工程重新打开 Codex。")
 
     registration = next((row for row in ctx.project_sources if row.get("source_id") == slot.source_id), {})
     plugin_id = registration.get("plugin_scope")

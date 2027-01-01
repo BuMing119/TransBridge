@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Send a bounded proposal for review on the user's own workbench."""
+"""Apply a bounded edit to previously read workbench entries."""
 
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -25,7 +25,7 @@ class TranslationEdit:
 class Translation:
     _session: Session
 
-    def propose(self, target: Capture, changes: Iterable[TranslationEdit], *, operation_id: str) -> Operation:
-        """Read a for_edit capture first. Keep operation_id to check the outcome on reconnect."""
+    def apply(self, target: Capture, changes: Iterable[TranslationEdit], *, operation_id: str) -> Operation:
+        """Apply changes immediately. Read a for_edit capture first and keep operation_id for status checks."""
         params = {"scope_id": target.scope_for(self._session), "changes": [change.to_dict() for change in changes]}
-        return command(self._session, "translation.propose", params, operation_id)
+        return command(self._session, "translation.apply", params, operation_id)

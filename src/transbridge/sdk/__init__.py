@@ -6,6 +6,7 @@ from .context import Capture
 from .operations import Operation
 from .protocol import WorkbenchError
 from .session import new_operation_id
+from .tasks import Task
 from .translation import TranslationEdit
 from .values import Record
 
@@ -14,6 +15,7 @@ __all__ = [
     "Client",
     "Operation",
     "Record",
+    "Task",
     "TranslationEdit",
     "WorkbenchError",
     "connect",

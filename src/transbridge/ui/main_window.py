@@ -1,7 +1,6 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 import logging
 import os
-import sys
 
 from PyQt6.QtCore import QTimer, pyqtSignal
 from PyQt6.QtWidgets import QMainWindow
@@ -210,7 +209,7 @@ class MainWindow(QMainWindow):
         self._window_lifecycle.start()
         self._auto_saver = self._window_lifecycle.auto_saver
         self.workbench_bridge = None
-        if os.name == "nt" and not getattr(sys, "frozen", False) and os.getenv("TRANSBRIDGE_WORKBENCH_API") == "1":
+        if os.name == "nt":
             from .coordinators.workbench_bridge import WorkbenchBridge
 
             self.workbench_bridge = WorkbenchBridge(
@@ -218,7 +217,6 @@ class MainWindow(QMainWindow):
                 self._workbench.preview,
                 self,
                 dialogue=self._dialogue_editor,
-                allow_edits=os.getenv("TRANSBRIDGE_WORKBENCH_EDITS") == "1",
                 save_failed=self._auto_saver.save_failed,
             )
         self._ctx.dirty_changed.connect(lambda: self._workbench.project_bar.set_save_dirty(self._ctx.dirty))

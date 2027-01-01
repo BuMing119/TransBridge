@@ -637,3 +637,8 @@ msgstr ""
 #: ui/settings/center_layout.py
 msgid "数据存放位置"
 msgstr ""
+
+#: ui/coordinators/codex_launch.py
+#, python-brace-format
+msgid "请连接 TransBridge，告诉我当前文件和选中的词条数。你可以读取整个文件，只有我要求修改或撤销时才写入。\n先读 {guide}，再在工作区根目录用 PowerShell 运行以下命令。换脚本时只替换末尾的路径。"
+msgstr ""

@@ -10,8 +10,8 @@ from transbridge.application.workbench_api.commit import (
     CommitResult,
     CommitTarget,
     Inspection,
-    approved_keys,
-    commit_approved,
+    commit_edits,
+    edit_keys,
 )
 from transbridge.application.workbench_edits import EntryEdit
 from transbridge.persistence.project_store.format import ProjectStorageConflict, ProjectStoreError
@@ -66,7 +66,7 @@ class WorkbenchCommit:
         check: Callable[[], None],
     ) -> CommitResult:
         edits = tuple(edits)
-        keys = approved_keys(edits)
+        keys = edit_keys(edits)
         check()
         target, observe = self._prepare(keys)
         self._on_ui(observe).require_unchanged(edits)
@@ -85,7 +85,7 @@ class WorkbenchCommit:
 
             return self._on_ui(publish)
 
-        result = commit_approved(target, edits, operation_id=operation_id, check=check, dispatch=dispatch)
+        result = commit_edits(target, edits, operation_id=operation_id, check=check, dispatch=dispatch)
         return result if refreshed else replace(result, projection_failed=True)
 
     def _freeze(self) -> _Capture:

@@ -158,7 +158,7 @@ class AssistantPanelHeader(QFrame):
         if open_codex is not None:
             codex = QPushButton("在 Codex 中打开")
             codex.setStyleSheet(QUIET_BUTTON_STYLE)
-            codex.setToolTip("查看当前工作台的共享范围、连接和外部操作")
+            codex.setToolTip("Codex 可读取当前文件的全部词条、操作工作台并修改译文。")
             codex.setAutoDefault(False)
             codex.clicked.connect(open_codex)
             layout.addWidget(codex)

@@ -27,6 +27,7 @@ from transbridge import sdk as tb
 from transbridge.application.projects import ProjectProvisioningRequest, ProjectSourceRequest
 from transbridge.persistence.project_store.paths import project_path
 from transbridge.sdk.client import Client
+from transbridge.sdk.protocol import METHODS
 from transbridge.sdk.session import Session
 from transbridge.ui.coordinators.workbench_bridge import WorkbenchBridge
 from transbridge.ui.coordinators.workbench_dispatch import GuiDispatch
@@ -78,7 +79,7 @@ def run_script(qapp, callback, *args, timeout=15):
 
 
 @contextmanager
-def _connected_workbench(tmp_path, monkeypatch, *, sample=False, edits=False):
+def _connected_workbench(tmp_path, monkeypatch, *, sample=False):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
     qapp = _application(monkeypatch)
     root = tmp_path / "data"
@@ -91,7 +92,7 @@ def _connected_workbench(tmp_path, monkeypatch, *, sample=False, edits=False):
         surface = preview.workbench_surface
         _wait_until(qapp, lambda: surface.paging.query_ready)
         transport = Loopback()
-        bridge = WorkbenchBridge(host.context, preview, host.workbench, allow_edits=edits, transport_factory=transport)
+        bridge = WorkbenchBridge(host.context, preview, host.workbench, transport_factory=transport)
         try:
             yield qapp, host, surface.table, bridge, transport
         finally:
@@ -120,25 +121,50 @@ def _edit(table, row, text):
     assert model.setData(model.index(row, COL_TRANSLATION), text, Qt.ItemDataRole.EditRole)
 
 
+def test_script_can_read_and_edit_outside_initial_filter_without_selection(tmp_path, monkeypatch):
+    with _connected_workbench(tmp_path, monkeypatch, sample=True) as (qapp, host, table, bridge, loopback):
+        host.context.set_filter(search_orig="Other")
+        _wait_until(qapp, lambda: table.rowCount() == 2 and host.workbench.preview.workbench_surface.paging.query_ready)
+        table.clearSelection()
+        launch = bridge.start()
+
+        def apply():
+            with loopback.connect(launch) as app:
+                assert app.info.scope == "source" and app.info.can_edit
+                assert set(app.info.capabilities) == {m for m in METHODS if not m.startswith("tasks.")}
+                state = app.context.snapshot()
+                assert state.selected_count == 0 and state.count == 2
+                with app.data.entries.scan(scope="source", page_size=2) as rows:
+                    entries = list(rows)
+                assert [row.original for row in entries] == ["Dwemer ruins"] * 5 + ["Other"] * 2
+                view = app.ops.workbench.filter(clear=True, expected_view=state.view_revision).wait()
+                app.ops.workbench.select([entries[0].ref], expected_view=view.view_revision).wait()
+                target = app.context.capture_selection(for_edit=True)
+                (row,) = target.entries()
+                assert row.ref == entries[0].ref
+                changes = [tb.TranslationEdit(row.ref, translation="锻莫遗迹")]
+                return app.ops.translation.apply(target, changes, operation_id=tb.new_operation_id()).status
+
+        assert run_script(qapp, apply) == "staged"
+        assert table.entry_at_row(0).translation == "锻莫遗迹" and host.context.dirty
+
+
 def test_read_launch_selection_after_reselection_and_unsaved_edit(tmp_path, monkeypatch):
     with _connected_workbench(tmp_path, monkeypatch) as (qapp, host, table, bridge, loopback):
         table.select_rows((0, 250, 599))
         assert table.viewport_rows()[1] < 250
-        launch = bridge.start(scope="selection", control=False, references=False, propose=False)
+        launch = bridge.start()
         _edit(table, 0, "token 是普通译文")
         table.clearSelection()
-        table.select_rows(range(10, 15))
+        current = (10, 11, 12, 300, 598)
+        table.select_rows(current)
 
         def read():
             with loopback.connect(launch) as app:
-                assert "workbench.select" not in app.info.capabilities
                 state = app.context.snapshot()
-                assert state.partial and state.selected_count == 0 and state.dirty
-                with pytest.raises(tb.WorkbenchError, match="SCOPE_DENIED"):
-                    app.context.capture_selection()
-                with pytest.raises(tb.WorkbenchError, match="SCOPE_DENIED"):
-                    with app.data.entries.scan(scope="source") as rows:
-                        next(rows)
+                assert state.selected_count == len(current) and state.dirty
+                selected = app.context.capture_selection()
+                assert [row.original for row in selected.entries(page_size=2)] == [f"Original {i:03}" for i in current]
                 capture = app.context.capture_selection(at="launch")
                 assert capture.count == 3
                 return [(row.original, row.translation) for row in capture.entries(page_size=1)]
@@ -178,7 +204,7 @@ def test_read_launch_selection_after_reselection_and_unsaved_edit(tmp_path, monk
 
 def test_edit_invalidates_a_scan_and_revocation_prevents_another_page(tmp_path, monkeypatch):
     with _connected_workbench(tmp_path, monkeypatch) as (qapp, _, table, bridge, loopback):
-        launch = bridge.start(scope="source", control=False, references=False, propose=False)
+        launch = bridge.start()
         first_page = Event()
         proceed = Event()
 
@@ -209,7 +235,7 @@ def test_edit_invalidates_a_scan_and_revocation_prevents_another_page(tmp_path, 
 
 def test_fresh_view_revision_does_not_make_old_scan_results_current(tmp_path, monkeypatch):
     with _connected_workbench(tmp_path, monkeypatch, sample=True) as (qapp, _, table, bridge, loopback):
-        launch = bridge.start(scope="source", control=True)
+        launch = bridge.start()
         gui = GuiDispatch(table)
 
         def display():
@@ -236,7 +262,7 @@ def test_fresh_view_revision_does_not_make_old_scan_results_current(tmp_path, mo
 
 def test_change_cursor_survives_reconnect_and_reports_lost_history(tmp_path, monkeypatch):
     with _connected_workbench(tmp_path, monkeypatch, sample=True) as (qapp, _, table, bridge, loopback):
-        launch = bridge.start(scope="source")
+        launch = bridge.start()
         gui = GuiDispatch(table)
 
         def snapshot():
@@ -264,13 +290,13 @@ def test_change_cursor_survives_reconnect_and_reports_lost_history(tmp_path, mon
 @pytest.mark.parametrize("operation", ["select", "focus"])
 def test_user_takeover_before_navigation_counts_returns_view_changed(tmp_path, monkeypatch, operation):
     with _connected_workbench(tmp_path, monkeypatch, sample=True) as (qapp, _, table, bridge, loopback):
-        launch = bridge.start(scope="source", control=True)
+        launch = bridge.start()
         original = WindowPort.snapshot
 
-        def before_counts(port, allowed, check, *, expected_view=None):
+        def before_counts(port, check, *, expected_view=None):
             if expected_view is not None:
                 port.dispatch.call(lambda: table.selectRow(6), check)
-            return original(port, allowed, check, expected_view=expected_view)
+            return original(port, check, expected_view=expected_view)
 
         monkeypatch.setattr(WindowPort, "snapshot", before_counts)
 
@@ -301,7 +327,7 @@ def test_group_by_original_show_precise_hits_and_restore_after_script_exit(tmp_p
         _wait_until(qapp, lambda: table.rowCount() == 2 and preview.workbench_surface.paging.query_ready)
         table.focus_row(1, select=True)
         previous = preview.selected_row_entry_keys()
-        launch = bridge.start(scope="source", control=True, references=False, propose=False)
+        launch = bridge.start()
 
         def group():
             with loopback.connect(launch) as app:
@@ -340,11 +366,11 @@ def test_group_by_original_show_precise_hits_and_restore_after_script_exit(tmp_p
         assert host.context.variant_revision == revision
 
 
-def test_filter_and_focus_without_expanding_access_or_losing_multiselection(tmp_path, monkeypatch):
+def test_filter_counts_unselected_rows_and_focus_preserves_multiselection(tmp_path, monkeypatch):
     with _connected_workbench(tmp_path, monkeypatch, sample=True) as (qapp, host, table, bridge, loopback):
         table.select_rows((1, 2, 4))
-        expected = tuple(table.entry_at_row(row).identity for row in (1, 2))
-        launch = bridge.start(scope="selection", control=True, references=False, propose=False)
+        expected = tuple(table.entry_at_row(row).identity for row in (0, 1))
+        launch = bridge.start()
 
         def navigate():
             with loopback.connect(launch) as app:
@@ -353,9 +379,9 @@ def test_filter_and_focus_without_expanding_access_or_losing_multiselection(tmp_
                 view = workbench.filter(
                     search_field="original", search_query="Dwemer", expected_view=original.view_revision
                 ).wait(timeout=10)
-                assert view.count == 3 and view.partial
+                assert view.count == 5
                 scope = app.context.capture_filtered(expected_view=view.view_revision)
-                assert scope.count == 3
+                assert scope.count == 5
                 refs = [row.ref for row in islice(scope.entries(), 2)]
                 with pytest.raises(tb.WorkbenchError, match="VIEW_CHANGED"):
                     workbench.select(refs, mode="replace", expected_view=original.view_revision).wait(timeout=10)
@@ -366,32 +392,29 @@ def test_filter_and_focus_without_expanding_access_or_losing_multiselection(tmp_
                 assert changes.cursor > original.cursor and "view" in changes.changes
 
         run_script(qapp, navigate)
-        assert table.rowCount() == 5 and table.currentIndex().row() == 1
+        assert table.rowCount() == 5 and table.currentIndex().row() == 0
         assert host.workbench.preview.selected_row_entry_keys() == expected
         assert not host.context.dirty
 
 
-def test_frozen_filtered_grant_stays_bounded_after_user_clears_filter(tmp_path, monkeypatch):
+def test_captured_rows_stay_fixed_after_clearing_filter_and_changing_selection(tmp_path, monkeypatch):
     with _connected_workbench(tmp_path, monkeypatch, sample=True) as (qapp, host, table, bridge, loopback):
         host.context.set_filter(search_orig="Other")
-        _wait_until(qapp, lambda: table.rowCount() == 2)
+        _wait_until(qapp, lambda: table.rowCount() == 2 and host.workbench.preview.workbench_surface.paging.query_ready)
         table.clearSelection()
-        launch = bridge.start(scope="filtered", control=False, references=False, propose=False)
-        host.context.clear_filters()
-        _wait_until(qapp, lambda: table.rowCount() == 7)
-        table.selectRow(0)
+        launch = bridge.start()
+        gui = GuiDispatch(table)
 
         def read():
             with loopback.connect(launch) as app:
                 state = app.context.snapshot()
-                assert state.partial and state.count == 2 and state.selected_count == 0
-                assert state.focused_ref is None
-                assert not list(app.context.capture_selection(at="launch").entries())
-                with pytest.raises(tb.WorkbenchError, match="SCOPE_DENIED"):
-                    app.context.capture_selection()
-                with pytest.raises(tb.WorkbenchError, match="SCOPE_DENIED"):
-                    app.ops.workbench.filter(clear=True, expected_view=state.view_revision)
+                assert state.count == 2 and state.selected_count == 0
                 capture = app.context.capture_filtered(expected_view=state.view_revision)
+                view = app.ops.workbench.filter(clear=True, expected_view=state.view_revision).wait()
+                assert view.count == 7
+                gui.call(lambda: table.selectRow(0), lambda: None)
+                assert not list(app.context.capture_selection(at="launch").entries())
+                assert [row.original for row in app.context.capture_selection().entries()] == ["Dwemer ruins"]
                 assert [row.original for row in capture.entries()] == ["Other", "Other"]
 
         run_script(qapp, read)
@@ -401,7 +424,7 @@ def test_frozen_filtered_grant_stays_bounded_after_user_clears_filter(tmp_path, 
 def test_fragmented_results_and_explicit_empty_set_do_not_expand_to_source(tmp_path, monkeypatch):
     with _connected_workbench(tmp_path, monkeypatch) as (qapp, host, table, bridge, loopback):
         table.selectRow(587)
-        launch = bridge.start(scope="source", control=True, references=False, propose=False)
+        launch = bridge.start()
 
         def display():
             with loopback.connect(launch) as app:
@@ -433,38 +456,41 @@ def test_fragmented_results_and_explicit_empty_set_do_not_expand_to_source(tmp_p
         assert not host.context.dirty
 
 
-def test_review_survives_script_exit_and_can_be_cancelled_without_changes(tmp_path, monkeypatch):
-    with _connected_workbench(tmp_path, monkeypatch, sample=True, edits=True) as (qapp, host, table, bridge, loopback):
+def test_direct_edit_and_partial_undo_are_idempotent_across_script_runs(tmp_path, monkeypatch):
+    with _connected_workbench(tmp_path, monkeypatch, sample=True) as (qapp, host, table, bridge, loopback):
         _edit(table, 0, "矮人遗迹")
         revision = host.context.variant_revision
-        table.selectRow(0)
-        launch = bridge.start(scope="selection", control=False, references=False, propose=True)
+        table.select_rows((0, 1), replace=True)
+        launch = bridge.start()
         operation_id = tb.new_operation_id()
 
-        def propose():
+        def apply():
             with loopback.connect(launch) as app:
                 target = app.context.capture_selection(at="launch", for_edit=True)
-                changes = [
-                    tb.TranslationEdit(row.ref, translation=row.translation.replace("矮人遗迹", "锻莫遗迹"))
-                    for row in target.entries()
-                ]
-                op = app.ops.translation.propose(target, changes, operation_id=operation_id)
-                assert op.id == operation_id and op.status == "awaiting_review"
-                duplicate = app.ops.translation.propose(target, changes, operation_id=operation_id)
+                changes = [tb.TranslationEdit(row.ref, translation="锻莫遗迹") for row in target.entries()]
+                op = app.ops.translation.apply(target, changes, operation_id=operation_id)
+                assert (op.id, op.status, op.count) == (operation_id, "staged", 2)
+                duplicate = app.ops.translation.apply(target, changes, operation_id=operation_id)
                 assert duplicate.result == op.result
                 with pytest.raises(tb.WorkbenchError, match="OPERATION_CONFLICT"):
                     different = [tb.TranslationEdit(changes[0].ref, translation="其他译名")]
-                    app.ops.translation.propose(target, different, operation_id=operation_id)
+                    app.ops.translation.apply(target, different, operation_id=operation_id)
 
-        def cancel():
+        def undo():
             with loopback.connect(launch) as app:
-                assert app.ops.history.status(operation_id).status == "awaiting_review"
-                cancel_id = tb.new_operation_id()
-                app.ops.history.cancel(operation_id, operation_id=cancel_id)
-                assert app.ops.history.cancel(operation_id, operation_id=cancel_id).status == "cancelled"
-                assert app.ops.history.status(operation_id).status == "cancelled"
+                assert app.ops.history.status(operation_id).status == "staged"
+                undo_id = tb.new_operation_id()
+                inverse = app.ops.history.undo(operation_id, operation_id=undo_id)
+                assert (inverse.status, inverse.count, inverse.conflict_count) == ("staged", 1, 1)
+                assert app.ops.history.undo(operation_id, operation_id=undo_id).result == inverse.result
+                assert app.ops.history.status(undo_id).result == inverse.result
 
-        run_script(qapp, propose)
-        run_script(qapp, cancel)
-        assert host.context.variant_revision == revision
+        run_script(qapp, apply)
+        assert host.context.variant_revision == revision + 1
+        assert [table.entry_at_row(i).translation for i in (0, 1)] == ["锻莫遗迹", "锻莫遗迹"]
+        _edit(table, 1, "人工修改")
+        revision = host.context.variant_revision
+        run_script(qapp, undo)
+        assert host.context.variant_revision == revision + 1
         assert table.entry_at_row(0).translation == "矮人遗迹"
+        assert table.entry_at_row(1).translation == "人工修改"

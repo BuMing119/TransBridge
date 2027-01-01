@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Stage exactly one reviewed batch, including a locally approved inverse."""
+"""Stage one exact batch of translation edits or its inverse."""
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -47,23 +47,23 @@ class CommitResult:
     projection_failed: bool
 
 
-def approved_keys(edits: tuple[EntryEdit, ...]) -> tuple[EntryKey, ...]:
+def edit_keys(edits: tuple[EntryEdit, ...]) -> tuple[EntryKey, ...]:
     if not 0 < len(edits) <= MAX_CHANGES:
-        raise WorkbenchError("INVALID_APPROVAL", "请重新核对本批批准的词条数。")
+        raise WorkbenchError("INVALID_EDIT", f"每批修改应包含 1 至 {MAX_CHANGES} 条词条。")
     keys = tuple(edit.before.entry_key for edit in edits)
     if len(set(keys)) != len(keys):
-        raise WorkbenchError("DUPLICATE_TARGET", "同一词条不能重复批准。")
+        raise WorkbenchError("DUPLICATE_TARGET", "同一批次不能重复修改同一词条。")
     for edit in edits:
         if not edit.changed or not isinstance(edit.translation, str):
-            raise WorkbenchError("INVALID_APPROVAL", "请只批准有实际差异的译文或阶段。")
+            raise WorkbenchError("INVALID_EDIT", "请只提交有实际差异的译文或阶段。")
         try:
             validate_stage(edit.stage)
         except ValueError as exc:
-            raise WorkbenchError("INVALID_STAGE", "批准的译文阶段无效。") from exc
+            raise WorkbenchError("INVALID_STAGE", "译文阶段无效。") from exc
     return keys
 
 
-def commit_approved(
+def commit_edits(
     target: CommitTarget,
     edits: tuple[EntryEdit, ...],
     *,
@@ -74,11 +74,11 @@ def commit_approved(
     """Prepare on the worker, then check authority at the lifecycle's publication point.
 
     The operation owner has already reserved this ID and recorded the exact
-    approved subset. No retry or save is initiated here, even on a lost reply.
+    edits. No retry or save is initiated here, even on a lost reply.
     """
     states = changed_entry_states(edits)
     if not operation_id or len(states) != len(edits) or not states:
-        raise WorkbenchError("INVALID_APPROVAL", "批准内容不完整，请重新核对。")
+        raise WorkbenchError("INVALID_EDIT", "修改内容不完整，请重新核对。")
     denied = None
     published = False
     receipt = None
@@ -104,8 +104,7 @@ def commit_approved(
         try:
             return dispatch(capture_receipt)
         except WorkbenchError as exc:
-            # The facade maps exceptions to OperationResult. Keep a safe,
-            # structured refusal for the local reviewer.
+            # Preserve the structured error even if the facade maps it to OperationResult.
             denied = exc
             raise
 

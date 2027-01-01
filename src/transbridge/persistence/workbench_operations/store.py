@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Serialize local review decisions and script retries across connections and windows."""
+"""Serialize script submissions and retries across connections and windows."""
 
 from collections.abc import Callable
 from pathlib import Path
@@ -37,7 +37,7 @@ def _replay(
 def _current(db: sqlite3.Connection, record: OperationRecord) -> OperationRecord:
     current = _replay(db, record.grant_id, record.operation_id)
     if current != record:
-        raise WorkbenchError("OPERATION_CONFLICT", "审核记录已变化，请刷新后重新核对。")
+        raise WorkbenchError("OPERATION_CONFLICT", "操作记录已变化，请重新查询结果。")
     return current
 
 
@@ -52,7 +52,7 @@ def _save_decision(db: sqlite3.Connection, result: OperationRecord) -> Operation
         (*decision_values(result), result.project_operation_id, result.revision - 1),
     )
     if cursor.rowcount != 1:
-        raise WorkbenchError("OPERATION_CONFLICT", "审核记录已变化，请刷新后重新核对。")
+        raise WorkbenchError("OPERATION_CONFLICT", "操作记录已变化，请重新查询结果。")
     return result
 
 
@@ -81,7 +81,7 @@ def _insert(db: sqlite3.Connection, record: OperationRecord, canonical: str) -> 
 
 
 class OperationStore:
-    """Short transactions only. Never hold a connection during review or a project command."""
+    """Short transactions only. Never hold a connection during a project command."""
 
     def __init__(self, path: Path | None = None):
         self.path = path or location_directory() / "workbench" / "operations.sqlite3"
@@ -126,12 +126,15 @@ class OperationStore:
                 raise WorkbenchError("DUPLICATE_TARGET", "同一词条只能登记一次。")
             if undo_of:
                 original = db.execute(
-                    """SELECT 1 FROM operation WHERE project_operation_id=? AND project_id=? AND variant_id=?
-                    AND source=? AND undo_of='' AND status IN ('staged','saved','save_failed','superseded')""",
-                    (undo_of, project_id, variant_id, source),
+                    """SELECT 1 FROM operation WHERE project_operation_id=? AND grant_id=?
+                    AND project_id=? AND variant_id=? AND source=? AND undo_of=''
+                    AND status IN ('staged','saved','save_failed','superseded')
+                    AND NOT EXISTS (SELECT 1 FROM operation WHERE undo_of=?
+                        AND status NOT IN ('cancelled', 'rejected', 'unchanged'))""",
+                    (undo_of, grant_id, project_id, variant_id, source, undo_of),
                 ).fetchone()
                 if original is None:
-                    raise WorkbenchError("OPERATION_CONFLICT", "请在原工程核对已提交的修改。")
+                    raise WorkbenchError("OPERATION_CONFLICT", "无法重复撤销或撤销其他连接的修改。")
             record = OperationRecord(
                 grant_id=grant_id,
                 operation_id=operation_id,
@@ -139,20 +142,15 @@ class OperationStore:
                 variant_id=variant_id,
                 source=source,
                 project_operation_id=uuid4().hex,
-                status="awaiting_review" if proposals else "unchanged",
+                status="committing" if proposals else "unchanged",
                 proposals=tuple(proposals),
+                approved=tuple(proposals),
                 created_at=time.time(),
                 undo_of=undo_of,
                 conflicts=tuple(conflicts),
             )
             _insert(db, record, canonical)
             return record, True
-
-    def approve(
-        self, record: OperationRecord, approved: tuple[Proposal, ...], *, conflicts: tuple[str, ...] | None = None
-    ) -> OperationRecord:
-        with transaction(self.path, write=True) as db:
-            return _save_decision(db, _current(db, record).approve(approved, conflicts))
 
     def update(
         self,
@@ -163,44 +161,14 @@ class OperationStore:
         conflicts: tuple[str, ...] | None = None,
     ) -> OperationRecord:
         with transaction(self.path, write=True) as db:
-            if status == "awaiting_review" and _revoked(db, record.grant_id):
-                status = "cancelled"
             result = _current(db, record).advance(status, after=after, conflicts=conflicts)
             return _save_decision(db, result)
-
-    def cancel(
-        self,
-        grant_id: str,
-        operation_id: str,
-        target_id: str,
-        request: dict,
-        *,
-        check: Callable[[], None] | None = None,
-    ) -> OperationRecord:
-        with transaction(self.path, write=True, check=check) as db:
-            canonical = encode_json(request)
-            existing = _replay(db, grant_id, operation_id, canonical)
-            if existing is not None:
-                return existing
-            record = _replay(db, grant_id, target_id)
-            if record is None or record.operation_id != target_id:
-                raise WorkbenchError("OPERATION_NOT_FOUND", "本次授权下找不到目标操作。")
-            if record.status != "awaiting_review" or operation_id == target_id:
-                raise WorkbenchError("OPERATION_CONFLICT", "请核对待审建议及取消操作 ID。")
-            result = _save_decision(db, record.advance("cancelled", after=None, conflicts=None))
-            db.execute("INSERT INTO request VALUES (?,?,?,?)", (grant_id, operation_id, canonical, target_id))
-            return result
 
     def revoke(self, grant_id: str) -> None:
         if not self.path.exists():
             return
         with transaction(self.path, write=True) as db:
             db.execute("INSERT OR IGNORE INTO revoked VALUES (?)", (grant_id,))
-            db.execute(
-                """UPDATE operation SET status='cancelled', revision=revision+1
-                WHERE grant_id=? AND status='awaiting_review'""",
-                (grant_id,),
-            )
 
     def history(self, project_id: str, variant_id: str, source: str) -> tuple[OperationRecord, ...]:
         with transaction(self.path) as db:
