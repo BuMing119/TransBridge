@@ -9,6 +9,8 @@
 
 ## 近期实施与验收
 
+- [用 Python 控制运行中的翻译工作台](workbench-python-api/plan.md)（草稿，Windows 开发版已接入）。[FR36 需求与验收](../docs/requirements/workbench-python-api.md) · [ADR-060 提议](../docs/adr/060-workbench-python-api.md)。已验证独立 Python SDK、启动选区、视图控制、审核写入和部分撤销。真实 Codex 工作区及干净安装环境待验收。
+
 - [全软件交互简化与本地排障日志](desktop-interaction-and-logging/plan.md)（2026-12-25）。[FR35](../docs/requirements/desktop-interaction-and-logging.md) 独立立项，[ADR-059](../docs/adr/059-desktop-interaction-and-logging.md) 提议，S01～S10 已接入开发版，S11 离线复查完成，待跨平台实机验收。
 
 - [热点模块职责复审](hotspot-modularity-governance/plan.md)（2026-12-11）。S01～S19 已实施并完成[联合复验](../docs/changelogs/hotspot-modularity-governance/maintainability/2026-12-11-003-full-library.md)。

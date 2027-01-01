@@ -1,5 +1,11 @@
 # 变更日志索引
 
+- 2027-01-01 [FR36 工作台 Python SDK、Codex 入口与本机审核](workbench-python-api/story-01-to-12/2027-01-01-001-workbench-sdk.md)。
+
+- 2027-01-01 [补齐 FR36 工作台 Python API 需求与验收](workbench-python-api/planning/2027-01-01-002-requirements.md)。
+
+- 2027-01-01 [运行中工作台的 Python SDK 与 Codex 接入规划](workbench-python-api/planning/2027-01-01-001-python-sdk-plan.md)。
+
 - 2027-01-01 [MEMO-001 批量存入词典的配对操作与提示](translation-memory/memo-001/2027-01-01-002-batch-dictionary-ui.md)。
 
 - 2027-01-01 [MEMO-001 批量存入个人词典](translation-memory/memo-001/2027-01-01-001-batch-personal-dictionary.md)。
