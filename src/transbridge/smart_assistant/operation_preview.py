@@ -11,7 +11,7 @@ from transbridge.converter.translation_entry import STAGE_LABELS
 
 from .entry_edit_review import EDIT_TOOLS, EntryEditReview, prepare_reviews
 from .request_scope import WORKBENCH_SCOPE_TOOLS
-from .tool_registry import ToolRegistry
+from .tool_registry import ToolRegistry, is_desktop_task
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +30,12 @@ class OperationChangePreview:
     notice: str = ""
     resolved: bool = False
     edit_review: EntryEditReview | None = None
+    details: str = ""
+
+
+def requires_desktop_preview(tool: str) -> bool:
+    spec = ToolRegistry.get(tool)
+    return bool(is_desktop_task(spec) and (spec.require_confirmation or spec.input_paths))
 
 
 def bind_entry_edit_review(step, context, review_for):
@@ -92,6 +98,12 @@ def build_operation_previews(steps, context) -> tuple[OperationChangePreview, ..
             TranslationScope.from_filters(args)
             scope = args
         spec = ToolRegistry.get(tool)
+        if is_desktop_task(spec) and isinstance(args, dict):
+            from .mod_task_preview import task_notice
+
+            notice, details = task_notice(spec, args, context)
+            previews.append(OperationChangePreview(tool, notice=notice, details=details))
+            continue
         if spec is not None and spec.permission == "read":
             previews.append(OperationChangePreview(tool, notice="读取信息，不修改词条译文。"))
             continue

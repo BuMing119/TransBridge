@@ -27,6 +27,16 @@ logger = logging.getLogger(__name__)
 DETACHED_WRITE_TOOLS = frozenset({"upload_entries", "manage_entry_labels", "export_artifact"})
 
 
+def needs_tool_worker(name, *, writes_only=False) -> bool:
+    """Keep waiting for a desktop task off Qt, including path-confirmed reads."""
+    from .tool_registry import ToolRegistry, is_desktop_task
+
+    if name in DETACHED_WRITE_TOOLS:
+        return True
+    spec = ToolRegistry.get(name)
+    return is_desktop_task(spec) and (not writes_only or spec.permission != "read")
+
+
 @dataclass(frozen=True)
 class DetachedToolResult:
     """Worker-safe result awaiting conversation and UI finalization."""
@@ -466,7 +476,7 @@ class ToolExecutionHandler:
         from .tools._project_upload import capture_upload_target
 
         name = step.get("tool")
-        if name not in DETACHED_WRITE_TOOLS:
+        if not needs_tool_worker(name):
             raise ValueError("工具不支持确认后后台执行。")
         upload = name == "upload_entries"
         prepared = self._prepare_step(

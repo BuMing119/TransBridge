@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import QDialog, QLabel, QPlainTextEdit, QPushButton, QToolB
 from transbridge.application.assistant_requests.undo_capabilities import FILE_IMPORT_TOOLS
 from transbridge.application.security import project_business_data
 from transbridge.converter.translation_entry import STAGE_LABELS
-from transbridge.smart_assistant.tool_registry import ToolRegistry
+from transbridge.smart_assistant.tool_registry import ToolRegistry, is_desktop_task
 
 from .change_preview_view import ChangeReviewView, entry_label
 
@@ -31,6 +31,15 @@ def operation_summary(step: dict, preview=None) -> str:
     args = project_business_data(step.get("args", {}))
     if not isinstance(args, dict):
         return "参数无效，请检查操作详情"
+    spec = ToolRegistry.get(str(step.get("tool", "")))
+    if is_desktop_task(spec):
+        if spec.name == "nexus_publish":
+            return "请核对公开发布的账号、页面和文件"
+        if spec.name == "nexus_migrate":
+            return "将替换当前工程的源文件"
+        if spec.input_paths or spec.output_paths:
+            return "请核对本次使用的文件和保存位置"
+        return "在当前工程中执行，请核对操作详情"
     parts = []
     if preview is not None and preview.resolved:
         known = sum(row.before is not None for row in preview.entries)
@@ -82,7 +91,6 @@ def operation_summary(step: dict, preview=None) -> str:
             label = STAGE_LABELS.get(value) if isinstance(value, int) else None
             parts.append(f"状态改为：{label}（{value}）" if label else f"状态改为：{value}")
     if not parts:
-        spec = ToolRegistry.get(str(step.get("tool", "")))
         parts.append("读取信息" if spec is not None and spec.permission == "read" else "操作参数见详情")
     text = "；".join(parts)
     return text if len(text) <= 240 else text[:237] + "…"
@@ -121,7 +129,8 @@ class OperationPreview(QWidget):
                 f"{index}. {operation_name(step)} ({step.get('tool', '?')})\n"
                 f"{operation_summary(step)}\n参数：\n{json.dumps(arguments, ensure_ascii=False, indent=2, default=str)}"
             )
-        self._details.setPlainText("\n\n".join(blocks))
+        self._arguments = "\n\n".join(blocks)
+        self._details.setPlainText(self._arguments)
         self._details.hide()
         self._toggle.toggled.connect(self._set_expanded)
         layout.addWidget(self._toggle)
@@ -139,6 +148,10 @@ class OperationPreview(QWidget):
         self._summary.setText(f"无法核验变更预览：{reason}。未知值不会用当前界面内容代替。")
 
     def set_previews(self, previews):
+        extra = [preview.details for preview in previews if preview.details]
+        if extra:
+            self._details.setPlainText("\n\n".join([*extra, self._arguments]))
+            self._toggle.setChecked(True)
         self._rows = tuple(row for preview in previews for row in preview.entries)
         blocks = []
         for row in self._rows[:2]:

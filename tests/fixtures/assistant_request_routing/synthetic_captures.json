@@ -1,7 +1,7 @@
 [
   {
     "case_id": "amend",
-    "input_digest": "c5c3eada9bae59cd82399d2c6061a6f874dadd7ce88d0b7a7561749548bc7c0a",
+    "input_digest": "11fd25709cb2c9d121aa8a9c625bd60ad003351d6237cccf79bc46a98c10ff7e",
     "origin": "synthetic",
     "model": "",
     "provider": "",
@@ -38,7 +38,7 @@
   },
   {
     "case_id": "progress",
-    "input_digest": "cddb7ac31f09f2839fe705defcb8c7a3e5a41f12ee1a1b6e56cacd7f14d0f241",
+    "input_digest": "06d817cc859f7361c185cd05d4684fbc35074e31c439a9133351ad21865ba890",
     "origin": "synthetic",
     "model": "",
     "provider": "",
@@ -80,7 +80,7 @@
   },
   {
     "case_id": "new_question",
-    "input_digest": "82a2bc5c18d1a7d0f979334b7cfbab3876359e44c73fa758b549ab52efd3fd0c",
+    "input_digest": "b42c17ccd2652b3f9b0dd6da76d08f89ec8512973b1e9fbb2a86da79be5d5665",
     "origin": "synthetic",
     "model": "",
     "provider": "",
@@ -120,7 +120,7 @@
   },
   {
     "case_id": "replace",
-    "input_digest": "5602e2949cce406b306d6a8159a826bf004f735f058a13b374af8f20117633b0",
+    "input_digest": "714c72eb52620f6d5f16e2b1cd7a314be1154b8f096ed494c0fb64fac6e40a0b",
     "origin": "synthetic",
     "model": "",
     "provider": "",
@@ -162,7 +162,7 @@
   },
   {
     "case_id": "confirmation_interjection",
-    "input_digest": "4c3f1a1a109a7fb4709e8ee14213e6f67db371afe76a60c253ddc8bf797d731b",
+    "input_digest": "1a970af76fc75461db6dc24951e746407d996b1311c3c05ea07dbfdd552e5aaf",
     "origin": "synthetic",
     "model": "",
     "provider": "",
@@ -204,7 +204,7 @@
   },
   {
     "case_id": "quoted_cancel",
-    "input_digest": "f7e8c3ee0d8c25158c0e12511886c13695aab10e37e8e5389e704ccb42d0b484",
+    "input_digest": "dbc6963763114d396b752cf4fe7ef905f8520a42d6d02741c65e25e38469d2eb",
     "origin": "synthetic",
     "model": "",
     "provider": "",
@@ -237,7 +237,7 @@
   },
   {
     "case_id": "ambiguous_cancel",
-    "input_digest": "1bfc82c09fef5eb66388632e7e0b3307ec637eeaf06ee15cef58118d10edf33a",
+    "input_digest": "75042b095b4718c651ca90a50bf4581c92134f7fb7091d4cdb0c88d684833e5f",
     "origin": "synthetic",
     "model": "",
     "provider": "",
@@ -269,7 +269,7 @@
   },
   {
     "case_id": "stale_revision",
-    "input_digest": "0b9da7a3ae2c5973249b0a209a631468b41f81ff78954c89ee976bea96421ec2",
+    "input_digest": "f98cf755034439d62ea837df983ee4593487b77ce41073155672d07a35b650eb",
     "origin": "synthetic",
     "model": "",
     "provider": "",
@@ -303,7 +303,7 @@
   },
   {
     "case_id": "multiple_directives",
-    "input_digest": "a6c4c8fc299fd9b3f48d341545e6b699b285e66a73704d5c96902ac290e246cd",
+    "input_digest": "4541da67947c26bedb2272e0cded71b14ea045cd4c91bdcef8446397c5f3ebda",
     "origin": "synthetic",
     "model": "",
     "provider": "",
@@ -352,7 +352,7 @@
   },
   {
     "case_id": "protocol_version",
-    "input_digest": "18b3e3d3682c301e062150e9aa8ac4393c936f66c4d8abb08d748e606a762277",
+    "input_digest": "c3a542d7b22c80ff6c12d993a6089352be24b42c3a56feb04a36cd3fe91b270a",
     "origin": "synthetic",
     "model": "",
     "provider": "",
@@ -392,7 +392,7 @@
   },
   {
     "case_id": "truncated",
-    "input_digest": "479c813dbb8cf28e365d29c1c9707ca2e978ba6ab7124afcb246ba0aea98cfcd",
+    "input_digest": "1e0924e8f5d1b61eb25542e0170c03e84a20f60cc84b072c24c9b329d53dcd4a",
     "origin": "synthetic",
     "model": "",
     "provider": "",
@@ -426,7 +426,7 @@
   },
   {
     "case_id": "mixed_business",
-    "input_digest": "34a467bb68294010eb028b3f6c2825cd1e85821ab791f9f36f53cd9362ab2443",
+    "input_digest": "045705c520119847fc333bdb0a95d0a9aba2b16dd5c8997e9a6e5edc4eef7dd5",
     "origin": "synthetic",
     "model": "",
     "provider": "",
@@ -465,7 +465,7 @@
   },
   {
     "case_id": "greeting",
-    "input_digest": "c43d85861a2331aa59b1595ed7005d560e93edee19582f586141f59026970c1c",
+    "input_digest": "5712f8e954f7df0190466518840a870d7734908b2921771c6dbcae8a7151a1a8",
     "origin": "synthetic",
     "model": "",
     "provider": "",
@@ -498,7 +498,7 @@
   },
   {
     "case_id": "thanks",
-    "input_digest": "ddd1392e29c11c954778aae95bdd1d8b9d9e96b1cb7ad0590e56f4542628f6ad",
+    "input_digest": "714cff993591b64556af612308f0c4c8f86fa9b79dfd712c39b3c66e625c5cfa",
     "origin": "synthetic",
     "model": "",
     "provider": "",
@@ -531,7 +531,7 @@
   },
   {
     "case_id": "ordinary_question",
-    "input_digest": "381af121a53e745b619444b5bbb7a5f6197ca173fa1904af4561a39a83306d5d",
+    "input_digest": "1257bd998f2367e85ca45e63cdabf3a6edc2046a97deddb6cb36f2d4544adea1",
     "origin": "synthetic",
     "model": "",
     "provider": "",
@@ -564,7 +564,7 @@
   },
   {
     "case_id": "greeting_work",
-    "input_digest": "67fe8372f2e31afcdaa399acd2bb20dfb88cbc3c9e8e744b0008486b88bc0041",
+    "input_digest": "217de6d2acf6031a9ae2a46c3b5f82b5a8e007fc4f475da19c784e5da3608fcb",
     "origin": "synthetic",
     "model": "",
     "provider": "",

@@ -34,6 +34,9 @@ class ToolSpec:
     unavailable_reason: str = ""
     # Target-scoped reads use durable results rather than the captured selection.
     request_scope: Literal["selection", "target"] = "selection"
+    desktop_only: bool = False
+    input_paths: tuple[str, ...] = ()
+    output_paths: tuple[str, ...] = ()
 
     def __post_init__(self):
         if self.request_scope not in {"selection", "target"}:
@@ -63,6 +66,11 @@ class ToolSpec:
             input_schema=deepcopy(self.parameters),
             strict=False,
         )
+
+
+def is_desktop_task(spec: ToolSpec | None) -> bool:
+    """Older tool declarations and external registries may omit desktop-specific capabilities."""
+    return bool(getattr(spec, "desktop_only", False) and spec.is_long_running)
 
 
 class _ToolRegistry:
@@ -139,6 +147,7 @@ class _ToolRegistry:
                     deprecated=td.get("deprecated", False),
                     max_output_size=td.get("max_output_size", 102400),
                     request_scope=td.get("request_scope", "selection"),
+                    desktop_only=td.get("desktop_only", False),
                 ),
                 namespace=namespace,
             )

@@ -12,7 +12,7 @@ from threading import Event
 
 from PyQt6.QtCore import QObject, Qt, pyqtSignal
 
-from transbridge.smart_assistant.tool_execution_handler import DETACHED_WRITE_TOOLS
+from transbridge.smart_assistant.tool_execution_handler import needs_tool_worker
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +52,7 @@ class ReactExecutionBinding:
             return False
         if self._handler.can_execute_detached(steps):
             self._submit_reads(steps, self._generation)
-        elif any(step.get("tool") in DETACHED_WRITE_TOOLS for step in steps):
+        elif any(needs_tool_worker(step.get("tool")) for step in steps):
             self._run_confirmed_batch(tuple(steps), self._generation)
         else:
             return False
@@ -63,7 +63,7 @@ class ReactExecutionBinding:
             if self._closed or generation != self._generation:
                 return
             remaining = steps[index + 1 :]
-            if step.get("tool") in DETACHED_WRITE_TOOLS:
+            if needs_tool_worker(step.get("tool")):
                 run = self._handler.prepare_detached_write(step, self._cancel)
                 if run is None:
                     continue
@@ -148,7 +148,7 @@ class ReactExecutionBinding:
             return
         from transbridge.application.assistant_feedback import WRITE_UNKNOWN
 
-        unknown_write = uncertain or bool(originals and originals[0].get("tool") in DETACHED_WRITE_TOOLS)
+        unknown_write = uncertain or bool(originals and needs_tool_worker(originals[0].get("tool"), writes_only=True))
         message = WRITE_UNKNOWN if unknown_write else "未收到操作结果，请查看操作记录。"
 
         def present(text):

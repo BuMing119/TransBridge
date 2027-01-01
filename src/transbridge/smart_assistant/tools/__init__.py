@@ -37,6 +37,8 @@ def register_all() -> None:
         tool_default,
         tool_editor,
         tool_migrator,
+        tool_mod_tasks,
+        tool_nexus,
         tool_paratranz,
         tool_parser,
         tool_proofreader,

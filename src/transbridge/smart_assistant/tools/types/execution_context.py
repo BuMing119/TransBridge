@@ -83,6 +83,11 @@ class ExecutionContext:
         object.__setattr__(self, "_target_source_key", getattr(app_ctx, "active_key", None))
         object.__setattr__(self, "_target_workbench_source", workbench_source_identity(app_ctx))
 
+    @property
+    def captured_version_identity(self) -> tuple[str, str] | None:
+        """Return the admitted project and translation version, even if the desktop has switched."""
+        return self._target_version_identity
+
     # ── C10: 线程安全状态变更 ──────────────────────────────────
 
     def safe_mutate(self, fn: Callable[[], None]) -> None:

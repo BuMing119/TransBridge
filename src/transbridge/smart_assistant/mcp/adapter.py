@@ -163,7 +163,7 @@ class MCPAdapter:
         }
 
     def _is_exposed(self, spec: Any) -> bool:
-        if spec.name in INTERNAL_TOOLS or getattr(spec, "deprecated", False):
+        if spec.name in INTERNAL_TOOLS or getattr(spec, "deprecated", False) or getattr(spec, "desktop_only", False):
             return False
         permission = getattr(spec, "permission", "read")
         if permission == "admin" or getattr(spec, "require_confirmation", False):

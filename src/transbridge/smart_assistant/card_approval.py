@@ -1,6 +1,8 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Bind a single accepted card to the exact guarded invocations it displayed."""
 
+from copy import deepcopy
+
 from transbridge.application.assistant_requests.operation_confirmation import (
     OperationConfirmation,
     operation_confirmation,
@@ -55,6 +57,9 @@ class CardApproval:
 
 
 def _capture_target(name, args, context):
+    spec = ToolRegistry.get(name)
+    if getattr(spec, "input_paths", ()) or getattr(spec, "output_paths", ()):
+        return {"confirmed_task_paths": (name, deepcopy(args))}
     if name == "upload_entries":
         from .tools._project_upload import capture_upload_target
 

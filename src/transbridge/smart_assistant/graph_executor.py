@@ -10,6 +10,7 @@ import threading
 import time
 
 from transbridge.application.tasks import (
+    CancellationToken,
     CheckpointExpectation,
 )
 from transbridge.config.paratranz import ParatranzConfig
@@ -24,6 +25,7 @@ from .graph_tasks import GraphTaskAwaiter
 from .graph_termination import TERMINATE_CHOICE, blocked_by_termination, confirmation_result, saved_loop_termination
 from .graph_types import ActionNode, ConditionNode, GraphSpec, HumanConfirmNode, LoopNode, StepResult as StepResult
 from .step_plan_compiler import compile_step_plan
+from .tool_registry import is_desktop_task
 
 logger = logging.getLogger(__name__)
 
@@ -290,6 +292,8 @@ class GraphExecutor:
         else:
             exec_ctx = ExecutionContext(app_context=raw_ctx, task_manager=TaskManager())
 
+        if is_desktop_task(spec):
+            exec_ctx.cancellation_token = CancellationToken(self._cancelled)
         retry_allowed = self._is_retry_allowed(spec, step)
         current_step = step
         if not retry_allowed:
