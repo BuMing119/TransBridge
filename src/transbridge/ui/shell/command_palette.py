@@ -101,6 +101,8 @@ class CommandIntentRequest:
 class CommandActivation:
     request: CommandIntentRequest | None
     blocked_reason: str | None = None
+    refreshed: CommandSearchSnapshot | None = None
+    selected_id: str | None = None
 
 
 AvailabilitySource = Callable[[], Iterable[ActionAvailability]]
@@ -249,12 +251,15 @@ class CommandPaletteController:
         # Re-read both authoritative availability and dynamic projections at
         # the point of activation so a removed recent target cannot be used
         # from a stale list item.
+        previous = next((item for item in self._snapshot.results if item.result_id == result_id), None)
         self._snapshot = self._model.search(self._snapshot.query)
         result = next((item for item in self._snapshot.results if item.result_id == result_id), None)
-        if result is None:
-            return CommandActivation(None, "搜索结果已失效，请重新搜索")
+        if result is None or previous is None:
+            return CommandActivation(None, "所选搜索结果已不可用。", self._snapshot)
+        if (result.intent_id, result.kind, result.payload) != (previous.intent_id, previous.kind, previous.payload):
+            return CommandActivation(None, "所选内容已变化，请重新选择。", self._snapshot)
         if not result.availability.enabled:
-            return CommandActivation(None, result.availability.reason)
+            return CommandActivation(None, result.availability.reason, self._snapshot, result_id)
 
         self._open = False
         descriptor = result.availability.descriptor

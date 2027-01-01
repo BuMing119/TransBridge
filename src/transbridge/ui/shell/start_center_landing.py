@@ -215,7 +215,7 @@ class StartCenterLanding(QWidget):
             messages.append("正在恢复上次工程…")
             semantic = SemanticState.INFO
         elif state.destination == "start-center-recovery-failed":
-            messages.append(f"{state.diagnostic_code}: {state.diagnostic_message}")
+            messages.append(state.diagnostic_message)
             semantic = SemanticState.ERROR
         elif state.dirty and state.active_project_name:
             messages.append("当前工程有未保存的修改。")

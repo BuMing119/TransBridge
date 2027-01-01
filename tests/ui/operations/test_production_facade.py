@@ -5,12 +5,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 from transbridge.application.contracts import RequestContext
 from transbridge.application.io import FormatId, ParseRequest, SourceDescriptor, TranslationIoUseCase
 from transbridge.application.tasks import CallbackThreadBackend, JobState, OwnerRef, TaskRuntime
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 from transbridge.ui.operations.plan_view import OperationKind
-from transbridge.ui.operations.production import build_operation_plan_facade
+from transbridge.ui.operations.production import OperationCompositionError, build_operation_plan_facade
 
 
 class _Ids:
@@ -80,6 +82,19 @@ def _runtime():
         backend=CallbackThreadBackend(lambda _run_id, target: target()),
     )
     return SimpleNamespace(tasks=tasks)
+
+
+def test_encoding_failure_explains_how_to_retry_without_exposing_raw_exception(monkeypatch):
+    def fail(*_args):
+        raise OSError("raw settings failure")
+
+    monkeypatch.setattr("transbridge.ui.operations.production.effective_text_encodings", fail)
+    facade = build_operation_plan_facade(_runtime(), RequestContext("gui"), dialog_factory=_ConfirmingDialog)
+    with pytest.raises(OperationCompositionError, match="文本编码.*重新导出") as caught:
+        facade.begin_write(SimpleNamespace(slots={}))
+    assert "raw settings failure" not in str(caught.value)
+    assert isinstance(caught.value.__cause__, OSError)
+    assert facade.active_plan_count == 0
 
 
 def test_production_write_uses_hydration_and_task_runtime_after_one_confirmation(tmp_path: Path) -> None:

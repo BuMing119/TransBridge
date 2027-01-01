@@ -15,7 +15,6 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLineEdit,
-    QMessageBox,
     QPushButton,
     QStackedWidget,
     QVBoxLayout,
@@ -23,6 +22,7 @@ from PyQt6.QtWidgets import (
 )
 
 from transbridge.application.projects.dictionary_apply import dictionary_library
+from transbridge.translation_memory.library import UnsupportedDictionaryFormatError
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
 from transbridge.ui.foundation.components.review import wrap_table_surface
 from transbridge.ui.shell.dictionary_events import dictionary_events
@@ -69,7 +69,6 @@ class CurrentDictionaryView(QWidget):
         self._all_rows: tuple[_RawRow, ...] = ()
         self._rows: tuple[_DisplayRow, ...] = ()
         self._loaded_once = False
-        self._warned_error_key: tuple[object, str] | None = None
         self._filter = AsyncRowFilter(self)
 
         layout = QVBoxLayout(self)
@@ -191,7 +190,6 @@ class CurrentDictionaryView(QWidget):
         scope = self._context_scope()
         if scope != self._scope:
             self._scope = scope
-            self._warned_error_key = None
             self.refresh_scope()
 
     def refresh_scope(self) -> None:
@@ -221,7 +219,7 @@ class CurrentDictionaryView(QWidget):
                 cancel_read_on_close=self._cancel.set,
             )
             worker.result.connect(self._loaded)
-            worker.error.connect(self._failed_reading)
+            worker.exception.connect(self._failed_reading)
             worker.finished.connect(self._finished_reading)
             worker.finished.connect(worker.deleteLater)
             self._worker = worker
@@ -232,14 +230,13 @@ class CurrentDictionaryView(QWidget):
             if self._worker is not None:
                 self._worker.deleteLater()
                 self._worker = None
-            self._show_read_error(str(exc))
+            self._show_read_error(exc)
 
     @pyqtSlot(object)
     def _loaded(self, payload: tuple[tuple[_RawRow, ...], tuple[str, ...]]) -> None:
         if self._closed or self.sender() is not self._worker:
             return
         self._loaded_once = True
-        self._warned_error_key = None
         ComponentStyle.apply_state(self._status, SemanticState.INFO)
         self._status.clear()
         rows, mains = payload
@@ -247,30 +244,23 @@ class CurrentDictionaryView(QWidget):
         self._rebuild_library_choices(rows, mains)
         self._apply_library_filter()
 
-    @pyqtSlot(str)
-    def _failed_reading(self, message: str) -> None:
+    @pyqtSlot(object)
+    def _failed_reading(self, error: Exception) -> None:
         if self._closed or self.sender() is not self._worker:
             return
-        _logger.warning("无法加载当前词典：%s", message)
-        self._show_read_error(message)
+        self._show_read_error(error)
 
-    def _show_read_error(self, message: str) -> None:
+    def _show_read_error(self, error: Exception) -> None:
         self._all_rows = ()
         self._rows = ()
         self.results_table.replace_results((), self.search_input.text().strip())
         self.result_count.clear()
         self.copy_button.setEnabled(False)
-        unsupported = "不支持的词典文件" in message
-        text = "检测到不支持的词典文件，无法读取。" if unsupported else (message.strip() or "无法读取词典。")
+        unsupported = isinstance(error, UnsupportedDictionaryFormatError)
+        text = "检测到不支持的词典文件。" if unsupported else "请检查词典目录和文件读取权限。"
         self._empty_title.setText("无法读取词典")
         self._empty_desc.setText(text)
         self._content_stack.setCurrentIndex(1)
-        self._status.setText(text)
-        ComponentStyle.apply_state(self._status, SemanticState.ERROR)
-        error_key = (self._scope, text)
-        if self._warned_error_key != error_key:
-            self._warned_error_key = error_key
-            QMessageBox.warning(self, "不支持的词典文件" if unsupported else "词典读取失败", text)
 
     def _rebuild_library_choices(self, rows: tuple[_RawRow, ...], mains: tuple[str, ...]) -> None:
         selected = self.library_combo.currentData()
@@ -333,6 +323,7 @@ class CurrentDictionaryView(QWidget):
             self.copy_button.setEnabled(False)
         if error:
             _logger.warning("词典查询失败：%s", error)
+            self._status.setText("查询失败。请更换关键词或重新打开词典。")
 
     def close_view(self) -> None:
         if self._closed:

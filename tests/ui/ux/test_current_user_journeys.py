@@ -421,7 +421,7 @@ def test_ui_settings_without_foundation_reports_stable_unavailability() -> None:
 
     ToolWindows(host).show_ui_settings()
 
-    assert messages == ["通用设置当前不可用，请稍后重试。"]
+    assert messages == ["当前无法打开通用设置。"]
 
 
 def test_current_ai_run_hands_focus_to_progress_context(monkeypatch) -> None:

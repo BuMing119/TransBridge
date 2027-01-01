@@ -83,7 +83,9 @@ class UserInfoDialog(QDialog):
         layout.addWidget(edit_box)
 
         # 近期动态
-        layout.addWidget(QLabel("近期动态"))
+        self._activity_label = QLabel("近期动态")
+        self._activity_label.setWordWrap(True)
+        layout.addWidget(self._activity_label)
         self._activity_table = QTableWidget(0, 3)
         self._activity_table.setHorizontalHeaderLabels(["时间", "项目 ID", "词条 ID"])
         style_paratranz_table(self._activity_table, fixed_widths={0: 140, 1: 110}, stretch_columns=(2,))
@@ -164,7 +166,7 @@ class UserInfoDialog(QDialog):
 
         w = ApiWorker(ParaTranzOperation(config, _fetch))
         w.result.connect(_on_done)
-        w.error.connect(lambda _: None)
+        w.error.connect(lambda error: self._activity_label.setText(f"未能更新资料和近期动态。{error}"))
         w.start()
         self._workers.append(w)
 
@@ -190,8 +192,8 @@ class UserInfoDialog(QDialog):
                 self._ctx.current_user = user
             QMessageBox.information(self, "成功", "资料已保存")
 
-        w = ApiWorker(ParaTranzOperation(config, _save))
+        w = ApiWorker(ParaTranzOperation(config, _save, write_target="资料是否已保存"))
         w.result.connect(_on_done)
-        w.error.connect(lambda e: QMessageBox.critical(self, "保存失败", e))
+        w.error.connect(lambda e: QMessageBox.warning(self, "保存资料", e))
         w.start()
         self._workers.append(w)

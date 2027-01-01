@@ -84,12 +84,57 @@ def test_failed_report_delete_preserves_row_for_retry_and_reports_cause(history,
     dialog._table.selectRow(0)
     QTest.mouseClick(dialog._btn_delete, Qt.MouseButton.LeftButton)
     assert report.exists() and dialog._table.rowCount() == 1
-    assert "report is open in another program" in warnings[0]
+    assert "1 份未能删除" in warnings[0] and "写入权限" in warnings[0]
+    assert "report is open in another program" not in warnings[0] and str(report) not in warnings[0]
     assert dialog._btn_delete.isEnabled()
     monkeypatch.setattr(history_module.os, "remove", original_remove)
     QTest.mouseClick(dialog._btn_delete, Qt.MouseButton.LeftButton)
     settle_layout(layout_app)
     assert not report.exists() and not dialog._btn_delete.isEnabled()
+
+
+def test_report_open_failure_hides_technical_details_and_missing_file_refreshes(history, monkeypatch):
+    dialog, report = history
+    warnings = []
+
+    def failed(path):
+        if not report.exists():
+            raise FileNotFoundError(path)
+        raise PermissionError("private diagnostic")
+
+    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, title, text: warnings.append((title, text)))
+    monkeypatch.setattr(history_module.os, "startfile", failed, raising=False)
+    dialog._on_double_click(0, 0)
+    dialog._open_report(dialog._reports[0], directory=True)
+    assert [title for title, _ in warnings] == ["无法打开报告", "无法打开报告目录"]
+    assert all("访问权限" in text and "private diagnostic" not in text for _, text in warnings)
+    report.unlink()
+    dialog._on_double_click(0, 0)
+    assert warnings[-1][0] == "找不到报告" and dialog._table.rowCount() == 0
+
+
+def test_partial_report_failure_keeps_only_failed_selection(history, monkeypatch):
+    dialog, first = history
+    second = first.with_name("Fixture_translate_report_20261019_002000.xlsx")
+    second.write_bytes(b"second owned report")
+    dialog._populate()
+    dialog._table.selectAll()
+    remove = history_module.os.remove
+    warnings = []
+
+    def partial(path):
+        if path == str(second):
+            raise PermissionError("private diagnostic")
+        remove(path)
+
+    monkeypatch.setattr(history_module.os, "remove", partial)
+    monkeypatch.setattr(QMessageBox, "question", lambda *_args: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(QMessageBox, "warning", lambda _parent, _title, text: warnings.append(text))
+    dialog._btn_delete.click()
+    assert not first.exists() and second.exists()
+    assert len(warnings) == 1 and "已删除 1 份报告，1 份未能删除" in warnings[0]
+    assert dialog._table.rowCount() == 1 and dialog._btn_delete.isEnabled()
+    assert dialog._table.selectedItems()[0].text() == second.name
 
 
 def test_bulk_delete_keeps_confirmed_paths_when_a_new_report_arrives(history, layout_app, monkeypatch):

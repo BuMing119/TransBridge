@@ -137,7 +137,8 @@ def test_reusing_active_plugin_opens_draft_and_creates_independent_project(
         assert coordinator.state.phase is GuidedDraftPhase.FAILED
         assert coordinator.state.diagnostic_code == "PROJECT_NAME_EXISTS"
         assert view._draft_error.isVisible()
-        assert "PROJECT_NAME_EXISTS" in view._draft_error.text()
+        assert "同名工程" in view._draft_error.text()
+        assert "PROJECT_NAME_EXISTS" not in view._draft_error.toolTip()
         assert window.context.active_project_id == case.original_project_id
 
     view._name_edit.setFocus()

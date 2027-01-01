@@ -137,7 +137,7 @@ def test_obsolete_ai_result_cannot_publish(monkeypatch, change):
 
 
 def test_preparation_failure_retains_preview_and_allows_retry(monkeypatch):
-    owner, pool, coordinator, _calls, _identity, _items = _setup(monkeypatch, prepare_error="请配置 AI 服务")
+    owner, pool, coordinator, _calls, _identity, _items = _setup(monkeypatch, prepare_error="diagnostic-only")
     _run_local(pool, coordinator)
     previous = coordinator.projection
     coordinator.start_alignment()
@@ -145,7 +145,8 @@ def test_preparation_failure_retains_preview_and_allows_retry(monkeypatch):
     pool.calls[1].run()
     wait_until(lambda: not coordinator.pending)
     assert coordinator.projection is previous
-    assert "请配置 AI 服务" in coordinator.alignment_message
+    assert "diagnostic-only" not in coordinator.alignment_message
+    assert "保留" in coordinator.alignment_message and "AI 服务" in coordinator.alignment_message
     assert coordinator.start_alignment()
     coordinator.cancel_alignment()
     owner.close()
@@ -157,6 +158,23 @@ class _Consent(QObject):
     def __init__(self, enabled=False, decided=True):
         super().__init__()
         self.enabled, self.decided = enabled, decided
+
+
+def test_scope_failure_exposes_a_retry_only_for_the_affected_scheme(monkeypatch):
+    owner, pool, coordinator, calls, _identity, entries = _setup(monkeypatch)
+    _run_local(pool, coordinator)
+    bar = TerminologyProfileBar(owner)
+
+    def fail():
+        raise RuntimeError("internal detail")
+
+    binding = AlignmentBarBinding(bar, coordinator, scope=fail, consent=_Consent(enabled=True), delay_ms=0)
+    binding.set_state(TerminologyProfileBarState(enabled=True, selected_revision=_profile(entries)))
+    wait_until(lambda: "未开始" in bar.detail.toolTip())
+    assert "internal detail" not in bar.detail.toolTip() and bar.alignment_button.isEnabled()
+    binding.set_state(TerminologyProfileBarState(enabled=True))
+    assert "未开始" not in bar.detail.toolTip() and not calls
+    owner.close()
 
 
 def test_scheme_bar_starts_automatically_after_consent_and_cancel_does_not_restart(monkeypatch):

@@ -312,9 +312,11 @@ class ExportTab(QWidget):
 
         def _on_error(e):
             if self._is_current_operation(pid, generation):
-                self._set_busy(False, f"失败：{e}")
+                self._set_busy(False, e)
 
-        w = ApiWorker(ParaTranzOperation(config, _do, _on_error, forbidden_hint=_EXPORT_DENIED))
+        w = ApiWorker(
+            ParaTranzOperation(config, _do, _on_error, forbidden_hint=_EXPORT_DENIED, write_target="导出包是否已生成")
+        )
         w.progress.connect(
             lambda _current, _total, message: (
                 self._set_status(message) if self._is_current_operation(pid, generation) else None

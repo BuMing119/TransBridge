@@ -128,10 +128,35 @@ def test_task_center_missing_history_does_not_open_another_tasks_result(qapp, tm
         qapp.processEvents()
         assert dialog.tasks.currentItem() is None
         assert dialog._dialogs == []
-        assert "不存在" in dialog.status.text()
+        assert "不存在" in dialog.status.text() and "刷新" not in dialog.status.text()
         surface = dialog.tasks.parentWidget()
         assert surface.objectName() == "tbTableSurface" and surface.layout().indexOf(dialog.tasks) == 0
         assert dialog.layout().indexOf(surface) == dialog.layout().indexOf(dialog.status) + 1
+    finally:
+        dialog.close()
+
+
+def test_refresh_does_not_replace_removed_selection_even_after_timer_ticks(qapp, tmp_path):
+    registry = AiTaskRegistry(
+        SimpleNamespace(active_version_identity=("project", "variant")), directory_provider=lambda: tmp_path
+    )
+    store = TaskHistoryStore(tmp_path / "ai-task-history")
+    store.save(_record("first"))
+    store.save(_record("second"))
+    dialog = TaskHistoryDialog(registry)
+    try:
+        _wait(qapp, lambda: not dialog.busy)
+        dialog.tasks.setCurrentItem(dialog.tasks.topLevelItem(1))
+        removed = dialog.tasks.currentItem().data(0, Qt.ItemDataRole.UserRole)
+        dialog._records = tuple(record for record in dialog._records if record["run_id"] != removed)
+        dialog._populate()
+        dialog._populate()
+        assert dialog.tasks.currentItem() is None and not dialog.open_button.isEnabled()
+        assert "不存在" in dialog.status.text()
+        dialog.open_selected()
+        assert not dialog._dialogs and not dialog.busy
+        dialog.tasks.setCurrentItem(dialog.tasks.topLevelItem(0))
+        assert dialog.open_button.isEnabled() and not dialog.status.text()
     finally:
         dialog.close()
 
@@ -362,6 +387,7 @@ def test_export_keeps_running_after_window_close_and_can_retry_failure(qapp, tmp
         release.set()
         _wait(qapp, lambda: not dialog.busy)
         assert "导出失败" in dialog.export_status.text()
+        assert "disk full" not in dialog.export_status.text()
         assert all(button.isEnabled() for button in dialog.export_buttons)
         dialog.export(target, "csv")
         _wait(qapp, lambda: not dialog.busy)

@@ -4,14 +4,20 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from contextlib import contextmanager
+from contextlib import nullcontext
+from itertools import count
 import json
 import logging
-import threading
 from typing import Any
 
+from transbridge.application.local_logs import bind_group, current_group, safe_text
 from transbridge.application.security import SecretRedactor, diagnostic_exception_text, project_business_data
-from transbridge.application.security.diagnostic_logging import client_diagnostic_redactor
+from transbridge.application.security.diagnostic_logging import (
+    client_diagnostic_redactor,
+    credential_diagnostics,
+    protect_client_credentials,
+)
+from transbridge.infra.llm_call_log import workflow_channel
 from transbridge.infra.llm_client import LLMClient
 from transbridge.infra.prepared_llm_request import PreparedLlmRequest
 
@@ -35,54 +41,20 @@ class WorkflowLoggingLLMClient(LLMClient):
         self._store = store
         self._channel_prefix = channel_prefix
         self._grouped = grouped
-        self._counter = 0
-        self._lock = threading.Lock()
+        self._fallback_numbers = count(1)
+        if getattr(store, "group", None) is not None:
+            protect_client_credentials(delegate, store.group.protect_credentials)
 
     def chat(self, messages: list[dict], max_tokens: int = 0) -> str:
-        with self._call_channel() as channel:
-            self._write_request(channel, messages, max_tokens)
-            try:
-                response = self._delegate.chat(messages, max_tokens)
-            except Exception as exc:
-                self._write_error(channel, exc)
-                raise
-            self._write_success(channel, response)
-            return response
+        return self._execute(messages, max_tokens)
 
     def chat_prepared(
         self, messages_factory: Callable[[], list[dict]] | PreparedLlmRequest, max_tokens: int = 0
     ) -> str:
-        """Retain split preparation/admission and record the finalized request."""
-
-        with self._call_channel() as channel:
-            request = self._logged_request(messages_factory, channel, max_tokens)
-            try:
-                prepared_chat = getattr(self._delegate, "chat_prepared", None)
-                if callable(prepared_chat):
-                    response = prepared_chat(request, max_tokens)
-                else:
-                    response = self._delegate.chat(_prepare_messages(request), max_tokens)
-            except Exception as exc:
-                self._write_error(channel, exc)
-                raise
-            self._write_success(channel, response)
-            return response
+        return self._execute(messages_factory, max_tokens, prepared=True)
 
     def chat_stream(self, messages: list[dict], max_tokens: int, chunk_callback) -> str:
-        with self._call_channel() as channel:
-            self._write_request(channel, messages, max_tokens)
-
-            def record_chunk(chunk: str) -> None:
-                self._safe_write_chunk(channel, chunk)
-                chunk_callback(chunk)
-
-            try:
-                response = self._delegate.chat_stream(messages, max_tokens, record_chunk)
-            except Exception as exc:
-                self._write_error(channel, exc)
-                raise
-            self._write_success(channel, response, response_already_logged=True)
-            return response
+        return self._execute(messages, max_tokens, callback=chunk_callback)
 
     def chat_stream_prepared(
         self,
@@ -90,93 +62,114 @@ class WorkflowLoggingLLMClient(LLMClient):
         max_tokens: int,
         chunk_callback,
     ) -> str:
-        """Streaming counterpart that preserves split preparation/admission."""
-
-        with self._call_channel() as channel:
-            request = self._logged_request(messages_factory, channel, max_tokens)
-
-            def record_chunk(chunk: str) -> None:
-                self._safe_write_chunk(channel, chunk)
-                chunk_callback(chunk)
-
-            try:
-                prepared_stream = getattr(self._delegate, "chat_stream_prepared", None)
-                if callable(prepared_stream):
-                    response = prepared_stream(request, max_tokens, record_chunk)
-                else:
-                    response = self._delegate.chat_stream(_prepare_messages(request), max_tokens, record_chunk)
-            except Exception as exc:
-                self._write_error(channel, exc)
-                raise
-            self._write_success(channel, response, response_already_logged=True)
-            return response
-
-    def _logged_request(self, request, channel: str, max_tokens: int):
-        if isinstance(request, PreparedLlmRequest):
-
-            def finalize_and_log(prepared):
-                messages = request.finalize(prepared)
-                self._write_request(channel, messages, max_tokens)
-                return messages
-
-            return PreparedLlmRequest(request.prepare, finalize_and_log)
-
-        def prepare_and_log():
-            messages = request()
-            self._write_request(channel, messages, max_tokens)
-            return messages
-
-        return prepare_and_log
+        return self._execute(messages_factory, max_tokens, prepared=True, callback=chunk_callback)
 
     def cancel(self) -> None:
         self._delegate.cancel()
 
-    @contextmanager
-    def _call_channel(self):
-        _call_number, channel = self._reserve_call()
+    @credential_diagnostics
+    def _execute(self, request, max_tokens, *, prepared=False, callback=None):
+        reserve = getattr(self._store, "reserve_call", None)
+        number = reserve(self._channel_prefix) if reserve else next(self._fallback_numbers)
+        channel = self._channel_prefix if self._grouped else f"{self._channel_prefix}_{number:03d}"
+        self._safe_write_chunk(channel, f"[CALL {number:03d}]\n")
+        group = getattr(self._store, "group", None)
+        context = bind_group(group, channel=channel, call_number=number) if group is not None else nullcontext()
         try:
-            yield channel
+            with context, workflow_channel(lambda text: self._safe_write_chunk(channel, text)) as logged:
+                return self._invoke(logged, channel, request, max_tokens, prepared, callback)
         finally:
+            try:
+                self._write_budget_metrics(channel)
+            except Exception as exc:
+                _logger.warning("无法记录模型请求用量 (%s)", type(exc).__name__)
+            self._safe_write_chunk(channel, "\n[END CALL]\n\n")
             try:
                 self._store.close_channel(channel)
             except Exception as exc:
                 _logger.warning("关闭 LLM 调用日志失败，保留模型调用结果: %s", exc)
 
-    def _reserve_call(self) -> tuple[int, str]:
-        with self._lock:
-            self._counter += 1
-            call_number = self._counter
-            channel = self._channel_prefix if self._grouped else f"{self._channel_prefix}_{call_number:03d}"
-        self._safe_write_chunk(channel, f"[CALL {call_number:03d}]\n")
-        return call_number, channel
+    def _invoke(self, logged, channel, request, max_tokens, prepared, callback):
+        messages = None if prepared else request
+        chunks = []
 
-    def _write_request(self, channel: str, messages: list[dict], max_tokens: int) -> None:
+        def capture(value):
+            nonlocal messages
+            messages = value
+            return value
+
+        def record_chunk(chunk):
+            if not logged.attempts:
+                chunks.append(chunk)
+            callback(chunk)
+
+        def write_fallback():
+            # Legacy/custom clients do not expose an SDK boundary. Retain the
+            # original viewer format only when no adapter recorded a request.
+            if logged.attempts or messages is None:
+                return
+            try:
+                payload = json.dumps(project_business_data(messages), ensure_ascii=False, indent=2, default=str)
+                self._safe_write_chunk(
+                    channel,
+                    f"[REQUEST TO LLM]\nmax_tokens={max_tokens}\n{payload}\n\n[RESPONSE FROM LLM]\n",
+                )
+            except Exception as exc:
+                _logger.warning("无法记录模型请求 (%s)", type(exc).__name__)
+
+        args = (max_tokens,) if callback is None else (max_tokens, record_chunk)
+        method = "chat" if callback is None else "chat_stream"
         try:
-            request = json.dumps(project_business_data(messages), ensure_ascii=False, indent=2, default=str)
-        except (TypeError, ValueError):
-            request = repr(project_business_data(messages))
-        self._safe_write_chunk(
-            channel,
-            f"[REQUEST TO LLM]\nmax_tokens={max_tokens}\n{request}\n\n[RESPONSE FROM LLM]\n",
-        )
+            prepared_call = getattr(self._delegate, method + "_prepared", None) if prepared else None
+            if callable(prepared_call):
+                if isinstance(request, PreparedLlmRequest):
+                    wrapped = PreparedLlmRequest(request.prepare, lambda data: capture(request.finalize(data)))
+                else:
 
-    def _write_success(self, channel: str, response: str, *, response_already_logged: bool = False) -> None:
-        if not response_already_logged:
-            self._safe_write_chunk(channel, f"{response}\n")
+                    def wrapped():
+                        return capture(request())
+
+                response = prepared_call(wrapped, *args)
+            else:
+                if prepared:
+                    capture(_prepare_messages(request))
+                response = getattr(self._delegate, method)(messages, *args)
+        except BaseException as exc:
+            write_fallback()
+            raw_response = _safe_field(exc, "raw_response")
+            if not logged.attempts:
+                if isinstance(raw_response, str):
+                    self._safe_write_chunk(channel, f"\n[INVALID RESPONSE FROM LLM]\n{raw_response}\n")
+                elif chunks:
+                    self._safe_write_chunk(channel, "".join(chunks))
+                    chunks.clear()
+                current_group().event(
+                    "workflow_error",
+                    stage="preparation" if messages is None else "client",
+                    error=type(exc).__name__,
+                )
+            if isinstance(exc, Exception):
+                self._write_error(channel, exc)
+            else:
+                self._safe_write_line(channel, "[CANCELLED]")
+            raise
+        write_fallback()
+        if not logged.attempts:
+            self._safe_write_line(channel, "".join(chunks) if chunks else response)
         if not response or not response.strip():
             self._safe_write_line(channel, "[EMPTY RESPONSE] Provider returned an empty successful response")
-        self._write_budget_metrics(channel)
-        self._safe_write_chunk(channel, "\n[END CALL]\n\n")
+        return response
 
     def _write_error(self, channel: str, exc: Exception) -> None:
-        raw_response = _safe_field(exc, "raw_response")
-        if isinstance(raw_response, str):
-            self._safe_write_chunk(channel, f"\n[INVALID RESPONSE FROM LLM]\n{raw_response}\n")
-        details = _exception_details(exc, client_diagnostic_redactor(self._delegate))
-        payload = json.dumps(details, ensure_ascii=False, indent=2, default=str)
+        try:
+            details = _exception_details(exc, client_diagnostic_redactor(self._delegate))
+            payload = json.dumps(details, ensure_ascii=False, indent=2, default=str)
+        except Exception as projection_error:
+            payload = json.dumps({
+                "exception_type": type(exc).__name__,
+                "projection_error": type(projection_error).__name__,
+            })
         self._safe_write_chunk(channel, f"\n[ERROR]\n{payload}\n")
-        self._write_budget_metrics(channel)
-        self._safe_write_chunk(channel, "[END CALL]\n\n")
 
     def _write_budget_metrics(self, channel: str) -> None:
         metrics = getattr(self._delegate, "last_call_metrics", None)
@@ -195,13 +188,13 @@ class WorkflowLoggingLLMClient(LLMClient):
 
     def _safe_write_chunk(self, channel: str, content: str) -> None:
         try:
-            self._store.write_chunk(channel, content)
+            self._store.write_chunk(channel, content if getattr(self._store, "group", None) else safe_text(content))
         except Exception as exc:
             _logger.warning("记录 LLM 调用日志失败，模型调用继续: %s", exc)
 
     def _safe_write_line(self, channel: str, content: str) -> None:
         try:
-            self._store.write_line(channel, content)
+            self._store.write_line(channel, content if getattr(self._store, "group", None) else safe_text(content))
         except Exception as exc:
             _logger.warning("记录 LLM 调用错误日志失败，保留原始异常: %s", exc)
 

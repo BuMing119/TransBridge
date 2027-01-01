@@ -14,6 +14,7 @@ from zipfile import ZipFile
 
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
+from transbridge.application.projects.operation_log import recovery_backup
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 
 
@@ -55,7 +56,11 @@ class SaveRecovery:
     def _changed(self, *_args) -> None:
         self._generation += 1
 
-    def _stamp(self) -> tuple:
+    def _authority(self):
+        projection = getattr(self._context, "_project_projection", None)
+        return None if projection is None else projection.snapshot()
+
+    def _stamp(self, authority) -> tuple:
         context = self._context
         return (
             self._generation,
@@ -64,6 +69,7 @@ class SaveRecovery:
             getattr(context, "project_revision", None),
             getattr(context, "variant_revision", None),
             getattr(context, "active_key", None),
+            None if authority is None else (authority.stream_id, authority.revision, authority.persisted_revision),
             tuple(
                 (key, id(slot.collection), slot.collection.collection_revision.value)
                 for key, slot in context.slots.items()
@@ -79,14 +85,13 @@ class SaveRecovery:
 
     @property
     def verified(self) -> bool:
-        return self.has_backup and self._receipt == self._stamp()
+        return self.has_backup and self._receipt == self._stamp(self._authority())
 
     def capture(self) -> RecoveryCapture:
         context = self._context
-        projection = getattr(context, "_project_projection", None)
-        authority = None if projection is None else projection.snapshot()
+        authority = self._authority()
         return RecoveryCapture(
-            self._stamp(),
+            self._stamp(authority),
             tuple(
                 RecoverySource(
                     key,
@@ -111,7 +116,7 @@ class SaveRecovery:
         )
 
     def accept(self, capture: RecoveryCapture) -> bool:
-        if capture.stamp != self._stamp():
+        if capture.stamp != self._stamp(self._authority()):
             return False
         self._receipt = capture.stamp
         return True
@@ -121,9 +126,9 @@ def choose_recovery_destination(host) -> Path | None:
     dialog = QMessageBox(host)
     dialog.setIcon(QMessageBox.Icon.Warning)
     dialog.setWindowTitle("项目尚未保存")
-    dialog.setText("保存失败或仍有未保存的更改。可以返回工作台重试，或先备份当前全部翻译内容再退出。")
+    dialog.setText("工程尚未完整保存。要先备份再退出吗？")
     dialog.setInformativeText(
-        "备份包含所有已打开来源的译文、条目元数据和工程状态。原始插件文件需另行保留；恢复方法会写入备份包。"
+        "备份包含已打开来源的译文和工程状态。请另行保留原始文件。可按包内的《恢复说明》导入译文，无法自动恢复整个工程。"
     )
     stay = dialog.addButton("返回工作台", QMessageBox.ButtonRole.RejectRole)
     backup = dialog.addButton("备份当前内容并退出", QMessageBox.ButtonRole.AcceptRole)
@@ -143,7 +148,12 @@ def choose_recovery_destination(host) -> Path | None:
 
 def write_recovery_bundle(destination: Path, capture: RecoveryCapture) -> Path:
     """Write every visible source using the existing lossless internal JSON format."""
-    destination = Path(destination)
+    with recovery_backup(destination, capture.stamp) as group:
+        return _write_bundle(Path(destination), capture, group)
+
+
+def _write_bundle(destination, capture, group):
+    group.event("backup_stage", phase="prepare")
     descriptor, temporary_name = tempfile.mkstemp(prefix=".transbridge-recovery-", dir=destination.parent)
     temporary = Path(temporary_name)
     try:
@@ -153,6 +163,13 @@ def write_recovery_bundle(destination: Path, capture: RecoveryCapture) -> Path:
             with ZipFile(stream, "w") as archive:
                 for index, source in enumerate(capture.sources, 1):
                     member = f"sources/{index:04d}.json"
+                    group.event(
+                        "source",
+                        source_id=source.key,
+                        paths=dict(source.paths),
+                        count=len(source.collection),
+                        member=member,
+                    )
                     content = source.collection.to_json().encode("utf-8")
                     archive.writestr(member, content)
                     checksums[member] = hashlib.sha256(content).hexdigest()
@@ -181,6 +198,7 @@ def write_recovery_bundle(destination: Path, capture: RecoveryCapture) -> Path:
                 )
             stream.flush()
             os.fsync(stream.fileno())
+        group.event("backup_stage", phase="verify")
         with ZipFile(temporary) as archive:
             if archive.testzip() is not None:
                 raise OSError("恢复备份校验失败")
@@ -188,6 +206,7 @@ def write_recovery_bundle(destination: Path, capture: RecoveryCapture) -> Path:
             for member, checksum in verified["sha256"].items():
                 if hashlib.sha256(archive.read(member)).hexdigest() != checksum:
                     raise OSError(f"恢复备份内容校验失败：{member}")
+        group.event("backup_stage", phase="publish")
         os.replace(temporary, destination)
         return destination
     finally:

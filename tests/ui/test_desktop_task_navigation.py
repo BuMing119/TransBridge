@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 from PyQt6.QtCore import QCoreApplication, QEvent, Qt
-from PyQt6.QtWidgets import QApplication, QMainWindow, QPlainTextEdit
+from PyQt6.QtWidgets import QApplication, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton
 import pytest
 
 from tests.ui.operations.test_production_facade import _ConfirmingDialog
@@ -185,8 +185,57 @@ def test_terminal_result_routes_from_task_center_through_real_action_and_receipt
     editor = dialogs[0].findChild(QPlainTextEdit)
     assert editor.isReadOnly() and editor.property("tbReadOnlyField") is True
     text = editor.toPlainText()
-    assert ref.run_id in text and "Output directory is read-only" in text and "WRITE_DENIED" in text
+    assert "失败" in text
+    editor.selectAll()
+    editor.copy()
+    assert QApplication.clipboard().text() == text
+    for token in (ref.run_id, "Output directory is read-only", "WRITE_DENIED", "failed"):
+        assert token not in text + editor.toolTip() + editor.accessibleDescription()
+        assert token not in panel._current.item(0).toolTip() + panel._history.item(0).toolTip()
+        assert token not in panel._reason.accessibleDescription()
+    assert "失败" in panel._history.item(0).text()
+    panel._open_log.click()
+    details = dialogs[-1].findChild(QPlainTextEdit).toPlainText()
+    assert ref.run_id in details and "Output directory is read-only" in details and "WRITE_DENIED" in details
     assert len(desktop.runtime.tasks.list(desktop.actor)) == 1
+
+
+def test_identical_background_failures_keep_distinct_diagnostics_and_only_one_catalog_refresh(desktop, monkeypatch):
+    result = OperationResult(
+        OperationOutcome.FAILED,
+        diagnostics=(Diagnostic("WRITE_DENIED", "Cannot access directory"),),
+        counts=OperationCounts(failed=1),
+    )
+    first, second = (_record(desktop, result=result)[0] for _ in range(2))
+    actions = desktop.runtime.use_cases.resolve("task_center_actions")
+    read = Mock(wraps=actions.list_history)
+    monkeypatch.setattr(actions, "list_history", read)
+    panel = _panel(desktop, first.run_id)
+    assert read.call_count == 1
+    panel._open_log.click()
+    assert read.call_count == 2
+    _panel(desktop, second.run_id)._open_log.click()
+    diagnostics = [
+        dialog.findChild(QPlainTextEdit).toPlainText() for dialog in desktop.composition._task_navigation._dialogs
+    ]
+    assert len(diagnostics) == 2
+    for own, other, text in ((first, second, diagnostics[0]), (second, first, diagnostics[1])):
+        assert own.run_id in text and other.run_id not in text and "WRITE_DENIED" in text
+    desktop.host.show_message.assert_not_called()
+
+
+def test_stale_result_updates_actions_once_and_only_in_task_center(desktop, monkeypatch):
+    result = OperationResult.completed(artifact_refs=("text.esp",))
+    ref, _ = _record(desktop, result=result, failed=False)
+    panel = _panel(desktop, ref.run_id)
+    desktop.results.clear()
+    show = Mock(wraps=panel.show_error)
+    monkeypatch.setattr(panel, "show_error", show)
+    panel._open_result.click()
+    assert not panel._open_result.isEnabled() and not desktop.composition._task_navigation._dialogs
+    assert "不可用" in panel._reason.message and "刷新" not in panel._reason.message
+    assert len([call for call in show.call_args_list if call.args[0]]) == 1
+    desktop.host.show_message.assert_not_called()
 
 
 def test_prepare_retry_opens_new_plan_without_submitting_or_writing(desktop):
@@ -248,6 +297,28 @@ def test_missing_retained_result_fails_closed_without_opening_a_dialog(desktop):
     assert not refreshed.available_actions.open_result
 
 
+def test_retry_from_open_receipt_rechecks_project_before_submitting(desktop, monkeypatch):
+    result = OperationResult(
+        OperationOutcome.FAILED, diagnostics=(Diagnostic("WRITE_DENIED", "denied"),), counts=OperationCounts(failed=1)
+    )
+    monkeypatch.setattr(desktop.facade, "can_retry_write", lambda *_: True)
+    retry = Mock()
+    warning = Mock()
+    monkeypatch.setattr(desktop.facade, "retry_write", retry)
+    monkeypatch.setattr(QMessageBox, "warning", warning)
+    ref, _ = _record(desktop, result=result)
+    panel = _panel(desktop, ref.run_id)
+    assert panel._retry.text() == "重试失败的文件"
+    panel._open_result.click()
+    dialog = desktop.composition._task_navigation._dialogs[0]
+    button = next(item for item in dialog.findChildren(QPushButton) if item.text() == "重试失败的文件")
+    desktop.identity[0] = ("changed-project", "variant-one")
+    button.click()
+    retry.assert_not_called()
+    warning.assert_called_once()
+    assert len(desktop.runtime.tasks.list(desktop.actor)) == 1
+
+
 def test_shell_close_unregisters_production_navigation(desktop):
     result = OperationResult(
         OperationOutcome.FAILED,
@@ -255,7 +326,7 @@ def test_shell_close_unregisters_production_navigation(desktop):
         counts=OperationCounts(failed=1),
     )
     ref, item = _record(desktop, result=result)
-    assert item.available_actions.retry
+    assert not item.available_actions.retry  # A receipt alone cannot reconstruct the input.
     panel = _panel(desktop, ref.run_id)
     panel._open_result.click()
     _panel(desktop, ref.run_id)._open_log.click()

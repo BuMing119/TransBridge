@@ -11,7 +11,7 @@ import sys
 
 import pytest
 
-from transbridge.ui.shell.update_handoff import _handoff_script
+from transbridge.ui.shell.update_handoff import INSTALL_NOTICES, _handoff_script
 
 pytestmark = [pytest.mark.integration, pytest.mark.skipif(sys.platform != "win32", reason="Windows PowerShell helper")]
 
@@ -44,7 +44,7 @@ function Start-Process {
         wait=[bool]$Wait; passThru=[bool]$PassThru; cwd=$WorkingDirectory
     } | ConvertTo-Json -Compress))
     if ($Verb) {
-        if ($scenario -eq 'uac') { throw 'UAC cancelled' }
+        if ($scenario -eq 'uac') { throw [System.ComponentModel.Win32Exception]::new(1223) }
         $code = 0
         if ($scenario -eq 'install_error') { $code = 2 }
         if ($scenario -eq 'reboot') { $code = 3010 }
@@ -63,8 +63,8 @@ function Start-Process {
         ("timeout", "等待旧版退出超时", 0),
         ("missing_installer", "安装包已移走", 0),
         ("tampered", "安装包校验失败", 0),
-        ("uac", "UAC cancelled", 1),
-        ("install_error", "退出码：2", 1),
+        ("uac", "已取消安装", 1),
+        ("install_error", "安装未完成", 1),
         ("unknown", "安装未完成", 1),
         ("reboot", "需要重启 Windows", 1),
         ("missing_application", "未找到 TransBridge", 1),
@@ -140,8 +140,8 @@ def test_install_and_restart_control_flow(tmp_path: Path, scenario, expected_err
         assert "REPORT:" not in result.stdout
     else:
         assert "REPORT:" in result.stdout and expected_error in result.stdout
-        assert str(directory / "install.log") in result.stdout
+        assert "退出码" not in result.stdout and "Application launch failed" not in result.stdout
         if scenario == "unwritable_error":
             assert "无法保存错误记录" in result.stdout
         else:
-            assert expected_error in error_file.read_text(encoding="utf-8-sig")
+            assert expected_error in INSTALL_NOTICES[error_file.read_text(encoding="utf-8-sig")]

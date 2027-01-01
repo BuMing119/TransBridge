@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from tests.entry_mutations import update_entry
 from tests.ui.tools import test_unified_task_progress as support
 from transbridge.application.translation.task_entry_results import TaskEntryResults
 from transbridge.application.translation.task_recovery import TaskRecoveryStore
@@ -76,9 +77,11 @@ def test_restart_restores_results_decisions_and_review_evidence(tmp_path, decisi
 def test_saved_project_with_stale_manifest_is_not_applied_twice(tmp_path):
     session = support._Session()
     record = prepared(session, tmp_path, decision="accepted")
+    tasks = []
     for task in session.tasks:
-        entry = task.translate_entries[0]
-        entry.translation, entry.stage = f"恢复译文 {task.key}", 2
+        entry = update_entry(task.collection, task.translate_entries[0], translation=f"恢复译文 {task.key}", stage=2)
+        tasks.append(replace(task, translate_entries=(entry,)))
+    session.tasks = tuple(tasks)
     ledger, remaining, count = restore_recovery_results(
         TaskEntryResults(session.tasks, "new-task"), session.tasks, record
     )
@@ -89,7 +92,9 @@ def test_saved_project_with_stale_manifest_is_not_applied_twice(tmp_path):
 def test_user_edits_are_never_overwritten(tmp_path):
     session = support._Session()
     record = prepared(session, tmp_path, decision="accepted")
-    session.tasks[0].translate_entries[0].translation = "用户的新译文"
+    first, second = session.tasks
+    edited = update_entry(first.collection, first.translate_entries[0], translation="用户的新译文")
+    session.tasks = (replace(first, translate_entries=(edited,)), second)
     ledger, remaining, count = restore_recovery_results(
         TaskEntryResults(session.tasks, "new-task"), session.tasks, record
     )

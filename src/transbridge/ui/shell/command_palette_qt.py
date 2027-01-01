@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtCore import QSignalBlocker, Qt, pyqtSignal
 from PyQt6.QtGui import QCloseEvent
 from PyQt6.QtWidgets import (
     QDialog,
@@ -24,7 +24,7 @@ from transbridge.ui.foundation.components import (
     SemanticState,
     configure_dialog,
 )
-from transbridge.ui.foundation.components.review import style_review_list
+from transbridge.ui.foundation.components.review import literal_tooltip, style_review_list
 from transbridge.ui.shell.command_palette import (
     CommandPaletteController,
     CommandSearchSnapshot,
@@ -52,6 +52,7 @@ class CommandPaletteDialog(QDialog):
         self._results.setAccessibleName("命令搜索结果")
         style_review_list(self._results)
         self._reason = QLabel(self)
+        self._reason.setTextFormat(Qt.TextFormat.PlainText)
         self._reason.setWordWrap(True)
         self._reason.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._reason.setAccessibleName("命令可用性说明")
@@ -78,7 +79,8 @@ class CommandPaletteDialog(QDialog):
 
     def open_palette(self, query: str = "") -> None:
         snapshot = self._controller.open(query)
-        self._search.setText(query)
+        with QSignalBlocker(self._search):
+            self._search.setText(query)
         self._render(snapshot)
         self.show()
         self.raise_()
@@ -89,7 +91,9 @@ class CommandPaletteDialog(QDialog):
         if self._controller.is_open:
             self._render(self._controller.set_query(query))
 
-    def _render(self, snapshot: CommandSearchSnapshot) -> None:
+    def _render(self, snapshot: CommandSearchSnapshot, *, refresh=False, selected_id=None) -> None:
+        vertical = self._results.verticalScrollBar().value()
+        horizontal = self._results.horizontalScrollBar().value()
         self._results.clear()
         self._reason.clear()
         for result in snapshot.results:
@@ -97,8 +101,14 @@ class CommandPaletteDialog(QDialog):
             item = QListWidgetItem(f"{result.label}{suffix}", self._results)
             item.setData(Qt.ItemDataRole.UserRole, result.result_id)
             item.setStatusTip(result.disabled_reason or "")
-            item.setToolTip(item.text())
-        if self._results.count():
+            item.setToolTip(literal_tooltip(item.text()))
+            if refresh and result.result_id == selected_id:
+                self._results.setCurrentItem(item)
+        if refresh:
+            self._results.doItemsLayout()
+            self._results.verticalScrollBar().setValue(vertical)
+            self._results.horizontalScrollBar().setValue(horizontal)
+        elif self._results.count():
             self._results.setCurrentRow(0)
 
     def _on_current_changed(self, current: QListWidgetItem | None, _previous: QListWidgetItem | None) -> None:
@@ -110,6 +120,8 @@ class CommandPaletteDialog(QDialog):
     def _on_item_activated(self, item: QListWidgetItem) -> None:
         activation = self._controller.activate(str(item.data(Qt.ItemDataRole.UserRole)))
         if activation.request is None:
+            if activation.refreshed is not None:
+                self._render(activation.refreshed, refresh=True, selected_id=activation.selected_id)
             reason = activation.blocked_reason or "当前不可用"
             self._reason.setText(reason)
             update_accessible_state(self._reason, reason)

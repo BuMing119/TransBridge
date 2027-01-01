@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 
 from PyQt6.QtCore import Qt, QThreadPool, QTimer, pyqtSignal
@@ -242,30 +243,42 @@ class HistorySearchView(QWidget):
     def _reject_probe(self, generation: int, error: object) -> None:
         if self._closed or self._cancelled.is_set() or generation != self._probe_generation:
             return
-        self.status_label.setText(f"检查搜索索引失败：{error}")
+        logging.getLogger(__name__).error("History index probe failed", exc_info=error)
+        self.status_label.setText("无法读取历史搜索索引，请尝试刷新索引。")
 
     def refresh_index(self) -> None:
         if self._active_ref is not None:
             try:
                 self._tasks.runtime.cancel(self._active_ref, self._owner)
             except Exception:  # noqa: BLE001 - terminal completion can race with this click
-                snapshot = self._tasks.runtime.get(self._active_ref, self._owner)
-                self._finish_snapshot(snapshot)
+                logging.getLogger(__name__).exception("History index cancellation could not be confirmed")
+                self._check_refresh("未能确认取消，请查看任务中心的进度。")
             else:
                 self.refresh_button.setEnabled(False)
                 self.status_label.setText("正在取消索引刷新…")
             return
         try:
             deferred = self._tasks.refresh(self._owner)
-        except Exception as exc:  # noqa: BLE001 - keep the read-only view usable
-            self.status_label.setText(f"无法启动索引刷新：{exc}")
+        except Exception:  # noqa: BLE001 - keep the read-only view usable
+            logging.getLogger(__name__).exception("Could not start history index refresh")
+            self.status_label.setText("无法启动索引刷新。请稍后再试。")
             return
         self._active_ref = deferred.ref
         self.refresh_button.setText("取消刷新")
         self.status_label.setText("正在读取已保存的译文、词典和术语…")
-        snapshot = self._tasks.runtime.get(deferred.ref, self._owner)
+        self._check_refresh()
+
+    def _check_refresh(self, pending_notice: str = "") -> None:
+        try:
+            snapshot = self._tasks.runtime.get(self._active_ref, self._owner)
+        except Exception:
+            logging.getLogger(__name__).exception("Could not read history refresh task status")
+            self.status_label.setText("暂时无法确认索引刷新结果，请查看任务中心。")
+            return
         if snapshot.is_terminal:
             self._finish_snapshot(snapshot)
+        elif pending_notice:
+            self.status_label.setText(pending_notice)
 
     def copy_translation(self) -> None:
         hit = self._selected_hit()
@@ -330,7 +343,7 @@ class HistorySearchView(QWidget):
         if len(page.items) < page.total:
             notes.append(f"当前显示前 {len(page.items)} 条")
         if page.truncated:
-            notes.append("候选集已达查询上限")
+            notes.append("结果较多，请缩小搜索范围")
         suffix = f"（{'；'.join(notes)}）" if notes else ""
         self.status_label.setText(f"找到 {page.total} 条结果{suffix}。")
         if page.items:
@@ -338,10 +351,12 @@ class HistorySearchView(QWidget):
         else:
             self.sources.clear()
             self.copy_button.setEnabled(False)
+            self.status_label.setText("没有找到匹配的译文或术语。请更换关键词或调整来源范围。")
 
     def _reject_query(self, generation: int, error: object) -> None:
         if not self._closed and generation == self._generation:
-            self.status_label.setText(f"搜索失败：{error}")
+            logging.getLogger(__name__).error("History query failed", exc_info=error)
+            self.status_label.setText("搜索失败。请检查搜索范围，或刷新索引后重试。")
 
     def _show_sources(self) -> None:
         hit = self._selected_hit()
@@ -384,9 +399,9 @@ class HistorySearchView(QWidget):
         if snapshot.state is JobState.COMPLETED:
             self._start_probe(auto_refresh=False, from_refresh=True)
         elif snapshot.state is JobState.CANCELLED:
-            self.status_label.setText("索引刷新已取消；仍保留上一次完整索引。")
+            self.status_label.setText("已取消刷新，已保存的译文和术语不受影响。")
         else:
-            self.status_label.setText("索引刷新失败；仍保留上一次完整索引。")
+            self.status_label.setText("索引刷新失败。搜索结果可能不完整，请稍后重新刷新。")
 
     def _populate_scopes(self, scopes: tuple[HistorySearchScope, ...]) -> None:
         selected = self.scope_combo.currentData()

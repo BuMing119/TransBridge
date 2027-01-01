@@ -117,7 +117,7 @@ class OperationPlanPresenter:
             session.plan = replace(
                 session.plan,
                 submit_enabled=result.ready,
-                submit_disabled_reason="" if result.ready else "预检存在阻塞项",
+                submit_disabled_reason="" if result.ready else "请先处理未通过的检查。",
             )
             return result
 

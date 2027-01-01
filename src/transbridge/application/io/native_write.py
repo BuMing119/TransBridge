@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .contracts import FormatId, SourceSnapshot
+from .export_log import observe_checks
 from .operation_write import HydratedWriteDraft
 from .operation_write_batch import WriteBatchFailure, isolate_batch_output_conflicts
 from .plugin_destination import PLUGIN_DESTINATION_MODE as DESTINATION_MODE
@@ -30,6 +31,7 @@ def native_write_draft(
     overwrite,
     pack_bsa,
     entry_projection=None,
+    reference_path="",
 ):
     return HydratedWriteDraft(
         snapshot,
@@ -47,6 +49,7 @@ def native_write_draft(
             ("target_language", encodings.target_language),
         ),
         entry_projection=entry_projection,
+        reference_path=reference_path,
     )
 
 
@@ -193,6 +196,7 @@ def all_plugins(request: NativeWriteBatch) -> bool:
     )
 
 
+@observe_checks
 def preflight_write_batch(value, service, **kwargs):
     checked = []
     unfrozen = next(
@@ -201,15 +205,20 @@ def preflight_write_batch(value, service, **kwargs):
     fallback = service.freeze_projection(unfrozen) if unfrozen is not None else None
     for item in value.drafts:
         try:
-            checked.append(
-                PluginTransferPreflightService(service).preflight(item)
-                if isinstance(item, PluginTransferDraft)
-                else service.preflight(item, frozen_projection=item.entry_projection or fallback, **kwargs)
-            )
+            if isinstance(item, PluginTransferDraft):
+                checked.append(PluginTransferPreflightService(service).preflight(item))
+            else:
+                projection = item.entry_projection or fallback
+                frozen = replace(item, entry_projection=projection) if projection is not None else item
+                checked.append(service.preflight(frozen, frozen_projection=projection, **kwargs))
         except (OSError, TypeError, ValueError) as exc:
             checked.append(
                 WriteBatchFailure(
-                    item.target_path, Path(item.source_snapshot.source.uri).name, "WRITE_PREFLIGHT_FAILED", str(exc)
+                    item.target_path,
+                    Path(item.source_snapshot.source.uri).name,
+                    "WRITE_PREFLIGHT_FAILED",
+                    str(exc),
+                    item.source_snapshot.source.uri,
                 )
             )
     return isolate_batch_output_conflicts((*checked, *value.failures))

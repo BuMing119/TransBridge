@@ -2,6 +2,7 @@
 """Own one project encoding change from draft through background publication."""
 
 from dataclasses import replace
+import logging
 from threading import Event
 from uuid import uuid4
 
@@ -9,6 +10,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QDialog, QMessageBox, QProgressDialog
 
 from transbridge.application.contracts import DomainError
+from transbridge.ui.project_feedback import project_failure
 from transbridge.ui.project_text_encoding_dialog import ProjectTextEncodingDialog
 
 
@@ -45,8 +47,9 @@ class ProjectTextEncodingCoordinator:
         try:
             path = service.active_project_path(request)
             current = service.active_encodings(request)
-        except (DomainError, OSError, RuntimeError, ValueError) as exc:
-            self._error(str(exc))
+        except (DomainError, OSError, RuntimeError, ValueError):
+            logging.getLogger(__name__).exception("Cannot read project encoding")
+            self._error("无法读取当前工程的文本编码，请重新打开工程后再试。")
             return
         if not path or current is None:
             self._error("未找到活动工程，请重新打开工程后重试。")
@@ -121,10 +124,10 @@ class ProjectTextEncodingCoordinator:
             progress.deleteLater()
             callback(result, stopped)
 
-        def fail(error):
+        def fail(_error):
             progress.reset()
             progress.deleteLater()
-            (on_failure or self._error)(error)
+            (on_failure or self._error)("无法确认文本编码是否已变更，请检查当前工程的文本编码。")
 
         if self._host.start_foreground_task(
             lambda: operation(cancelled.is_set),
@@ -141,9 +144,8 @@ class ProjectTextEncodingCoordinator:
 
     @staticmethod
     def _diagnostics(result) -> str:
-        return "\n".join(f"{item.code}: {item.message}" for item in result.diagnostics) or ("无法保存项目文本编码。")
+        return project_failure(result, "无法保存工程的文本编码。")
 
     def _error(self, message) -> None:
         self._busy = False
-        self._host.show_message(message, error=True)
         QMessageBox.warning(self._host, "项目文本编码变更未完成", message)

@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import QMessageBox
 import pytest
 
 from tests.ui.responsive_layout_support import settle_layout, themed_layout_app as themed_layout_app
+from transbridge.application.ports.paratranz import ExternalServiceCategory, ExternalServiceError
 from transbridge.config.ui_preferences import DEFAULT_THEME_ID, ThemeMode
 from transbridge.ui.foundation.builtins import create_builtin_registry
 from transbridge.ui.foundation.theme_service import ThemeApplyStatus, ThemePreference, ThemeService
@@ -209,13 +210,20 @@ def test_saved_record_filtered_out_does_not_reenable_empty_editor(dialog):
     assert not dialog._stage_edit.isEnabled()
 
 
-def test_real_http_error_restores_paging_without_external_service(dialog, monkeypatch):
+@pytest.mark.parametrize(
+    ("failure", "feedback"),
+    [
+        (ExternalServiceError(ExternalServiceCategory.AUTHORIZATION, "synthetic", status=403), "没有操作权限"),
+        (RuntimeError("HTTP 403: synthetic permission error"), "未能取得操作结果"),
+    ],
+)
+def test_real_http_error_restores_paging_without_external_service(dialog, monkeypatch, failure, feedback):
     class API:
         def __init__(self, **_kwargs):
             pass
 
         def list_strings(self, *_args, **_kwargs):
-            raise RuntimeError("HTTP 403: synthetic permission error")
+            raise failure
 
     monkeypatch.setattr(module, "ApiWorker", ApiWorker)
     monkeypatch.setattr(module, "ParatranzStringsAPI", API)
@@ -226,7 +234,9 @@ def test_real_http_error_restores_paging_without_external_service(dialog, monkey
         QTest.qWait(10)
     assert dialog._next_page_btn.isEnabled()
     assert dialog._trans_edit.isEnabled()
-    assert "403" in dialog._page_lbl.toolTip()
+    assert feedback in dialog._page_lbl.toolTip()
+    assert "403" not in dialog._page_lbl.toolTip()
+    assert "synthetic" not in dialog._page_lbl.toolTip()
     assert dialog._workers[-1].wait(1000)
 
 

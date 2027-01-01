@@ -6,6 +6,7 @@ import hashlib
 
 from ..catalog import FormatCatalog, default_format_catalog
 from ..contracts import CapabilityLevel, FormatId, SourceDescriptor, WriteRequest
+from ..export_log import observe_checks
 from ..plugin_bsa_output import conflicting_loose_outputs
 from ..plugin_destination import PLUGIN_DESTINATION_MODE, validate_plugin_destination
 from ..plugin_localized_sources import localized_physical_inputs
@@ -46,6 +47,7 @@ class HydratedWritePreflightService:
             return None
         return self._entry_projection.freeze(draft.context.project_id, draft.context.variant_id)
 
+    @observe_checks
     def preflight(
         self,
         draft: HydratedWriteDraft,

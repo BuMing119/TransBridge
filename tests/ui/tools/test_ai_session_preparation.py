@@ -9,6 +9,7 @@ from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QApplication
 import pytest
 
+from tests.entry_mutations import update_entry
 from tests.ui.tools import test_ai_task_session as support
 from transbridge.application.contracts import OperationResult, RequestContext
 from transbridge.application.io.identity import EntryKey, SourceNamespace
@@ -95,7 +96,7 @@ def test_mutation_after_capture_rejects_prepared_session(qapp, monkeypatch, chan
     job = task_session.TaskSession.create_async(ctx, tasks, spec, on_success=results.append, on_error=errors.append)
     _wait(qapp, entered.is_set)
     if change == "entry":
-        tasks[0].entries[0].translation = "用户修改"
+        update_entry(tasks[0].collection, tasks[0].entries[0], translation="用户修改")
     elif change == "nested_metadata":
         tasks[0].entries[0].metadata[0][1]["value"].append(2)
     elif change == "revision":
@@ -116,7 +117,7 @@ def test_capture_yields_and_rechecks_previously_captured_entries(qapp, monkeypat
 
     def edit_first_slice():
         ticks.append(True)
-        tasks[0].entries[0].translation = "片间修改"
+        update_entry(tasks[0].collection, tasks[0].entries[0], translation="片间修改")
 
     QTimer.singleShot(0, edit_first_slice)
     _wait(qapp, lambda: not job.is_busy)
@@ -152,16 +153,16 @@ def test_retry_uses_fixed_inputs_and_keeps_concurrent_workbench_edit(qapp, sessi
     support._capture(qapp, session)
     before = session.tasks
     key = before[0].entries[0].identity
-    before[0].entries[0].translation = "失败草稿"
+    update_entry(before[0].collection, before[0].entries[0], translation="失败草稿")
     results, errors = [], []
     session.retry_entries_async({key}, on_success=results.append, on_error=errors.append)
     assert session.tasks is before
-    next(iter(session._ctx.collection)).translation = "用户修改"
+    update_entry(session._ctx.collection, next(iter(session._ctx.collection)), translation="用户修改")
     support._wait(qapp, session)
     assert results and not errors and session.tasks is not before
     assert results[0][0].entries[0].translation == ""
     assert next(iter(session._ctx.collection)).translation == "用户修改"
-    assert before[0].entries[0].translation == "失败草稿"
+    assert before[0].collection.get(key).translation == "失败草稿"
 
 
 def test_background_apply_validation_never_commits_failed_input(qapp, session):
@@ -263,13 +264,13 @@ def test_partial_merge_never_recaptures_full_project_or_absorbs_later_edit(
                 )
             session._ctx.variant_revision += 1
         if edit_after_commit:
-            next(iter(session._ctx.collection)).translation = "提交之后的新编辑"
+            update_entry(session._ctx.collection, next(iter(session._ctx.collection)), translation="提交之后的新编辑")
         return result
 
     monkeypatch.setattr(SessionCapture, "steps", steps)
     monkeypatch.setattr(session._persistence, "merge_translation", merge)
     key = session.tasks[0].entries[0].identity
-    session.tasks[0].entries[0].translation = "已应用候选"
+    update_entry(session.tasks[0].collection, session.tasks[0].entries[0], translation="已应用候选")
     session.apply_entries_async({key}, on_success=success.append, on_error=errors.append)
     support._wait(qapp, session)
     assert success and not errors and session.applied_keys == frozenset({key})

@@ -124,6 +124,8 @@ class StartCenterWidget(QWidget):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
+        locale = getattr(getattr(parent, "ui_foundation", None), "locale", None)
+        self.gettext = getattr(locale, "gettext", str)
         configure_accessible_widget(self, name="开始中心", description="选择或恢复本地翻译工程")
         self._state_revision = -1
         self._draft_revision = -1
@@ -186,7 +188,7 @@ class StartCenterWidget(QWidget):
     def _build_draft_page(self) -> QWidget:
         from .project_creation_form import ProjectCreationForm
 
-        page = ProjectCreationForm(self)
+        page = ProjectCreationForm(self, gettext=self.gettext)
         page.back_requested.connect(self.return_to_landing_requested)
         page.add_sources_requested.connect(self.add_sources_requested)
         page.add_incompatible_requested.connect(self.add_incompatible_requested)

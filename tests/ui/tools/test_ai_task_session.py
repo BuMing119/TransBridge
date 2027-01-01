@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import defaultdict
 from copy import deepcopy
 from dataclasses import replace
 import os
@@ -11,6 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtWidgets import QApplication
 import pytest
 
+from tests.entry_mutations import update_entries, update_entry
 from transbridge.application.contracts import OperationResult
 from transbridge.application.io.identity import EntryKey, SourceNamespace
 from transbridge.application.translation.result_merge import (
@@ -109,7 +111,8 @@ class _Persistence:
         self.project_saved = True
 
     def merge_translation(self, candidates, policy, *, commit_mutation=None, before_commit=None):
-        entries = {entry.identity: entry for slot in self.ctx.slots.values() for entry in slot.collection}
+        collections = tuple(slot.collection for slot in self.ctx.slots.values())
+        entries = {entry.identity: entry for collection in collections for entry in collection}
         plan = merge_result_entries(
             {row.base.entry_key: row.base for row in candidates},
             {key: _state(entry) for key, entry in entries.items()},
@@ -124,11 +127,21 @@ class _Persistence:
         result = self.commit_translation(payload, commit_mutation=commit_mutation)
         if not result.is_success:
             return result
-        for row in plan.applied:
-            entries[row.entry_key].translation, entries[row.entry_key].stage = row.translation, row.stage
+        _publish_merge(collections, plan)
         if plan.applied:
             self.project_saved = self.snapshot_saved = False
         return OperationResult.completed(plan)
+
+
+def _publish_merge(collections, plan):
+    if not plan.applied:
+        return
+    owners = {entry.identity: collection for collection in collections for entry in collection}
+    edits = defaultdict(list)
+    for row in plan.applied:
+        edits[owners[row.entry_key]].append((row.entry_key, {"translation": row.translation, "stage": row.stage}))
+    for collection, patches in edits.items():
+        update_entries(collection, patches)
 
 
 def _state(entry):
@@ -161,7 +174,8 @@ def _v2_commands(ctx, calls, *, before_merge=None, before_save=None):
         assert expected["expected_variant_ref"].identity.value == ctx.active_version_identity[1]
         if before_merge is not None:
             before_merge()
-        entries = {entry.identity: entry for slot in ctx.slots.values() for entry in slot.collection}
+        collections = tuple(slot.collection for slot in ctx.slots.values())
+        entries = {entry.identity: entry for collection in collections for entry in collection}
         plan = merge_result_entries(
             {row.base.entry_key: row.base for row in candidates},
             {key: _state(entry) for key, entry in entries.items()},
@@ -172,8 +186,7 @@ def _v2_commands(ctx, calls, *, before_merge=None, before_save=None):
         def publish():
             if before_commit is not None:
                 before_commit(plan)
-            for row in plan.applied:
-                entries[row.entry_key].translation, entries[row.entry_key].stage = row.translation, row.stage
+            _publish_merge(collections, plan)
             calls.append(("merge", plan))
             if plan.applied:
                 ctx.variant_revision += 1
@@ -250,8 +263,8 @@ def test_task_output_is_deeply_detached_and_commits_only_target_changes(qapp, se
     translated = session.tasks[0].translate_entries[0]
     polished = session.tasks[1].polish_entries[0]
     assert translated is session.tasks[0].collection.get(translated.identity)
-    translated.translation = "新译文"
-    polished.translation = "润色译文"
+    translated = update_entry(session.tasks[0].collection, translated, translation="新译文")
+    update_entry(session.tasks[1].collection, polished, translation="润色译文")
     translated.metadata[0][1]["value"].append(2)
     assert next(iter(original)).translation == ""
     assert next(iter(original)).metadata[0][1]["value"] == [1]
@@ -272,8 +285,8 @@ def test_task_output_is_deeply_detached_and_commits_only_target_changes(qapp, se
 
 def test_cancel_discards_output_without_reverting_user_edits(qapp, session):
     _capture(qapp, session)
-    session.tasks[0].translate_entries[0].translation = "机器输出"
-    next(iter(session._ctx.collection)).translation = "用户编辑"
+    update_entry(session.tasks[0].collection, session.tasks[0].translate_entries[0], translation="机器输出")
+    update_entry(session._ctx.collection, next(iter(session._ctx.collection)), translation="用户编辑")
     session.rollback_uncommitted()
     with pytest.raises(RuntimeError, match="已取消"):
         _complete(session)
@@ -295,9 +308,11 @@ def test_fixed_task_merges_through_unrelated_changes_but_rejects_identity_switch
     elif change == "collection":
         ctx.slots["first"].collection = TranslationEntryCollection(deepcopy(tuple(ctx.collection)))
     else:
-        next(iter(ctx.slots["third"].collection)).translation = "用户更新其它插件"
+        update_entry(
+            ctx.slots["third"].collection, next(iter(ctx.slots["third"].collection)), translation="用户更新其它插件"
+        )
     candidate = session.tasks[0].translate_entries[0]
-    candidate.translation = "固定输入的结果"
+    update_entry(session.tasks[0].collection, candidate, translation="固定输入的结果")
     if change == "identity":
         with pytest.raises(RuntimeError, match="已变化"):
             _complete(session)
@@ -313,7 +328,7 @@ def test_fixed_task_merges_through_unrelated_changes_but_rejects_identity_switch
 
 def test_failed_snapshot_and_commit_never_publish_output_and_are_retryable(qapp, session):
     _capture(qapp, session)
-    session.tasks[0].translate_entries[0].translation = "待提交"
+    update_entry(session.tasks[0].collection, session.tasks[0].translate_entries[0], translation="待提交")
     session._persistence.fail_commit = True
     with pytest.raises(RuntimeError, match="版本操作失败"):
         _complete(session)
@@ -344,9 +359,9 @@ def test_commit_capture_and_save_are_idempotent_and_failed_save_can_retry(qapp, 
 
 def test_external_save_cannot_claim_overwritten_task_result_is_durable(qapp, session):
     _capture(qapp, session)
-    session.tasks[0].translate_entries[0].translation = "AI成果"
+    update_entry(session.tasks[0].collection, session.tasks[0].translate_entries[0], translation="AI成果")
     _complete(session)
-    next(iter(session._ctx.collection)).translation = "运行后编辑"
+    update_entry(session._ctx.collection, next(iter(session._ctx.collection)), translation="运行后编辑")
     session._ctx.dirty = False
     assert not session.observe_project_saved()
     assert not session.project_saved
@@ -392,7 +407,7 @@ def test_clean_unrelated_state_cannot_mark_task_result_saved(qapp, session, chan
     if change == "project":
         session._ctx.active_version_identity = ("other", "variant")
     elif change == "entries":
-        next(iter(session._ctx.collection)).translation = "外部修改"
+        update_entry(session._ctx.collection, next(iter(session._ctx.collection)), translation="外部修改")
     else:
         session._ctx.dirty = None
     assert not session.observe_project_saved()
@@ -409,7 +424,7 @@ def test_authoritative_projection_is_not_overwritten_after_commit(qapp, session)
         return SimpleNamespace(is_success=True)
 
     session._persistence.commit_translation = commit
-    session.tasks[0].translate_entries[0].translation = "候选"
+    update_entry(session.tasks[0].collection, session.tasks[0].translate_entries[0], translation="候选")
     _complete(session)
     assert session._ctx.collection is projected
     success, errors = _save(qapp, session)
@@ -431,7 +446,7 @@ def test_real_version_persistence_preserves_all_source_entry_keys_and_commits_on
     ctx.project_commands = _v2_commands(ctx, calls)
     session._persistence = VersionPersistence(ctx, ctx.active_version_identity)
     _capture(qapp, session)
-    session.tasks[0].translate_entries[0].translation = "翻译"
+    update_entry(session.tasks[0].collection, session.tasks[0].translate_entries[0], translation="翻译")
     _complete(session)
     _complete(session)
     success, errors = _save(qapp, session)
@@ -449,11 +464,11 @@ def test_real_version_persistence_preserves_all_source_entry_keys_and_commits_on
 def test_retry_failed_source_resets_partial_output_and_keeps_successful_draft(qapp, session):
     _capture(qapp, session)
     first, second = session.tasks
-    first.translate_entries[0].translation = "成功副本"
-    second.polish_entries[0].translation = "失败插件的部分输出"
+    update_entry(first.collection, first.translate_entries[0], translation="成功副本")
+    update_entry(second.collection, second.polish_entries[0], translation="失败插件的部分输出")
     session.retry_entries({entry.identity for entry in session.tasks[1].entries})
     assert session.tasks[0] is first
-    assert first.translate_entries[0].translation == "成功副本"
+    assert first.collection.get(first.translate_entries[0].identity).translation == "成功副本"
     retried = session.tasks[1]
     assert retried is not second
     assert retried.polish_entries[0].translation == "旧译文"
@@ -467,9 +482,9 @@ def test_partial_apply_keeps_unselected_inputs_and_only_publishes_translation_fi
     _capture(qapp, session)
     translated = session.tasks[0].translate_entries[0]
     rejected = session.tasks[1].polish_entries[0]
-    translated.translation, translated.stage = "通过检查", 3
+    translated = update_entry(session.tasks[0].collection, translated, translation="通过检查", stage=3)
     translated.metadata[0][1]["value"].append(9)
-    rejected.translation = "未采纳的草稿"
+    update_entry(session.tasks[1].collection, rejected, translation="未采纳的草稿")
 
     first = session.apply_entries({translated.identity})
     assert not session.completed and session.can_save
@@ -487,7 +502,7 @@ def test_partial_apply_uses_latest_collection_candidate_after_entry_replacement(
     _capture(qapp, session)
     task = session.tasks[0]
     original_reference = task.translate_entries[0]
-    task.collection.add(replace(original_reference, translation="替换后的候选", stage=3))
+    update_entry(task.collection, original_reference, translation="替换后的候选", stage=3)
     assert original_reference.translation == ""
     session.apply_entries({original_reference.identity})
     assert next(iter(session._ctx.collection)).translation == "替换后的候选"
@@ -507,9 +522,13 @@ def test_retry_slice_preserves_source_context_and_other_drafts(qapp, session):
     )
     _capture(qapp, run)
     successful, failed_draft = run.tasks[0].translate_entries
-    successful.translation = "成功草稿"
-    failed_draft.translation = "失败的半成品"
-    failed_draft.original = "不可沿用的新输入"
+    successful, failed_draft = update_entries(
+        run.tasks[0].collection,
+        [
+            (successful, {"translation": "成功草稿"}),
+            (failed_draft, {"translation": "失败的半成品", "original": "不可沿用的新输入"}),
+        ],
+    )
     failed_draft.metadata[0][1]["value"].append(2)
     retried = run.retry_entries({failed.identity})
 
@@ -529,15 +548,15 @@ def test_retry_slice_preserves_source_context_and_other_drafts(qapp, session):
 def test_partial_apply_save_retry_reuses_persistence_without_rebuilding_history(qapp, session):
     _capture(qapp, session)
     first, second = session.tasks[0].translate_entries[0], session.tasks[1].polish_entries[0]
-    first.translation = "首次成功"
-    second.translation = "首次失败输出"
+    update_entry(session.tasks[0].collection, first, translation="首次成功")
+    update_entry(session.tasks[1].collection, second, translation="首次失败输出")
     session.apply_entries({first.identity})
     persistence = session._persistence
     success, errors = _save(qapp, session)
     assert success and not errors and session.saved
     retried = session.retry_entries({second.identity})
     assert retried[0].polish_entries[0].translation == "旧译文"
-    retried[0].polish_entries[0].translation = "重试成功"
+    update_entry(retried[0].collection, retried[0].polish_entries[0], translation="重试成功")
     session.apply_entries({second.identity})
     assert session._persistence is persistence
     assert not session.saved and not session.project_saved
@@ -559,7 +578,8 @@ def test_partial_apply_save_retry_reuses_persistence_without_rebuilding_history(
 def test_cancel_after_partial_apply_preserves_applied_and_allows_save(qapp, session):
     _capture(qapp, session)
     first, second = session.tasks[0].translate_entries[0], session.tasks[1].polish_entries[0]
-    first.translation, second.translation = "已应用", "未应用"
+    update_entry(session.tasks[0].collection, first, translation="已应用")
+    update_entry(session.tasks[1].collection, second, translation="未应用")
     session.apply_entries({first.identity})
     session.rollback_uncommitted()
     with pytest.raises(RuntimeError, match="已取消"):
@@ -580,11 +600,15 @@ def test_external_edit_after_partial_commit_preserves_current_and_retry_uses_fix
 ):
     _capture(qapp, session)
     first, second = session.tasks[0].translate_entries[0], session.tasks[1].polish_entries[0]
-    first.translation = "已应用"
+    update_entry(session.tasks[0].collection, first, translation="已应用")
     session.apply_entries({first.identity})
-    next(iter(session._ctx.slots["second"].collection)).translation = "用户新编辑"
+    update_entry(
+        session._ctx.slots["second"].collection,
+        next(iter(session._ctx.slots["second"].collection)),
+        translation="用户新编辑",
+    )
     operation = session.apply_entries if action == "apply" else session.retry_entries
-    second.translation = "新AI结果"
+    update_entry(session.tasks[1].collection, second, translation="新AI结果")
     evidence = []
     session.merge_evidence_writer = _Evidence(tmp_path, lambda *args: evidence.append(args))
     result = operation({second.identity})
@@ -625,12 +649,13 @@ def test_real_v2_partial_commits_merge_latest_targets_and_retry_save_without_his
     session._persistence = VersionPersistence(ctx, ctx.active_version_identity)
     _capture(qapp, session)
     first, second = session.tasks[0].translate_entries[0], session.tasks[1].polish_entries[0]
-    first.translation, second.translation = "翻译成功", "校对待重试"
+    update_entry(session.tasks[0].collection, first, translation="翻译成功")
+    update_entry(session.tasks[1].collection, second, translation="校对待重试")
     session.apply_entries({first.identity})
     assert _save(qapp, session)[0]
     failed = session.retry_entries({second.identity})[0].polish_entries[0]
-    failed.translation = "校对成功"
-    next(iter(ctx.slots["third"].collection)).translation = "其它来源新编辑"
+    update_entry(session.tasks[1].collection, failed, translation="校对成功")
+    update_entry(ctx.slots["third"].collection, next(iter(ctx.slots["third"].collection)), translation="其它来源新编辑")
     ctx.variant_revision += 7
     session.apply_entries({failed.identity})
     fail_save = True
@@ -651,7 +676,8 @@ def test_real_v2_partial_commits_merge_latest_targets_and_retry_save_without_his
 def test_failed_second_application_preserves_saved_generation(qapp, session, monkeypatch):
     _capture(qapp, session)
     first, second = session.tasks[0].translate_entries[0], session.tasks[1].polish_entries[0]
-    first.translation, second.translation = "已保存", "待应用"
+    update_entry(session.tasks[0].collection, first, translation="已保存")
+    update_entry(session.tasks[1].collection, second, translation="待应用")
     session.apply_entries({first.identity})
     assert _save(qapp, session)[0]
     previous = session._persistence
@@ -670,16 +696,16 @@ def test_failed_second_application_preserves_saved_generation(qapp, session, mon
 def test_structural_target_change_is_pending_even_when_prefer_incoming(qapp, session, tmp_path, change):
     _capture(qapp, session)
     candidate = session.tasks[0].translate_entries[0]
-    candidate.translation = "AI成果"
+    update_entry(session.tasks[0].collection, candidate, translation="AI成果")
     current = next(iter(session._ctx.collection))
     if change == "original":
-        current.original = "新原文"
+        current = update_entry(session._ctx.collection, current, original="新原文")
     elif change == "context":
-        current.context = "新上下文"
+        current = update_entry(session._ctx.collection, current, context="新上下文")
     elif change == "missing":
         session._ctx.slots["first"].collection = TranslationEntryCollection()
     else:
-        candidate.original = "候选偷偷改变的原文"
+        update_entry(session.tasks[0].collection, candidate, original="候选偷偷改变的原文")
     evidence = []
     session.policy = ResultConflictPolicy.PREFER_INCOMING
     session.merge_evidence_writer = _Evidence(tmp_path, lambda *args: evidence.append(args))
@@ -687,6 +713,10 @@ def test_structural_target_change_is_pending_even_when_prefer_incoming(qapp, ses
     assert not plan.applied and not session.applied_keys
     assert [conflict.reason for conflict in plan.pending] == ["source_changed_or_missing"]
     assert current.translation == ""
+    if change == "missing":
+        assert session._ctx.collection.get(candidate.identity) is None
+    else:
+        assert session._ctx.collection.get(candidate.identity).translation == ""
     assert evidence and evidence[0][1].pending == plan.pending
     assert session.merge_evidence_writer.load()[0]["applied_keys"] == []
 
@@ -694,11 +724,12 @@ def test_structural_target_change_is_pending_even_when_prefer_incoming(qapp, ses
 def test_save_current_project_does_not_mark_replaced_ai_result_durable(qapp, session):
     _capture(qapp, session)
     candidate = session.tasks[0].translate_entries[0]
-    candidate.translation = "AI成果"
+    update_entry(session.tasks[0].collection, candidate, translation="AI成果")
     session.apply_entries({candidate.identity})
-    next(iter(session._ctx.collection)).translation = "用户后续编辑"
+    update_entry(session._ctx.collection, next(iter(session._ctx.collection)), translation="用户后续编辑")
     success, errors = _save(qapp, session)
     assert not success and errors and "替换" in errors[0]
+    assert session.project_write_confirmed and not session.can_save
     assert len(session._persistence.saves) == 1
     assert not session._persistence.project_saved
     assert not session.project_saved and not session.saved

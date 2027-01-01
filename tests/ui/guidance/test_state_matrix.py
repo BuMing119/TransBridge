@@ -75,6 +75,7 @@ def test_guidance_matrix_has_one_stable_primary_and_recovery(
     assert len(state.recovery_intents) == 1
     assert state.recovery_intents[0].intent_id is recovery
     assert state.headline and state.reason
+    assert "Run ID" not in str(state) and "重试工厂" not in str(state)
 
 
 @pytest.mark.parametrize("kind", (GuidanceKind.FAILED, GuidanceKind.PARTIAL_FAILURE))
@@ -91,7 +92,7 @@ def test_failure_without_retry_evidence_never_invents_retry(kind: GuidanceKind) 
 
     assert state.primary_intent.intent_id is GuidanceIntentId.TASK_OPEN_ACTIVITY
     assert GuidanceIntentId.TASK_RETRY not in {item.intent_id for item in state.recovery_intents}
-    assert "不会显示虚假的重试动作" in state.detail_lines[0]
+    assert not state.detail_lines
 
 
 @pytest.mark.parametrize("kind", [GuidanceKind.UNTRANSLATED, GuidanceKind.REVIEW_PENDING, GuidanceKind.PUBLISH_PENDING])

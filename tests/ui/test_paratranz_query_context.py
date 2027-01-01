@@ -88,7 +88,8 @@ def test_current_file_filter_failure_offers_a_safe_retry(view, layout_app, monke
         box = QApplication.activeModalWidget()
         try:
             assert isinstance(box, QMessageBox)
-            assert "synthetic file failure" in box.text()
+            assert "synthetic file failure" not in box.text()
+            assert "文件列表加载失败" in box.text()
             assert "重试" in box.text()
             assert box.defaultButton() is box.button(QMessageBox.StandardButton.Cancel)
             seen.append(True)
@@ -157,6 +158,9 @@ def test_pending_and_failed_query_clears_old_rows_and_can_retry(view):
     worker = widget._workers[-1]
     worker.exception.emit(RuntimeError("synthetic timeout"))
     assert "synthetic timeout" in widget._query_status.message
+    assert "synthetic timeout" not in widget._query_status.text()
+    assert "synthetic timeout" not in widget._query_status.toolTip()
+    assert "synthetic timeout" not in widget._query_status.accessibleDescription()
     assert not notices
     widget._query_btn.click()
     worker.exception.emit(RuntimeError("late timeout"))

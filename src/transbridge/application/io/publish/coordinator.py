@@ -11,6 +11,7 @@ import secrets
 
 from transbridge.application.contracts import OperationOutcome
 from transbridge.application.io.contracts import WriteRequest
+from transbridge.application.io.export_log import export_event, record_replace_error
 from transbridge.application.io.plugin_publication_source import plugin_source_scope, retire_plugin_parsers
 from transbridge.application.security.paths import PathAuthorizationPolicy
 
@@ -130,6 +131,12 @@ class PublishCoordinator:
         commit_guard: PublishCommitGuard,
     ) -> PublishResult:
         render_result = renderer.render(request, staged.path)
+        export_event(
+            "render",
+            target=staged.target_path,
+            outcome=render_result.outcome.value,
+            codes=[item.code for item in render_result.diagnostics],
+        )
         retire_plugin_parsers()
         if render_result.outcome is OperationOutcome.CANCELLED or _cancelled(request):
             return _cancelled_result(staged.target_path)
@@ -142,6 +149,13 @@ class PublishCoordinator:
             )
         self._filesystem.fsync_file(staged.path)
         validation = validator.validate(request, staged.path)
+        export_event(
+            "validation",
+            target=staged.target_path,
+            code=validation.code,
+            valid=validation.valid,
+            count=validation.entry_count,
+        )
         if not validation.valid:
             return _failed(
                 staged.target_path,
@@ -183,18 +197,45 @@ class PublishCoordinator:
         if _cancelled(request):
             return _cancelled_result(staged.target_path, validation, backup_path)
 
+        replace_started = False
+
         def replace_validated_artifact() -> None:
+            nonlocal replace_started
             # Overwrite authorizes the observed file, never a later external edit.
             if (
                 self._filesystem.canonicalize(target.path) != staged.target_path
                 or self._filesystem.fingerprint(staged.target_path) != current
             ):
                 raise FileExistsError("publish target changed before atomic replace")
-            self._filesystem.atomic_replace(staged.path, staged.target_path)
+            try:
+                replace_started = True
+                self._filesystem.atomic_replace(staged.path, staged.target_path)
+            except Exception as exc:
+                record_replace_error(target.path, staged.target_path, exc)
+                raise
+            export_event("replace", target=staged.target_path, existed=current.exists)
 
         try:
             decision = commit_guard.commit(staged.run_id, replace_validated_artifact)
-        except FileExistsError:
+        except Exception as exc:
+            if replace_started:
+                # Even an identical target does not prove a failed rename. The
+                # validated stage must still be present to allow another attempt.
+                try:
+                    stage_intact = self._filesystem.fingerprint(staged.path) == staged_fingerprint
+                except OSError as check_error:
+                    export_event("stage_check_error", target=staged.target_path, error=type(check_error).__name__)
+                    stage_intact = False
+                if not stage_intact:
+                    return _failed(
+                        staged.target_path,
+                        "PUBLISH_RESULT_UNKNOWN",
+                        f"could not confirm atomic replace ({type(exc).__name__})",
+                        validation=validation,
+                        backup_path=backup_path,
+                    )
+            if not isinstance(exc, FileExistsError):
+                raise
             return _failed(
                 staged.target_path,
                 "TARGET_FINGERPRINT_CONFLICT",
@@ -245,11 +286,13 @@ class PublishCoordinator:
         mode = current.mode if current.mode is not None else 0o600
         try:
             self._filesystem.copy_exclusive(path, backup_path, mode=mode)
-        except Exception:
+            if self._filesystem.fingerprint(backup_path).sha256 != current.sha256:
+                self._filesystem.remove(backup_path, missing_ok=True)
+                raise OSError("backup verification failed")
+        except Exception as exc:
+            export_event("backup", target=path, backup=backup_path, verified=False, error=type(exc).__name__)
             raise
-        if self._filesystem.fingerprint(backup_path).sha256 != current.sha256:
-            self._filesystem.remove(backup_path, missing_ok=True)
-            raise OSError("backup verification failed")
+        export_event("backup", target=path, backup=backup_path, verified=True)
         return backup_path
 
 

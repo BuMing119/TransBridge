@@ -9,11 +9,13 @@ from pathlib import Path
 from PyQt6.QtCore import Qt
 
 from transbridge.application.io.open_translation_file import (
+    OpenFileError,
     apply_open_file_dictionary,
     prepare_open_file,
     register_opened_source,
 )
 from transbridge.application.projects.dictionary_apply import automatic_dictionary_library
+from transbridge.application.projects.import_log import begin_import, record_source
 from transbridge.application.projects.provisioning_models import PreparedSourceHydration
 from transbridge.ui.projection_types import CollectionSlot
 from transbridge.ui.source_hydration import slot_from_hydration, source_slot_key
@@ -109,6 +111,13 @@ class OpenFileCoordinator:
             project_id, variant_id = identity or (None, None)
             runtime_context = replace(runtime_context, project_id=project_id, variant_id=variant_id)
         commands = context.project_commands
+        log = begin_import(
+            "打开文件",
+            (*options.source_paths, options.translation_path),
+            authority,
+            runtime_context,
+            replace_existing=options.replace_existing,
+        )
 
         def prepare():
             encodings = effective_text_encodings(
@@ -128,6 +137,7 @@ class OpenFileCoordinator:
                     failures.append("工程版本或内容已变化，其余文件未打开。")
                     break
                 try:
+                    log.event("read", source=str(path))
                     opened = prepare_open_file(
                         path,
                         options,
@@ -141,13 +151,14 @@ class OpenFileCoordinator:
                         **read_options,
                     )
                     if self._host.context is not context:
-                        raise ValueError("工程版本或内容已变化，文件未添加。")
+                        raise OpenFileError("工程版本或内容已变化，文件未添加。")
                     hydration = opened.source.hydration
                     if authority is not None:
                         hydration, expected = register_opened_source(commands, opened, runtime_context, expected)
+                    record_source(log, path, hydration, expected)
                     key = source_slot_key(hydration)
                     if key in seen or authority is None and key in context.slots:
-                        raise ValueError("该翻译来源已打开，请使用导入译文或管理已有内容。")
+                        raise OpenFileError("该翻译来源已打开，请使用导入译文或管理已有内容。")
                     source = OpenedSourceView(key, hydration, opened.strings_lookup, options.strings_lang, opened.note)
                     try:
                         source.prepare_slot()
@@ -158,8 +169,9 @@ class OpenFileCoordinator:
                     sources.append(source)
                     seen.add(key)
                 except Exception as exc:  # noqa: BLE001 - retain per-file failure and let independent files continue
+                    log.event("source_error", source=str(path), error=type(exc).__name__)
                     logger.exception("Opening translation source failed: %s", path)
-                    failures.append(f"{Path(path).name}：{exc}")
+                    failures.append(f"{Path(path).name}：{_open_error_reason(exc)}")
             return _OpenResult(tuple(sources), tuple(failures), expected)
 
         def release_view():
@@ -170,6 +182,7 @@ class OpenFileCoordinator:
                 context.finish_project_open(token)
 
         def done(result):
+            log.close("partial" if result.failures and result.sources else "failed" if result.failures else "completed")
             if installer is not None and result.sources:
                 self._install_sources(context, result, installer, view_token, release_view)
                 return
@@ -184,7 +197,8 @@ class OpenFileCoordinator:
             self._show_result(result)
 
         def failed(message):
-            self._host.show_message(f"打开文件失败：{message}", error=True)
+            log.close("failed")
+            self._host.show_message("打开文件未完成，请先核对当前工程中的文件。", error=True)
 
         def finished():
             release_view()
@@ -208,7 +222,6 @@ class OpenFileCoordinator:
 
     def _install_sources(self, context, result, installer, view_token=None, release_view=None):
         identity = result.authority[0]
-        error = "工作台暂未同步到提交后的工程版本。"
         installed = False
         try:
             try:
@@ -218,16 +231,15 @@ class OpenFileCoordinator:
             finally:
                 if release_view is not None:
                     release_view()
-        except Exception as exc:
+        except Exception:
             logger.exception("Failed to install registered source views")
-            error = str(exc)
             installed = False
         if installed and not context.project_view_failed:
             self._show_result(result)
         elif self._host.context is context and context.active_version_identity == identity:
             context.project_view_failed = True
             self._host.show_message(
-                "\n".join((f"来源已登记，工作台刷新待重试：{error}", *result.failures)),
+                "\n".join(("文件已添加，工作台刷新待重试。", *result.failures)),
                 error=True,
                 retry=lambda: self._install_sources(context, result, installer),
                 retry_label="重试刷新工作台",
@@ -241,3 +253,18 @@ class OpenFileCoordinator:
         if result.failures and result.sources:
             message = "部分文件已打开，其余文件未添加。"
         self._host.show_message("\n".join((message, *notes, *result.failures)), error=bool(result.failures))
+
+
+def _open_error_reason(error: Exception) -> str:
+    if isinstance(error, OpenFileError):
+        codes = {item.code for item in error.diagnostics}
+        if "PROJECT_SOURCE_NAME_DUPLICATE" in codes:
+            return "工程中已有同名文件。要替换旧版，请选择“更新源文件…”。"
+        if codes.intersection({"ACTIVE_PROJECT_REVISION_CHANGED", "ACTIVE_VARIANT_REVISION_CHANGED"}):
+            return "当前翻译版本已变化，请核对后重新打开文件。"
+        return error.reason
+    if isinstance(error, FileNotFoundError):
+        return "找不到文件，请检查文件位置。"
+    if isinstance(error, PermissionError):
+        return "文件无法访问，请检查权限或占用情况。"
+    return "无法打开，请核对文件和译文格式。"

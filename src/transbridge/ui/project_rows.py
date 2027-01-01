@@ -74,7 +74,7 @@ class ProjectRowsCollection:
 
     def capture_migration_rows(self):
         """Freeze the reader now and validate its storage token again at publication."""
-        from transbridge.application.io.migration_target import TARGET_CHANGED
+        from transbridge.application.io.migration_target import MigrationTargetChanged
         from transbridge.persistence.project_store.format import ProjectStorageConflict
 
         entries, token = iter(self), self.token
@@ -83,7 +83,7 @@ class ProjectRowsCollection:
             try:
                 yield from entries
             except ProjectStorageConflict as exc:
-                raise RuntimeError(TARGET_CHANGED) from exc
+                raise MigrationTargetChanged() from exc
 
         def current():
             return self.token == token and self.reader.store.read_token(token.variant_id) == token

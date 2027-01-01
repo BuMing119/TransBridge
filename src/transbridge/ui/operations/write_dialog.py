@@ -5,18 +5,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QSignalBlocker, Qt, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (
     QDialogButtonBox,
     QFileDialog,
     QHBoxLayout,
     QLabel,
-    QMessageBox,
     QPushButton,
     QSizePolicy,
     QWidget,
 )
 
+from transbridge.application.io.export_log import record_overwrite_stop
 from transbridge.application.io.native_write import directory_output_filename
 from transbridge.application.preflight.sources import existing_reference
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
@@ -25,6 +25,7 @@ from transbridge.ui.text_encoding import TEXT_FORMATS
 from .execution_dialog import ExecutionPlanDialog
 from .export_format_combo import ExportFormatComboBox
 from .preflight_view import PreflightCheckStatus
+from .write_actions import add_write_actions, confirm_overwrite, needs_result_view, requires_overwrite
 from .write_destinations import DIRECTORY, ORIGINAL
 from .write_json_export import FORMAT_NAMES
 from .write_scheme_fields import configure_scheme_fields
@@ -50,6 +51,10 @@ class WritePlanDialog(ExecutionPlanDialog):
         self._overwrite = None
         self._save_original_button = None
         self._automatic_export = False
+        self._approved_targets = None
+        self._write_actions = []
+        self._action_context = None
+        self._retry_only = False
         self._legacy_plugin_target = False
         source = getattr(getattr(_context, "active_slot", None), "source_snapshot", None)
         self._source_reference = source.source.uri if source is not None else ""
@@ -61,6 +66,8 @@ class WritePlanDialog(ExecutionPlanDialog):
         if parent is not None:
             self.setWindowModality(Qt.WindowModality.WindowModal)
         self.setWindowTitle("导出文件")
+        self.setAccessibleName("导出文件")
+        self.setAccessibleDescription("选择输出格式和保存位置后导出文件")
         self.setMinimumWidth(580)
         self._fields_group.setTitle("导出选项")
         self._source_label = QLabel(self)
@@ -77,8 +84,8 @@ class WritePlanDialog(ExecutionPlanDialog):
         )
         self._preflight_button.hide()
         self._edit_button.hide()
-        self._confirm_button.setText("导出文件")
-        self._confirm_button.setAccessibleName("导出文件")
+        self._confirm_button.setText("导出")
+        self._confirm_button.setAccessibleName("导出")
         self._confirm_button.setEnabled(True)
         ComponentStyle.apply_state(self._confirm_button, SemanticState.PRIMARY)
         footer = self.layout().itemAt(self.layout().count() - 1).layout()
@@ -98,6 +105,18 @@ class WritePlanDialog(ExecutionPlanDialog):
         self._encoding_label.setAccessibleName("本次导出的文本编码")
         self._options_scroll, self._feedback = install_write_layout(self)
         self._sync_encoding_label()
+
+    def bind_write_actions(self, facade, ref, owner):
+        self._action_context = (facade, ref, owner)
+
+    def start_retry(self):
+        self._retry_only = True
+        self.setWindowTitle("重试失败的文件")
+        self._source_label.setText(self._plan.scope_summary + "\n" + self._plan.target)
+        self._fields_group.hide()
+        self._confirm_button.setText("重试失败的文件")
+        self._confirm_button.setAccessibleName("重试失败的文件")
+        self._confirm()
 
     def render_plan(self, plan) -> None:
         self._rendering = True
@@ -373,6 +392,11 @@ class WritePlanDialog(ExecutionPlanDialog):
     def set_preflight_running(self, running: bool) -> None:
         if running:
             self._transfer_summary.hide()
+            for action in self._write_actions:
+                action.hide()
+                action.deleteLater()
+            self._write_actions.clear()
+            self._fields_group.setVisible(not self._retry_only)
         super().set_preflight_running(running)
         if not running and self._automatic_export:
             # Worker completion releases the preflight lease. Submitting from
@@ -398,12 +422,15 @@ class WritePlanDialog(ExecutionPlanDialog):
 
     def _sync_controls(self):
         super()._sync_controls()
+        if self._execution_running:
+            self._automatic_export = False
         self._confirm_button.setEnabled(not self._execution_running and not self._preflight_running)
         self._preflight_button.hide()
         self._edit_button.hide()
 
     def _confirm(self):
-        if self._execution_running or self._preflight_running:
+        awaiting_submit = self._automatic_export and self._preflight is not None
+        if self._execution_running or self._preflight_running or awaiting_submit:
             return
         if self._preflight is not None and self._preflight.ready:
             # A still-current result may also be supplied by an existing host.
@@ -420,24 +447,23 @@ class WritePlanDialog(ExecutionPlanDialog):
         result = self._preflight
         if result is None:
             return
-        overwrite = any(
-            "OVERWRITE" in item.check_id and item.status is not PreflightCheckStatus.PASSED for item in result.checks
-        )
-        blocked = any(
-            item.status is PreflightCheckStatus.BLOCKED and "OVERWRITE" not in item.check_id for item in result.checks
-        )
-        if overwrite and not blocked and self._overwrite is not None and not self._overwrite.isChecked():
-            answer = QMessageBox.question(
-                self,
-                "文件已存在",
-                "输出位置存在同名文件。是否覆盖？覆盖前会创建备份。",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No,
-            )
-            if answer == QMessageBox.StandardButton.Yes:
+        approved, self._approved_targets = self._approved_targets, None
+        if approved is not None and approved != result.target_fingerprints:
+            record_overwrite_stop(result, target_changed=True)
+            self.render_preflight_error("目标文件已变化，未导出。请核对输出位置后重新导出并确认替换。")
+            return
+        if requires_overwrite(result) and self._overwrite is not None and not self._overwrite.isChecked():
+            if confirm_overwrite(self, result):
                 self._overwrite.setChecked(True)
+                self._approved_targets = result.target_fingerprints
                 self._confirm()
                 return
+            record_overwrite_stop(result, target_changed=False)
+            self.render_preflight_error("已取消替换，未导出文件。可选择其他输出位置。")
+            return
+        if self._overwrite is not None:
+            with QSignalBlocker(self._overwrite):
+                self._overwrite.setChecked(False)
         if result.ready:
             super()._confirm()
         else:
@@ -446,11 +472,14 @@ class WritePlanDialog(ExecutionPlanDialog):
 
     def render_preflight_error(self, message):
         self._automatic_export = False
+        self._approved_targets = None
+        self._clear_overwrite()
+        for editor in self._field_edits.values():
+            editor.setEnabled(True)
         super().render_preflight_error(message)
         self._sync_controls()
 
     def _set_status(self, text, status, semantic):
-        text = text.replace("如需重试，请重新运行预检", "如需重试，请再次点击导出文件")
         super()._set_status(text, status, semantic)
         self._checks_scroll.horizontalScrollBar().setValue(0)
         self._feedback.show_status(True)
@@ -458,4 +487,11 @@ class WritePlanDialog(ExecutionPlanDialog):
     def render_execution(self, activity, result) -> None:
         if self._execution_running and activity.is_terminal:
             self._transfer_summary.hide()
+            if result is not None and self._action_context is not None:
+                self._write_actions = add_write_actions(self.findChild(QDialogButtonBox), result, *self._action_context)
+                if self._plan.is_batch or needs_result_view(result):
+                    self._confirm_button.hide()
+                    self._options_scroll.hide()
+                    self._feedback.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+                self._details_button.setText("查看原因" if result.diagnostics else "查看详情")
         super().render_execution(activity, result)

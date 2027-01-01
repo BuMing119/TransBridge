@@ -9,6 +9,7 @@ import hashlib
 from itertools import batched
 import json
 from pathlib import PurePosixPath
+import re
 from threading import BoundedSemaphore, Event, Lock
 from time import monotonic
 
@@ -19,6 +20,8 @@ from transbridge.application.file_upload import FileWriteResult
 from transbridge.application.file_upload_diff import IncompleteUploadSnapshot
 from transbridge.application.file_upload_renames import PartialRenameError
 from transbridge.application.ports.paratranz import ExternalServiceCategory, ExternalServiceError
+from transbridge.application.security.diagnostic_logging import diagnostic_credentials
+from transbridge.application.sync_log.scope import event, failure, observe, step
 
 from .api.paratranz_files_api import ParatranzFilesAPI
 from .api.paratranz_strings_api import ParatranzStringsAPI
@@ -71,6 +74,7 @@ class RequestBudget:
 
 _SHARED_BUDGET = RequestBudget()
 _STRING_EDIT_ITEM_LIMIT = 1000
+_TRANSFER_ROUTE = re.compile(r"/projects/\d+/(?:files(?:/\d+(?:/translation)?)?|strings)")
 
 
 class FilePublicationGateway(ParatranzFilesAPI, ParatranzStringsAPI):
@@ -94,6 +98,9 @@ class FilePublicationGateway(ParatranzFilesAPI, ParatranzStringsAPI):
         self.max_workers = min(5, self._budget.max_concurrent) if self._session_factory is not None else 1
         self.admission = None
         self.on_global_failure = None
+
+    def diagnostic_context(self):
+        return diagnostic_credentials(self.config.token or "")
 
     def fork(self, *, admission=None, on_global_failure=None):
         """One independently owned HTTP session per file task, sharing account limits."""
@@ -121,8 +128,11 @@ class FilePublicationGateway(ParatranzFilesAPI, ParatranzStringsAPI):
                     try:
                         # Admission owns cancellation before sending. A confirmed
                         # in-flight response must survive a late cancellation.
-                        result = super()._request(method, endpoint, cancellation=None, **kwargs)
+                        with step(method=method, attempt=attempt + 1):
+                            result = super()._request(method, endpoint, cancellation=None, **kwargs)
                     except ExternalServiceError as exc:
+                        if _TRANSFER_ROUTE.fullmatch(endpoint):
+                            event("http_error", method=method, endpoint=endpoint, attempt=attempt + 1, **failure(exc))
                         _log_response(method, endpoint, attempt, queued, started, error=exc)
                         if exc.status != 429:
                             if exc.status in {401, 403} and self.on_global_failure is not None:
@@ -170,6 +180,11 @@ class FilePublicationGateway(ParatranzFilesAPI, ParatranzStringsAPI):
                     )
                 raise
         raise RuntimeError("unreachable rate-limit retry state")
+
+    def _decode_response(self, response, **options):
+        result = super()._decode_response(response, **options)
+        _service_result(options["endpoint"], response.status_code, result)
+        return result
 
     def inventory(self, project_id):
         files = _complete_files(self.list_files(project_id))
@@ -246,7 +261,8 @@ class FilePublicationGateway(ParatranzFilesAPI, ParatranzStringsAPI):
             while pending:
                 part = pending.popleft()
                 try:
-                    result = self.batch_strings(project_id, "edit", items=list(part))
+                    with step(rename_ids=[item["id"] for item in part]):
+                        result = self.batch_strings(project_id, "edit", items=list(part))
                 except ExternalServiceError as exc:
                     if exc.status != 413 or len(part) < 2:
                         raise
@@ -266,6 +282,28 @@ class FilePublicationGateway(ParatranzFilesAPI, ParatranzStringsAPI):
             if confirmed:
                 raise PartialRenameError(confirmed, exc) from exc
             raise
+
+
+@observe
+def _service_result(endpoint, status, result):
+    """Keep write acknowledgements only. The reader logs the selected files' consumed rows."""
+    if not _TRANSFER_ROUTE.fullmatch(endpoint):
+        return
+    fields = {}
+    if endpoint.endswith("/strings") and isinstance(result, list):
+        fields["returned_ids"] = [value for value in result if type(value) is int]
+    if isinstance(result, Mapping):
+        for key in ("file", "revision"):
+            item = result.get(key, result if key == "file" else None)
+            if isinstance(item, Mapping):
+                fields[key] = {
+                    field: item[field]
+                    for field in ("id", "projectId", "fileId", "insert", "update", "delete", "total")
+                    if type(item.get(field)) is int
+                }
+        if result.get("status") in ("hashMatched", "unchanged", "empty"):
+            fields["status"] = result["status"]
+    event("http_result", endpoint=endpoint, http_status=status, **fields)
 
 
 def _log_response(method, endpoint, attempt, queued, started, *, result=None, error=None):

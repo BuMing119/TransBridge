@@ -9,6 +9,7 @@ from PyQt6.QtCore import QEvent
 from PyQt6.QtWidgets import QApplication
 import pytest
 
+from tests.entry_mutations import update_entries
 from tests.ui.tools.ai_runtime_support import ai_task_runtime
 from transbridge.application.io.identity import EntryKey, SourceNamespace
 from transbridge.application.translation.task_scope import SourceTask
@@ -292,7 +293,7 @@ def test_session_construction_failure_releases_controller_and_keeps_window_open(
     launch.start()
     assert not launch.controller.is_running and not launch.progress
     assert not launch.events and not launch.activities
-    assert launch.messages == [("AI 任务未启动", "来源在启动期间被移除")]
+    assert launch.messages == [("AI 任务未启动", "无法准备任务输入。请核对工程位置和所选来源。")]
     request = launch.controller.begin("translate", launch.config, [_task("retry").entries[0]])
     assert launch.controller.accepts(request.run_id)
     launch.controller.close()
@@ -318,7 +319,7 @@ def test_project_directory_lookup_failure_keeps_configuration_and_releases_run(l
     launch.window._task_project_directory_provider = Mock(side_effect=RuntimeError("项目位置不可用"))
     launch.start()
     assert not launch.progress and not launch.controller.is_running
-    assert launch.messages == [("AI 任务未启动", "项目位置不可用")]
+    assert launch.messages == [("AI 任务未启动", "无法准备任务输入。请核对工程位置和所选来源。")]
     assert not any(event[0] == "window-close" for event in launch.events)
 
 
@@ -329,7 +330,7 @@ def test_activity_construction_failure_releases_run_guard(launch):
     launch.controller.create_activity = create_activity
     launch.start()
     assert not launch.controller.is_running and not launch.progress
-    assert launch.messages == [("AI 任务未启动", "活动中心不可用")]
+    assert launch.messages == [("AI 任务未启动", "无法启动 AI 任务。请核对工程版本和模型设置。")]
 
 
 def test_source_projection_failure_is_presented_before_run_is_created(launch):
@@ -338,7 +339,7 @@ def test_source_projection_failure_is_presented_before_run_is_created(launch):
 
     launch.window._task_sources = sources
     launch.start()
-    assert launch.messages == [("AI 任务未启动", "来源已变化")]
+    assert launch.messages == [("AI 任务未启动", "无法准备任务输入。请核对工程位置和所选来源。")]
     assert not launch.controller.is_running and not launch.progress
 
 
@@ -352,7 +353,7 @@ def test_progress_preparation_failure_terminates_progress_without_closing_config
     assert not launch.controller.is_running and not progress.running
     assert progress.closed
     assert not any(event[0] == "window-close" for event in launch.events)
-    assert launch.messages == [("AI 任务未启动", "执行前快照不可用")]
+    assert launch.messages == [("AI 任务未启动", "无法启动 AI 任务。请核对工程版本和模型设置。")]
 
 
 def test_mixed_preflight_preserves_each_sources_actual_stage_presence(launch):
@@ -388,7 +389,7 @@ def test_progress_constructor_failure_closes_created_remote_client(launch, monke
     launch.start()
     assert client.closed
     assert not launch.controller.is_running
-    assert launch.messages == [("AI 任务未启动", "进度窗口创建失败")]
+    assert launch.messages == [("AI 任务未启动", "无法启动 AI 任务。请核对工程版本和模型设置。")]
 
 
 @pytest.mark.parametrize("still_busy", [False, True])
@@ -496,8 +497,7 @@ def test_empty_recovery_finishes_before_any_preflight_or_run_creation(launch, tm
     binding.release()
     binding.record.pop("recovery_contract")  # Preserve the historical proofreading completion behavior.
     for slot in restored._ctx.slots.values():
-        for entry in slot.collection:
-            entry.stage = 9
+        update_entries(slot.collection, ((entry, {"stage": 9}) for entry in slot.collection))
     launch.window._ctx = restored._ctx
     launch.window._recovery_selection = restored._recovery_selection
     launch.window._view_port = restored._view_port

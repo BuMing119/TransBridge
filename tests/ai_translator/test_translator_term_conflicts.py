@@ -80,8 +80,12 @@ class _TermManager:
         self.match_snapshots: list[tuple[tuple[str, ...], dict[str, str]]] = []
         self.canonical_translation = "最新权威译法"
 
-    def load_all(self) -> None:
+    def close(self) -> None:
         pass
+
+    def load_all(self, **kwargs) -> None:
+        if observer := kwargs.get("observer"):
+            observer(self)
 
     def get_load_log(self):
         return ()

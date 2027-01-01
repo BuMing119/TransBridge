@@ -70,7 +70,8 @@ class StartCenterController:
         if (close_cancelled := getattr(host, "close_cancelled", None)) is not None:
             close_cancelled.connect(self.refresh_directory)
         if host.project_commands is None or host.runtime_context is None:
-            view.set_creation_available(False, "建项服务不可用")
+            logger.error("Project creation requires project commands and a request context")
+            view.set_creation_available(False, "当前无法新建工程。")
             return
         self.guided_project = GuidedProjectCoordinator(
             host.project_commands,
@@ -173,12 +174,11 @@ class StartCenterController:
     def _open_recent_in_new_window(self, path: str) -> None:
         try:
             started = self._project_window_launcher(path)
-        except Exception as exc:  # noqa: BLE001 - process adapters can fail at the OS boundary
+        except Exception:  # noqa: BLE001 - process adapters can fail at the OS boundary
             logger.exception("Failed to launch a Project in a detached GUI process")
-            self._host.show_message(f"PROJECT_WINDOW_LAUNCH_FAILED: {exc}")
-            return
+            started = False
         if not started:
-            self._host.show_message("PROJECT_WINDOW_LAUNCH_FAILED: 操作系统未能启动新窗口。")
+            self._host.show_message("无法在新窗口打开工程。可以在当前窗口选择“打开已有工程…”。")
             return
         self._host.show_message("已请求在新窗口打开工程。")
 
@@ -219,7 +219,7 @@ class StartCenterController:
 
     def _source_selection_draft(self) -> GuidedProjectDraftState | None:
         if self.guided_project is None:
-            self._host.show_message("PROJECT_PROVISIONING_UNAVAILABLE: 建项服务不可用。")
+            self._host.show_message("当前无法新建工程。")
             return None
         state = self.guided_project.state
         return None if state.in_flight else state
@@ -228,12 +228,12 @@ class StartCenterController:
         state = self._source_selection_draft()
         if state is None:
             return
-        title = "添加来源文件（可多选）" if append else "选择来源文件（可多选）"
+        title = "添加插件（可多选）" if append else "选择来源文件（可多选）"
         if incompatible:
-            title = "不安全导入（可多选）"
+            title = "导入其他格式（可多选）"
         paths, selected_filter = QFileDialog.getOpenFileNames(
             self._host,
-            title,
+            self._view.gettext(title),
             "",
             INCOMPATIBLE_SOURCE_FILTER if incompatible else PLUGIN_SOURCE_FILTER,
         )
@@ -263,11 +263,12 @@ class StartCenterController:
             return
         allowed = is_incompatible_source if incompatible else is_plugin_source
         if not all(allowed(path) for path in paths):
-            self._host.show_message(
-                "不安全导入仅支持非插件来源文件，如 EET、SST、XML、JSON 或 Strings。"
+            reason = (
+                "请选择 EET、SST、XML、JSON 或 Strings 文件。插件请用“添加插件…”。"
                 if incompatible
-                else "常规来源仅支持 ESP、ESM、ESL 插件。其他受支持的格式请在创建工程表单中使用“不安全导入”。"
+                else "这里只能选择 ESP、ESM、ESL 插件。其他文件请在创建工程页选择“导入其他格式…”。"
             )
+            self._host.show_message(self._view.gettext(reason))
             return
         if incompatible and not self._confirm_incompatible_sources():
             return
@@ -286,15 +287,16 @@ class StartCenterController:
         yes, no = QMessageBox.StandardButton.Yes, QMessageBox.StandardButton.No
         dialog = QMessageBox(
             QMessageBox.Icon.Warning,
-            "不安全导入",
-            "非插件文件缺少完整的插件结构。作为工程来源导入后，任务与对话树、直接写回插件等多项功能"
-            "对这些来源不可用，其他功能也可能受文件格式限制。建议优先使用 ESP、ESM、ESL。\n\n"
-            "如果只想导入已有译文，请使用建项表单中的“同时导入已有译文”。是否继续？",
+            self._view.gettext("导入其他格式"),
+            self._view.gettext(
+                "这些文件缺少完整的插件结构，无法查看任务与对话树或直接写回插件，其他功能也可能受格式限制。"
+                "建议优先选择 ESP、ESM、ESL 插件。\n\n如果只想补充译文，请勾选“同时导入已有译文”。是否继续？"
+            ),
             yes | no,
             self._view,
         )
-        dialog.button(yes).setText("继续导入")
-        dialog.button(no).setText("取消")
+        dialog.button(yes).setText(self._view.gettext("继续导入"))
+        dialog.button(no).setText(self._view.gettext("取消"))
         dialog.setDefaultButton(no)
         dialog.setEscapeButton(no)
         try:
@@ -304,7 +306,7 @@ class StartCenterController:
 
     def _begin_project(self, paths: tuple[str, ...], *, source_format_hint: str | None = None) -> None:
         if self.guided_project is None:
-            self._host.show_message("PROJECT_PROVISIONING_UNAVAILABLE: 建项服务不可用。")
+            self._host.show_message("当前无法新建工程。")
             return
         self._leave_landing()
         self.guided_project.begin_sources(paths, source_format_hint=source_format_hint)
@@ -327,7 +329,10 @@ class StartCenterController:
             paths = (path,) if path else ()
         else:
             paths, selected_filter = QFileDialog.getOpenFileNames(
-                self._host, "选择已有译文（可多选）", state.translation_path or "", TRANSLATION_FILE_FILTER
+                self._host,
+                self._view.gettext("选择已有译文（可多选）"),
+                state.translation_path or "",
+                TRANSLATION_FILE_FILTER,
             )
             hint = FILE_FILTER_HINTS.get(selected_filter)
         if paths:

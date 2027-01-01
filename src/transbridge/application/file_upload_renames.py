@@ -9,6 +9,8 @@ from transbridge.application.categorized_upload.models import CategorizedFile
 from transbridge.application.file_upload import FileReceipt, FileUploadReceipt
 from transbridge.application.file_upload_stop import UploadStop
 from transbridge.application.ports.paratranz import ExternalServiceCategory, ExternalServiceError
+from transbridge.application.sync_log.scope import event
+from transbridge.application.sync_log.upload import write_attempt
 
 
 class PartialRenameError(ExternalServiceError):
@@ -47,7 +49,9 @@ class PendingFileRenames:
             if len({item["id"] for item in items}) != len(items):
                 raise ValueError("多个文件申领同一云端词条 ID，无法批量更新排序码。")
             attempted = True
-            port.rename_keys(project_id, items)
+            with write_attempt("rename", items, paths=[row.path for row in pending]):
+                port.rename_keys(project_id, items)
+                event("write_result", status="confirmed")
         except Exception as exc:
             log_failure("file_upload_batch_rename", exc, project_id=project_id)
             confirmed = getattr(exc, "confirmed_ids", frozenset())

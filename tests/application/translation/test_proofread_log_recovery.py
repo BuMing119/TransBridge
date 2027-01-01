@@ -54,3 +54,26 @@ def test_incomplete_request_is_reported(tmp_path):
     report = recover_proofread_logs(tmp_path)
     assert report["counts"]["unreadable_calls"] == 1
     assert report["entries"] == []
+
+
+def test_truncated_last_event_keeps_prior_complete_calls_available(tmp_path):
+    from transbridge.application.local_logs import shutdown_logs, start_group
+
+    group = start_group("translation", "校对", root=tmp_path)
+    directory = group.directory
+    write_log(directory, 1, ["您好 {name}"])
+    channel = directory / "proofread_call_001.log"
+    text = channel.read_text(encoding="utf-8")
+    messages = json.loads(text.splitlines()[3])
+    call_id = "a" * 32
+    group.request(call_id, {"model": "model", "input": messages})
+    channel.write_text(
+        text.replace("max_tokens=0\n" + text.splitlines()[3], f"[REQUEST ID] {call_id}"), encoding="utf-8"
+    )
+    group.close("interrupted", files=[channel.name])
+    shutdown_logs()
+    with (directory / "events.jsonl").open("a", encoding="utf-8") as file:
+        file.write('{"kind":"request"')
+    report = recover_proofread_logs(directory)
+    assert report["entries"][0]["candidate"] == "您好 {name}"
+    assert report["counts"]["incomplete_request_log"] == 1

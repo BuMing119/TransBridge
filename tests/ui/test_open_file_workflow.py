@@ -149,7 +149,8 @@ def test_open_file_uses_source_filename_with_custom_display_name(project, host, 
     assert len(project.ctx.slots) == 2
     assert project.ctx.slots[original_slot.source_id].source_snapshot.sha256 == original_slot.source_snapshot.sha256
     assert next(iter(project.ctx.active_slot.collection)).original == "New source"
-    assert "PROJECT_SOURCE_NAME_DUPLICATE" in host.messages[-1]
+    assert "PROJECT_SOURCE_NAME_DUPLICATE" not in host.messages[-1]
+    assert "同名文件" in host.messages[-1]
     assert "更新源文件" in host.messages[-1]
     assert not project.ctx.project_opening and not project.ctx.project_view_failed
 

@@ -239,7 +239,7 @@ class FilesTab(QWidget):
         w = ApiWorker(ParaTranzOperation(config, _fetch))
         w.result.connect(_on_done)
         w.error.connect(
-            lambda e: QMessageBox.warning(self, "加载失败", f"{e}\n\n点击“刷新”重试。") if self._gen == gen else None
+            lambda e: QMessageBox.warning(self, "加载失败", f"{e}\n可用“刷新”重新加载。") if self._gen == gen else None
         )
         w.start()
         self._workers.append(w)
@@ -322,7 +322,9 @@ class FilesTab(QWidget):
         for btn in (self._upload_btn, self._reupload_btn, self._import_btn, self._download_btn, self._delete_btn):
             btn.setEnabled(enabled)
 
-    def _run_file_op(self, fn, *, progress_msg: str, success_msg: str, error_title: str, on_success=None):
+    def _run_file_op(
+        self, fn, *, progress_msg: str, success_msg: str, error_title: str, write_target="", on_success=None
+    ):
         self._operation_gen += 1
         operation_gen = self._operation_gen
         self._show_progress(progress_msg)
@@ -345,7 +347,7 @@ class FilesTab(QWidget):
             if self._operation_gen == operation_gen:
                 self._hide_progress()
 
-        w = ApiWorker(ParaTranzOperation(self._ctx.config, fn, _auth_failed))
+        w = ApiWorker(ParaTranzOperation(self._ctx.config, fn, _auth_failed, write_target=write_target))
         w.result.connect(_on_done)
         w.error.connect(_on_error)
         w.start()
@@ -366,7 +368,8 @@ class FilesTab(QWidget):
             _upload,
             progress_msg="正在上传文件…",
             success_msg="文件已上传",
-            error_title="上传失败",
+            error_title="上传文件",
+            write_target="文件是否已上传",
             on_success=lambda _: self.load_files(),
         )
 
@@ -389,7 +392,8 @@ class FilesTab(QWidget):
             _reupload,
             progress_msg="正在更新原文…",
             success_msg="原文已更新",
-            error_title="更新失败",
+            error_title="更新原文",
+            write_target="原文是否已更新",
             on_success=lambda _: self.load_files(),
         )
 
@@ -412,7 +416,8 @@ class FilesTab(QWidget):
             _import,
             progress_msg="正在导入译文…",
             success_msg="译文已导入",
-            error_title="导入失败",
+            error_title="导入译文",
+            write_target="译文是否已导入",
             on_success=lambda _: self.load_files(),
         )
 
@@ -467,6 +472,7 @@ class FilesTab(QWidget):
             _delete,
             progress_msg="正在删除文件…",
             success_msg="文件已删除",
-            error_title="删除失败",
+            error_title="删除文件",
+            write_target="文件是否已删除",
             on_success=lambda _: self.load_files(),
         )

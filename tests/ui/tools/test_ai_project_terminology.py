@@ -156,6 +156,12 @@ def test_published_summary_uses_run_snapshot_counts_and_does_not_read_on_ui_thre
 def test_empty_unpublished_and_failed_states_are_distinct(ui, snapshot, expected):
     _window, panel, _controller = ui(_Context(_Factory(snapshot)))
     _wait(lambda: expected in panel.status_label.text())
+    for message in (
+        panel.status_label.text(),
+        panel.status_label.toolTip(),
+        panel.status_label.accessibleDescription(),
+    ):
+        assert "详情" not in message and "请刷新" not in message and "存储无法读取" not in message
     if expected != "有效术语 0 条":
         assert panel.version_label.full_text == ""
     assert panel.open_button.isEnabled()
@@ -167,7 +173,8 @@ def test_missing_project_or_service_does_not_claim_terms_are_loaded(ui, no_proje
     if no_project:
         context.active_version_identity = None
     _window, panel, _controller = ui(context)
-    assert ("未关联" if no_project else "未接入") in panel.status_label.text()
+    assert ("未关联" if no_project else "下方术语来源") in panel.status_label.text()
+    assert "未接入" not in panel.status_label.text()
     assert panel.open_button.isEnabled() is not no_project
 
 

@@ -1,6 +1,8 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Program defaults for newly created projects and standalone file operations."""
 
+import logging
+
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
@@ -20,8 +22,9 @@ class TextEncodingSettingsPage(QWidget):
         layout.addWidget(scope)
         try:
             self._loaded = repository.load()
-        except (OSError, RuntimeError, ValueError) as exc:
-            error = QLabel(f"无法读取默认文本编码：{exc}。请检查配置后重新打开设置。", self)
+        except (OSError, RuntimeError, ValueError):
+            logging.getLogger(__name__).exception("Could not read default encodings")
+            error = QLabel("无法读取默认文本编码。请检查配置后重新打开设置。", self)
             error.setTextFormat(Qt.TextFormat.PlainText)
             error.setWordWrap(True)
             layout.addWidget(error)

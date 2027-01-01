@@ -22,12 +22,40 @@ from transbridge.converter.translation_entry import (
     TranslationEntry,
 )
 from transbridge.ui.dialogue.models import STAGE_ROLE, DialogueTableModel, RecordFieldsModel
+from transbridge.ui.dialogue.record_browser import RecordBrowser
 from transbridge.ui.dialogue.table_delegate import ContextTableStageDelegate
 from transbridge.ui.dialogue.view import DialogueEditorView
 from transbridge.ui.foundation.builtins import create_builtin_registry
 from transbridge.ui.foundation.theme_service import ThemePreference, ThemeService
 
 _APP = QApplication.instance() or QApplication([])
+
+
+def test_record_browser_failure_keeps_selected_entry_and_offers_retry(monkeypatch):
+    from transbridge.ui.workers import ApiWorker
+
+    view = DialogueEditorView()
+    workers, messages = [], []
+    browser = RecordBrowser(view, workers)
+    entry = dialogue_entry("QUST")
+    record = SimpleNamespace(signature="QUST", form_id="00000020")
+    collection = SimpleNamespace(collection_revision=1)
+    monkeypatch.setattr(ApiWorker, "start", lambda _worker: None)
+    monkeypatch.setattr(view, "show_message", lambda message, *, error: messages.append((message, error)))
+    try:
+        browser.present(collection, entry, record, None)
+        assert browser.pending
+        worker = workers[0]
+        worker.error.emit("internal detail")
+        worker.finished.emit()
+        assert browser.present(collection, entry, record, None) == (entry.identity,)
+        assert not browser.pending and not workers
+        message, error = messages[-1]
+        assert error and "重新打开词条" in message and "internal detail" not in message
+    finally:
+        view.close()
+        view.deleteLater()
+        _APP.processEvents()
 
 
 def test_record_fields_keep_repeated_field_occurrences_and_exact_identities():

@@ -10,7 +10,7 @@ from PyQt6.QtWidgets import QMessageBox
 
 from transbridge.converter.translation_entry import STAGE_HIDDEN, STAGE_LABELS, STAGE_LOCKED, STAGE_REVIEWED
 from transbridge.paratranz.api.paratranz_strings_api import ParatranzStringsAPI
-from transbridge.ui.workers import ApiWorker, ParaTranzRequestConnection
+from transbridge.ui.workers import ApiWorker, ParaTranzOperation, ParaTranzRequestConnection
 
 from .string_dialogs import _BatchStageDialog
 
@@ -140,13 +140,13 @@ class StringStageActions(QObject):
             with closing(ParatranzStringsAPI(token=snapshot.token, config=snapshot)) as api:
                 return api.batch_strings(project_id, "update", ids, stage=stage)
 
-        worker = ApiWorker(update, route_http_errors=False)
+        worker = ApiWorker(ParaTranzOperation(config, update, lambda _: self._release(operation)))
         worker.result.connect(complete)
         worker.error.connect(lambda error: complete(None, error))
         try:
             self._start_worker(worker)
-        except RuntimeError as exc:
-            complete(None, str(exc))
+        except RuntimeError:
+            complete(None, "未能启动更新，所选词条尚未提交。")
 
     def _release(self, operation):
         if self._active is operation:

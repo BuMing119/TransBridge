@@ -6,14 +6,15 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from PyQt6.QtWidgets import QMessageBox, QWidget
+from PyQt6.QtWidgets import QWidget
 
 from transbridge.application.io.identity import EntryKey
 from transbridge.application.workbench_edits import changed_entry_states, stage_edit
 from transbridge.converter.translation_entry import TranslationEntry
-from transbridge.persistence.v2.ids import ProjectId, VariantId, VariantRef
 from transbridge.ui.context import AppContext
+from transbridge.ui.project_rows import ProjectRowsCollection
 from transbridge.ui.workbench.entry_action_scope import resolve_entry_action_scope
+from transbridge.ui.workbench.entry_state_commit import EntryStateCommit
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,59 +37,55 @@ class TranslationStageAction:
         parent: QWidget,
     ) -> None:
         scope = resolve_entry_action_scope(clicked_entry, entries, selected_ids)
-        changes = [(entry, edit) for entry in scope if (edit := stage_edit(entry.snapshot(), stage)).changed]
-        self._edits = tuple(edit for _, edit in changes)
-        self._changes = tuple(TranslationStageChange(entry, edit.before.stage) for entry, edit in changes)
+        self._changes = {
+            entry.identity: (entry, edit) for entry in scope if (edit := stage_edit(entry.snapshot(), stage)).changed
+        }
         self._context = context
-        self._stage = stage
-        self._parent = parent
-        self._version_identity = context.active_version_identity
-        self._source_key = context.active_key
+        self._commit = EntryStateCommit(context, parent)
         self._collection = context.collection
-        self._project_revision = context.project_revision
-        self._variant_revision = context.variant_revision
+
+    def _entries_unchanged(self) -> bool:
+        if isinstance(self._collection, ProjectRowsCollection):
+            # A row outside the preview could otherwise trigger one SQLite read per key.
+            projection = self._context.entry_projection(self._changes)
+            return all(projection.matches(edit.before, entry) for entry, edit in self._changes.values())
+        return self._collection is not None and all(
+            self._collection.snapshot(key) == edit.before for key, (_, edit) in self._changes.items()
+        )
+
+    def commit(self) -> bool:
+        """Publish the batch once. Projection subscribers update their own rows."""
+        if not self._changes:
+            return False
+        return self._commit.apply(
+            changed_entry_states(edit for _, edit in self._changes.values()),
+            entries_unchanged=self._entries_unchanged,
+            title="翻译状态修改失败",
+            unchanged="当前显示的翻译状态未改变。",
+        )
 
     def run(self) -> tuple[TranslationStageChange, ...]:
-        """Apply the captured stage changes only after the authoritative commit succeeds."""
+        """Return the committed rows for callers needing a synchronous diff."""
+        return self.current_changes() if self.commit() else ()
 
-        if not self._changes:
+    def current_changes(self, *, keys: Iterable[EntryKey] | None = None) -> tuple[TranslationStageChange, ...]:
+        """Resolve new entries only if the caller needs them before its next refresh."""
+        collection = self._context.collection
+        if collection is None:
             return ()
-        context = self._context
-        if (
-            context.active_version_identity != self._version_identity
-            or context.active_key != self._source_key
-            or context.collection is None
-            or context.collection is not self._collection
-            or any(
-                (current := context.collection.get(edit.before.entry_key)) is None or current.snapshot() != edit.before
-                for edit in self._edits
-            )
-        ):
-            QMessageBox.warning(self._parent, "翻译状态未修改", "翻译内容已变化，请重新选择词条后再试。")
-            return ()
-        commands = context.project_commands
-        runtime = context.runtime_context
-        if commands is None or runtime is None or self._version_identity is None:
-            QMessageBox.warning(
-                self._parent, "翻译状态修改失败", "工程写入服务不可用，状态未改变。请重新打开工程后再试。"
-            )
-            return ()
-        project_id, variant_id = self._version_identity
-        result = commands.replace_entry_states(
-            changed_entry_states(self._edits),
-            runtime,
-            expected_project_revision=self._project_revision,
-            expected_variant_revision=self._variant_revision,
-            expected_variant_ref=VariantRef(VariantId(variant_id), ProjectId(project_id)),
+        changes = self._changes if keys is None else {key: self._changes[key] for key in keys if key in self._changes}
+        if isinstance(collection, ProjectRowsCollection):
+            if collection is not self._collection:
+                return ()
+            projection = self._context.entry_projection(changes)
+            current = (projection.entry(entry) for entry, _ in changes.values())
+        else:
+            current = (collection.get(key) for key in changes)
+        return tuple(
+            TranslationStageChange(entry, edit.before.stage)
+            for entry, (_, edit) in zip(current, changes.values(), strict=True)
+            if entry is not None
         )
-        if not result.is_success:
-            detail = result.diagnostics[0].message if result.diagnostics else "工程提交失败"
-            QMessageBox.warning(self._parent, "翻译状态修改失败", f"{detail}\n\n状态未改变，请刷新后重试。")
-            return ()
-
-        for change in self._changes:
-            change.entry.stage = self._stage
-        return self._changes
 
 
 __all__ = ["TranslationStageAction", "TranslationStageChange"]

@@ -20,7 +20,7 @@ from transbridge.ui.foundation.adapters import DomainBrushes, ThemeSubscription,
 from transbridge.ui.foundation.components.review import literal_tooltip
 from transbridge.ui.foundation.theme_service import ThemeSnapshot
 
-from ..workers import ApiWorker
+from ..workers import ApiWorker, ParaTranzOperation
 from ._strings_common import _KEY_ROLE, _STAGE_LABELS, STAGE_ROLE
 from .string_detail_panels import apply_detail_stage_badge, build_edit_panel, build_nav_panel
 from .string_dialog_lifecycle import StringDialogLifecycle
@@ -313,10 +313,10 @@ class StringDetailDialog(QDialog):
             self._busy = False
             self._restore_filters()
             self._apply_nav_filter()
-            self._page_lbl.setText(f"第 {self._page} 页（加载失败，可重试）")
+            self._page_lbl.setText(f"第 {self._page} 页（加载失败）")
             self._page_lbl.setToolTip(error)
 
-        w = ApiWorker(_fetch, route_http_errors=False)
+        w = ApiWorker(ParaTranzOperation(config, _fetch, _on_error))
         w.result.connect(_on_done)
         w.error.connect(_on_error)
         w.start()
@@ -360,13 +360,16 @@ class StringDetailDialog(QDialog):
                 self.strings_updated.emit()
                 QMessageBox.information(self, "成功", "保存成功")
 
-        def _on_error(e):
+        def release(_):
             self._busy = False
             self._update_controls()
             self._save_btn.setText("保存")
-            QMessageBox.critical(self, "保存失败", e)
 
-        w = ApiWorker(_do, route_http_errors=False)
+        def _on_error(e):
+            release(e)
+            QMessageBox.warning(self, "保存词条", e)
+
+        w = ApiWorker(ParaTranzOperation(config, _do, release, write_target="词条是否已保存"))
         w.result.connect(_on_done)
         w.error.connect(_on_error)
         w.start()
@@ -424,14 +427,17 @@ class StringDetailDialog(QDialog):
             self.strings_updated.emit()
             QMessageBox.information(self, "成功", f"保存成功，已同步 {len(ids)} 条词条")
 
-        def _on_error(e):
+        def release(_):
             self._busy = False
             self._update_controls()
             self._save_btn.setText("保存")
             self._apply_nav_filter()
-            QMessageBox.warning(self, "同步失败", f"当前词条已保存成功，但批量同步失败：\n{e}")
 
-        w = ApiWorker(_sync, route_http_errors=False)
+        def _on_error(e):
+            release(e)
+            QMessageBox.warning(self, "批量同步", f"当前词条已保存，其他词条未能全部确认。\n{e}")
+
+        w = ApiWorker(ParaTranzOperation(config, _sync, release, write_target="其他词条是否全部同步"))
         w.result.connect(_on_done)
         w.error.connect(_on_error)
         w.start()

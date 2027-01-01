@@ -42,6 +42,7 @@ class TaskFeedback:
         self._batch_size = min(batch_size, 100)
         self._lock = RLock()
         self._states = OrderedDict()
+        self._pending_request = None
         self._logs = deque()
         self._attention = OrderedDict()
         self._omitted = None
@@ -67,7 +68,11 @@ class TaskFeedback:
 
     def request_state(self, snapshot) -> None:
         with self._lock:
-            self._state(("request",), snapshot, "")
+            if self._closed or self._request_state is None:
+                return
+            # One task-wide snapshot shares delivery order, not the sources' eviction budget.
+            self._sequence += 1
+            self._pending_request = (self._sequence, "request", self._request_state, snapshot)
 
     def log(self, source: str, text: str) -> None:
         # Discard per-entry translations/technical payloads before they become
@@ -159,6 +164,7 @@ class TaskFeedback:
         pending = sorted(
             (
                 *self._states.values(),
+                *((self._pending_request,) if self._pending_request is not None else ()),
                 *self._logs,
                 *self._attention.values(),
                 *self._barriers,
@@ -201,6 +207,10 @@ class TaskFeedback:
                 self._barriers.popleft()
                 flush_logs()
                 deliveries.append((key, payload))
+            elif kind == "request":
+                self._pending_request = None
+                flush_logs()
+                deliveries.append((key, (payload,)))
             else:
                 if self._states.get(key) != item:
                     continue
@@ -208,9 +218,6 @@ class TaskFeedback:
                 flush_logs()
                 if kind == "progress":
                     deliveries.append((self._progress, payload))
-                elif kind == "request":
-                    if self._request_state is not None:
-                        deliveries.append((self._request_state, (payload,)))
                 else:
                     deliveries.append((self._project_progress, (payload,)))
         flush_logs()

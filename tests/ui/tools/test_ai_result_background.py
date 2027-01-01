@@ -83,17 +83,52 @@ def test_version_change_after_commit_keeps_applied_evidence_and_reports_error(qa
     finally:
         release.set()
         _wait_reports(qapp, window)
-    assert window.run.state == "failed" and "活动版本已变化" in window.status.text()
+    assert window.run.state == "failed" and "已确认合并结果" in window.status.text()
+    assert "原工程版本" in window.status.text()
+    assert window.run.blocked and not window.run.can_apply_success
+    assert "已应用 2 条" in window.run.completion.current_notice()["text"]
+    window.run.apply_results()
+    assert session.commits == 1
     assert len(window.run.entries.applied_keys) == 2
     assert TaskHistoryStore(session.history_dir).load(window.request.run_id)["applied"]
 
 
-def test_missing_merge_receipt_cannot_mark_requested_results_applied(qapp, make_window, monkeypatch):
+@pytest.mark.parametrize("failure", ["missing", "projection"])
+def test_missing_merge_receipt_cannot_mark_requested_results_applied(qapp, make_window, monkeypatch, failure):
     window, session, _ = make_window()
-    monkeypatch.setattr(session, "apply_entries_async", lambda _keys, **callbacks: callbacks["on_success"](None))
+    calls = []
+
+    def missing(keys, **callbacks):
+        calls.append(keys)
+        callbacks["on_success"](None)
+
+    def projection(*_):
+        raise RuntimeError("private diagnostic")
+
+    if failure == "missing":
+        monkeypatch.setattr(session, "apply_entries_async", missing)
+    else:
+        monkeypatch.setattr(task_result_flow, "prepare_merge_receipt", projection)
     worker = _start(window, session)
     worker.publish(tuple(SourceOutcome(task) for task in session.tasks))
     _wait_reports(qapp, window)
     assert not window.run.entries.applied_keys
-    assert window.run.can_apply_success
-    assert "合入未返回有效回执" in window.run.status
+    assert window.run.blocked and window.run.runtime_binding.is_failed
+    assert not window.run.can_apply_success and not window.run.can_retry
+    assert "无法确认译文是否已合并" in window.run.status
+    assert "private diagnostic" not in window.run.status
+    notice = window.run.completion.current_notice()
+    assert notice["title"] == "合并结果待核对" and "待合入" not in notice["text"]
+    window.run.apply_results()
+    window.run.retry()
+    window.run.cancel()
+    assert window.run.state == "failed" and window.run.worker is None
+    assert len(calls) + session.commits == 1
+    assert not window.preview_button.isEnabled() and not window.retry_button.isEnabled()
+    window._open_report()
+    report = window._dialogs[-1]
+    _wait_until(lambda: not report._projecting)
+    assert "无法确认译文是否已合并" in report.project_status.text()
+    window._open_merge_review()
+    assert window._dialogs[-1] is report
+    report.close()

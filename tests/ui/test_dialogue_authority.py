@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import QApplication, QWidget
 import pytest
 
 from tests.dialogue_support import dialogue_entries
-from transbridge.application.contracts import OperationResult, RequestContext
+from transbridge.application.contracts import DomainError, ErrorCategory, OperationResult, RequestContext
 from transbridge.application.io.identity import EntryKey, SourceNamespace
 from transbridge.application.projections import ProjectionSnapshot, ProjectionStore
 from transbridge.application.projects.gui_facade import GuiProjectCommandFacade
@@ -197,7 +197,24 @@ def test_missing_service_does_not_fall_back_to_legacy_mutation(authority, monkey
     draft = EntryDraft.capture(context, context.collection.get(target.identity))
     draft.text = "no service"
     monkeypatch.setattr(context, "_project_commands", None)
-    assert "不可用" in draft.commit(context, projection=store)
+    assert draft.commit(context, projection=store) == "暂时无法将修改应用到工程，草稿已保留。"
+    assert aggregate.snapshot().revision == 0
+
+
+@pytest.mark.parametrize(
+    ("code", "action"), [("UNKNOWN_WRITE_ERROR", "未能应用"), ("PERMISSION_DENIED", "检查文件夹权限")]
+)
+def test_failed_dialogue_commit_keeps_draft_and_logs_diagnostic(authority, monkeypatch, caplog, code, action):
+    context, store, aggregate, _, target, _ = authority
+    draft = EntryDraft.capture(context, context.collection.get(target.identity))
+    draft.text = "保留这段草稿"
+    result = OperationResult.failed(DomainError(ErrorCategory.CONFLICT, code, "private write detail"))
+    monkeypatch.setattr(context.project_commands, "replace_entry_states", lambda *_args, **_kwargs: result)
+
+    message = draft.commit(context, projection=store)
+    assert action in message and "草稿已保留" in message
+    assert "private write detail" not in message and "private write detail" in caplog.text
+    assert draft.text == "保留这段草稿" and context.collection.get(target.identity).translation == ""
     assert aggregate.snapshot().revision == 0
 
 

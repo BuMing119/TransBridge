@@ -21,7 +21,7 @@ from tests.ui.fixtures.project_runtime import (
     write_legacy_project_package,
     write_project_package,
 )
-from transbridge.application.contracts import Diagnostic, RequestContext
+from transbridge.application.contracts import Diagnostic, DomainError, ErrorCategory, OperationResult, RequestContext
 from transbridge.application.projections import ProjectionSnapshot, ProjectionStore
 from transbridge.application.projects import ProjectCatalogEntry, ProjectCatalogSnapshot, ProjectProvisioningRequest
 from transbridge.bootstrap.persistence import build_persistence_v2_services
@@ -69,7 +69,7 @@ def host_for(root):
         })
     )
     host.messages = []
-    host.show_message = host.messages.append
+    host.show_message = lambda message, **_: host.messages.append(message)
 
     def start(fn, *, message, on_result=None, **_kwargs):
         result = fn()
@@ -85,6 +85,21 @@ def host_for(root):
         open_project_path=lambda path: services.current_project_opener.open_path(path, host.runtime_context)
     )
     return host, services
+
+
+def test_manual_snapshot_write_failure_suggests_checking_storage(qapp, tmp_path, monkeypatch, caplog):
+    host, _ = host_for(tmp_path)
+    assert host.project_commands.create_project(ProjectProvisioningRequest("工程"), host.runtime_context).is_success
+    qapp.processEvents()
+    warnings = []
+    failure = OperationResult.failed(DomainError(ErrorCategory.INTERNAL, "SNAPSHOT_SAVE_FAILED", "raw disk error"))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *_args: ("备份", True))
+    monkeypatch.setattr(QMessageBox, "warning", lambda _host, _title, text: warnings.append(text))
+    monkeypatch.setattr(host.project_commands, "save_snapshot", lambda *_args: failure)
+    assert ProjectTransferCoordinator(host).save_snapshot()
+    assert len(warnings) == 1
+    assert all(term in warnings[0] for term in ("历史还原点列表", "写入权限", "可用空间"))
+    assert "raw disk error" not in warnings[0] and "raw disk error" in caplog.text
 
 
 def test_v2_ui_snapshots_and_archive_roundtrip_without_legacy_setters(qapp, tmp_path, monkeypatch):
@@ -174,19 +189,59 @@ def test_project_picker_hides_normal_status_and_displays_catalog_feedback(qapp, 
             picker._populate(ProjectCatalogSnapshot())
             assert "尚无本地工程。" in picker._status.text()
         else:
-            diagnostics = (Diagnostic("CATALOG_PARTIAL", "部分工程暂不可用"),) if state == "diagnostic" else ()
+            diagnostics = (Diagnostic("CATALOG_PARTIAL", "private data path"),) if state == "diagnostic" else ()
             picker._populate(ProjectCatalogSnapshot((project,), diagnostics))
             assert picker.projects.count() == 1
             assert picker.projects.property("tbTaskList")
             assert picker.projects.item(0).toolTip() == f"{project.name}\n{project.path}"
             if diagnostics:
-                assert picker._status.text() == diagnostics[0].message
+                assert "部分工程" in picker._status.text()
+                assert diagnostics[0].message not in picker._status.text()
             else:
                 assert picker._status.isHidden()
                 assert picker._status.text() == ""
-                picker._load_failed("目录不可读")
-                assert "无法读取本地工程列表。目录不可读" in picker._status.text()
+                picker._load_failed("OSError: private data path")
+                assert "无法读取本地工程列表" in picker._status.text()
+                assert "private data path" not in picker._status.text()
         assert picker._status.isVisible()
+    finally:
+        picker.close()
+
+
+def test_unavailable_catalog_entry_keeps_the_name_but_hides_unreviewed_reasons(qapp):
+    picker = ProjectPickerDialog(None, None, "")
+    try:
+        entry = ProjectCatalogEntry("id", "我的工程", "project.sqlite3", False, False, "private storage error")
+        diagnostic = Diagnostic("PROJECT_CATALOG_RECORD_UNAVAILABLE", "private database detail")
+        picker._populate(ProjectCatalogSnapshot((entry,), (diagnostic, diagnostic)))
+        row = picker.projects.item(0)
+        assert row.text() == "我的工程 · 暂时无法打开"
+        assert "private" not in row.toolTip() and "private" not in picker._status.text()
+        assert picker._status.text().count("部分工程无法读取") == 1
+        picker.projects.setCurrentRow(0)
+        assert not picker.open_button.isEnabled()
+    finally:
+        picker.close()
+
+
+@pytest.mark.parametrize("has_catalog", [False, True])
+def test_picker_load_failure_keeps_alternate_routes_without_exception_text(qapp, has_catalog, caplog):
+    def unreadable():
+        raise OSError("private catalog detail")
+
+    catalog = SimpleNamespace(list_projects=unreadable) if has_catalog else None
+    picker = ProjectPickerDialog(catalog, None, "")
+    try:
+        deadline = monotonic() + 5
+        while get_api_worker_registry().busy and monotonic() < deadline:
+            QTest.qWait(1)
+        assert not get_api_worker_registry().busy
+        message = picker._status.text()
+        assert "无法读取本地工程列表" in message and "导入工程包" in message and "更多选项" in message
+        assert "服务" not in message and "private catalog detail" not in message
+        assert not picker.open_button.isEnabled()
+        if has_catalog:
+            assert "private catalog detail" in caplog.text
     finally:
         picker.close()
 
@@ -266,14 +321,16 @@ def test_legacy_package_refusal_preserves_active_project_and_original_bytes(qapp
         monkeypatch.setattr(QInputDialog, "getText", lambda *_args, **_kwargs: pytest.fail("unexpected name prompt"))
 
         with pytest.raises(UnsupportedProjectFormat, match="不支持的项目格式"):
-            ProjectTransferCoordinator(host).import_transbridge(str(package))
+            services.project_archive.inspect_import(str(package), host.runtime_context)
+        ProjectTransferCoordinator(host).import_transbridge(str(package))
 
         assert services.project_lifecycle.active is active
         assert services.project_catalog.list_projects() == catalog_before
         assert set((tmp_path / "target").rglob("*")) == paths_before
         assert existing_path.read_bytes() == existing_bytes
         assert package.read_bytes() == package_bytes
-        assert not host.messages
+        assert len(host.messages) == 1 and "无法读取工程包" in host.messages[0]
+        assert "Unsupported project format" not in host.messages[0]
     finally:
         host.close()
         services.close()
@@ -500,10 +557,9 @@ def test_main_window_startup_package_intent_does_not_restore_last_project(qapp, 
             if outcome == "import-later":
                 projects = window._start_center._project_list
                 assert "GUI project" in [projects.item(row).data(PROJECT_NAME_ROLE) for row in range(projects.count())]
-            if outcome == "failure":
-                assert "后台操作失败" in window._msg_label.toolTip()
-            if outcome == "legacy":
-                assert "不支持的项目格式" in window._msg_label.toolTip()
+            if outcome in {"legacy", "failure"}:
+                assert "无法读取工程包" in window._msg_label.toolTip()
+                assert "Unsupported project format" not in window._msg_label.toolTip()
     finally:
         if window is not None:
             window.close_pending = True

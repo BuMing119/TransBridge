@@ -51,8 +51,7 @@ class StartCenterDirectorySnapshot:
 def progress_error_message(error: Exception) -> str:
     if isinstance(error, ProjectStorageConflict):
         return "文件版本已变更，暂时无法读取进度。"
-    detail = str(error).strip()
-    return f"读取进度时出错：{detail}" if detail else "读取进度时出错。"
+    return "暂时无法读取翻译进度。"
 
 
 def read_start_center_directory(use_cases, context, collection=None) -> StartCenterDirectorySnapshot:
@@ -64,7 +63,9 @@ def read_start_center_directory(use_cases, context, collection=None) -> StartCen
             reader = use_cases.resolve("project_catalog")
             catalog = getattr(reader, "list_project_overviews", reader.list_projects)()
             projects = catalog.projects
-            diagnostics.extend(f"{item.code}: {item.message}" for item in catalog.diagnostics)
+            if catalog.diagnostics:
+                logger.warning("Project catalog diagnostics: %s", [item.code for item in catalog.diagnostics])
+                diagnostics.append("部分工程信息未能读取。")
     except Exception:
         logger.exception("Failed to read the start center project catalog")
         diagnostics.append("工程目录暂时不可用。")
@@ -83,7 +84,7 @@ def read_start_center_directory(use_cases, context, collection=None) -> StartCen
                     storage_key=item.storage_key,
                     title=item.display_name,
                     recoverable=item.recoverable,
-                    reason=item.reason_message or item.reason_code,
+                    reason=item.reason_message or "此任务无法继续。",
                     run_id=item.run_id,
                 )
                 for item in use_cases.resolve("task_recovery").list(actor)
@@ -145,7 +146,7 @@ class StartCenterDirectoryLoader:
             self._on_snapshot(revision, snapshot, collection, source_revision)
 
     def _failed(self, revision: int, error: str) -> None:
-        self._deliver(revision, StartCenterDirectorySnapshot(diagnostic=f"开始页目录暂时不可用：{error}"))
+        self._deliver(revision, StartCenterDirectorySnapshot(diagnostic="暂时无法列出本地工程。"))
 
     def _finished(self) -> None:
         self._worker = None

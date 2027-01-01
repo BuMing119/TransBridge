@@ -4,11 +4,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+import logging
 
 from PyQt6.QtWidgets import QMessageBox
 
 from transbridge.ui.workers import ApiWorker
 
+from .errors import OperationCompositionError
 from .plan_dialog import OperationPlanDialog
 from .plan_presenter import OperationPlanError, OperationPlanPresenter
 from .plan_view import OperationKind
@@ -17,6 +19,13 @@ OperationDraftFactory = Callable[[object, bool, Mapping[str, object]], object]
 OperationEditFactory = Callable[[object, tuple[tuple[str, str], ...]], object]
 OperationDiscardFactory = Callable[[object], None]
 OperationContextDialogFactory = Callable[[object, object, object | None], object]
+_logger = logging.getLogger(__name__)
+_CHECK_FAILURE = "无法检查文件，请核对来源、输出格式和保存位置。"
+
+
+def _failure(exc, fallback=_CHECK_FAILURE):
+    _logger.exception("未能准备文件操作")
+    return str(exc) if isinstance(exc, OperationCompositionError) else fallback
 
 
 class OperationPlanCoordinator:
@@ -56,16 +65,19 @@ class OperationPlanCoordinator:
     def begin_write(self, context, *, batch: bool = False, prepare_inputs=None, **values):
         return self._begin(OperationKind.WRITE, context, batch=batch, values=values, prepare_inputs=prepare_inputs)
 
+    def begin_retry(self, context, draft):
+        return self._begin(OperationKind.WRITE, context, batch=True, values={}, initial_draft=draft)
+
     def begin_fomod(self, context, *, batch: bool = False, parent=None, **values):
         return self._begin(OperationKind.FOMOD, context, batch=batch, values=values, parent=parent)
 
-    def _begin(self, kind, context, *, batch, values, parent=None, prepare_inputs=None):
+    def _begin(self, kind, context, *, batch, values, parent=None, prepare_inputs=None, initial_draft=None):
         parent = self._dialog_parent if parent is None else parent
         factory = self._draft_factories.get(kind)
         if factory is None:
             raise OperationPlanError("DRAFT_FACTORY_UNAVAILABLE", f"no draft factory is registered for {kind.value}")
         owner_id = self._owner_id(context)
-        draft_holder = [factory(context, batch, values)]
+        draft_holder = [initial_draft if initial_draft is not None else factory(context, batch, values)]
         plan = self._presenter.open(kind, draft_holder[0], owner_id=owner_id)
         context_dialog_factory = self._dialog_factories.get(kind)
         dialog = (
@@ -116,14 +128,14 @@ class OperationPlanCoordinator:
                 return
             try:
                 apply_edits(fields)
-            except (RuntimeError, TypeError, ValueError) as exc:
-                show_error("预检失败", str(exc))
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                show_error("文件检查失败", _failure(exc))
                 return
             if not bool(getattr(dialog, "requires_async_preflight", False)):
                 try:
                     dialog.render_preflight(self._presenter.preflight(plan.session_id, owner_id=owner_id))
-                except (RuntimeError, TypeError, ValueError) as exc:
-                    show_error("预检失败", str(exc))
+                except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                    show_error("文件检查失败", _failure(exc))
                 return
             preflight_generation += 1
             generation = preflight_generation
@@ -164,16 +176,16 @@ class OperationPlanCoordinator:
                         replacement = factory(prepared_context, batch, values)
                         self._discard_factories.get(kind, lambda _draft: None)(draft_holder[0])
                         draft_holder[0] = replacement
-                except (RuntimeError, TypeError, ValueError) as exc:
-                    unavailable(str(exc))
+                except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                    unavailable(_failure(exc))
                     return
                 unavailable(None)
                 check(fields)
 
             try:
                 prepare_inputs(dict(fields), ready, unavailable, lambda: not released, parent=dialog)
-            except (RuntimeError, TypeError, ValueError) as exc:
-                unavailable(str(exc))
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                unavailable(_failure(exc))
 
         def start_remote_preflight(generation: int) -> None:
             nonlocal in_flight_draft, pending_generation
@@ -192,9 +204,9 @@ class OperationPlanCoordinator:
                 if self._owned_windows.get(plan.session_id) is dialog and generation == preflight_generation:
                     dialog.render_preflight(result)
 
-            def on_error(message) -> None:
+            def on_error(_message) -> None:
                 if self._owned_windows.get(plan.session_id) is dialog and generation == preflight_generation:
-                    show_error("预检失败", str(message))
+                    show_error("文件检查失败", _CHECK_FAILURE)
 
             def on_finished() -> None:
                 nonlocal in_flight_draft
@@ -229,8 +241,8 @@ class OperationPlanCoordinator:
                 return
             try:
                 apply_edits(fields)
-            except (RuntimeError, TypeError, ValueError) as exc:
-                show_error("无法返回编辑", str(exc))
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                show_error("无法返回编辑", _failure(exc))
 
         def invalidate_confirmation() -> None:
             if not released and not execution_running:
@@ -247,11 +259,11 @@ class OperationPlanCoordinator:
                 running(True)
             try:
                 ref = self._presenter.confirm(plan.session_id, token, owner_id=owner_id, retain_session=retain_session)
-            except (RuntimeError, TypeError, ValueError) as exc:
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
                 if retain_session:
                     execution_running = False
                     running(False)
-                show_error("无法开始操作", str(exc))
+                show_error("无法开始操作", _failure(exc, "无法开始操作，请检查文件选项并核对最新任务结果。"))
                 return
             if retain_session:
                 self._execution_observer(ref, owner_id, dialog)

@@ -6,6 +6,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication, QListWidgetItem
 import pytest
 
+from transbridge.application.contracts import Diagnostic
 from transbridge.application.ports.paratranz import ParaTranzProject
 from transbridge.paratranz.project_catalog import ParaTranzProjectCatalog
 from transbridge.paratranz.service import ParaTranzService
@@ -158,5 +159,54 @@ def test_non_member_result_never_writes_binding(qapp, monkeypatch) -> None:
     assert service.closed is True
     assert context.bindings == []
     assert warnings and "不是所选项目的成员" in warnings[-1][2]
+    panel.deleteLater()
+    qapp.processEvents()
+
+
+@pytest.mark.parametrize("failure", [RuntimeError, ValueError, "UNKNOWN", "PERMISSION_DENIED"])
+def test_binding_failure_keeps_internal_diagnostics_out_of_dialog(qapp, monkeypatch, caplog, failure):
+    errors = []
+    monkeypatch.setattr(project_panel.QMessageBox, "critical", lambda *args: errors.append(args[-1]))
+    monkeypatch.setattr(project_panel.QMessageBox, "warning", lambda *args: errors.append(args[-1]))
+    panel, context, _service = _panel(monkeypatch, (ParaTranzProject(42, "Remote Member"),))
+
+    def failed(_binding):
+        if isinstance(failure, str):
+            return SimpleNamespace(is_success=False, diagnostics=(Diagnostic(failure, "internal detail"),))
+        raise failure("internal detail")
+
+    context.set_paratranz_binding = failed
+    panel._bind_selected_project()
+    _ControlledWorker.instances[-1].complete()
+    expected = "权限" if failure == "PERMISSION_DENIED" else "同步目标"
+    assert len(errors) == 1 and expected in errors[0] and "internal detail" not in errors[0]
+    assert "internal detail" in caplog.text
+    assert panel._list.isEnabled()
+    panel.deleteLater()
+    qapp.processEvents()
+
+
+def test_invalid_binding_settings_do_not_start_membership_check(qapp, monkeypatch, caplog):
+    warnings = []
+    monkeypatch.setattr(project_panel.QMessageBox, "warning", lambda *args: warnings.append(args[-1]))
+    panel, context, _service = _panel(monkeypatch, ())
+    context.config.base_url = ""
+    panel._bind_selected_project()
+    assert warnings == ["请检查 ParaTranz 连接设置后再选择同步目标。"]
+    assert "endpoint must not be empty" in caplog.text
+    assert not _ControlledWorker.instances and not context.bindings
+    panel.deleteLater()
+    qapp.processEvents()
+
+
+def test_binding_keeps_local_project_change_guidance_after_membership_check(qapp, monkeypatch):
+    warnings = []
+    monkeypatch.setattr(project_panel.QMessageBox, "warning", lambda *args: warnings.append(args[-1]))
+    panel, context, _service = _panel(monkeypatch, (ParaTranzProject(42, "Remote Member"),))
+    panel._bind_selected_project()
+    context.project_revision += 1
+    _ControlledWorker.instances[-1].complete()
+    assert warnings == ["当前本地工程在选择期间发生变化，请重新选择同步目标。"]
+    assert not context.bindings and panel._list.isEnabled()
     panel.deleteLater()
     qapp.processEvents()

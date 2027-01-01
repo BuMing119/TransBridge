@@ -203,7 +203,7 @@ def test_wrong_xml_format_is_reported_instead_of_registering_completed_migration
         assert all(not entry.translation for entry in slot.collection)
     assert not project.ctx.authoritative_projection_diverged()
     assert "迁移部分失败" in parsing.messages[-1]
-    expected_format_message = "内容不是 ESP-ESM Translator" if source == "eet" else "所选格式 xml.xt"
+    expected_format_message = "请检查 ESP-ESM Translator 文件" if source == "eet" else "请检查 xTranslator XML"
     assert expected_format_message in parsing.messages[-1]
 
 

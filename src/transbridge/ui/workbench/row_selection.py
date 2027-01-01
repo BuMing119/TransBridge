@@ -65,7 +65,7 @@ class WorkbenchRowSelection:
                 if alias_row >= 0 and alias_row != row:
                     raise ValueError("词条标识有歧义，请使用完整词条身份。")
             else:
-                entry = collection.get(key)
+                entry = collection.get(key, reject_ambiguous=True)
                 row = -1 if entry is None else table.row_for_identity(entry.identity)
             if row >= 0:
                 entry = table.entry_at_row(row)

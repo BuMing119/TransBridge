@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import replace
 import json
 import threading
 from types import SimpleNamespace
@@ -11,6 +10,7 @@ from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
 import pytest
 
+from tests.entry_mutations import update_entry
 from tests.ui import test_save_completion_state, test_worker_shutdown_registry
 from transbridge.application.projections.models import ProjectionSnapshot
 from transbridge.application.projections.store import ProjectionStore
@@ -69,8 +69,7 @@ class RecoveryContext(QObject):
 
     def edit(self):
         collection = self.slots["source-a"].collection
-        entry = next(iter(collection))
-        collection.add(replace(entry, translation="备份之后的新译文"), overwrite=True)
+        update_entry(collection, next(iter(collection)), translation="备份之后的新译文")
         self.dirty_changed.emit()
 
 
@@ -113,6 +112,9 @@ def test_recovery_prompt_defaults_to_return_and_does_not_export_without_consent(
 
     def reject(dialog):
         observed.append((dialog.defaultButton().text(), dialog.escapeButton().text()))
+        assert "原始文件" in dialog.informativeText()
+        assert "整个工程" in dialog.informativeText()
+        assert "元数据" not in dialog.informativeText()
         dialog.reject()
 
     monkeypatch.setattr(QMessageBox, "exec", reject)
@@ -139,8 +141,7 @@ def test_same_size_collection_update_invalidates_receipt_without_context_signal(
     recovery = SaveRecovery(context)
     assert recovery.accept(recovery.capture())
     collection = context.slots["source-a"].collection
-    entry = next(iter(collection))
-    collection.add(replace(entry, translation="后台更新"), overwrite=True)
+    update_entry(collection, next(iter(collection)), translation="后台更新")
     assert len(collection) == 1
     assert not recovery.verified
 
@@ -188,7 +189,8 @@ def test_recovery_error_keeps_dirty_data_and_window_open(host, monkeypatch, tmp_
     assert context.dirty and host.isVisible() and host.isEnabled()
     assert not host.close_ready and not destination.exists()
     context.close_projection.assert_not_called()
-    assert "disk full" in QMessageBox.warning.call_args.args[2]
+    assert "disk full" not in QMessageBox.warning.call_args.args[2]
+    assert "备份" in QMessageBox.warning.call_args.args[2]
 
 
 def test_edits_during_recovery_export_are_not_authorized_for_exit(host, monkeypatch, tmp_path):
@@ -317,13 +319,14 @@ def test_successful_save_with_new_edits_keeps_autosave_enabled(save_host):
 
 
 @pytest.mark.parametrize("failure", ["construct", "start"])
-def test_foreground_start_failure_cleans_up_and_delivers_error_callbacks(save_host, monkeypatch, failure):
+def test_foreground_start_failure_cleans_up_and_delivers_error_callbacks(save_host, monkeypatch, failure, caplog):
     host = save_host
     host._workbench.show_step2_progress = Mock()
     host._workbench.hide_step2_progress = Mock()
     host._workbench.setEnabled = Mock()
-    before_start, on_error, on_finished = Mock(), Mock(), Mock()
-    failing = Mock(side_effect=RuntimeError("thread unavailable"))
+    before_start, on_error, on_finished, on_result = Mock(), Mock(), Mock(), Mock()
+    cause = RuntimeError("thread unavailable")
+    failing = Mock(side_effect=cause)
     if failure == "construct":
         monkeypatch.setattr("transbridge.ui.main_window.ApiWorker", failing)
     else:
@@ -333,13 +336,18 @@ def test_foreground_start_failure_cleans_up_and_delivers_error_callbacks(save_ho
         lambda: None,
         message="test",
         before_start=before_start,
+        on_result=on_result,
         on_error=on_error,
         on_finished=on_finished,
     )
     before_start.assert_called_once()
+    on_result.assert_not_called()
     on_error.assert_called_once()
-    assert "thread unavailable" in on_error.call_args.args[0]
+    message = on_error.call_args.args[0]
+    assert "无法启动" in message and "重试" in message and str(cause) not in message
+    assert any(record.exc_info and record.exc_info[1] is cause for record in caplog.records)
     on_finished.assert_called_once()
+    assert host._ctx.dirty and not host.messages
     assert host._foreground_worker is None and not host._workers
     host._workbench.hide_step2_progress.assert_called_once()
     host._workbench.setEnabled.assert_called_with(True)
@@ -372,7 +380,7 @@ def test_save_worker_start_failure_preserves_dirty_and_completes_callback(save_h
     assert MainWindow.save_current_project_async(host, on_finished=callback)
     callback.assert_called_once_with(False)
     assert host._ctx.dirty and host._save_worker is None and not host._workers
-    assert "thread unavailable" in host.errors[0]
+    assert "thread unavailable" not in host.errors[0] and "重试" in host.errors[0]
 
 
 def test_recovery_worker_constructor_failure_keeps_window_and_dirty_state(host, monkeypatch, tmp_path):
@@ -382,4 +390,23 @@ def test_recovery_worker_constructor_failure_keeps_window_and_dirty_state(host, 
     _wait(lambda: not host.close_pending)
     assert host.isEnabled() and not host.close_ready and context.dirty
     context.close_projection.assert_not_called()
-    assert "thread unavailable" in QMessageBox.warning.call_args.args[2]
+    assert "thread unavailable" not in QMessageBox.warning.call_args.args[2]
+
+
+def test_close_rechecks_save_completion_even_after_worker_stopped(host):
+    host.save_worker = Mock(isRunning=lambda: False)
+    saved = Mock()
+    host.on_saved = saved
+    host.close()
+    _wait(lambda: saved.called)
+    assert not host.close_ready
+    host.save_worker = None
+    _wait(lambda: host.close_ready)
+
+
+def test_backup_receipt_expires_before_the_queued_projection_change_is_visible():
+    context = RecoveryContext()
+    recovery = SaveRecovery(context)
+    assert recovery.accept(recovery.capture())
+    context._project_projection.rebuild(ProjectionSnapshot("project", 4, 2, {"project_id": "project"}))
+    assert not recovery.verified

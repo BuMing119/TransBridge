@@ -9,9 +9,10 @@ import logging
 from PyQt6.QtCore import QObject, QTimer
 from PyQt6.QtWidgets import QMessageBox
 
-from transbridge.application.contracts import DiagnosticSeverity, DomainError, ErrorCategory, OperationResult
+from transbridge.application.contracts import DomainError, ErrorCategory, OperationResult
 from transbridge.application.projects import DirtyDecision
 from transbridge.application.projects.save_result import translations_were_saved
+from transbridge.ui.project_feedback import INCOMPLETE_SAVE_NOTICE, project_failure, project_warnings
 from transbridge.ui.project_view_binding import ProjectViewState, prepare_project_view
 from transbridge.ui.projection_consistency import PreparedProjectionConsistency
 from transbridge.ui.source_hydration import prepare_project_slots
@@ -25,6 +26,7 @@ class OpenedProjectView:
     result: object
     snapshot: object = None
     state: object = None
+    failure_hint: str = "无法打开工程，请检查工程文件。"
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +76,9 @@ class ProjectOpenOperation(QObject):
         request_context=None,
         source_token=None,
         view_token=None,
+        refresh_identity=None,
+        allow_reload=True,
+        prior_notes=(),
     ) -> bool:
         host = self.host
         if host.project_open_worker is not None or (
@@ -91,7 +96,12 @@ class ProjectOpenOperation(QObject):
         self.on_success = on_success
         self.on_failure = on_failure
         self.outcome = self.error = None
-        self._authority_committed = source_token is not None
+        self._authority_committed = source_token is not None or refresh_identity is not None
+        self._allow_reload = allow_reload
+        self._prior_notes = prior_notes
+        self._source_token = source_token
+        self._target = refresh_identity
+        self._execution_context = host.runtime_context if request_context is None else request_context
         self._refresh_projection = None
         self._save_warning = None
         self.token = None
@@ -111,12 +121,13 @@ class ProjectOpenOperation(QObject):
                 )
             )
             self.token = begin() if view_token is None else view_token
-        if source_token is not None:
+        if self._authority_committed:
             self._refresh_projection = projection
+            self._target = refresh_identity or host.context.active_version_identity
         self._set_enabled(False)
         self._progress(0, 0, "正在恢复更新后的来源视图…" if source_token else "正在校验并加载本地工程…")
-        execution_context = host.runtime_context if request_context is None else request_context
-        source_key = host.context.active_key if source_token is not None else None
+        execution_context = self._execution_context
+        source_key = host.context.active_key if self._authority_committed else None
 
         def run():
             if dirty_decision is DirtyDecision.SAVE:
@@ -125,15 +136,18 @@ class ProjectOpenOperation(QObject):
                 # save choice against navigation or edits before the worker runs.
                 saved = host.project_commands.save(execution_context, expected_active_signature=expected)
                 if not saved.is_success and not translations_were_saved(saved):
-                    return OpenedProjectView(saved)
+                    return OpenedProjectView(saved, failure_hint="当前工程未能保存，尚未切换。请先重试保存。")
                 if translations_were_saved(saved):
-                    self._save_warning = saved.diagnostics[0].message
+                    self._save_warning = INCOMPLETE_SAVE_NOTICE
             prepared = prepare()
             if not prepared.is_success or prepared.value is None:
                 return OpenedProjectView(prepared)
-            if source_token is not None:
+            if self._refresh_projection is not None:
+                recovery = getattr(prepared.value, "recovery", None)
+                if recovery is not None:
+                    return OpenedProjectView(OperationResult.completed({"recovery": recovery}))
                 return _prepare_replaced_source_view(
-                    prepared.value, projection, source_token, source_key, execution_context
+                    prepared.value, projection, self._target, source_token, source_key, execution_context
                 )
             worker.progress.emit(0, 0, "正在加载项目版本并准备工作台…")
             options = {"dirty_decision": dirty_decision}
@@ -152,6 +166,7 @@ class ProjectOpenOperation(QObject):
             if not opened.is_success or opened.value is None or opened.value.get("recovery") is not None:
                 return OpenedProjectView(opened)
             self._authority_committed = True
+            self._target = opened.value.get("project_id"), opened.value.get("variant_id")
             snapshot = None if projection is None else projection.snapshot()
             state = None
             if self.token is not None:
@@ -161,20 +176,62 @@ class ProjectOpenOperation(QObject):
                     state.consistency.acknowledge(snapshot, (slot for _, slot in payload.slots))
             return OpenedProjectView(opened, snapshot, state)
 
-        worker = ApiWorker(run, route_http_errors=False)
-        self.worker = host.project_open_worker = worker
-        worker.progress.connect(self._progress)
-        worker.result.connect(self._received)
-        worker.error.connect(self._failed)
-        worker.finished.connect(self._finished)
-        host.workers.append(worker)
         try:
+            worker = ApiWorker(run, route_http_errors=False)
+            self.worker = host.project_open_worker = worker
+            worker.progress.connect(self._progress)
+            worker.result.connect(self._received)
+            worker.error.connect(self._failed)
+            worker.finished.connect(self._finished)
+            host.workers.append(worker)
             worker.start()
         except Exception as exc:
             logger.exception("Could not start the project-open worker")
             self.error = str(exc)
             self._finished()
+            # Committed refreshes own their completion, including startup errors.
+            return self._authority_committed
+        return True
+
+    def refresh(self, identity, *, request_context, **options):
+        """Only read the committed catalogue. Never call save or switch again."""
+        if not identity or self.host.context.active_version_identity != identity:
             return False
+        opener = self.host.current_project_opener
+        return self.start(
+            lambda: opener.prepare_identity(*identity, request_context, paged=True),
+            dirty_decision=None,
+            request_context=request_context,
+            refresh_identity=identity,
+            **options,
+        )
+
+    def _reload(self, notes):
+        host, context = self.host, self.host.context
+        if (
+            not self._allow_reload
+            or not self._authority_committed
+            or getattr(host, "close_pending", False)
+            or not getattr(host.current_project_opener, "supports_paged_workbench", False)
+            or self._target != context.active_version_identity
+            or context.project_opening
+            or host.save_worker is not None
+            or getattr(host, "foreground_worker", None) is not None
+        ):
+            return False
+        logger.info("Reloading the committed project view once after installation failed")
+        # start() delivers its own failure if worker startup fails.
+        self.refresh(
+            self._target,
+            request_context=self._execution_context,
+            source_token=self._source_token,
+            allow_reload=False,
+            success_verb=self.success_verb,
+            show_error_dialog=self.show_error_dialog,
+            on_success=self.on_success,
+            on_failure=self.on_failure,
+            prior_notes=notes,
+        )
         return True
 
     def _set_enabled(self, enabled):
@@ -183,7 +240,7 @@ class ProjectOpenOperation(QObject):
             setter(enabled)
 
     def _progress(self, _current, _total, message):
-        if getattr(self.host, "close_pending", False):
+        if getattr(self.host, "close_pending", False) or self._superseded():
             return
         self.host.workbench.show_step2_progress(0, message)
         show = getattr(self.host, "show_project_open_progress", None)
@@ -196,32 +253,62 @@ class ProjectOpenOperation(QObject):
     def _failed(self, error):
         self.error = error
 
+    def _superseded(self):
+        generation = getattr(self.host.context, "project_open_generation", self.token)
+        return self.token is not None and generation != self.token
+
+    def _discard_superseded(self):
+        host, view = self.host, self.host.context
+        logger.info("Ignoring a superseded project-open result for generation %s", self.token)
+        if host.project_open_worker is self.worker:
+            host.project_open_worker = None
+        self.worker = self.token = self.outcome = None
+        if host.project_open_worker is not None or view.project_opening or getattr(host, "close_pending", False):
+            return
+        if not view.project_view_failed and (view.slots or not view.project_sources):
+            return
+        view.project_view_failed = True
+        self._set_enabled(False)
+        if (
+            self._allow_reload
+            and getattr(host.current_project_opener, "supports_paged_workbench", False)
+            and view.active_version_identity
+            and not view.dirty
+            and self.refresh(
+                view.active_version_identity,
+                request_context=host.runtime_context,
+                allow_reload=False,
+                success_verb=None,
+                show_error_dialog=False,
+            )
+        ):
+            return
+        host.workbench.hide_step2_progress()
+        host.show_message("无法显示当前工程。请核对未保存的修改后重新打开工程。")
+
     def _finished(self):
         worker = self.worker
+        if self._superseded() or self.host.project_open_worker is not worker:
+            self._discard_superseded()
+            return
         opened = None
         failure = None
         warnings = ()
         try:
             if self.error is not None:
-                failure = ("PROJECT_OPEN_FAILED", self.error)
+                logger.error("Project open worker failed: %s", self.error)
+                failure = ("PROJECT_OPEN_FAILED", "未能打开工程。请检查工程文件后重试。")
             elif self.outcome is None:
                 failure = ("PROJECT_OPEN_FAILED", "项目加载未返回结果，请重试。")
             else:
                 bundle = self.outcome
                 result = bundle.result
                 if not result.is_success or result.value is None:
-                    failure = (
-                        (result.diagnostics[0].code, result.diagnostics[0].message)
-                        if result.diagnostics
-                        else ("PROJECT_OPEN_FAILED", "工程未能完成加载，请重试。")
-                    )
+                    code = result.diagnostics[0].code if result.diagnostics else "PROJECT_OPEN_FAILED"
+                    failure = (code, project_failure(result, bundle.failure_hint))
                 else:
                     opened = result.value
-                    warnings = tuple(
-                        diagnostic.message
-                        for diagnostic in result.diagnostics
-                        if diagnostic.severity is DiagnosticSeverity.WARNING
-                    )
+                    warnings = project_warnings(result, "请核对工程中的来源文件和译文。")
                     if opened.get("recovery") is None:
                         if (
                             self._refresh_projection is not None
@@ -244,23 +331,28 @@ class ProjectOpenOperation(QObject):
                             error = self.restore_sources(opened["sources"], opened.get("hydrations"))
                             if error is not None:
                                 failure = ("PROJECT_HYDRATION_FAILED", error)
-        except Exception as exc:
+        except Exception:
             logger.exception("Could not install the prepared project view")
-            failure = ("PROJECT_VIEW_INSTALL_FAILED", f"工作台安装失败：{exc}。请重新打开工程。")
+            failure = ("PROJECT_VIEW_INSTALL_FAILED", "无法显示工程内容，请重新打开工程。")
         finally:
             if failure is not None and self._authority_committed:
                 self.host.context.project_view_failed = True
-                status = "源文件已更新" if self._refresh_projection is not None else "工程已切换"
-                failure = (failure[0], f"{status}，但工作台恢复失败：{failure[1]}")
+            recovery = None if opened is None else opened.get("recovery")
+            if recovery is not None and self._authority_committed:
+                self.host.context.project_view_failed = True
             if self.token is not None:
                 try:
                     self.host.context.finish_project_open(self.token)
-                    if failure is None and getattr(self.host.context, "project_view_failed", False):
+                    if (
+                        failure is None
+                        and recovery is None
+                        and getattr(self.host.context, "project_view_failed", False)
+                    ):
                         failure = ("PROJECT_VIEW_STALE", "工程内容在工作台恢复期间发生变化，请重新打开工程。")
-                except Exception as exc:
+                except Exception:
                     logger.exception("Could not finish the project view transaction")
                     self.host.context.project_view_failed = True
-                    failure = ("PROJECT_VIEW_INSTALL_FAILED", f"工作台恢复未完成：{exc}。请重新打开工程。")
+                    failure = ("PROJECT_VIEW_INSTALL_FAILED", "无法显示工程内容，请重新打开工程。")
             self.token = None
             self.outcome = None
             if self.host.project_open_worker is worker:
@@ -271,40 +363,45 @@ class ProjectOpenOperation(QObject):
             if hide is not None:
                 hide()
             self._set_enabled(not getattr(self.host.context, "project_view_failed", False))
+        notes = self._prior_notes + (() if self._save_warning is None else (self._save_warning,)) + warnings
         if failure is not None:
+            logger.warning("Project view failed (%s): %s", *failure)
+            if self._reload(notes):
+                return
+            if self._authority_committed:
+                status = "来源已更新" if self._source_token is not None else "工程已切换"
+                failure = (failure[0], f"{status}，但无法显示最新内容。请重新打开工程。")
             self._show_failure(*failure)
         elif opened is not None and not getattr(self.host, "close_pending", False):
-            recovery = opened.get("recovery")
             if recovery is not None:
-                self._show_recovery(recovery)
+                self.show_recovery(recovery, on_failure=self.on_failure)
             else:
-                notes = (() if self._save_warning is None else (self._save_warning,)) + warnings
-                self.host.show_message("\n".join((f"项目「{opened['name']}」{self.success_verb}", *notes)))
+                if self.success_verb:
+                    self.host.show_message("\n".join((f"项目「{opened['name']}」{self.success_verb}", *notes)))
                 if self.on_success is not None:
                     self.on_success(opened)
 
     def _show_failure(self, code, message):
         if getattr(self.host, "close_pending", False):
             return
-        show = getattr(self.host, "show_project_open_failure", None)
-        if show is not None:
-            show(f"{code}: {message}")
-        if self.on_failure is None:
-            self.host.show_message(f"{code}: {message}")
-        if self.show_error_dialog and not getattr(self.host, "close_pending", False):
+        if self.show_error_dialog:
             QMessageBox.warning(self.host, "无法打开项目", message)
+        elif self.on_failure is None:
+            self.host.show_message(message)
         if self.on_failure is not None:
             self.on_failure(code, message)
 
-    def _show_recovery(self, recovery):
+    def show_recovery(self, recovery, *, on_failure=None):
         from transbridge.ui.project_recovery import ProjectRecoveryDialog
 
-        if self.on_failure is not None:
-            self.on_failure("PROJECT_SOURCE_RECOVERY_AVAILABLE", "来源不可用，已打开只读恢复视图。")
-        self.host.show_message(f"项目「{recovery.name}」已打开只读恢复视图，当前工程保持不变")
+        notice = f"项目「{recovery.name}」已打开只读恢复视图。"
+        if on_failure is not None:
+            on_failure("PROJECT_SOURCE_RECOVERY_AVAILABLE", notice)
+        else:
+            self.host.show_message(notice)
         dialog = ProjectRecoveryDialog(recovery, self.host)
         source_updates = getattr(self.host, "source_update_coordinator", None)
-        if source_updates is not None:
+        if source_updates is not None and not getattr(self.host.context, "project_view_failed", False):
             dialog.source_update_requested.connect(lambda: source_updates.start_recovery(recovery))
         else:
             dialog.update_source_button.setEnabled(False)
@@ -314,17 +411,23 @@ class ProjectOpenOperation(QObject):
         dialog.open()
 
 
-def _prepare_replaced_source_view(prepared, projection, committed, source_key, context):
+def _prepare_replaced_source_view(prepared, projection, identity, committed, source_key, context):
     """Combine the saved source catalogue with the latest working-copy projection."""
     reader = prepared.records.paged_read
     snapshot = projection.snapshot()
     values = {} if snapshot is None else snapshot.values
     token = reader.token
     if (
-        token.project_id != committed.project_id
-        or token.variant_id != committed.variant_id
-        or token.project_revision < committed.project_revision
-        or token.variant_revision < committed.variant_revision
+        identity != (token.project_id.value, token.variant_id.value)
+        or (
+            committed is not None
+            and (
+                token.project_id != committed.project_id
+                or token.variant_id != committed.variant_id
+                or token.project_revision < committed.project_revision
+                or token.variant_revision < committed.variant_revision
+            )
+        )
         or (values.get("project_id"), values.get("variant_id")) != (token.project_id.value, token.variant_id.value)
         or (values.get("persisted_project_revision"), values.get("persisted_variant_revision"))
         != (token.project_revision, token.variant_revision)

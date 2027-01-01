@@ -41,9 +41,9 @@ class _ReadSummary(QRunnable):
                 if count == 0:
                     status += "。当前版本没有可用条目。"
                 version = f"术语版本：{snapshot.ref.version_id}"
-        except Exception as exc:  # noqa: BLE001 - worker boundary reports failures without claiming availability
+        except Exception:  # noqa: BLE001 - worker boundary reports failures without claiming availability
             logger.warning("读取项目术语库状态失败 %s", self._identity, exc_info=True)
-            status = f"项目术语库读取失败，请刷新重试或打开术语工作台检查。详情：{exc}"
+            status = "项目术语库读取失败。请检查当前工程的术语库和访问权限。"
             version = ""
         self._signals.finished.emit(self._generation, self._identity, status, version)
 
@@ -87,7 +87,7 @@ class ProjectTerminologyController(QObject):
         if identity is None:
             self._panel.render("未关联已保存的工程翻译版本；请先打开工程，再查看项目术语库。")
         elif getattr(self._context, "effective_terminology_factory", None) is None:
-            self._panel.render("当前工程未接入项目术语服务；任务使用下方术语来源。")
+            self._panel.render("当前工程无法使用项目术语库。任务将使用下方术语来源。")
         else:
             self._panel.render("正在读取当前项目术语库…")
         if self._panel.isVisible():

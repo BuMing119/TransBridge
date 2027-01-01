@@ -2,6 +2,7 @@
 """Workbench export intent; all formats share the export dialog and publication boundary."""
 
 from dataclasses import dataclass
+import logging
 
 from PyQt6.QtWidgets import QMessageBox
 
@@ -10,6 +11,9 @@ from transbridge.ui.operations.errors import OperationCompositionError
 
 from .base import OpCard
 from .presenter import OperationCardPresenter
+
+_logger = logging.getLogger(__name__)
+_EXPORT_UNAVAILABLE = "当前窗口无法导出文件，仍可继续编辑译文。"
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,19 +66,20 @@ class WriteCard(OpCard):
         try:
             if self._dispatch_planned("write", context, batch=batch):
                 return
-        except (OperationCompositionError, TypeError, ValueError) as exc:
-            message = f"无法创建安全写回计划：{exc}"
+        except (OperationCompositionError, TypeError, ValueError):
+            _logger.exception("无法打开导出窗口")
+            message = "无法打开导出窗口，请检查来源文件和导出设置后重试。"
         else:
             message = (
-                "安全写回服务尚未接入，请重新打开主窗口后重试。"
+                _EXPORT_UNAVAILABLE
                 if self._operation_plan_facade is None
-                else "所选来源缺少完整的来源快照或格式信息，请重新打开文件/工程后重试。"
+                else "所选文件缺少来源或格式信息，请重新打开文件或工程后再导出。"
             )
-        QMessageBox.warning(self, "批量写回不可用" if batch else "写回不可用", message)
+        QMessageBox.warning(self, "无法批量导出" if batch else "无法导出", message)
 
     def export_dsd(self):
         """Keep the legacy callable, routing it through the guarded export UI."""
         if self._operation_plan_facade is None:
-            QMessageBox.warning(self, "无法导出", "导出服务尚未接入，请重新打开工程。")
+            QMessageBox.warning(self, "无法导出", _EXPORT_UNAVAILABLE)
             return
         self._operation_plan_facade.begin_write(self._ctx, batch=False, output_format="json.dsd")

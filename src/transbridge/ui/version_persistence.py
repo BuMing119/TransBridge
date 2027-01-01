@@ -100,7 +100,7 @@ class VersionPersistence:
         commands = self._context.project_commands
         runtime_context = self._context.runtime_context
         if commands is None or runtime_context is None:
-            raise RuntimeError("权威版本保存服务不可用。")
+            raise RuntimeError("暂时无法将修改写入当前翻译版本，请先保留未保存的译文。")
         return commands, runtime_context
 
     def _frozen_v2_ports(self):

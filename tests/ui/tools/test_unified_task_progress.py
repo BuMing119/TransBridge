@@ -16,6 +16,7 @@ from PyQt6.QtGui import QCloseEvent
 from PyQt6.QtWidgets import QApplication, QDialog
 import pytest
 
+from tests.entry_mutations import update_entry
 from transbridge.application.io.identity import EntryKey, SourceNamespace
 from transbridge.application.translation.task_history import TaskHistoryStore
 from transbridge.application.translation.task_scope import SourceTask
@@ -309,8 +310,8 @@ def test_retry_only_failed_source_preserves_successful_detached_result(qapp, mak
     window, session, _ = make_window()
     worker = _start(window, session)
     first, second = session.tasks
-    next(iter(first.collection)).translation = "成功副本"
-    next(iter(second.collection)).translation = "失败插件部分输出"
+    update_entry(first.collection, first.entries[0], translation="成功副本")
+    update_entry(second.collection, second.entries[0], translation="失败插件部分输出")
     worker.publish((SourceOutcome(first), SourceOutcome(second, error="network")))
     _wait_reports(qapp, window)
     assert not session.saved
@@ -439,12 +440,14 @@ def test_preview_and_save_exceptions_are_visible_without_escaping_qt_slot(qapp, 
     window.preview_button.click()
     _wait_reports(qapp, window)
     assert session.commits == 0 and not session.discarded
-    assert "preview failed" in window.status.text()
+    assert "preview failed" not in window.status.text()
+    assert "应用" in window.status.text()
     session.completed = True
     session.applied_keys = {entry.identity for task in session.tasks for entry in task.entries}
     monkeypatch.setattr(session, "save_translation", Mock(side_effect=RuntimeError("version changed")))
     window.run.save()
-    assert "version changed" in window.save_status.text()
+    assert "version changed" not in window.save_status.text()
+    assert "项目保存失败" in window.save_status.text()
     assert window.save_button.isEnabled()
 
 
@@ -665,7 +668,8 @@ def test_history_write_failure_can_retry_without_rerunning_or_unapplying(qapp, m
     worker.publish(tuple(SourceOutcome(task) for task in session.tasks))
     _wait_reports(qapp, window)
     assert session.commits == 1 and not session.discarded
-    assert "disk full" in window.record_status.text()
+    assert "disk full" not in window.record_status.text()
+    assert "任务记录未能保存" in window.record_status.text()
     assert window.retry_record_button.isEnabled()
     assert not session.saved
     window.save_button.click()
@@ -727,7 +731,7 @@ def test_save_failure_offers_retry_without_losing_applied_result(qapp, make_wind
     assert window.save_button.text() == "保存项目"
     assert window.save_button.isEnabled()
     assert "项目保存失败" in window.save_status.text()
-    assert "disk full" in window.save_status.text()
+    assert "disk full" not in window.save_status.text()
     assert session.commits == 1 and not session.discarded
     record = TaskHistoryStore(session.history_dir).load(window.request.run_id)
     assert record["applied"] and not record["project_saved"] and not record["snapshot_saved"]

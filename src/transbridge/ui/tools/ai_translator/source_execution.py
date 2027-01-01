@@ -8,8 +8,10 @@ from copy import deepcopy
 import logging
 from pathlib import Path
 
-from transbridge.ai_translator.activity import batch_message
+from transbridge.ai_translator.activity import ActivityKind, ActivityMessage, batch_message
+from transbridge.application.local_logs import safe_text
 from transbridge.application.security import diagnostic_exception_text
+from transbridge.application.security.diagnostic_logging import diagnostic_credentials
 from transbridge.application.translation.entry_alias import ai_entry_id, ai_entry_key
 from transbridge.application.translation.task_scope import SourceTask
 
@@ -89,12 +91,19 @@ class SourceExecutor:
 
     def execute(self, task: SourceTask) -> SourceOutcome:
         run_directory = getattr(self.request, "recovery_directory", None)
-        store = WorkflowLogStore(
-            task.esp_path,
-            workflow="ai_task",
-            max_concurrent=self.config.max_concurrent,
-            log_base=None if run_directory is None else run_directory / "logs",
-        )
+        with diagnostic_credentials(getattr(self.config, "api_key", "")):
+            store = WorkflowLogStore(
+                task.esp_path,
+                workflow="翻译与校对"
+                if task.translate_entries and task.polish_entries
+                else "翻译"
+                if task.translate_entries
+                else "校对",
+                run_id=self.attempt_id or getattr(self.request, "run_id", ""),
+                source_key=task.key,
+                max_concurrent=self.config.max_concurrent,
+                **({"log_base": run_directory / "logs"} if run_directory is not None else {}),
+            )
         result = SourceOutcome(task, log_dir=store.log_dir)
         try:
             if self.log_ready is not None:
@@ -155,8 +164,21 @@ class SourceExecutor:
             result.cancelled = self.stop.is_set()
         finally:
             result.diagnostics = tuple(getattr(result.polish, "diagnostics", ()))
+            if getattr(store, "group", None) is not None:
+                from .workflow_outcomes import log_source_outcome
+
+                with diagnostic_credentials(getattr(self.config, "api_key", "")):
+                    store.status = log_source_outcome(store.group, result, task_id=getattr(self.request, "run_id", ""))
             store.close()
         return result
+
+    def _activity(self, key, store, message):
+        if isinstance(message, ActivityMessage) and message.kind is ActivityKind.DETAIL:
+            batch = f"[{message.batch}] " if message.batch is not None else ""
+            with diagnostic_credentials(getattr(self.config, "api_key", "")):
+                store.write_line("workflow", batch + safe_text(str(message)))
+            return
+        self.log(key, message)
 
     def _translate(self, task, store, *, repair_requirements=None, name_preparation=False):
         from transbridge.ai_translator.translator import AutoTranslator, TranslatorConfig
@@ -237,8 +259,7 @@ class SourceExecutor:
             progress_callback=translation_progress,
             stop_event=self.stop,
             pause_event=self.pause,
-            log_callback=lambda idx, text: self.log(task.key, batch_message(idx, text)),
-            stream_callback=lambda idx, chunk: store.write_chunk(f"batch_{idx:03d}", chunk),
+            log_callback=lambda idx, text: self._activity(task.key, store, batch_message(idx, text)),
             stage_progress_callback=stage_progress,
             term_repair_requirements=repair_requirements,
         )
@@ -290,10 +311,12 @@ class SourceExecutor:
             request_lane=task.key,
             reference_store=self.reference_store,
         )
+        if self.stop.is_set():
+            return _PolishResults()
         results = pipeline.process(
             list(task.polish_entries),
             progress_callback=lambda s, c, t, m: self.progress(task.key, s, c, t, m),
-            log_callback=lambda text: self.log(task.key, text),
+            log_callback=lambda text: self._activity(task.key, store, text),
             stop_event=self.stop,
             pause_event=self.pause,
             max_workers=self.config.max_concurrent,

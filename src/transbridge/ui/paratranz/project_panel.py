@@ -5,6 +5,7 @@ ProjectListPanel: ParaTranz 管理模式左侧项目列表面板。
 """
 
 from contextlib import closing
+import logging
 
 from PyQt6.QtCore import QSignalBlocker, Qt, pyqtSignal
 from PyQt6.QtWidgets import (
@@ -23,18 +24,21 @@ from PyQt6.QtWidgets import (
 from transbridge.application.ports.paratranz import ExternalServiceCategory, ExternalServiceError, ParaTranzProject
 from transbridge.paratranz.api.paratranz_project_api import ParatranzProjectAPI
 from transbridge.paratranz.management_queries import browse_projects
-from transbridge.paratranz.project_binding import BindingSelection, binding_unavailable_reason
+from transbridge.paratranz.project_binding import BindingContextError, BindingSelection, binding_unavailable_reason
 from transbridge.paratranz.project_catalog import (
     ParaTranzCatalogCancellation,
     ParaTranzProjectCatalog,
 )
 from transbridge.ui.foundation.components import SemanticState
 from transbridge.ui.foundation.components.review import literal_tooltip
+from transbridge.ui.project_feedback import project_failure
 
 from ..workers import ApiWorker, ParaTranzOperation
 from ._ui_primitives import safe_bound_project_id, style_paratranz_button, style_paratranz_input
 from .project_dialogs import NewProjectDialog
 from .project_item_delegate import SUBTITLE_ROLE, SYNC_TARGET_ROLE, ProjectItemDelegate
+
+_logger = logging.getLogger(__name__)
 
 
 class ProjectListPanel(QWidget):
@@ -317,8 +321,12 @@ class ProjectListPanel(QWidget):
             return
         try:
             selection = BindingSelection.capture(self._ctx)
-        except ValueError as exc:
+        except BindingContextError as exc:
             QMessageBox.warning(self, "无法绑定", str(exc))
+            return
+        except ValueError:
+            _logger.exception("Could not capture ParaTranz binding settings")
+            QMessageBox.warning(self, "无法绑定", "请检查 ParaTranz 连接设置后再选择同步目标。")
             return
         config_revision = self._config_revision
         self._bind_gen += 1
@@ -341,14 +349,15 @@ class ProjectListPanel(QWidget):
                 return
             try:
                 result = selection.bind(self._ctx, remote_project)
-            except ValueError as exc:
+            except BindingContextError as exc:
                 QMessageBox.warning(self, "绑定已取消", str(exc))
                 return
-            except RuntimeError as exc:
-                QMessageBox.critical(self, "绑定失败", str(exc))
+            except (RuntimeError, ValueError):
+                _logger.exception("Could not save ParaTranz binding for project %d", project_id)
+                QMessageBox.critical(self, "绑定失败", "当前无法保存同步目标。请先核对本地工程的同步设置。")
                 return
             if not result.is_success:
-                message = result.diagnostics[0].message if result.diagnostics else "未知错误"
+                message = project_failure(result, "未能确认同步目标已保存。请先核对本地工程和所选项目。")
                 QMessageBox.critical(self, "绑定失败", message)
                 return
             self._ctx.mine_project_ids = {*getattr(self._ctx, "mine_project_ids", ()), project_id}
@@ -359,7 +368,7 @@ class ProjectListPanel(QWidget):
             if bind_gen == self._bind_gen:
                 QMessageBox.warning(self, "无法验证项目成员身份", f"ParaTranz 验证失败：{error}")
 
-        worker = ApiWorker(_validate_membership, route_http_errors=False)
+        worker = ApiWorker(ParaTranzOperation(config, _validate_membership))
         worker.result.connect(_on_validated)
         worker.error.connect(_on_validation_error)
         worker.finished.connect(lambda: self._binding_worker_finished(worker, bind_gen))
@@ -392,9 +401,9 @@ class ProjectListPanel(QWidget):
             QMessageBox.information(self, "成功", f"项目「{name}」已创建")
             self._ctx.project_list_changed.emit()
 
-        w = ApiWorker(ParaTranzOperation(config, _create))
+        w = ApiWorker(ParaTranzOperation(config, _create, write_target="项目是否已创建"))
         w.result.connect(_on_done)
-        w.error.connect(lambda e: QMessageBox.critical(self, "创建失败", e))
+        w.error.connect(lambda e: QMessageBox.warning(self, "创建项目", e))
         w.start()
         self._workers.append(w)
 

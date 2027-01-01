@@ -17,6 +17,7 @@ from transbridge.application.translation.proofread_events import ProofreadEventL
 from transbridge.application.translation.proofread_stage import ProofreadStage
 from transbridge.converter.translation_entry import STAGE_QUESTIONABLE
 
+from ..activity import ActivityKind, ActivityMessage
 from .base import PostProcessIssue, PostProcessResult
 from .post_processor import PostProcessor, PostProcessorConfig
 from .proofread_diagnostics import diagnostic_note, entry_diagnostics
@@ -193,7 +194,7 @@ class ProofreadPipeline:
         if progress_callback:
             progress_callback("proofread", 0, total, f"开始校对 {total} 个条目...")
         if self._proofread_stage is None:
-            events.emit("未配置可用的校对模型")
+            events.emit(ActivityMessage("未配置可用的校对模型", ActivityKind.ERROR))
             return {
                 str(ai_entry_id(entry)): self._proofread_result(entry, valid=False, note="未配置可用的校对模型")
                 for entry in entries
@@ -307,7 +308,9 @@ class ProofreadPipeline:
             )
         accepted = sum(result.accepted for result in projected.values())
         message = "校对已取消" if cancelled else f"校对结束：成功 {accepted} 条，未完成 {total - accepted} 条"
-        events.emit(message)
+        events.emit(
+            ActivityMessage(message, ActivityKind.WARNING if not cancelled and accepted < total else ActivityKind.STAGE)
+        )
         if progress_callback:
             progress_callback("proofread", total, total, message)
         return projected

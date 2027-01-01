@@ -12,13 +12,11 @@ from PyQt6.QtWidgets import QHBoxLayout, QWidget
 
 from transbridge.application.io.identity import EntryRevision
 from transbridge.application.workbench_statistics import StatisticsSummary
-from transbridge.config.ui_preferences import ThemeMode
-from transbridge.ui.foundation.model import ThemeScheme
-from transbridge.ui.foundation.theme_service import ThemeApplyStatus, ThemePreference
 from transbridge.ui.projection_types import active_source_name
 from transbridge.ui.workbench.file_source_formats import FILE_SOURCE_FORMATS
 
 from ..start_center_directory import StartCenterDirectorySnapshot
+from ..start_page_actions import toggle_workspace_theme
 from ..workspace_mode_switch import WorkspaceModeSwitch
 from .snapshot_loader import FileDeskSnapshotLoader
 
@@ -450,12 +448,7 @@ class FileDeskController:
         foundation = getattr(self._host, "ui_foundation", None)
         if foundation is None:
             return
-        theme = foundation.theme
-        snapshot = theme.snapshot()
-        mode = ThemeMode.LIGHT if snapshot.effective_scheme == ThemeScheme.DARK else ThemeMode.DARK
-        result = theme.set_preference(ThemePreference(mode, snapshot.theme_id), persist=True)
-        if result.status == ThemeApplyStatus.FAILED or not result.persisted:
-            self._host.show_message("切换或保存主题失败：" + "、".join(result.diagnostics), error=True)
+        toggle_workspace_theme(foundation.theme, self._host.show_message)
 
     def _select_project(self) -> None:
         host = self._host

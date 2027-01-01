@@ -68,6 +68,18 @@ def _host(*, dirty=False, preview=True, targets=()):
     return host, calls, messages, projection
 
 
+def test_preview_error_preserves_context_without_showing_an_exception(caplog):
+    host, calls, messages, _ = _host()
+
+    def stale_preview():
+        raise RuntimeError("private projection details")
+
+    host.workbench.terminology_profile_controller.capture_write_projection = stale_preview
+    assert ProfileVariantSaveCoordinator(host).request()
+    assert not calls and messages == ["暂时无法保存译名方案，请核对当前翻译版本并重新预览。"]
+    assert "private projection details" in caplog.text
+
+
 def test_plain_save_and_loading_do_not_create_preview_variant():
     host, calls, messages, _ = _host(preview=False)
     coordinator = ProfileVariantSaveCoordinator(host)

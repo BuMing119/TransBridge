@@ -20,6 +20,16 @@ _logger = logging.getLogger(__name__)
 _scope: ContextVar[dict] = ContextVar("categorized_upload_diagnostics", default={})
 
 
+def transfer_identity() -> dict:
+    """Share only operation ownership with the separate local business log."""
+    scope = _scope.get()
+    return {
+        key: scope[key]
+        for key in ("operation_id", "session_id", "local_project_id", "variant_id", "retry")
+        if key in scope
+    }
+
+
 @contextmanager
 def timed_phase(stage: str, **fields):
     """Measure a bounded phase without logging input content or exception text."""

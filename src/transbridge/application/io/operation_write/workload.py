@@ -9,6 +9,7 @@ from transbridge.application.contracts import OperationResult
 
 from ..catalog import FormatCatalog, default_format_catalog
 from ..contracts import FormatId, SourceDescriptor, WriteRequest
+from ..export_log import run_export
 from ..publish import (
     FormatAdapterRenderer,
     FormatRoundTripValidator,
@@ -45,6 +46,9 @@ class HydratedWriteWorkload:
         self._stage_policy = stage_policy or DEFAULT_STAGE_POLICY
 
     def __call__(self, run_context) -> OperationResult[dict[str, object]]:
+        return run_export(run_context, (self._preflight,), self._execute)
+
+    def _execute(self, run_context):
         draft = self._preflight.draft
         entries = self._preflight.projected_entries or translation_entries(draft.entries)
         if (

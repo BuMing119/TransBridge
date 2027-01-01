@@ -280,10 +280,13 @@ def test_sort_only_changes_view_and_edit_targets_correct_entry(monkeypatch):
         assert tuple(collection) == before
         assert widget.filtered_entries() is filtered
         assert changes == []
-        widget._table.model().setData(widget._table.model().index(0, COL_TRANSLATION), "译文", Qt.ItemDataRole.EditRole)
-        assert before[-1].translation == "译文"
-        assert before[0].translation == ""
-        assert widget._table.model().index(0, COL_KEY).data(Qt.ItemDataRole.UserRole) is before[-1]
+        model = widget._table.model()
+        assert model.index(0, COL_KEY).data(Qt.ItemDataRole.UserRole) is before[-1]
+        assert model.setData(model.index(0, COL_TRANSLATION), "译文", Qt.ItemDataRole.EditRole)
+        current = context.collection.get(before[-1].identity)
+        assert current.translation == "译文" and before[-1].translation == ""
+        assert context.collection.get(before[0].identity).translation == ""
+        assert model.index(0, COL_KEY).data(Qt.ItemDataRole.UserRole) is current
     finally:
         widget.close()
         project.close()
@@ -324,7 +327,9 @@ def test_clicking_header_commits_the_active_editor_before_reordering(monkeypatch
         editor.setText("Edited before sort")
         _click(table, COL_KEY)
         _APP.processEvents()
-        assert entries[0].translation == "Edited before sort"
+        current = project.context.collection.get(entries[0].identity)
+        assert current.translation == "Edited before sort" and entries[0].translation == ""
+        assert table.model().index(2, COL_KEY).data(Qt.ItemDataRole.UserRole) is current
         assert table.model().index(2, COL_TRANSLATION).data(Qt.ItemDataRole.DisplayRole) == "Edited before sort"
     finally:
         widget.close()
@@ -418,7 +423,7 @@ def test_repeated_manual_sort_reuses_indices_but_rechecks_in_place_values(table)
     table.start_render(RenderSession(2, None, replacement, ("fixture",)), {}, {})
     assert table._display_order is order
     assert table.entry_at_row(0) is replacement[0]
-    with pytest.warns(DeprecationWarning):
+    with pytest.warns(DeprecationWarning, match=r"^Direct TranslationEntry\.translation mutation is deprecated"):
         replacement[0].translation = "zzz"
     table.start_render(RenderSession(3, None, replacement, ("fixture",)), {}, {})
     assert _ids(table) == [replacement[1].id, replacement[2].id, replacement[0].id]

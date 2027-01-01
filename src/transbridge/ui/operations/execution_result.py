@@ -1,12 +1,38 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """User-facing completion receipts, separate from technical diagnostics."""
 
+from collections import Counter
 from dataclasses import dataclass
+from pathlib import Path
 
 from transbridge.application.contracts import OperationResult
 from transbridge.application.tasks import JobState
 
 from .runtime_adapter import operation_object_results
+
+_REASONS = {
+    "TRANSFER_FILES_CHANGED": "所选插件或输出文件已变化，请核对文件后重新导出。",
+    "TARGET_FINGERPRINT_CONFLICT": "输出文件已变化，请核对当前文件后再决定是否替换。",
+    "TARGET_PATH_CHANGED": "输出位置已变化，请重新选择保存位置。",
+    "PERMISSION_DENIED": "无法写入输出位置，请关闭占用文件的程序并检查目录权限。",
+    "DISK_FULL": "输出位置空间不足，请释放空间或选择其他位置。",
+    "PUBLISH_IO_FAILED": "无法完成写入，请检查输出目录和文件是否可访问。",
+    "BATCH_OUTPUT_CONFLICT": "多个来源的输出位置重叠，请分别选择不同的目录。",
+    "WRITE_SOURCE_INCOMPLETE": "来源不完整，请补齐原文件和译文后重新导出。",
+    "RENDER_FAILED": "生成文件失败，请检查来源与词条是否匹配。",
+    "WRITE_DENIED": "无法写入输出位置，请检查文件权限或选择其他位置。",
+    "FIDELITY_MISMATCH": "写出的内容与预期不符，请检查输出文件。",
+    "ROLLBACK_FAILED": "恢复旧文件失败，请保留恢复目录。",
+    "FOMOD_CHECK_FAILED": "归档检查未完整完成。",
+    "WRITE_BATCH_INCOMPLETE": "部分文件未能导出，请核对文件列表。",
+}
+_OBJECT_LABELS = {
+    "succeeded": "已完成",
+    "failed": "未能导出",
+    "cancelled": "已取消",
+    "skipped": "已跳过",
+    "unknown": "待核实",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -17,22 +43,23 @@ class ExecutionReceipt:
 
 
 def execution_receipt(
-    activity, result: OperationResult | None, *, label: str, is_batch: bool, show_transfer_counts: bool = True
+    activity, result: OperationResult | None, *, label: str, is_batch: bool | None, show_transfer_counts: bool = True
 ) -> ExecutionReceipt:
     status = {
         JobState.FAILED: "failed",
         JobState.CANCELLED: "cancelled",
-    }.get(activity.state, result.outcome.value if result is not None else "failed")
+    }.get(activity.state, result.outcome.value if result is not None else "unknown")
     headings = {
         "completed": f"{label}完成。",
-        "partial": f"{label}部分完成，仍有文件需要处理。",
+        "partial": f"{label}部分完成。",
         "failed": f"{label}失败。",
         "cancelled": f"{label}已取消。",
+        "unknown": f"{label}结果待核实。",
     }
     lines = [headings[status]]
-    details = [f"任务 ID：{activity.run_id}"]
+    details = [f"任务 ID：{activity.run_id}", f"状态：{activity.state.value}"]
     if result is None:
-        lines.append("未取得执行结果，请在任务中心查看详情。")
+        lines.append("未能读取结果，请先核对目标内容。")
         details.extend(item.code for item in activity.diagnostic_refs)
     else:
         value = result.value if isinstance(result.value, dict) else {}
@@ -50,35 +77,49 @@ def execution_receipt(
                     excerpt = original[:120] + ("…" if len(original) > 120 else "")
                     details.append(f"{issue.get('key', '')} · 原文 {excerpt!r}：{issue.get('message', '')}")
         objects = operation_object_results(result)
-        if is_batch:
-            succeeded = sum(item.status.value == "succeeded" for item in objects)
-            failed = sum(item.status.value == "failed" for item in objects)
-            cancelled = sum(item.status.value == "cancelled" for item in objects)
-            lines.append(f"已完成 {succeeded} 个文件，未完整完成 {failed} 个，已取消 {cancelled} 个。")
-        if status != "completed":
-            for diagnostic in result.diagnostics:
-                if diagnostic.code in {"TRANSFER_PRESERVED", "WRITE_BATCH_RESULTS"}:
-                    continue
-                message = (
-                    "文件已写出，但未能确认已安全保存；请检查输出文件后再决定是否重试。"
-                    if diagnostic.code in {"DURABILITY_FAILED", "DIRECTORY_FSYNC_FAILED"}
-                    else diagnostic.message
-                )
-                if message not in lines:
-                    lines.append(message)
-        else:
-            for diagnostic in result.diagnostics:
-                if diagnostic.code != "TRANSFER_PRESERVED" and diagnostic.message not in lines:
-                    lines.append(diagnostic.message)
-        names = {"succeeded": "已完成", "failed": "未完整完成", "cancelled": "已取消", "skipped": "已跳过"}
-        if is_batch:
-            lines.extend(f"{item.object_ref}：{names[item.status.value]}" for item in objects)
-        if result.artifact_refs:
-            remaining = tuple(
-                path for path in result.artifact_refs if not is_batch or path not in {i.object_ref for i in objects}
+        if not is_batch:
+            is_batch = (
+                value.get("is_batch")
+                or len(objects) > 1
+                or any(item.code == "WRITE_BATCH_RESULTS" for item in result.diagnostics)
             )
+        counts = Counter(item.status.value for item in objects)
+        if counts["unknown"] and status == "failed":
+            status = "unknown"
+            lines[0] = headings[status]
+        if is_batch and objects:
+            lines.append(
+                "，".join(
+                    f"{name} {counts[key]} 个{'文件' if key == 'succeeded' else ''}"
+                    for key, name in _OBJECT_LABELS.items()
+                    if counts[key]
+                )
+                + "。"
+            )
+        if any(item.code in {"DURABILITY_FAILED", "DIRECTORY_FSYNC_FAILED"} for item in result.diagnostics):
+            lines.append("文件已写出，但未能确认已安全保存。请先核对输出文件。")
+        elif counts["unknown"]:
+            lines.append("请先核对输出文件。")
+            if not is_batch:
+                lines.extend(item.object_ref for item in objects if item.status.value == "unknown")
+        object_codes = {item.code for item in objects if is_batch and item.status.value == "failed"}
+        for diagnostic in result.diagnostics:
+            reason = _REASONS.get(diagnostic.code)
+            if reason and reason not in lines and diagnostic.code not in object_codes:
+                lines.append(reason)
+        if is_batch:
+            for item in objects:
+                reason = ""
+                if item.status.value == "failed":
+                    reason = _REASONS.get(item.code, "请核对来源文件和输出位置。")
+                lines.append(
+                    f"{item.object_ref}：{_OBJECT_LABELS[item.status.value]}" + (f"。{reason}" if reason else "")
+                )
+        if result.artifact_refs:
+            listed = {Path(item.object_ref) for item in objects} if is_batch else set()
+            remaining = tuple(path for path in result.artifact_refs if Path(path) not in listed)
             if remaining:
-                lines.append("已输出文件：" if status == "completed" else "已产生文件（需检查完整性）：")
+                lines.append("已输出文件：" if status == "completed" else "已产生文件：")
                 lines.extend(remaining)
         backup_paths = tuple(value.get("backup_paths", ()))
         if value.get("backup_path"):
@@ -87,15 +128,11 @@ def execution_receipt(
             lines.append("备份文件：")
             lines.extend(backup_paths)
         for diagnostic in result.diagnostics:
+            if backup := dict(diagnostic.details).get("backup_path"):
+                lines.append(f"备份文件：{backup}")
             recovery = dict(diagnostic.details).get("recovery_directory")
             if recovery:
                 lines.append(f"恢复目录：{recovery}")
-            if diagnostic.code != "TRANSFER_PRESERVED":
-                details.append(f"{diagnostic.code}：{diagnostic.message}")
+            details.append(f"{diagnostic.code}：{diagnostic.message}")
         details.extend(f"{item.object_ref}：{item.code}" for item in objects if item.code)
-    if status != "completed" and is_batch:
-        lines.append("此窗口再次执行会处理全部文件，包括已完成的文件。仅重试失败文件，请关闭后逐个写回。")
-        lines.append("如需重新执行全部文件，请重新运行预检。")
-    elif status != "completed":
-        lines.append("如需重试，请重新运行预检。")
     return ExecutionReceipt(status, "\n".join(lines), "\n".join(details))

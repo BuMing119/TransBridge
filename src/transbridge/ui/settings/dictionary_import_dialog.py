@@ -47,6 +47,11 @@ from .page_common import section_divider, section_heading
 
 _logger = logging.getLogger(__name__)
 
+
+class _ImportInputError(ValueError):
+    """Local validation feedback suitable for the import form."""
+
+
 _PRIMARY_FORMATS: tuple[tuple[str, str | None], ...] = (
     ("自动识别文件内容", None),
     ("插件 (.esp / .esm / .esl)", FormatId.PLUGIN_SSE.value),
@@ -311,18 +316,18 @@ class MainLibraryImportDialog(QDialog):
     def _build_request(self) -> MainLibraryImportRequest:
         main_name = self.name_edit.text().strip() if self.name_edit is not None else self._target_main
         if not main_name:
-            raise ValueError("请输入主库名称。")
+            raise _ImportInputError("请输入主库名称。")
         source_path = self.source_edit.text().strip()
         if not source_path or not Path(source_path).is_file():
-            raise ValueError("请选择有效的来源文件。")
+            raise _ImportInputError("请选择有效的来源文件。")
         pair_mode = self.pair_mode_combo.currentData()
         translation_path = self.pair_path_edit.text().strip() if pair_mode != "none" else ""
         if self._is_plugin_selected() and not translation_path:
-            raise ValueError("插件文件仅包含原文，必须指定配对译文来源后才能导入主库。")
+            raise _ImportInputError("插件文件仅包含原文，必须指定配对译文来源后才能导入主库。")
         if pair_mode == "file" and (not translation_path or not Path(translation_path).is_file()):
-            raise ValueError("请选择有效的配对译文文件。")
+            raise _ImportInputError("请选择有效的配对译文文件。")
         if pair_mode == "strings-directory" and (not translation_path or not Path(translation_path).is_dir()):
-            raise ValueError("请选择有效的 Strings 目录。")
+            raise _ImportInputError("请选择有效的 Strings 目录。")
 
         lib = self._target_library
         return MainLibraryImportRequest(
@@ -346,8 +351,12 @@ class MainLibraryImportDialog(QDialog):
             return
         try:
             request = self._build_request()
-        except Exception as exc:  # noqa: BLE001 - validate before spawning worker
+        except _ImportInputError as exc:
             self._set_status(str(exc), error=True)
+            return
+        except Exception:
+            _logger.exception("Could not prepare main dictionary import")
+            self._set_status("无法准备导入，请检查主库名称和所选文件。", error=True)
             return
 
         self._cancel = Event()
@@ -381,7 +390,10 @@ class MainLibraryImportDialog(QDialog):
     def _on_failed(self, message: str) -> None:
         if self._closed or self.sender() is not self._worker:
             return
-        self._set_status(message or "主库导入失败。", error=True)
+        if self._cancel.is_set():
+            self._set_status("已取消导入。")
+        else:
+            self._set_status("主库导入未完成。请检查来源文件、配对译文和主库名称。", error=True)
 
     @pyqtSlot()
     def _on_finished(self) -> None:

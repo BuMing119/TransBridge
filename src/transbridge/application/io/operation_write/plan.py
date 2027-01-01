@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 from transbridge.application.contracts import RequestContext
@@ -28,6 +28,8 @@ class HydratedWriteDraft:
     backup_policy: BackupPolicy = BackupPolicy.IF_EXISTS
     options: tuple[tuple[str, object], ...] = ()
     entry_projection: FrozenWriteEntryProjection | None = None
+    # A retained project reference is provenance only. It never authorizes a file read or overwrite.
+    reference_path: str = field(default="", compare=False, repr=False, kw_only=True)
 
     def __post_init__(self) -> None:
         if not source_output_compatible(self.source_snapshot.format_id, self.format_id):

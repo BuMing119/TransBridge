@@ -85,6 +85,7 @@ class TaskNavigationIntent:
 
     target: str
     parameters: tuple[tuple[str, str], ...] = ()
+    retry_failed_files: bool = False
 
     def __post_init__(self) -> None:
         if not self.target.strip():
@@ -168,6 +169,11 @@ class TaskActivityViewState:
         return self.state in {JobState.CANCELLED, JobState.COMPLETED, JobState.FAILED}
 
 
+def has_partial_outcome(state: JobState, progress: tuple[tuple[str, object], ...]) -> bool:
+    """A worker may finish normally while some of its work remains incomplete."""
+    return state is JobState.COMPLETED and dict(progress).get("operation_outcome") == "partial"
+
+
 def activity_from_snapshot(
     snapshot: JobSnapshot,
     *,
@@ -191,6 +197,8 @@ def activity_from_snapshot(
         open_log=supplied.log_available,
     )
     title = snapshot.specification.display_name.strip() or snapshot.specification.job_type
+    if not snapshot.is_terminal and snapshot.specification.activity_title:
+        title = snapshot.specification.activity_title
     return TaskActivityViewState(
         run_id=snapshot.ref.run_id or snapshot.ref.job_id,
         job_id=snapshot.ref.job_id,

@@ -13,17 +13,19 @@ from transbridge.application.contracts import (
     OperationResult,
 )
 
+from ..export_log import record_publication
 from ..publish import PublishResult
 
 
 def operation_result(result: PublishResult, run_id: str) -> OperationResult[dict[str, object]]:
+    record_publication(result)
     if result.outcome in {OperationOutcome.COMPLETED, OperationOutcome.PARTIAL}:
         value = {
             "outcomes": (
                 {
                     "object_ref": result.target_path,
                     "label": Path(result.target_path).name,
-                    "status": "succeeded" if result.outcome is OperationOutcome.COMPLETED else "failed",
+                    "status": "succeeded" if result.outcome is OperationOutcome.COMPLETED else "unknown",
                     "code": result.code,
                     "retryable": False,
                 },
@@ -48,6 +50,16 @@ def operation_result(result: PublishResult, run_id: str) -> OperationResult[dict
         )
     if result.outcome is OperationOutcome.CANCELLED:
         return OperationResult.cancelled(Diagnostic(result.code, result.message), run_id=run_id)
+    if result.code == "PUBLISH_RESULT_UNKNOWN":
+        return OperationResult.failed(
+            DomainError(
+                ErrorCategory.EXTERNAL,
+                result.code,
+                result.message,
+                details={"target_path": result.target_path, "backup_path": result.backup_path},
+            ),
+            run_id=run_id,
+        )
     return failed(result.code, result.message, run_id)
 
 

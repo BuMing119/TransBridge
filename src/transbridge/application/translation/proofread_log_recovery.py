@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Offline salvage of legacy proofread logs; never publishes or assumes run identity."""
+"""Offline salvage of proofread channels and legacy logs without publishing results."""
 
 from __future__ import annotations
 
@@ -10,12 +10,19 @@ from pathlib import Path
 import re
 
 from transbridge.application.io import EntryKey, EntryRevision
+from transbridge.application.local_logs import read_requests
+from transbridge.application.local_logs.protection import read_lock
 
 from .postprocess_snapshot import PostProcessCandidate
 from .proofread_response import apply_proofread_response
 
 
 def recover_proofread_logs(directory: Path) -> dict:
+    with read_lock(Path(directory)):
+        return _recover(Path(directory))
+
+
+def _recover(directory: Path) -> dict:
     """Keep individually validated responses, including valid subsets of error logs.
 
     Legacy logs omit the model and version identity. This evidence therefore cannot
@@ -23,12 +30,26 @@ def recover_proofread_logs(directory: Path) -> dict:
     """
     recovered = {}
     counts = Counter()
+    requests = None
     for path in sorted(Path(directory).glob("proofread_call_*.log"), key=_call_number):
         counts["files"] += 1
-        text = path.read_text(encoding="utf-8")
         try:
-            request_text = text.split("max_tokens=", 1)[1].split("\n", 1)[1].lstrip()
-            messages, _ = json.JSONDecoder().raw_decode(request_text)
+            text = path.read_text(encoding="utf-8")
+            references = re.findall(r"(?m)^\[REQUEST ID\] ([a-f0-9]{32})$", text.split("[RESPONSE FROM LLM]", 1)[0])
+            if references:
+                if requests is None:
+                    requests = {}
+                    try:
+                        for call_id, parameters in read_requests(directory):
+                            requests[call_id] = parameters
+                    except (KeyError, IndexError, TypeError, ValueError, OSError):
+                        # A crash can truncate the last event. Earlier, complete
+                        # request materials remain valid for offline review.
+                        counts["incomplete_request_log"] += 1
+                messages = _request_messages(requests[references[-1]])
+            else:
+                request_text = text.split("max_tokens=", 1)[1].split("\n", 1)[1].lstrip()
+                messages, _ = json.JSONDecoder().raw_decode(request_text)
             systems = " ".join(m.get("content", "") for m in messages if m.get("role") == "system")
             if "You proofread translations" not in systems:
                 counts["other_phase"] += 1
@@ -83,7 +104,7 @@ def recover_proofread_logs(directory: Path) -> dict:
                     "terms": item.get("terms", {}),
                     "log_file": path.name,
                 }
-        except (KeyError, IndexError, TypeError, ValueError, StopIteration):
+        except (KeyError, IndexError, TypeError, ValueError, StopIteration, OSError):
             counts["unreadable_calls"] += 1
     counts["recovered_entries"] = len(recovered)
     counts["changed_entries"] = sum(item["candidate"] != item["before"] for item in recovered.values())
@@ -99,3 +120,15 @@ def recover_proofread_logs(directory: Path) -> dict:
 def _call_number(path: Path) -> int:
     match = re.search(r"_(\d+)\.log$", path.name)
     return int(match[1]) if match else 0
+
+
+def _request_messages(parameters: dict) -> list[dict]:
+    """Read the actual OpenAI or Anthropic payload without rebuilding any prompt."""
+    messages = []
+    if "system" in parameters:
+        messages.append({"role": "system", "content": parameters["system"]})
+    messages.extend(dict(item) for item in parameters.get("messages", parameters.get("input", ())))
+    for message in messages:
+        if isinstance(message["content"], list):
+            message["content"] = "".join(part.get("text", "") for part in message["content"])
+    return messages

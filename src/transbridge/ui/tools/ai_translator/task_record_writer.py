@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import logging
 from types import SimpleNamespace
 
 from PyQt6.QtCore import QObject, pyqtSignal
@@ -69,14 +70,14 @@ class TaskRecordWriter(QObject):
         )
         self.last_request = self.pending
         if self.worker is None:
-            self._start()
+            self._start(auto_retry=True)
 
     def retry(self):
         if self.last_request is not None and self.worker is None:
             self.pending = self.last_request
             self._start()
 
-    def _start(self):
+    def _start(self, *, auto_retry=False):
         sequence, outcomes, state, applied, saved, project_saved, snapshot_saved, entry_results = self.pending
         self.pending = None
         self.status, self.error = "正在保存任务记录", ""
@@ -85,7 +86,7 @@ class TaskRecordWriter(QObject):
         version_label = getattr(self.session, "version_label", "")
         report_request, created_at = self._report_request, self.created_at
 
-        def persist():
+        def save():
             return self._persistence.save(
                 history_dir,
                 outcomes,
@@ -103,6 +104,13 @@ class TaskRecordWriter(QObject):
                 owner=self._owner,
             )
 
+        def persist():
+            record, error = save()
+            if auto_retry and applied and error and state in {"completed", "partial", "cancelled", "failed"}:
+                logging.getLogger(__name__).warning("Retrying task history write for %s", report_request.run_id)
+                return save()
+            return record, error
+
         worker = ApiWorker(persist, route_http_errors=False)
         self.worker = worker
 
@@ -112,7 +120,7 @@ class TaskRecordWriter(QObject):
             record, error = result
             self.record = record
             self.error = error
-            self.status = f"任务记录保存失败：{error}" if error else "任务记录已保存"
+            self.status = "任务记录未能保存。" if error else "任务记录已保存"
             self.ready.emit(record)
             self.changed.emit()
 
@@ -120,14 +128,14 @@ class TaskRecordWriter(QObject):
             if sequence != self._sequence:
                 return
             self.error = str(error)
-            self.status = f"任务记录保存失败：{error}"
+            self.status = "任务记录未能保存。"
             self.changed.emit()
 
         def finished():
             self.worker = None
             worker.deleteLater()
             if self.pending is not None:
-                self._start()
+                self._start(auto_retry=True)
             else:
                 self.changed.emit()
 

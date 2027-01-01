@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import QPushButton, QTextEdit
 import pytest
 
 from tests.application.projects.test_categorized_upload import project as project_fixture
+from tests.entry_mutations import update_entry
 from tests.ui.tools import test_ai_partial_task as support
 from tests.ui.tools.test_task_recovery_binding import setup_binding
 from transbridge.ai_translator.translation_entry_outcomes import TranslationEntryOutcome
@@ -447,13 +448,13 @@ def test_manual_merge_retries_recording_without_replaying_the_confirmation(real_
 
     review.resolve({key})
     support._wait(qapp, lambda: not dialog.busy)
-    assert "confirmation record write failed" in review.error
+    assert attempts == [True] and not review.error
     assert current(case, key).translation == "AI result"
     active = case.services.project_lifecycle.active
     before = active.variant.snapshot()
     operations = tuple(item.request.operation_id for item in review.applications.decisions.list(review.task_id))
 
-    review.resolve({key})
+    review.refresh()
     support._wait(qapp, lambda: not dialog.busy)
 
     assert not review.error
@@ -514,13 +515,21 @@ def test_review_close_waits_for_pending_confirmation_and_reopens_with_restore_ev
         variant = case.services.project_lifecycle.active.variant.snapshot()
         completed_operations = operation_ids()
         assert len(set(completed_operations) - initial_operations) == 1
+        assert faults == [True, True]
+        assert dialog.retry_save.isVisible() and dialog.retry_save.isEnabled()
+        assert "译文已合并，但任务记录未能保存。" in dialog.status.text()
+        assert "confirmation record disk error" not in dialog.status.text()
+        dialog.table.selectRow(dialog.model.keys.index(key))
+        assert not any(button.isEnabled() for button in dialog.buttons)
+        review.resolve({key})
+        review.refresh()
+        assert not dialog.busy and faults == [True, True]
 
         close_dialog()
         support._wait(qapp, lambda: not dialog.busy)
-        assert faults == [True, True]
+        assert faults == [True, True, True]
         assert dialog.isVisible() and not review.closed
-        assert "结果记录补记失败" in dialog.status.text()
-        assert "confirmation record disk error" in dialog.status.text()
+        assert "译文已合并，但任务记录未能保存。" in dialog.status.text()
         assert registry.record_errors == (review.error,)
 
     close_dialog()
@@ -536,6 +545,39 @@ def test_review_close_waits_for_pending_confirmation_and_reopens_with_restore_ev
         assert current(case, key).translation == "AI result"
     finally:
         reopened.close()
+
+
+def test_partial_review_retries_only_the_original_record(real_task, qapp, monkeypatch):
+    case = real_task
+    key = case.window.session.tasks[-1].entries[-1].identity
+    assert case.services.gui_project_commands.update_entry(key, case.context, translation="manual", stage=5).is_success
+    publish(case)
+    dialog = open_review(case)
+    support._wait(qapp, lambda: not dialog.busy)
+    review = dialog.review
+    first, second = next(item for item in review.rows if item != key), key
+    assert case.services.gui_project_commands.update_entry(
+        first, case.context, translation="new edit", stage=5
+    ).is_success
+    with monkeypatch.context() as patch:
+        failed = Mock(side_effect=PermissionError("private path"))
+        patch.setattr(review.store, "save_results", failed)
+        review.resolve({first, second})
+        support._wait(qapp, lambda: not dialog.busy)
+        assert failed.call_count == 2
+        assert "已合并 1 条" in dialog.status.text() and "1 条待处理" in dialog.status.text()
+        assert "private path" not in dialog.status.text()
+        assert current(case, first).translation == "new edit"
+    operations = review.applications.decisions.list(review.task_id)
+    dialog.retry_save.click()
+    dialog.retry_save.click()
+    support._wait(qapp, lambda: not dialog.busy)
+    assert not review.error and not dialog.retry_save.isVisible()
+    assert review.rows[first]["merge_reason"] == "decision_stale"
+    assert current(case, first).translation == "new edit"
+    assert case.window.run.worker is None and case.window.run._attempt == 1
+    assert review.applications.decisions.list(review.task_id) == operations
+    dialog.close()
 
 
 def test_result_review_keeps_evidence_io_off_gui(qapp, tmp_path, monkeypatch):
@@ -561,7 +603,7 @@ def test_result_review_keeps_evidence_io_off_gui(qapp, tmp_path, monkeypatch):
     }
     save_recovery_results(binding.store, "run", ledger)
     entry = next(iter(ctx.collection))
-    entry.translation, entry.stage = "manual", 5
+    update_entry(ctx.collection, entry, translation="manual", stage=5)
     gui, threads = get_ident(), []
     original_save = TaskMergeEvidenceStore.save
 
@@ -574,7 +616,7 @@ def test_result_review_keeps_evidence_io_off_gui(qapp, tmp_path, monkeypatch):
     support._wait(qapp, lambda: not dialog.busy)
     dialog.review.resolve({entry.identity})
     support._wait(qapp, lambda: not dialog.busy)
-    assert entry.translation == "AI result", dialog.review.error
+    assert ctx.collection.get(entry.identity).translation == "AI result", dialog.review.error
     assert threads and all(thread != gui for thread in threads)
     dialog.close()
     binding.release()

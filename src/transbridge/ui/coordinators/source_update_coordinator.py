@@ -9,6 +9,7 @@ from uuid import uuid4
 from PyQt6.QtWidgets import QMessageBox
 
 from transbridge.application.projects.source_input_candidates import collect_input_files
+from transbridge.ui.project_feedback import project_failure
 from transbridge.ui.source_update_dialog import SourceUpdateDialog
 
 
@@ -144,7 +145,6 @@ class SourceUpdateCoordinator:
             finish_view()
             self._service().discard(token, context)
             self._preview_token = None
-            self._host.show_message(message)
             self._dialog.show_pairing(message)
 
         def finished(result):
@@ -195,7 +195,7 @@ class SourceUpdateCoordinator:
             operation,
             message=message,
             on_result=callback,
-            on_error=fail,
+            on_error=lambda _: fail("未能完成来源更新，请核对工程中的来源文件。"),
             before_start=before_start,
             disable_workbench=self._dialog is None,
         )
@@ -205,11 +205,10 @@ class SourceUpdateCoordinator:
     def _check(self, result, *, on_error=None) -> bool:
         if result.is_success and result.value is not None:
             return True
-        (on_error or self._error)("\n".join(f"{item.code}: {item.message}" for item in result.diagnostics))
+        (on_error or self._error)(project_failure(result, "未能完成来源更新，请核对所选文件。"))
         return False
 
     def _error(self, message: str) -> None:
-        self._host.show_message(message)
         if self._dialog is not None:
             self._dialog.set_busy(False, message)
             return

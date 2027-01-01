@@ -141,7 +141,9 @@ def test_workbench_dictionary_source_path_from_esp():
     assert dictionary_mod_id(ctx) == "LegacyPatch"
 
 
-def test_lookup_warns_and_shows_bottom_notice_on_unsupported_legacy_library(context, tmp_path, monkeypatch):
+def test_lookup_shows_one_inline_error_and_recovers_from_unsupported_legacy_library(
+    context, tmp_path, monkeypatch, caplog
+):
     legacy_dir = tmp_path / "legacy_db"
     legacy_dir.mkdir()
     with sqlite3.connect(legacy_dir / "libraries.sqlite3") as db:
@@ -162,28 +164,39 @@ def test_lookup_warns_and_shows_bottom_notice_on_unsupported_legacy_library(cont
     )
 
     panel = DictionaryLookupDialog(context, base_dir=legacy_dir)
-    try:
-        wait_for_dictionary(panel)
-        assert warnings == [("不支持的词典文件", "检测到不支持的词典文件，无法读取。")]
-        assert "检测到不支持的词典文件" in panel.view._status.text()
-        assert "Schema" not in panel.view._status.text()
-        assert panel.view.result_count.text() == ""
 
-        panel.refresh_scope()
+    def assert_unsupported():
         wait_for_dictionary(panel)
-        assert len(warnings) == 1
+        assert panel.view._empty_title.isVisible() and panel.view._empty_desc.isVisible()
+        assert panel.view._empty_title.text() == "无法读取词典"
+        assert "不支持的词典文件" in panel.view._empty_desc.text()
+        assert "Schema" not in panel.view._empty_desc.text()
+        assert str(legacy_dir) not in panel.view._empty_desc.text()
+        assert panel.view._status.text() == ""
+        assert panel.view.result_count.text() == ""
+        assert visible_rows(panel) == [] and not panel.view.copy_button.isEnabled()
+        assert warnings == []
+        assert "version=3" in caplog.text
+        caplog.clear()
+
+    try:
+        panel.show()
+        assert_unsupported()
+        panel.refresh_scope()
+        assert_unsupported()
 
         use_valid = True
         context.text_encodings_changed.emit()
         wait_for_dictionary(panel)
+        assert panel.view._empty_title.isVisible()
+        assert panel.view._empty_title.text() == "当前范围尚未存入词典词条"
+        assert "不支持的词典文件" not in panel.view._empty_desc.text()
         assert panel.view._status.text() == ""
         assert panel.view.result_count.text() == "0 条结果"
-        assert len(warnings) == 1
+        assert warnings == []
 
         use_valid = False
         panel.refresh_scope()
-        wait_for_dictionary(panel)
-        assert warnings == [("不支持的词典文件", "检测到不支持的词典文件，无法读取。")] * 2
-        assert panel.view._status.text() == warnings[-1][1]
+        assert_unsupported()
     finally:
         panel.close()

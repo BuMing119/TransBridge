@@ -302,8 +302,8 @@ def test_damaged_result_isolated_and_explained_in_history(setup_registry, monkey
             wait_until(app, lambda: not registry._recovery_workers)
             dialog._populate()
             assert not dialog.continue_button.isEnabled()
-            assert "候选校验链损坏" in dialog.status.text()
-            assert "候选校验链损坏" in row.toolTip(2)
+            for text in (dialog.status.text(), row.toolTip(2)):
+                assert "无法恢复" in text and "候选校验链损坏" not in text
         else:
             assert dialog.continue_button.isEnabled()
             assert not dialog.status.text()

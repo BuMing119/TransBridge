@@ -81,8 +81,10 @@ def test_selected_result_failure_preserves_other_summaries_and_reports_error(set
     wait_until(app, lambda: not registry.recovery.timer.isActive() and registry.recovery.worker is None)
     monkeypatch.setattr(task_result_recovery, "load_recovery_results", Mock(side_effect=ValueError("bad result")))
     assert registry.request_recovery(summaries["damaged"])
-    wait_until(app, lambda: summaries["damaged"].get("recovery_error") == "bad result")
-    assert "bad result" in registry.recovery_error
+    wait_until(app, lambda: bool(summaries["damaged"].get("recovery_error")))
+    assert "bad result" not in registry.recovery_error
+    assert "bad result" not in summaries["damaged"]["recovery_error"]
+    assert "无法读取" in registry.recovery_error
     assert not registry.is_recovery_active("damaged")
     assert not summaries["damaged"]["supported"]
     assert summaries["healthy"]["supported"]

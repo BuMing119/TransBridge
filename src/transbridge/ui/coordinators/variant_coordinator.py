@@ -3,6 +3,8 @@ from dataclasses import replace
 
 from PyQt6.QtWidgets import QMessageBox
 
+from transbridge.ui.project_feedback import project_failure, project_warnings
+
 
 class VariantCoordinator:
     """Own one application-shell interaction slice."""
@@ -73,7 +75,7 @@ class VariantCoordinator:
     def switch_variant(self, name: str):
         """从 ProjectBar 下拉切换版本。"""
         if self._host.project_commands is None or self._host.runtime_context is None:
-            self._host.show_message("V2 项目版本服务不可用。")
+            self._host.show_message("暂时无法切换翻译版本。")
             return
         from transbridge.application.projects import DirtyDecision
         from transbridge.persistence.v2 import ProjectId, ProjectRef, VariantId, VariantRef
@@ -192,13 +194,10 @@ class VariantCoordinator:
         reload_source: bool,
     ) -> None:
         if not result.is_success:
-            diagnostic = result.diagnostics[0]
-            self._host.show_message(f"{diagnostic.code}: {diagnostic.message}")
-            QMessageBox.warning(self._host, "版本操作失败", diagnostic.message)
+            QMessageBox.warning(self._host, "版本操作失败", project_failure(result, "请检查当前工程的翻译版本。"))
             self._host.workbench.project_bar.refresh()
             return
-        self._host.show_message(success_message)
-        if result.diagnostics:
-            self._host.show_message(f"{success_message}；{result.diagnostics[0].message}")
+        warnings = project_warnings(result, "请核对当前翻译版本的内容。")
+        self._host.show_message("\n".join((success_message, *warnings)))
         if reload_source:
             self._host.project_coordinator.restore_active_sources()

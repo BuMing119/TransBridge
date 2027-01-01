@@ -700,7 +700,7 @@ def test_import_handles_a_save_before_its_workbench_projection_arrives(tmp_path,
             assert worker.submit(commands.save, _CONTEXT).result(timeout=5).is_success
             run_migration(host, slot, config)
             _wait_until(qapp, lambda: bool(messages))
-            assert "MIGRATION_TARGET_CHANGED" in messages[-1]
+            assert "已变化" in messages[-1] and "MIGRATION_TARGET_CHANGED" not in messages[-1]
             assert slot.collection is collection
             (deliver,) = deliveries
             deliver()

@@ -20,10 +20,12 @@ from transbridge.converter.dsd_metadata import DSD_NATIVE_FIELDS, dsd_has_replac
 
 from .contracts import FormatId, SourceDescriptor, WriteRequest
 from .dsd_projection import restore_json_dsd_locators, restore_plugin_dsd_locators
+from .export_log import export_event, observe_checks, run_export
 from .operation_write import HydratedWriteDraft, WritePreflightCheck, operation_result, translation_entries
+from .operation_write.batch_status import batch_status
 from .paratranz import ParatranzJsonAdapter
 from .publish import ConflictPolicy, FileFingerprint, OsPublishFilesystem, PublishCoordinator, PublishTarget
-from .publish.models import ValidationReport
+from .publish.models import PublishResult, ValidationReport
 from .publish.target_directory import output_parent_available
 from .publish.validators import FormatAdapterRenderer, FormatRoundTripValidator
 
@@ -50,28 +52,39 @@ class JsonExportPreflight:
     requests: tuple[WriteRequest, ...]
     fingerprints: tuple[FileFingerprint, ...]
     dsd_payloads: tuple[bytes, ...]
+    target_paths: tuple[str, ...] = ()
+    source_checks: tuple[tuple[WritePreflightCheck, ...], ...] = ()
 
     @property
     def ready(self):
         return all(check.passed or check.warning for check in self.checks)
 
 
+@observe_checks
 def preflight_json_export(draft: JsonExportDraft, projection_service) -> JsonExportPreflight:
     """Capture projections and destinations once; publish guards recheck at commit."""
     fs = OsPublishFilesystem()
     checks, requests, fingerprints, payloads = [], [], [], []
     targets = set()
+    target_paths = []
     frozen = projection_service.freeze_projection(draft.sources[0])
+    frozen_sources = []
+    source_checks = []
     for index, source in enumerate(draft.sources):
+        first_check = len(checks)
         projection = source.entry_projection if source.entry_projection is not None else frozen
+        frozen_sources.append(replace(source, entry_projection=projection) if projection is not None else source)
         target = source.target_path
         valid_target = bool(target.strip()) and Path(target).suffix.lower() == ".json"
-        canonical = os.path.normcase(fs.canonicalize(target)) if target.strip() else ""
+        canonical = fs.canonicalize(target) if target.strip() else ""
         checks.append(WritePreflightCheck(f"JSON_PATH_{index}", valid_target, "请选择 .json 输出文件。"))
         checks.append(
-            WritePreflightCheck(f"JSON_COLLISION_{index}", canonical not in targets, "多个来源的 JSON 输出重名。")
+            WritePreflightCheck(
+                f"JSON_COLLISION_{index}", os.path.normcase(canonical) not in targets, "多个来源的 JSON 输出重名。"
+            )
         )
-        targets.add(canonical)
+        targets.add(os.path.normcase(canonical))
+        target_paths.append(canonical)
         fingerprint = fs.fingerprint(target) if valid_target else FileFingerprint.missing()
         fingerprints.append(fingerprint)
         checks.append(
@@ -125,7 +138,16 @@ def preflight_json_export(draft: JsonExportDraft, projection_service) -> JsonExp
             except (OSError, ValueError, TypeError, KeyError) as exc:
                 checks.append(WritePreflightCheck("DSD_LOCATOR_REQUIRED", False, str(exc)))
         payloads.append(payload)
-    return JsonExportPreflight(draft, tuple(checks), tuple(requests), tuple(fingerprints), tuple(payloads))
+        source_checks.append(tuple(checks[first_check:]))
+    return JsonExportPreflight(
+        replace(draft, sources=tuple(frozen_sources)),
+        tuple(checks),
+        tuple(requests),
+        tuple(fingerprints),
+        tuple(payloads),
+        tuple(target_paths),
+        tuple(source_checks),
+    )
 
 
 def _dsd_payload(source, entries):
@@ -185,8 +207,11 @@ class JsonExportWorkload:
         self.checked = checked
 
     def __call__(self, run_context):
+        return run_export(run_context, (self.checked,), self._execute)
+
+    def _execute(self, run_context):
         fs = OsPublishFilesystem()
-        outcomes, artifacts, diagnostics = [], [], []
+        outcomes, artifacts, diagnostics, backups = [], [], [], []
         succeeded = failed = cancelled = 0
         for index, request in enumerate(self.checked.requests):
             source = self.checked.draft.sources[index]
@@ -197,15 +222,27 @@ class JsonExportWorkload:
             )
             adapter = ParatranzJsonAdapter()
             dsd = _DsdArtifact(self.checked.dsd_payloads[index])
-            result = PublishCoordinator(fs).publish(
-                current,
-                PublishTarget(
-                    source.target_path, source.conflict_policy, source.backup_policy, self.checked.fingerprints[index]
-                ),
-                renderer=dsd if request.format_id is FormatId.JSON_DSD else FormatAdapterRenderer(adapter),
-                validator=dsd if request.format_id is FormatId.JSON_DSD else FormatRoundTripValidator(adapter, fs),
-                commit_guard=run_context.publish_commit_guard(),
-            )
+            if getattr(run_context.cancellation, "is_cancelled", False):
+                result = PublishResult(
+                    OperationOutcome.CANCELLED, "PUBLISH_CANCELLED", "导出已取消。", source.target_path
+                )
+            elif self.checked.target_paths and fs.canonicalize(source.target_path) != self.checked.target_paths[index]:
+                result = PublishResult(
+                    OperationOutcome.FAILED, "TARGET_PATH_CHANGED", "输出位置已变化。", source.target_path
+                )
+            else:
+                result = PublishCoordinator(fs).publish(
+                    current,
+                    PublishTarget(
+                        source.target_path,
+                        source.conflict_policy,
+                        source.backup_policy,
+                        self.checked.fingerprints[index],
+                    ),
+                    renderer=dsd if request.format_id is FormatId.JSON_DSD else FormatAdapterRenderer(adapter),
+                    validator=dsd if request.format_id is FormatId.JSON_DSD else FormatRoundTripValidator(adapter, fs),
+                    commit_guard=run_context.publish_commit_guard(),
+                )
             converted = operation_result(result, run_context.ref.run_id)
             if not self.checked.draft.is_batch:
                 return converted
@@ -214,16 +251,16 @@ class JsonExportWorkload:
             succeeded += int(result.published)
             failed += int(result.outcome in {OperationOutcome.FAILED, OperationOutcome.PARTIAL})
             cancelled += int(result.outcome is OperationOutcome.CANCELLED)
+            if result.backup_path:
+                backups.append(result.backup_path)
+            status, retryable = batch_status(converted, ((source.target_path, self.checked.fingerprints[index]),))
+            export_event("member", target=source.target_path, status=status, code=result.code, retryable=retryable)
             outcomes.append({
                 "object_ref": source.target_path,
                 "label": Path(source.target_path).name,
-                "status": "succeeded"
-                if result.outcome is OperationOutcome.COMPLETED
-                else "cancelled"
-                if result.outcome is OperationOutcome.CANCELLED
-                else "failed",
+                "status": status,
                 "code": result.code,
-                "retryable": False,
+                "retryable": retryable,
             })
         counts = OperationCounts(succeeded=succeeded, failed=failed, cancelled=cancelled)
         outcome = (
@@ -241,9 +278,18 @@ class JsonExportWorkload:
             item.severity is DiagnosticSeverity.ERROR for item in diagnostics
         ):
             diagnostics.append(Diagnostic("JSON_EXPORT_FAILED", "部分 JSON 文件未导出。"))
+        if not succeeded:
+            diagnostics.append(
+                Diagnostic(
+                    "WRITE_BATCH_RESULTS",
+                    "本次没有导出 JSON 文件。",
+                    severity=DiagnosticSeverity.ERROR if failed else DiagnosticSeverity.WARNING,
+                    details=(("outcomes", tuple(outcomes)),),
+                )
+            )
         return OperationResult(
             outcome,
-            {"outcomes": tuple(outcomes)} if succeeded else None,
+            {"outcomes": tuple(outcomes), "is_batch": True, "backup_paths": tuple(backups)} if succeeded else None,
             tuple(diagnostics),
             counts,
             artifact_refs=tuple(artifacts),

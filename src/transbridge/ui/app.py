@@ -1,16 +1,21 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-from datetime import datetime
 import logging
 from pathlib import Path
+import platform
 import sys
-import traceback
 
 from PyQt6 import sip
 from PyQt6.QtGui import QIcon
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from transbridge import __version__
-from transbridge.application.security.diagnostic_logging import DiagnosticLogFormatter
+from transbridge.application.local_logs import LogGroup, configure_logs, shutdown_logs, start_group
+from transbridge.application.local_logs.runtime import log_root, report_missing
+from transbridge.application.security.diagnostic_logging import (
+    DiagnosticLogFormatter,
+    application_record,
+    protected_console_record,
+)
 from transbridge.bootstrap import AppRuntime, bind_runtime, build_runtime
 from transbridge.config.storage_access import storage_access
 from transbridge.config.storage_location import StorageLocationError
@@ -26,6 +31,31 @@ _LOG_FORMAT = "%(asctime)s [%(name)s] %(levelname)s: %(message)s"
 
 _logger = logging.getLogger(__name__)
 _file_log_handler: logging.FileHandler | None = None
+_application_group: LogGroup | None = None
+
+
+class _RuntimeLogHandler(logging.FileHandler):
+    def handleError(self, record: logging.LogRecord) -> None:
+        # FileHandler's fallback prints unformatted arguments to stderr.
+        if _application_group is not None:
+            _application_group.mark_incomplete()
+        else:
+            report_missing()
+
+
+def _close_logging() -> None:
+    global _file_log_handler, _application_group
+    root = logging.getLogger()
+    if _file_log_handler is not None:
+        root.removeHandler(_file_log_handler)
+        _file_log_handler.close()
+        _file_log_handler = None
+    if _application_group is not None:
+        _application_group.close("closed", files=["runtime.log"])
+        _application_group = None
+    shutdown_logs()
+    for handler in root.handlers:
+        handler.removeFilter(protected_console_record)
 
 
 def _application_icon_path() -> Path | None:
@@ -54,35 +84,49 @@ def _apply_application_icon(application: QApplication) -> None:
 
 def _setup_logging() -> None:
     """Install our file sink even when a dependency has configured root logging."""
-    global _file_log_handler
+    global _file_log_handler, _application_group
 
-    log_dir = (Path(ParatranzConfig.get_data_dir()) / "log").resolve()
-    log_dir.mkdir(parents=True, exist_ok=True)
+    log_dir = Path(ParatranzConfig.get_data_dir()).absolute() / "log"
     root = logging.getLogger()
     root.setLevel(logging.DEBUG)
     previous = _file_log_handler
-    if previous is not None and previous.stream is not None and Path(previous.baseFilename).parent == log_dir:
+    if previous is not None and previous.stream is not None and log_root() == log_dir:
         root.addHandler(previous)
         return
 
-    log_file = log_dir / f"{datetime.now().strftime('%Y%m%d_%H%M%S')}.log"
-
-    handler = logging.FileHandler(log_file, encoding="utf-8")
+    if previous is not None:
+        _close_logging()
+    for existing in root.handlers:
+        if isinstance(existing, logging.StreamHandler):
+            existing.addFilter(protected_console_record)
+    configure_logs(log_dir)
+    _application_group = start_group("application", "运行")
+    directory = _application_group.directory
+    if directory is None:
+        return
+    log_file = directory / "runtime.log"
+    try:
+        handler = _RuntimeLogHandler(log_file, mode="x", encoding="utf-8")
+    except OSError:
+        _application_group.mark_incomplete()
+        return
+    handler.addFilter(application_record)
     handler.setLevel(logging.DEBUG)
     handler.setFormatter(DiagnosticLogFormatter(_LOG_FORMAT))
     root.addHandler(handler)
     _file_log_handler = handler
-    if previous is not None:
-        root.removeHandler(previous)
-        previous.close()
-    _logger.info("TransBridge %s GUI logging initialized: %s", __version__, log_file)
+    _logger.info(
+        "TransBridge %s GUI logging initialized: %s (%s, Python %s)",
+        __version__,
+        log_file,
+        platform.system(),
+        platform.python_version(),
+    )
 
 
 def _global_exception_hook(exc_type, exc_value, exc_tb):
     """全局异常捕获器，将未捕获的异常记录到日志"""
-    _logger.critical("未捕获的异常:\n%s", "".join(traceback.format_exception(exc_type, exc_value, exc_tb)))
-    # 调用默认异常处理器（保持原有行为）
-    sys.__excepthook__(exc_type, exc_value, exc_tb)
+    _logger.critical("未捕获的异常", exc_info=(exc_type, exc_value, exc_tb))
 
 
 def create_workbench_context(runtime: AppRuntime, context) -> AppContext:
@@ -134,9 +178,17 @@ def main(
 
 
 def _run_window(app, runtime, initial_project_path, initial_import_path):
-    global _file_log_handler
     _setup_logging()
+    previous_hook = sys.excepthook
     sys.excepthook = _global_exception_hook
+    try:
+        return _run_logged_window(app, runtime, initial_project_path, initial_import_path)
+    finally:
+        sys.excepthook = previous_hook
+        _close_logging()
+
+
+def _run_logged_window(app, runtime, initial_project_path, initial_import_path):
     app_runtime = runtime or build_runtime({"entrypoint": "gui"})
     binding = bind_runtime(
         app_runtime,
@@ -191,10 +243,6 @@ def _run_window(app, runtime, initial_project_path, initial_import_path):
         if ui_foundation is not None:
             ui_foundation.close()
         closed = app_runtime.close()
-        if _file_log_handler is not None:
-            logging.getLogger().removeHandler(_file_log_handler)
-            _file_log_handler.close()
-            _file_log_handler = None
     if destination is not None and not closed.is_success:
         QMessageBox.warning(None, "未迁移数据", "后台任务未能正常关闭。数据仍在原位置，请重新打开软件后再试。")
         return 1, None

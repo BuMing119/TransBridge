@@ -309,7 +309,9 @@ def test_append_dialog_writes_to_partition_selected_before_language_change(qapp,
         page.close()
 
 
-def test_dictionary_warning_waits_for_visible_settings_page(qapp, tmp_path, monkeypatch):
+def test_dictionary_error_is_shown_inline_only_when_settings_page_is_visible(qapp, tmp_path, monkeypatch):
+    from transbridge.translation_memory.library import UnsupportedDictionaryFormatError
+
     ctx = _app_context(tmp_path)
     registry = create_builtin_registry()
     prefs = UiPreferenceRepository(ConfigRepository(tmp_path / "ui.ini", legacy_path=tmp_path / "legacy-ui"))
@@ -321,7 +323,7 @@ def test_dictionary_warning_waits_for_visible_settings_page(qapp, tmp_path, monk
     def delayed_failure(_library):
         started.set()
         assert release.wait(5)
-        raise ValueError("检测到不支持的词典文件，无法读取。")
+        raise UnsupportedDictionaryFormatError("synthetic details")
 
     monkeypatch.setattr(dictionary_page_module, "_read_summaries", delayed_failure)
     monkeypatch.setattr(
@@ -343,8 +345,9 @@ def test_dictionary_warning_waits_for_visible_settings_page(qapp, tmp_path, monk
         assert not warnings
         assert "不支持的词典文件" in page.main_status_label.text()
         dialog.select_section(SettingsSection.DICTIONARY)
-        _until(lambda: len(warnings) == 1)
-        assert warnings == [(True, "不支持的词典文件")]
+        _until(page.main_status_label.isVisible)
+        assert "synthetic" not in page.main_status_label.text()
+        assert not warnings
     finally:
         release.set()
         dialog.close()

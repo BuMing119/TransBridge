@@ -219,7 +219,7 @@ class TermsTab(QWidget):
         w = ApiWorker(ParaTranzOperation(config, _fetch))
         w.result.connect(_on_done)
         w.error.connect(
-            lambda e: QMessageBox.warning(self, "加载失败", f"{e}\n\n点击“刷新”重试。") if self._gen == gen else None
+            lambda e: QMessageBox.warning(self, "加载失败", f"{e}\n可用“刷新”重新加载。") if self._gen == gen else None
         )
         w.start()
         self._workers.append(w)
@@ -307,10 +307,10 @@ class TermsTab(QWidget):
             api = ParatranzTermsAPI(token=config.token, config=config)
             return api.create_term(pid, data)
 
-        w = ApiWorker(ParaTranzOperation(config, _create))
+        w = ApiWorker(ParaTranzOperation(config, _create, write_target="术语是否已添加"))
         w.result.connect(lambda _: self._reset_and_load() if self._context_gen == context_gen else None)
         w.error.connect(
-            lambda e: QMessageBox.critical(self, "添加失败", e) if self._context_gen == context_gen else None
+            lambda e: QMessageBox.warning(self, "添加术语", e) if self._context_gen == context_gen else None
         )
         w.start()
         self._workers.append(w)
@@ -331,10 +331,10 @@ class TermsTab(QWidget):
             api = ParatranzTermsAPI(token=config.token, config=config)
             return api.update_term(pid, tid, data)
 
-        w = ApiWorker(ParaTranzOperation(config, _update))
+        w = ApiWorker(ParaTranzOperation(config, _update, write_target="术语是否已编辑"))
         w.result.connect(lambda _: self.load_terms() if self._context_gen == context_gen else None)
         w.error.connect(
-            lambda e: QMessageBox.critical(self, "编辑失败", e) if self._context_gen == context_gen else None
+            lambda e: QMessageBox.warning(self, "编辑术语", e) if self._context_gen == context_gen else None
         )
         w.start()
         self._workers.append(w)
@@ -358,10 +358,10 @@ class TermsTab(QWidget):
             api = ParatranzTermsAPI(token=config.token, config=config)
             return api.delete_term(pid, tid)
 
-        w = ApiWorker(ParaTranzOperation(config, _delete))
+        w = ApiWorker(ParaTranzOperation(config, _delete, write_target="术语是否已删除"))
         w.result.connect(lambda _: self._reset_and_load() if self._context_gen == context_gen else None)
         w.error.connect(
-            lambda e: QMessageBox.critical(self, "删除失败", e) if self._context_gen == context_gen else None
+            lambda e: QMessageBox.warning(self, "删除术语", e) if self._context_gen == context_gen else None
         )
         w.start()
         self._workers.append(w)
@@ -394,7 +394,7 @@ class TermsTab(QWidget):
             if _finish_current():
                 QMessageBox.warning(self, "加载失败", e)
 
-        w = ApiWorker(_fetch, route_http_errors=False)
+        w = ApiWorker(ParaTranzOperation(self._ctx.config, _fetch, lambda _: _finish_current()))
         request = (tid, w)
         self._history_request = request
         self._on_selection_changed()

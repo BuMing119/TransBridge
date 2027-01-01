@@ -5,6 +5,7 @@ from threading import Event
 
 import pytest
 
+from tests.entry_mutations import update_entry
 from tests.ui.tools import test_ai_partial_task as support
 from tests.ui.tools.test_task_recovery_binding import setup_binding
 from transbridge.application.translation.task_entry_results import TaskEntryResults
@@ -42,19 +43,19 @@ def test_saved_result_opened_on_another_variant_cannot_change_that_variant(
     binding, session, ctx = saved_result
     saved = binding.store.load_results("run")
     ctx.active_version_identity = identity
-    entry = next(iter(ctx.collection))
-    entry.translation, entry.stage = "Other variant manual", 5
+    key = next(iter(ctx.collection)).identity
+    update_entry(ctx.collection, key, translation="Other variant manual", stage=5)
     dialog = TaskMergeDialog(ctx, tmp_path, "run", store=binding.store)
     try:
         support._wait(qapp, lambda: not dialog.busy)
         assert dialog.review.rows  # Old results remain available for read-only viewing.
-        dialog.table.selectRow(dialog.model.keys.index(entry.identity))
+        dialog.table.selectRow(dialog.model.keys.index(key))
         assert not any(button.isEnabled() for button in dialog.buttons[:3])
         assert dialog.comparison.left.toPlainText() == "当前版本内容不可用"
         assert dialog.comparison.right.toPlainText() == "AI from original variant"
-        dialog.review.resolve({entry.identity}, keep=action == "keep")
+        dialog.review.resolve({key}, keep=action == "keep")
         support._wait(qapp, lambda: not dialog.busy)
-        assert entry.translation == "Other variant manual"
+        assert ctx.collection.get(key).translation == "Other variant manual"
         assert binding.store.load_results("run") == saved
         assert "工程版本" in dialog.review.error
         assert dialog.review.identity == session.version_identity
@@ -82,19 +83,19 @@ def test_switch_during_refresh_remains_read_only_and_return_to_target_allows_rev
         ctx.active_version_identity = ("project", "other-variant")
         release.set()
         support._wait(qapp, lambda: not dialog.busy)
-        entry = next(iter(ctx.collection))
+        key = next(iter(ctx.collection)).identity
         assert dialog.review.identity == session.version_identity
         assert dialog.review.rows and not dialog.review.current
-        dialog.review.resolve({entry.identity})
+        dialog.review.resolve({key})
         assert "工程版本" in dialog.review.error
-        assert entry.translation != "AI from original variant"
+        assert ctx.collection.get(key).translation != "AI from original variant"
         ctx.active_version_identity = session.version_identity
         dialog.review.refresh()
         support._wait(qapp, lambda: not dialog.busy)
         assert not dialog.review.error
-        dialog.review.resolve({entry.identity})
+        dialog.review.resolve({key})
         support._wait(qapp, lambda: not dialog.busy)
-        assert entry.translation == "AI from original variant", dialog.review.error
+        assert ctx.collection.get(key).translation == "AI from original variant", dialog.review.error
     finally:
         release.set()
         support._wait(qapp, lambda: not dialog.busy)

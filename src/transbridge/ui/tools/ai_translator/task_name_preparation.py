@@ -17,6 +17,7 @@ from transbridge.ai_translator.name_preparation_plan import collect_project_name
 from transbridge.ai_translator.prepared_names import PreparedName
 from transbridge.ai_translator.term_database import TermDatabaseManager
 from transbridge.ai_translator.term_validation import valid_term_pair
+from transbridge.application.security.diagnostic_logging import diagnostic_credentials
 from transbridge.application.terminology.identity import normalize_original
 from transbridge.application.translation.protected_syntax import protected_syntax_matches
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
@@ -340,18 +341,30 @@ def _prepare_source(executor, task, selected):
     collection = TranslationEntryCollection(entries)
     isolated = replace(task, collection=collection, translate_entries=entries, polish_entries=())
     run_directory = getattr(executor.request, "recovery_directory", None)
-    store = WorkflowLogStore(
-        task.esp_path,
-        workflow="project_names",
-        max_concurrent=executor.config.max_concurrent,
-        log_base=None if run_directory is None else run_directory / "logs",
-    )
+    with diagnostic_credentials(getattr(executor.config, "api_key", "")):
+        store = WorkflowLogStore(
+            task.esp_path,
+            workflow="名称准备",
+            run_id=getattr(executor, "attempt_id", None) or getattr(executor.request, "run_id", ""),
+            source_key=task.key,
+            max_concurrent=executor.config.max_concurrent,
+            log_base=None if run_directory is None else run_directory / "logs",
+        )
     try:
         if executor.log_ready is not None:
             executor.log_ready(task.key, store.log_dir)
         executor.log(task.key, f"项目名称准备：翻译 {len(entries)} 个代表名称；日志 {store.log_dir}")
         result = executor._translate(isolated, store, name_preparation=True)
+        if store.group is not None:
+            from .workflow_outcomes import log_translations
+
+            log_translations(store.group, getattr(result, "entry_outcomes", {}).values())
+        if executor.stop.is_set():
+            store.status = "cancelled"
+        elif getattr(result, "failed_count", 0):
+            store.status = "partial"
     except Exception as exc:
+        store.status = "failed"
         logger.exception("Project name preparation failed for source %s", task.key)
         return {index: ("", str(exc) or type(exc).__name__) for index, _ in selected}
     finally:

@@ -36,12 +36,12 @@ def build_custom_profile_view(view: TranslatorViewOwner) -> QGroupBox:
     layout.addLayout(actions_row)
 
     base_row = QHBoxLayout()
-    base_row.addWidget(QLabel("基础入口:"))
+    base_row.addWidget(QLabel("处理方式"))
     view.controls.custom_base_mode_combo = QComboBox()
     view.controls.custom_base_mode_combo.addItem("翻译", "translate")
     view.controls.custom_base_mode_combo.addItem("润色", "polish")
     view.controls.custom_base_mode_combo.addItem("混合", "mixed")
-    view.controls.custom_base_mode_combo.setToolTip("复用所选入口的作用域、运行器、报告和提交规则")
+    view.controls.custom_base_mode_combo.setToolTip("选择翻译、润色或混合处理，决定可选的词条范围和结果处理方式")
     base_row.addWidget(view.controls.custom_base_mode_combo)
     view.controls.custom_profile_status_label = QLabel("请新建或导入配置")
     view.controls.custom_profile_status_label.setAccessibleName("自定义工作流状态")
@@ -91,7 +91,7 @@ class CustomProfileWidgetView:
         controls.custom_profile_status_label.setText(f"当前：{profile.name} · {strategy}")
 
     def render_profile_error(self, message: str) -> None:
-        self._view.controls.custom_profile_status_label.setText(f"自定义配置加载失败：{message}；请导入有效配置")
+        self._view.controls.custom_profile_status_label.setText("无法加载自定义配置。请新建或导入有效配置。")
 
 
 __all__ = ["CustomProfileWidgetView", "build_custom_profile_view"]

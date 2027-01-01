@@ -13,6 +13,10 @@ from .project_catalog import ParaTranzCatalogKey
 from .service import ParaTranzService
 
 
+class BindingContextError(ValueError):
+    """A local project or account change with guidance safe to display."""
+
+
 def binding_unavailable_reason(context) -> str:
     if getattr(context, "project_opening", False):
         return "本地工程正在加载，请稍候。"
@@ -35,14 +39,14 @@ class BindingSelection:
     @classmethod
     def capture(cls, context):
         if reason := binding_unavailable_reason(context):
-            raise ValueError(reason)
+            raise BindingContextError(reason)
         config = context.config
         user = getattr(context, "current_user", None) or {}
         account_id = user.get("id")
         if account_id is None:
             account_id = getattr(config, "user_id", None)
         elif getattr(config, "user_id", None) is not None and account_id != config.user_id:
-            raise ValueError("ParaTranz 当前账号和连接账号不一致，请重新验证连接。")
+            raise BindingContextError("ParaTranz 当前账号和连接账号不一致，请重新验证连接。")
         key = ParaTranzCatalogKey(config.base_url, account_id, getattr(config, "config_revision", 0))
         snapshot = config.copy_for_execution() if hasattr(config, "copy_for_execution") else copy(config)
         snapshot.user_id = account_id
@@ -65,13 +69,13 @@ class BindingSelection:
             or self.local_revision != current.local_revision
             or self.open_generation != current.open_generation
         ):
-            raise ValueError("当前本地工程在选择期间发生变化，请重新选择同步目标。")
+            raise BindingContextError("当前本地工程在选择期间发生变化，请重新选择同步目标。")
 
     def bind(self, context, member_project: ParaTranzProject, *, capture_commit=None):
         current = self.capture(context)
         self.require_same_local_project(current)
         if self.config is not current.config or self.catalog_key != current.catalog_key:
-            raise ValueError("ParaTranz 账号或连接配置已变化，请重新选择同步目标。")
+            raise BindingContextError("ParaTranz 账号或连接配置已变化，请重新选择同步目标。")
         now = datetime.now().astimezone().isoformat()
         binding = ParaTranzProjectBinding(
             member_project.project_id,

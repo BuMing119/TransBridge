@@ -6,18 +6,44 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from enum import StrEnum
+import logging
 from pathlib import Path
 from typing import Any, Protocol
 
-from transbridge.application.contracts import DiagnosticSeverity
+from transbridge.application.contracts import ErrorCategory
 from transbridge.application.io.contracts import FormatId
 from transbridge.application.projects import (
     ProjectProvisioningRequest,
     ProjectSourceRequest,
 )
+from transbridge.ui.project_feedback import project_diagnostic, project_warnings
 from transbridge.ui.workbench.file_source_formats import is_plugin_source, project_source_hints
 
 _KEEP_SOURCE_FORMAT = object()
+_PREPARE_FAILED = "无法准备新工程。请检查所选文件和工程名称。"
+_TRANSLATION_IMPORT_ERRORS = {
+    "INITIAL_TRANSLATION_CONFLICT": (
+        "多个文件中同一词条的译文或状态不一致。请在“译文来源”中重新选择文件，排除冲突项。"
+    ),
+    "INITIAL_STRINGS_PLUGIN_REQUIRED": ("Strings 目录只能用于插件。请改选其他译文来源格式，或取消“同时导入已有译文”。"),
+    "INITIAL_STRINGS_DIRECTORY_REQUIRED": "请在“译文来源”中只选择一个 Strings 目录。",
+}
+logger = logging.getLogger(__name__)
+
+
+def _translation_notes(diagnostics, paths: tuple[str, ...]) -> tuple[str, ...]:
+    names = {Path(path).name for path in paths}
+    notes = []
+    for item in diagnostics:
+        if item.get("code") != "INITIAL_TRANSLATION_NO_UPDATES" or item.get("category") == ErrorCategory.INTERNAL:
+            continue
+        location = item.get("details", {}).get("source_location")
+        name = Path(location).name if location else ""
+        if name not in names:
+            name = Path(paths[0]).name if len(paths) == 1 else ""
+        prefix = f"{name}：" if name else "部分来源的"
+        notes.append(f"{prefix}已有译文未产生更新，请检查匹配内容及保留或替换设置。")
+    return tuple(dict.fromkeys(notes))
 
 
 class GuidedDraftPhase(StrEnum):
@@ -65,6 +91,8 @@ class GuidedProjectDraftState:
 
     @property
     def can_submit(self) -> bool:
+        if self.phase is GuidedDraftPhase.COMPLETED or self.diagnostic_code == "PROJECT_VIEW_INSTALL_FAILED":
+            return False
         if not self.project_name.strip() or not self.default_variant_name.strip():
             return False
         return not self.import_translations or bool(
@@ -238,8 +266,12 @@ class GuidedProjectCoordinator:
             return False
         try:
             request = self._request()
-        except Exception as exc:  # input remains editable and no application command is submitted
-            self._fail("PROJECT_DRAFT_INVALID", str(exc))
+        except Exception:  # input remains editable and no application command is submitted
+            logger.exception("Could not build project creation request")
+            self._fail(
+                "PROJECT_DRAFT_INVALID",
+                "请检查工程名称、翻译版本名称和所选文件。名称长度应为 1 至 80 个字符，不能包含换行符或制表符。",
+            )
             return False
         self._operation_generation += 1
         generation = self._operation_generation
@@ -372,11 +404,7 @@ class GuidedProjectCoordinator:
             request_fingerprint=str(value["request_fingerprint"]),
             preview_entry_count=int(value.get("entry_count", 0)),
             preview_source_count=int(value.get("source_count", 0)),
-            completion_notes=tuple(
-                item["message"]
-                for item in value.get("diagnostics", ())
-                if item.get("code") == "INITIAL_TRANSLATION_NO_UPDATES"
-            ),
+            completion_notes=_translation_notes(value.get("diagnostics", ()), self._state.source_paths),
             phase=GuidedDraftPhase.PREPARED,
             in_flight=False,
             revision=self._state.revision + 1,
@@ -406,12 +434,7 @@ class GuidedProjectCoordinator:
             self._state,
             phase=GuidedDraftPhase.COMPLETED,
             in_flight=False,
-            completion_notes=self._state.completion_notes
-            + tuple(
-                diagnostic.message
-                for diagnostic in result.diagnostics
-                if diagnostic.severity is DiagnosticSeverity.WARNING
-            ),
+            completion_notes=self._state.completion_notes + project_warnings(result, "请核对新工程的内容和设置。"),
             preview_token=None,
             request_fingerprint=None,
             diagnostic_code="",
@@ -423,6 +446,7 @@ class GuidedProjectCoordinator:
 
     def _finish_transport_error(self, generation: int, message: str) -> None:
         if generation == self._operation_generation:
+            logger.warning("Project creation failed while %s: %s", self._state.phase, message)
             if self._state.phase is GuidedDraftPhase.COMMITTING:
                 self._state = replace(
                     self._state,
@@ -431,15 +455,39 @@ class GuidedProjectCoordinator:
                     preview_entry_count=None,
                     preview_source_count=None,
                 )
-            self._fail("PROJECT_PROVISIONING_FAILED", message or "工程创建失败。")
+                reason = "还不能确认工程是否已创建。请先返回开始页查看本地工程。"
+            else:
+                reason = _PREPARE_FAILED
+            self._fail("PROJECT_PROVISIONING_FAILED", reason)
 
     def _fail_result(self, result: object) -> None:
         diagnostics = tuple(getattr(result, "diagnostics", ()))
-        if diagnostics:
-            diagnostic = diagnostics[0]
-            self._fail(str(diagnostic.code), str(diagnostic.message))
+        fallback = (
+            _PREPARE_FAILED
+            if self._state.phase is GuidedDraftPhase.PREPARING
+            else "无法完成工程创建。请返回开始页查看本地工程。"
+        )
+        if not diagnostics:
+            self._fail("PROJECT_PROVISIONING_FAILED", fallback)
+            return
+        diagnostic = diagnostics[0]
+        logger.warning("Could not create project (%s): %s", diagnostic.code, diagnostic.message)
+        location = dict(diagnostic.details).get("source_location")
+        if diagnostic.category == ErrorCategory.INTERNAL:
+            message = fallback
+        elif diagnostic.code in _TRANSLATION_IMPORT_ERRORS:
+            prefix = f"来源「{Path(location).name}」：" if location else ""
+            message = prefix + _TRANSLATION_IMPORT_ERRORS[diagnostic.code]
+        elif location:
+            reason = (
+                "请检查来源文件和已有译文的格式，或取消“同时导入已有译文”。"
+                if self._state.import_translations
+                else "请检查文件是否完整，所选格式是否正确。"
+            )
+            message = f"无法导入 {location}。{reason}"
         else:
-            self._fail("PROJECT_PROVISIONING_FAILED", "工程创建失败，请检查输入后重试。")
+            message = project_diagnostic(diagnostic, fallback)
+        self._fail(diagnostic.code, message)
 
     def _fail(self, code: str, message: str) -> None:
         self._state = replace(

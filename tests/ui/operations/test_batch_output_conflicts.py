@@ -27,6 +27,7 @@ def _assert_blocked_without_publication(feature, draft):
     with pytest.raises(OperationCompositionError, match="批量输出路径重叠"):
         feature.feature.submit(draft, checked, feature.owner, feature.tasks)
     assert feature.tasks.list(feature.owner) == ()
+    assert not any(check.check_id == "OVERWRITE" and check.reason for check in checked.checks)
     return conflicts[0].reason
 
 

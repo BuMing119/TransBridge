@@ -350,7 +350,7 @@ def test_simple_mode_progress_updates_and_workbench_handoff(desk_window, tmp_pat
     [
         ("missing", "未取得当前文件的翻译统计。"),
         ("conflict", "文件版本已变更，暂时无法读取进度。"),
-        ("exception", "读取进度时出错：统计读取失败"),
+        ("exception", "暂时无法读取翻译进度。"),
     ],
 )
 def test_simple_mode_progress_failure_waits_for_retry_or_revision(desk_window, tmp_path, monkeypatch, failure, message):

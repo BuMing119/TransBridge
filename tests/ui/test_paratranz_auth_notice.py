@@ -1,3 +1,5 @@
+from contextlib import closing
+import logging
 import os
 import subprocess
 import sys
@@ -10,6 +12,7 @@ from PyQt6.QtWidgets import QApplication, QMainWindow
 import pytest
 
 from transbridge.application.ports.paratranz import ExternalServiceCategory, ExternalServiceError
+from transbridge.application.security.diagnostic_logging import DiagnosticLogFormatter
 from transbridge.ui.paratranz import export_tab
 from transbridge.ui.shell import tool_windows
 from transbridge.ui.shell.paratranz_auth import ParaTranzAuthNotice
@@ -70,15 +73,14 @@ assert all(bus.parent() is app for bus in (get_http_error_bus(), get_api_status_
     )
 
 
-@pytest.mark.parametrize("legacy", [False, True])
-def test_current_401_shows_one_user_initiated_login_action_and_ignores_late_results(app, legacy):
+def test_current_401_shows_one_user_initiated_login_action_and_ignores_late_results(app):
     host = QMainWindow()
     context = host.context = _Context()
     tools = Mock()
     page = Mock()
     page.has_relogin_action.return_value = False
     notice = ParaTranzAuthNotice(host, tools, host.statusBar(), page)
-    exc = RuntimeError("API Error 401: expired") if legacy else error(401)
+    exc = error(401)
     failed = Mock()
     worker = ApiWorker(ParaTranzOperation(context.config, failing(exc), failed))
     local = QSignalSpy(worker.error)
@@ -114,6 +116,7 @@ def test_current_401_shows_one_user_initiated_login_action_and_ignores_late_resu
     [
         (True, True, error(403)),
         (True, True, RuntimeError("API Error 403: forbidden")),
+        (True, True, RuntimeError("API Error 401: not a service error")),
         (True, False, error(401)),
         (False, True, RuntimeError("API Error 401: another service")),
         (False, True, error(401)),
@@ -130,7 +133,11 @@ def test_service_errors_keep_local_type_and_message_without_requesting_login(app
     worker.run()
     assert not len(routed)
     assert typed[0][0] is exc
-    assert messages[0] == [str(exc)]
+    if scoped:
+        assert str(exc) not in messages[0][0]
+        assert "status=" not in messages[0][0]
+    else:
+        assert messages[0] == [str(exc)]
 
 
 def test_export_denied_metadata_keeps_local_permission_error_and_refresh(app, monkeypatch):
@@ -143,10 +150,59 @@ def test_export_denied_metadata_keeps_local_permission_error_and_refresh(app, mo
     routed = QSignalSpy(get_http_error_bus().paratranz_unauthorized)
     try:
         context.project_selected.emit(context.current_project)
-        assert "下载权限" in page._info_status.text() and "403" in page._info_status.text()
+        assert "下载权限" in page._info_status.text() and "403" not in page._info_status.text()
         assert page._refresh_btn.isEnabled() and not len(routed)
     finally:
         page.close()
+
+
+@pytest.mark.parametrize(
+    ("category", "status", "reason", "unknown"),
+    [
+        (ExternalServiceCategory.AUTHORIZATION, 403, "权限", False),
+        (ExternalServiceCategory.CONFLICT, 409, "冲突", False),
+        (ExternalServiceCategory.RATE_LIMITED, 429, "12 秒", False),
+        (ExternalServiceCategory.TIMEOUT, 408, "超时", True),
+        (ExternalServiceCategory.TRANSPORT, None, "网络", True),
+        (ExternalServiceCategory.UNAVAILABLE, 503, "暂时", True),
+        (ExternalServiceCategory.CANCELLED, None, "取消", True),
+    ],
+)
+def test_remote_write_feedback_keeps_cause_but_no_raw_details(app, category, status, reason, unknown):
+    exc = ExternalServiceError(category, "raw response", status=status, retry_after=12, request_id="ABC-12")
+    worker = ApiWorker(ParaTranzOperation(_Context().config, failing(exc), write_target="文件是否已上传"))
+    messages = QSignalSpy(worker.error)
+    worker.run()
+    assert len(messages) == 1
+    message = messages[0][0]
+    assert reason in message and "raw response" not in message and "ABC-12" not in message and "status=" not in message
+    assert ("还不能确认文件是否已上传" in message) is unknown
+
+
+def test_private_mail_logs_contain_only_delivery_metadata(app, tmp_path):
+    private = "synthetic private message 1291"
+    path = tmp_path / "application.log"
+    logger = logging.getLogger("transbridge.ui.workers")
+    previous = logger.level
+
+    def disconnect():
+        raise ExternalServiceError(ExternalServiceCategory.TRANSPORT, private) from ValueError(private)
+
+    with closing(logging.FileHandler(path, encoding="utf-8")) as file:
+        file.setFormatter(DiagnosticLogFormatter("%(asctime)s %(message)s"))
+        logger.addHandler(file)
+        logger.setLevel(logging.INFO)
+        try:
+            for operation in (lambda: {"content": private}, disconnect):
+                fn = ParaTranzOperation(_Context().config, operation, private_mail=True, recipient_id=17)
+                ApiWorker(fn).run()
+        finally:
+            logger.removeHandler(file)
+            logger.setLevel(previous)
+
+    text = path.read_text(encoding="utf-8")
+    assert text.count("recipient=17") == 2 and "待核实" in text and "已发送" in text
+    assert private not in text and "fixture" not in text
 
 
 @pytest.mark.parametrize("action", ["_trigger_export", "_download_artifacts"])

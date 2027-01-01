@@ -136,6 +136,8 @@ def test_selected_esp_uses_background_preview_and_preserves_project(transfer_cas
         assert job.state is JobState.FAILED
         assert not case.output.exists()
         assert "变化" in case.dialog._checks.text()
+        assert "TRANSFER_FILES_CHANGED" not in case.dialog._checks.text()
+        assert not case.facade.can_retry_write(job.ref, case.owner)
     else:
         assert job.state is JobState.COMPLETED
         assert case.output.exists()

@@ -16,11 +16,9 @@ class AdvancedSettingsPage(SettingsPage):
         self._config = config
         form = QFormLayout(self)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        note = QLabel("这些选项会影响自动化写操作和 MCP 暴露面。仅在了解其影响时修改。", self)
+        note = QLabel("助手修改译文、写入外部文件和执行管理操作时始终需要确认。", self)
         note.setWordWrap(True)
         form.addRow(note)
-        self.admin_confirm = _check("管理操作需要确认", getattr(config, "guardrails_enable_admin_confirm", True), self)
-        form.addRow(self.admin_confirm)
         self.input_validation = _check(
             "启用输入验证", getattr(config, "guardrails_enable_input_validation", True), self
         )
@@ -29,7 +27,9 @@ class AdvancedSettingsPage(SettingsPage):
             "启用输出验证", getattr(config, "guardrails_enable_output_validation", True), self
         )
         form.addRow(self.output_validation)
-        self.write_confirm = _check("写操作需要确认", getattr(config, "guardrails_write_require_confirm", False), self)
+        self.write_confirm = _check(
+            "自动模式下其他写入也需要确认", getattr(config, "guardrails_write_require_confirm", False), self
+        )
         form.addRow(self.write_confirm)
         self.max_input_spin = QSpinBox(self)
         ComponentStyle.apply_static(self.max_input_spin, ComponentKind.INPUT)
@@ -65,7 +65,6 @@ class AdvancedSettingsPage(SettingsPage):
     def apply_to_draft(self) -> None:
         cfg = self._config
         values = {
-            "guardrails_enable_admin_confirm": self.admin_confirm.isChecked(),
             "guardrails_enable_input_validation": self.input_validation.isChecked(),
             "guardrails_enable_output_validation": self.output_validation.isChecked(),
             "guardrails_write_require_confirm": self.write_confirm.isChecked(),

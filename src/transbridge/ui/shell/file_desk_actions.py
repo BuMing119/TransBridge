@@ -109,10 +109,11 @@ class FileDeskActions(QObject):
 
         try:
             run_migration(self._host, slot, config, on_finished=finished)
-        except Exception as exc:
+        except Exception:
             self._set_busy(False)
             logging.getLogger(__name__).exception("Could not start translation import from file desk")
-            self._host.show_message(f"无法启动译文导入：{exc}", error=True)
+            if self._current(identity, owner):
+                self._host.show_message("无法启动译文导入。已保留所选文件，请检查文件位置和格式。", error=True)
 
     def _export(self, identity, owner):
         context = self._host.context
@@ -135,7 +136,9 @@ class FileDeskActions(QObject):
 
         def failed(message):
             self._set_busy(False)
-            self._host.show_message(f"无法检查文件的译文：{message}", error=True)
+            logging.getLogger(__name__).warning("File desk translation check failed: %s", message)
+            if self._current(identity, owner):
+                self._host.show_message("无法检查当前文件的译文，尚未开始导出。请稍后再试。", error=True)
 
         self._set_busy(True)
         if not self._host.start_foreground_task(

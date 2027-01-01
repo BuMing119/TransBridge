@@ -4,7 +4,7 @@ import time
 from openpyxl import load_workbook
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QFileDialog, QPushButton
+from PyQt6.QtWidgets import QFileDialog, QMessageBox, QPushButton
 import pytest
 
 from tests.ui.operations.test_strict_write_routes import _context, feature as feature_fixture, qapp as qapp_fixture
@@ -104,6 +104,34 @@ def _wait(predicate):
     assert predicate()
 
 
+def test_compare_errors_remain_in_the_current_step(tmp_path, feature, qapp, monkeypatch, caplog):
+    context, source = _context(tmp_path), _schemes()
+    initial = feature.feature.create_draft(context, False, {"export_schemes": source})
+    host = WritePlanDialog(feature.feature.mapper.present("compare", 1, initial), context)
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda _host, _title, message: warnings.append(message))
+    install_scheme_comparison(host, lambda fields: feature.feature.edit_draft(initial, fields))
+
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("private source key")
+
+    try:
+        host.scheme_comparison_requested.emit(host.edited_values())
+        assert warnings == ["请至少勾选两个术语方案。"]
+        for key, _ in source.choices:
+            host._field_edits[PREFIX + key].setChecked(True)
+        monkeypatch.setattr("transbridge.ui.operations.scheme_comparison_controller.compare_scheme_translations", fail)
+        host.scheme_comparison_requested.emit(host.edited_values())
+        dialog = host.findChild(SchemeComparisonDialog)
+        _wait(lambda: "未能比较" in dialog.status.text())
+        assert "private source key" not in dialog.status.text() and "private source key" in caplog.text
+        assert len(warnings) == 1 and not dialog.export_button.isEnabled()
+        dialog.close()
+    finally:
+        host.close()
+        qapp.processEvents()
+
+
 def test_compare_from_export_without_output_directory_then_save_workbook(tmp_path, feature, qapp, monkeypatch):
     context, source = _context(tmp_path), _schemes()
     initial = feature.feature.create_draft(context, False, {"export_schemes": source})
@@ -128,6 +156,17 @@ def test_compare_from_export_without_output_directory_then_save_workbook(tmp_pat
     assert "甲译名" in dialog.details.toPlainText() and "乙译名" in dialog.details.toPlainText()
     output = tmp_path / "compare.xlsx"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(output), ""))
+
+    def fail(*_args, **_kwargs):
+        raise OSError("workbook locked")
+
+    with monkeypatch.context() as patch:
+        patch.setattr("transbridge.ui.operations.scheme_comparison_controller.write_terminology_export", fail)
+        dialog.export_button.click()
+        _wait(lambda: dialog.export_button.isEnabled())
+        assert dialog.report is report and not output.exists()
+        assert output.name in dialog.status.text() and "重试" in dialog.status.text()
+        assert "workbook locked" not in dialog.status.text()
     dialog.export_button.click()
     _wait(lambda: output.exists() and dialog.export_button.isEnabled())
     assert "已导出 1 条" in dialog.status.text()

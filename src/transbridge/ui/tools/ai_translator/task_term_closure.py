@@ -83,7 +83,7 @@ def close_task_terms(
 def fail_task_term_closure(outcomes: Sequence[SourceOutcome], error: object) -> tuple[SourceOutcome, ...]:
     """Invalidate successful application evidence after an unexpected final-check error."""
     failed = []
-    message = f"任务最终术语检查失败：{error}"
+    message = "最终术语检查未完成。已保留候选译文，未自动应用，请核对术语后重试失败条目。"
     for outcome in outcomes:
         pending = {ai_entry_key(item.entry): item for item in _failure_candidates(outcome)}
         replacements = {key: _failed(item, message) for key, item in pending.items()}
@@ -97,7 +97,9 @@ def fail_task_term_closure(outcomes: Sequence[SourceOutcome], error: object) -> 
             message,
             category=ErrorCategory.INTERNAL,
             severity=DiagnosticSeverity.ERROR,
-            details=(("source", outcome.task.key),),
+            details=(("source", outcome.task.key), ("error_type", type(error).__name__))
+            if isinstance(error, BaseException)
+            else (("source", outcome.task.key),),
         )
         failed.append(replace(result, error=message, diagnostics=(*result.diagnostics, diagnostic)))
     return tuple(failed)
@@ -191,13 +193,13 @@ def _close_source(outcome, resolve_terms, repair, stop_event, progress, pause_ev
         key = ai_entry_key(candidate.entry)
         try:
             terms = dict(resolve_terms(outcome.task, candidate.entry))
-        except Exception as exc:
+        except Exception:
             logger.exception("Shared reference lookup failed for %s", candidate.entry.identity)
             pending[key] = candidate
             previous = evidence.get(candidate.entry.identity, ("", {}))[1]
             replacements[key] = _pending_review(
                 candidate,
-                f"参考资料检查未完成（{type(exc).__name__}）",
+                "参考资料检查未完成，已保留译文，请核对术语。",
                 previous.get("review_reference_terms", {}),
                 previous,
             )
@@ -235,9 +237,9 @@ def _close_source(outcome, resolve_terms, repair, stop_event, progress, pause_ev
     if references and not stop_event.is_set():
         try:
             reviewed = repair(outcome.task, references)
-        except Exception as exc:
+        except Exception:
             logger.exception("Project reference review failed for source %s", outcome.task.key)
-            failure = f"补充校对未完成（{type(exc).__name__}），已保留译文"
+            failure = "补充校对未完成，已保留译文，请人工核对。"
     for key, candidate in pending.items():
         if key in replacements:
             continue

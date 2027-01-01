@@ -12,7 +12,7 @@ from transbridge.ui.workers import ApiWorker
 from ..close_input_guard import CloseInputGuard
 from ..close_progress import CloseProgress
 from ..save_recovery import SaveRecovery, choose_recovery_destination, write_recovery_bundle
-from ..task_close import TaskCloseGuard
+from ..task_close import TaskCloseGuard, TaskDrainFailed, TaskDrainTimeout
 from .auto_save import AutoSaveManager
 
 logger = logging.getLogger(__package__)
@@ -172,6 +172,7 @@ class WindowLifecycle:
         if (
             api_workers.busy
             or self._input_guard.awaiting_dialog
+            or getattr(self._host, "save_worker", None) is not None
             or self._running(self._host.project_open_worker)
             or getattr(self._host.context, "project_opening", False)
             or self._running(self._host.foreground_worker)
@@ -206,9 +207,9 @@ class WindowLifecycle:
     def _start_recovery(self) -> None:
         try:
             capture = self._recovery.capture()
-        except Exception as exc:
+        except Exception:
             logger.exception("Cannot capture project recovery")
-            self._recovery_failed(f"无法备份当前内容：{exc}")
+            self._recovery_failed("无法读取当前内容进行备份。窗口保持打开，请先核对译文。")
             return
         self._host.workbench.show_step2_progress(0, "正在备份全部翻译内容并校验…")
         worker = None
@@ -222,7 +223,8 @@ class WindowLifecycle:
             if attempt != self._attempt_id or not self._close_pending:
                 return
             if "error" in outcome or "path" not in outcome:
-                self._recovery_failed(f"恢复备份失败，窗口保持打开：{outcome.get('error', '未收到备份结果')}")
+                logger.error("Recovery export failed: %s", outcome.get("error", "missing result"))
+                self._recovery_failed("未能完成备份。窗口保持打开，请检查保存位置和可用空间后重试。")
             elif not self._recovery.accept(capture):
                 self._recovery_failed(f"备份期间内容有变化，窗口保持打开。已导出的副本：{outcome['path']}")
             else:
@@ -238,12 +240,12 @@ class WindowLifecycle:
             worker.error.connect(lambda error: outcome.__setitem__("error", error))
             worker.finished.connect(finished)
             worker.start()
-        except Exception as exc:
+        except Exception:
             logger.exception("Cannot start recovery export")
             self._recovery_worker = None
             if worker is not None:
                 worker.deleteLater()
-            self._recovery_failed(f"无法开始恢复备份，窗口保持打开：{exc}")
+            self._recovery_failed("无法开始备份。窗口保持打开，请重试保存或备份。")
 
     def _recovery_failed(self, message: str) -> None:
         self._cancel_close()
@@ -261,7 +263,13 @@ class WindowLifecycle:
             self._cancel_close()
             from PyQt6.QtWidgets import QMessageBox
 
-            QMessageBox.warning(self._host, "无法关闭", f"{exc}\n窗口保持打开，已完成的结果会保留。")
+            if isinstance(exc, TaskDrainFailed):
+                message = "后台任务取消或清理失败，窗口保持打开。请核对任务结果和工程内容。"
+            elif isinstance(exc, TaskDrainTimeout):
+                message = "后台任务尚未确认停止，已取消本次退出。请等待任务停止后重试。"
+            else:
+                message = "无法确认后台任务是否已经结束，窗口保持打开。请稍后再试。"
+            QMessageBox.warning(self._host, "无法关闭", message)
             return False
 
     def _check_record_errors(self, ai_tasks) -> bool:
@@ -274,7 +282,7 @@ class WindowLifecycle:
         answer = QMessageBox.question(
             self._host,
             "任务记录未保存",
-            "有任务记录保存失败。仍要退出？",
+            "有 AI 任务记录未能保存，退出后可能无法从任务历史找回。仍要退出吗？",
             QMessageBox.StandardButton.Discard | QMessageBox.StandardButton.Cancel,
             QMessageBox.StandardButton.Cancel,
         )

@@ -8,7 +8,7 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Protocol
 
-from transbridge.application.security.diagnostic_logging import diagnostic_exception_text
+from transbridge.application.assistant_feedback import Failure, classify_failure, connection_failure_text
 from transbridge.application.translation.ai_execution_profile import (
     AiExecutionProfile,
     AiWorkflowPreset,
@@ -31,6 +31,7 @@ class ConnectionTestResult:
     level: str
     title: str
     message: str
+    failure: Failure | None = None
 
 
 class ConfigPresenter:
@@ -270,17 +271,18 @@ class ConfigPresenter:
 
 def check_llm_connection(config: LLMConfig) -> ConnectionTestResult:
     """Check a detached config snapshot without retaining any Qt-backed presenter."""
-    if not config.api_key:
+    if not (config.api_key or "").strip():
         return ConnectionTestResult("warning", "测试 LLM 连接", "请先填写 LLM API Key。")
-    if not config.model:
+    if not (config.model or "").strip():
         return ConnectionTestResult("warning", "测试 LLM 连接", "请先填写 LLM 模型名。")
     try:
         from transbridge.infra.llm_client import create_llm_client
 
-        reply = create_llm_client(config).chat(
+        create_llm_client(config).chat(
             [{"role": "user", "content": "Say 'OK' in one word."}],
             max_tokens=10,
         )
-        return ConnectionTestResult("info", "LLM 连接成功", f"模型回复：{reply}")
+        return ConnectionTestResult("info", "LLM 连接成功", "已收到所选模型的回复。")
     except Exception as exc:
-        return ConnectionTestResult("critical", "LLM 连接失败", diagnostic_exception_text(exc))
+        reason = classify_failure(exc)
+        return ConnectionTestResult("critical", "LLM 连接失败", connection_failure_text(reason), reason)

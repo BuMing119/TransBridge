@@ -411,7 +411,7 @@ def test_current_term_history_retries_after_error_and_displays_once(management, 
     page._history_btn.click()
     failure = page._workers[-1]
     assert not page._history_btn.isEnabled()
-    assert not failure.route_http_errors
+    assert failure.route_http_errors
     page._view_history()
     assert page._workers[-1] is failure
     failure.error.emit("current history failure")

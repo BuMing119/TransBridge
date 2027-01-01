@@ -128,8 +128,8 @@ def test_failed_automatic_save_remains_retryable_and_retry_completes(save_host):
     _wait_until(lambda: bool(completed))
     assert completed == [False]
     assert bar.save_state.phase is SavePhase.FAILED
-    assert "QA disk write failure" in bar.save_state.diagnostic
-    assert any("QA disk write failure" in message for message in host.errors)
+    assert "重试" in bar.save_state.diagnostic
+    assert all("QA disk write failure" not in message for message in host.errors)
     assert bar._save_btn.text() == "重试保存"
     assert bar._save_btn.isEnabled()
 
@@ -195,7 +195,10 @@ def _partial_save_receipt():
     return OperationResult.partial(
         {"dirty": False, "source_content_complete": False},
         counts=OperationCounts(succeeded=1, failed=1),
-        diagnostics=(Diagnostic("PROJECT_SAVE_SOURCE_CONTENT_MISSING", "译文已保存，来源待补充"),),
+        diagnostics=(
+            Diagnostic("SAVE_DETAIL", "private content"),
+            Diagnostic("PROJECT_SAVE_SOURCE_CONTENT_MISSING", "raw missing source path"),
+        ),
     )
 
 
@@ -219,6 +222,7 @@ def test_partial_save_acknowledges_persistence_without_claiming_complete_project
     assert host._workbench.project_bar._save_btn.text() != "已保存"
     assert host.errors == []
     assert any("来源待补充" in message for message in host.messages)
+    assert all("private content" not in message and "raw missing" not in message for message in host.messages)
     assert "项目已保存" not in host.messages
 
 
@@ -249,3 +253,22 @@ def test_unrelated_partial_failure_does_not_authorize_close(save_host):
     _wait_until(lambda: bool(completed))
     assert completed == [False]
     assert host._workbench.project_bar.save_state.phase is SavePhase.FAILED
+
+
+def test_late_save_failure_does_not_pollute_new_version(save_host):
+    host = save_host
+    completed = []
+
+    def fail():
+        raise OSError("old project failure")
+
+    host._save_current_project = fail
+    assert MainWindow.save_current_project_async(host, automatic=True, on_finished=completed.append)
+    assert host._save_worker.wait(5_000)
+    host._ctx.active_version_identity = ("next", "variant")
+    host._ctx.active_project_id = "next"
+    host._ctx.dirty = False
+    host._workbench.project_bar.refresh()
+    _wait_until(lambda: bool(completed))
+    assert completed == [False] and not host.messages
+    assert host._workbench.project_bar.save_state.saved_at is None

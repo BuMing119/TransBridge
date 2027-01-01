@@ -153,9 +153,10 @@ class _LLMLogViewer(QWidget):
         self._count_label.setText(f"{len(self._known_files)} 个日志")
         self._log_selector.setEnabled(bool(self._known_files))
         if snapshot.message:
-            self._refresh_status.setText(snapshot.message)
-            if snapshot.message.startswith("无法读取"):
-                self._active_stamp = None
+            if snapshot.failed:
+                self._show_read_failure(snapshot.message)
+            else:
+                self._refresh_status.setText(snapshot.message)
             return
         if snapshot.content is None:
             return
@@ -173,8 +174,17 @@ class _LLMLogViewer(QWidget):
         scrollbar.setValue(scrollbar.maximum() if following or not same_path else previous_scroll)
 
     @pyqtSlot(str)
-    def _read_failed(self, error):
-        self._refresh_status.setText(f"无法读取日志：{error}")
+    def _read_failed(self, _error):
+        self._show_read_failure("无法读取日志，请检查文件和访问权限。")
+
+    def _show_read_failure(self, message):
+        self._active_stamp = None
+        if self._active_path != self._log_selector.currentData():
+            self._text_edit.clear()
+            self._active_path = ""
+        if self._active_path:
+            message += " 当前显示上次读取的内容。"
+        self._refresh_status.setText(message)
 
     def _on_selection_changed(self, _index: int) -> None:
         self._load_selected(force=True)
@@ -187,6 +197,7 @@ class _LLMLogViewer(QWidget):
         return read_log_tail(path, cls._MAX_VISIBLE_BYTES)
 
     def _show_empty_state(self, message: str) -> None:
+        self._refresh_status.setText("自动刷新")
         self._known_files = ()
         self._active_path = ""
         self._active_stamp = None

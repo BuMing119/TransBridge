@@ -354,11 +354,11 @@ class OverviewTab(QWidget):
                 self._stat_labels[key].setText(str(count))
                 self._stat_pct_labels[key].setText(_pct(count, total))
 
-        def _on_error(_):
+        def _on_error(message):
             if self._gen != gen:
                 return
             self._prog_bar.clear_counts()
-            self._set_progress_message("加载失败")
+            self._set_progress_message(f"加载失败：{message}")
             for lbl in self._stat_labels.values():
                 lbl.setText("—")
             for lbl in self._stat_pct_labels.values():
@@ -401,10 +401,10 @@ class OverviewTab(QWidget):
             self._ctx.current_project = merged
             QMessageBox.information(self, "成功", "项目信息已更新")
 
-        w = ApiWorker(ParaTranzOperation(config, _update))
+        w = ApiWorker(ParaTranzOperation(config, _update, write_target="项目是否已更新"))
         w.result.connect(_on_done)
         w.error.connect(
-            lambda e: QMessageBox.critical(self, "更新失败", e) if self._context_gen == context_gen else None
+            lambda e: QMessageBox.warning(self, "更新项目", e) if self._context_gen == context_gen else None
         )
         w.start()
         self._workers.append(w)
@@ -437,10 +437,10 @@ class OverviewTab(QWidget):
             self._ctx.project_list_changed.emit()
             QMessageBox.information(self, "成功", "项目已删除")
 
-        w = ApiWorker(ParaTranzOperation(config, _delete))
+        w = ApiWorker(ParaTranzOperation(config, _delete, write_target="项目是否已删除"))
         w.result.connect(_on_done)
         w.error.connect(
-            lambda e: QMessageBox.critical(self, "删除失败", e) if self._context_gen == context_gen else None
+            lambda e: QMessageBox.warning(self, "删除项目", e) if self._context_gen == context_gen else None
         )
         w.start()
         self._workers.append(w)

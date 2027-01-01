@@ -8,8 +8,9 @@ import logging
 
 import pytest
 
+from tests.paratranz.transfer_logs import capture_transfer, detail_rows, read_transfer
 from transbridge.application.io.identity import EntryKey, EntryRevision, ExternalEntryRef, SourceNamespace
-from transbridge.application.security.diagnostic_logging import DiagnosticLogFormatter
+from transbridge.application.security.diagnostic_logging import DiagnosticLogFormatter, diagnostic_credentials
 from transbridge.application.sync import (
     ConflictPolicy,
     DownloadDecision,
@@ -385,3 +386,41 @@ def test_external_reference_metadata_and_body_credentials_are_never_logged(caplo
     _, item = _events(caplog)
     assert item["local"]["external_ref"] == {"system": "paratranz", "scope": "project:7", "opaque_id": 8}
     assert local.original == f"Original credential {secret}"
+
+
+def test_local_group_links_resolved_choice_and_every_equivalent_candidate(tmp_path):
+    context = "password 是游戏台词。\n" + "长上下文" * 150
+    local = (_local(key="token", context=context),)
+    remote = tuple(_remote(key="token", ref=index) for index in (1, 2)) + (
+        replace(_remote(key="token", ref=3), translation="不同译文"),
+    )
+    initial = _plan(local, remote, operation=SyncOperation.DOWNLOAD)
+    row = initial.download_review[0]
+    choice = next(item.token for item in row.candidates if item.source_count == 2)
+    plan = _plan(
+        local, remote, operation=SyncOperation.DOWNLOAD, download_decisions=(DownloadDecision(row.row_id, choice),)
+    )
+    with capture_transfer(tmp_path):
+        check = log_sync_diagnostics(plan, project_id=7, local_count=1)
+
+    summary, events = read_transfer(tmp_path)
+    assert summary["run_id"] == check
+    assert all(event["check_id"] == check for event in events if event["kind"] != "transfer")
+    (entry,) = detail_rows(events, "local_entries")
+    assert entry["context"] == context and entry["entry_key"]["local_key"] == "token"
+    (review,) = detail_rows(events, "review")
+    assert review["resolved"] and review["selected_choice"] == choice
+    entries = [item for candidate in review["candidates"] for item in candidate["entries"]]
+    assert {item["remote_id"] for item in entries} == {1, 2, 3}
+    assert {item["translation"] for item in entries} == {"Remote translation body", "不同译文"}
+
+
+def test_known_credential_is_protected_before_technical_preview_is_cut_and_in_business_log(tmp_path, caplog):
+    credential = "opaque-account-value"
+    local = (_local(context="x" * 230 + credential + " password 台词"),)
+    with capture_transfer(tmp_path), diagnostic_credentials(credential), caplog.at_level(logging.INFO, logger=LOGGER):
+        log_sync_diagnostics(_plan(local, ()), project_id=7, local_count=1)
+    _, events = read_transfer(tmp_path)
+    assert "opaque-ac" not in caplog.text
+    (entry,) = detail_rows(events, "local_entries")
+    assert "opaque-ac" not in entry["context"] and entry["context"].endswith(" password 台词")

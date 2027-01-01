@@ -4,24 +4,37 @@
 from transbridge.application.categorized_upload.diagnostics import log_failure
 from transbridge.application.file_upload_diff import FileUploadChanges, IncompleteUploadSnapshot, plan_file_changes
 from transbridge.application.ports.paratranz import ExternalServiceCategory, ExternalServiceError
+from transbridge.application.sync_log.scope import event, file_rows
+from transbridge.application.sync_log.upload import decisions, file_comparison, write_attempt
 
 
 def comparison_plan(project_id, file_id, records, port, mode, archive_reader=None):
     """Archive exports omit some authoritative fields; supplement only that file."""
     if file_id is None:
+        event("upload_skipped_comparison", reason="missing_remote_file")
         return FileUploadChanges(
             source_changed=mode in {"orig_only", "both"}, translations=records if mode == "both" else ()
         )
     if mode == "trans_force" and not any(row["translation"].strip() for row in records):
+        event("upload_skipped_comparison", reason="all_local_blank")
         return FileUploadChanges()
     if archive_reader is not None:
         try:
             rows = archive_reader(project_id, file_id)
-            return plan_file_changes(records, rows, file_id=file_id, mode=mode, from_archive=True)
+            return _compare(records, rows, file_id, mode, from_archive=True)
         except IncompleteUploadSnapshot:
-            pass
+            event("upload_fallback", reason="incomplete_archive")
     rows = port.get_file_translation(project_id, file_id)
-    return plan_file_changes(records, rows, file_id=file_id, mode=mode)
+    return _compare(records, rows, file_id, mode, from_archive=False)
+
+
+def _compare(records, rows, file_id, mode, *, from_archive):
+    source = "archive" if from_archive else "file"
+    file_rows("upload_remote", rows, file_id, source=source)
+    with decisions(records, source) as on_decision:
+        return plan_file_changes(
+            records, rows, file_id=file_id, mode=mode, from_archive=from_archive, on_decision=on_decision
+        )
 
 
 def upload_one(
@@ -49,14 +62,19 @@ def upload_one(
             log_failure("file_upload_resolve", exc, path=path, project_id=project_id)
             return FileReceipt(path, "failed", str(exc), source_applied or renamed, translation_applied)
         try:
-            if mode in {"trans_safe", "trans_force", "trans_fill_empty"} and file_id is None:
-                return FileReceipt(path, "skipped", "仅导入译文：云端没有此文件，已跳过。")
-            if mode == "trans_force" and not any(row["translation"].strip() for row in records):
-                return FileReceipt(path, "unchanged", "没有可强制导入的非空差异译文。")
-            phase = "comparison"
-            check_current()
-            _check_cancelled(cancelled)
-            plan = comparison_plan(project_id, file_id, records, port, mode, archive_reader if attempt == 0 else None)
+            with file_comparison(path, file_id, records, remote_path=remote_path, attempt=attempt + 1):
+                if mode in {"trans_safe", "trans_force", "trans_fill_empty"} and file_id is None:
+                    event("upload_skipped_comparison", reason="missing_remote_file")
+                    return FileReceipt(path, "skipped", "仅导入译文：云端没有此文件，已跳过。")
+                if mode == "trans_force" and not any(row["translation"].strip() for row in records):
+                    event("upload_skipped_comparison", reason="all_local_blank")
+                    return FileReceipt(path, "unchanged", "没有可强制导入的非空差异译文。")
+                phase = "comparison"
+                check_current()
+                _check_cancelled(cancelled)
+                plan = comparison_plan(
+                    project_id, file_id, records, port, mode, archive_reader if attempt == 0 else None
+                )
             if plan.renames:
                 if not plan.source_changed and not plan.translations and defer_renames is not None:
                     deferred = defer_renames(plan.renames)
@@ -67,7 +85,9 @@ def upload_one(
                 _check_cancelled(cancelled)
                 attempted = True
                 # The gateway returns only after every requested ID/key is confirmed.
-                port.rename_keys(project_id, plan.renames)
+                with write_attempt("rename", plan.renames, file_id=file_id, path=path):
+                    port.rename_keys(project_id, plan.renames)
+                    event("write_result", status="confirmed")
                 renamed = True
             results = []
             if plan.source_changed:
@@ -75,16 +95,18 @@ def upload_one(
                 check_current()
                 _check_cancelled(cancelled)
                 attempted = True
-                if file_id is None:
-                    result = port.create(project_id, path, records)
-                    _validate_write(result)
-                    if type(result.file_id) is not int or result.file_id < 1:
-                        raise ValueError("创建响应未返回文件 ID，结果待核实。")
-                    file_id = result.file_id
-                    inventory.record_created(path, file_id)
-                else:
-                    result = port.update(project_id, file_id, path, records)
-                    _validate_write(result)
+                with write_attempt("create" if file_id is None else "update", records, path=path, file_id=file_id):
+                    if file_id is None:
+                        result = port.create(project_id, path, records)
+                        _validate_write(result)
+                        if type(result.file_id) is not int or result.file_id < 1:
+                            raise ValueError("创建响应未返回文件 ID，结果待核实。")
+                        file_id = result.file_id
+                        inventory.record_created(path, file_id)
+                    else:
+                        result = port.update(project_id, file_id, path, records)
+                        _validate_write(result)
+                    event("write_result", status=result.status, file_id=file_id)
                 results.append(result.status)
                 source_applied |= result.status == "applied"
             translations = plan.translations
@@ -206,9 +228,11 @@ def translate_parts(project_id, file_id, path, records, port, force, cancelled, 
     check_current()
     _check_cancelled(cancelled)
     try:
-        result = port.translate(project_id, file_id, path, records, force=force)
-        _validate_write(result)
-        return result
+        with write_attempt("translation", records, path=path, file_id=file_id, force=force):
+            result = port.translate(project_id, file_id, path, records, force=force)
+            _validate_write(result)
+            event("write_result", status=result.status)
+            return result
     except ExternalServiceError as exc:
         if exc.status != 413 or len(records) <= 1:
             raise

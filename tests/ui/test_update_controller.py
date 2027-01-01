@@ -195,8 +195,32 @@ def test_failed_handoff_is_reported_on_next_start(tmp_path: Path, monkeypatch) -
 
     controller._show_previous_install_error()
 
-    assert "UAC cancelled" in shown[0][2]
+    assert "UAC cancelled" not in shown[0][2]
+    assert "检查更新" in shown[0][2]
     assert not error_file.exists()
+    error_file.write_text("reboot", encoding="utf-8-sig")
+    controller._show_previous_install_error()
+    assert "需要重启 Windows" in shown[1][2]
+    error_file.write_text("cancelled", encoding="utf-8-sig")
+    controller._show_previous_install_error()
+    assert len(shown) == 2
+    host.close()
+
+
+def test_update_failures_keep_raw_service_details_out_of_dialogs(monkeypatch):
+    host = QMainWindow()
+    host.close_pending = False
+    controller = UpdateController(host)
+    shown = []
+    monkeypatch.setattr("transbridge.ui.shell.update_controller.QMessageBox.warning", lambda *args: shown.append(args))
+    controller._on_check_error("internal-canary", manual=False)
+    assert not shown
+    controller._on_check_error("internal-canary", manual=True)
+    assert len(shown) == 1 and "internal-canary" not in shown[0][2]
+    controller._offer_release(_release(b"installer"))
+    controller._on_download_error("internal-canary")
+    assert "internal-canary" not in controller._dialog.status_detail.text()
+    assert "安装包" in controller._dialog.status_detail.text()
     host.close()
 
 
@@ -267,6 +291,7 @@ def test_handoff_failure_is_visible_and_saved(tmp_path: Path, monkeypatch, missi
     controller._launch_pending_installer()
     assert len(shown) == 1
     assert "无法启动更新安装程序" in shown[0][2]
-    assert (tmp_path / "last-update-error.txt").read_text(encoding="utf-8") == shown[0][2]
+    assert "PowerShell unavailable" not in shown[0][2]
+    assert (tmp_path / "last-update-error.txt").read_text(encoding="utf-8") == "launch"
     assert controller._pending_installer is None
     host.close()

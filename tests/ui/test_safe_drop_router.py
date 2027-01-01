@@ -149,6 +149,7 @@ def test_ambiguous_json_requires_explicit_format_choice(tmp_path: Path) -> None:
     assert result.candidate is None
     assert result.items[0].kind is DropKind.AMBIGUOUS
     assert result.diagnostics[0].code == "DROP_FORMAT_AMBIGUOUS"
+    assert "「导入译文…」" in result.diagnostics[0].recovery
 
 
 def test_unknown_and_mixed_inputs_never_produce_a_candidate(tmp_path: Path) -> None:
@@ -181,7 +182,21 @@ def test_probe_budget_rejects_large_file_before_reading_it(tmp_path: Path, monke
 
     assert result.status is DropResolutionStatus.REJECTED
     assert result.diagnostics[0].code == "DROP_PROBE_SIZE_LIMIT"
+    assert "未读取" in result.diagnostics[0].message
+    assert "「导入译文…」" in result.diagnostics[0].recovery
     assert opened == []
+
+
+def test_large_unknown_plugin_offers_file_picker_after_reading_prefix(tmp_path: Path) -> None:
+    source = _write(tmp_path / "unknown.esp", b"?" * 64)
+    result = DropRouter(budget=DropBudget(max_probe_bytes=8)).resolve((source,))
+
+    assert result.status is DropResolutionStatus.REJECTED
+    diagnostic = result.diagnostics[0]
+    assert diagnostic.code == "DROP_PROBE_SIZE_LIMIT"
+    assert "文件开头" in diagnostic.message
+    assert "「新建工程…」" in diagnostic.recovery
+    assert "预检" not in diagnostic.recovery
 
 
 def test_large_plugin_uses_bounded_signature_instead_of_rejecting_normal_source(tmp_path: Path) -> None:

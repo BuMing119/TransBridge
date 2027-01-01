@@ -167,13 +167,15 @@ def test_real_v2_ssu8_migration_uses_the_same_atomic_commit_chain(project) -> No
 
 
 @pytest.mark.parametrize(
-    ("content", "diagnostic"),
+    ("content", "diagnostic", "feedback"),
     [
-        ("{not-json", "PARATRANZ_JSON_INVALID"),
-        ("[]", "MIGRATION_SOURCE_EMPTY"),
+        ("{not-json", "PARATRANZ_JSON_INVALID", "无法读取 ParaTranz JSON"),
+        ("[]", "MIGRATION_SOURCE_EMPTY", "所选来源没有可导入的词条"),
     ],
 )
-def test_failed_real_v2_json_migration_leaves_variant_and_slot_unchanged(project, content, diagnostic) -> None:
+def test_failed_real_v2_json_migration_leaves_variant_and_slot_unchanged(
+    project, content, diagnostic, feedback
+) -> None:
     source_fixtures.load_source(project)
     source = project.root / "bad-migration.json"
     source.write_text(content, encoding="utf-8")
@@ -188,4 +190,5 @@ def test_failed_real_v2_json_migration_leaves_variant_and_slot_unchanged(project
     assert project.services.project_lifecycle.active.variant.snapshot() == before_variant
     assert project.ctx.active_slot is before_slot
     assert tuple(entry.snapshot() for entry in before_slot.collection) == before_entries
-    assert any(diagnostic in message for message in messages)
+    assert any(feedback in message for message in messages)
+    assert all(diagnostic not in message for message in messages)

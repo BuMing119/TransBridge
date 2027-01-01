@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from dataclasses import replace
+import logging
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
@@ -17,6 +18,8 @@ from .terminology_profile_bar import (
     TerminologyProfileBarState,
     TerminologyProfileChoice,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class TerminologyProfileUiController(QObject):
@@ -95,7 +98,7 @@ class TerminologyProfileUiController(QObject):
         preview = getattr(self._preview, "terminology_preview", None)
         if preview is not None and preview.error:
             return preview.message
-        return "" if self.write_pending else "正文已变化，请刷新文件后再导出。"
+        return "" if self.write_pending else "正文或翻译版本已变化，请先核对当前译名方案。"
 
     @property
     def identity(self) -> tuple[str, str] | None:
@@ -104,12 +107,18 @@ class TerminologyProfileUiController(QObject):
             return None
         return str(identity[0]), str(identity[1])
 
+    def _loaded_identity(self) -> tuple[str, str]:
+        identity = self.identity
+        if identity is None or identity != self._state_identity:
+            raise RuntimeError("工程或翻译版本已变化，请先核对当前译名方案。")
+        if self._refresh_pending or not self._state.enabled:
+            raise RuntimeError(self._state.load_error or "正在读取译名方案，请稍候。")
+        return identity
+
     def capture_write_projection(self):
         """Freeze the visible source, target and base without reading storage."""
 
-        identity = self.identity
-        if self._refresh_pending or identity is None or identity != self._state_identity or not self._state.enabled:
-            raise RuntimeError("译名方案正在读取或当前工程已变化，请等待方案读取完成后重试。")
+        identity = self._loaded_identity()
         from transbridge.application.terminology_profiles import (
             FrozenProfileWriteProjection,
             TerminologyProfileProjector,
@@ -144,13 +153,10 @@ class TerminologyProfileUiController(QObject):
     ):
         """Build a Qt-free import preview for the current Project/Variant."""
 
-        identity = getattr(self._ctx, "active_version_identity", None)
-        if identity is None or self._service is None:
-            raise RuntimeError("请先打开一个已保存的工程翻译版本。")
-        project_id, variant_id = (str(identity[0]), str(identity[1]))
+        project_id, variant_id = self._loaded_identity()
         read_base = getattr(self._factory, "base_terminology_snapshot", None)
         if not callable(read_base):
-            raise RuntimeError("当前工程没有可用于创建方案的项目术语服务。")
+            raise RuntimeError("无法读取当前工程的术语，暂时不能创建译名方案。")
         from transbridge.application.terminology_profiles import TerminologyProfileImportService
 
         base_snapshot = read_base(project_id, variant_id)
@@ -175,14 +181,11 @@ class TerminologyProfileUiController(QObject):
     def create_from_source_import(self, name: str, preview, *, select: bool = False):
         """Create and publish one imported profile, then refresh every bound view."""
 
-        identity = getattr(self._ctx, "active_version_identity", None)
-        if identity is None or self._service is None:
-            raise RuntimeError("当前工程上下文已经变化，请重新读取外部来源。")
-        project_id, variant_id = (str(identity[0]), str(identity[1]))
+        project_id, variant_id = self._loaded_identity()
+        if (project_id, variant_id) != (preview.project_id, preview.variant_id):
+            raise RuntimeError("工程或翻译版本已变化，请重新导入。")
         if preview.target_publication is not None:
             target = preview.target_publication
-            if (project_id, variant_id) != (preview.project_id, preview.variant_id):
-                raise RuntimeError("工程或翻译版本已变化，请重新导入。")
             if self.state.selected_profile_id != target.profile_id:
                 raise RuntimeError("当前方案已变化，请重新导入。")
             from transbridge.application.terminology_profiles import TerminologyProfileImportResult
@@ -194,7 +197,7 @@ class TerminologyProfileUiController(QObject):
             return result
         read_base = getattr(self._factory, "base_terminology_snapshot", None)
         if not callable(read_base):
-            raise RuntimeError("当前工程没有可用于创建方案的项目术语服务。")
+            raise RuntimeError("无法读取当前工程的术语，暂时不能创建译名方案。")
         current_base = read_base(project_id, variant_id)
         if getattr(getattr(current_base, "status", None), "value", None) not in {"ready", "no_project_version"}:
             raise RuntimeError("当前项目术语不可读取，请修复后重新预览外部来源。")
@@ -260,9 +263,16 @@ class TerminologyProfileUiController(QObject):
         )
 
     def _refresh_failed(self, identity, error):
+        logger.warning("Could not read naming schemes for %s", identity, exc_info=error)
         self._refresh_pending = False
-        self._preview.set_terminology_profile(None)
-        self._render(TerminologyProfileBarState(detail=f"译名方案不可用：{error}", load_error=str(error)))
+        detail = (
+            "无法读取译名方案，请检查工程目录的访问权限。"
+            if isinstance(error, PermissionError)
+            else "无法读取译名方案，请核对当前工程和翻译版本。"
+        )
+        self._render(
+            replace(self._state, loading=False, enabled=False, can_manage=False, detail=detail, load_error=detail)
+        )
 
     def _refreshed(self, identity, result):
         self._refresh_pending = False
@@ -301,20 +311,21 @@ class TerminologyProfileUiController(QObject):
             else f"当前翻译版本使用{target_name}；正文可直接编辑。"
         )
         if result.selection_error:
+            logger.warning("Could not switch naming scheme for %s: %s", identity, result.selection_error)
             self._preview_selection = _READ
-            detail = f"切换失败，已保留原方案：{result.selection_error}"
+            detail = f"切换失败。当前翻译版本使用{target_name}，请重新选择方案。"
         self._preview.set_terminology_profile(selected, base_snapshot=base, source_profile=applied)
         self._render(
             replace(
                 state,
                 detail=detail,
-                selection_error=f"切换失败：{result.selection_error}" if result.selection_error else "",
+                selection_error=detail if result.selection_error else "",
             )
         )
 
     def select(self, profile_id: str | None) -> None:
         identity = self.identity
-        if identity is None or self._service is None or identity != self._state_identity:
+        if identity is None or self._service is None or identity != self._state_identity or self._state.load_error:
             self.refresh()
             return
         self._loading("正在切换译名方案…")
@@ -324,8 +335,8 @@ class TerminologyProfileUiController(QObject):
         self._refresh.request(identity, service=self._service, selection=self._preview_selection)
 
     def open_manager(self, *, original: str | None = None, scope=None, rename=False, create_from_base=False) -> None:
-        identity = getattr(self._ctx, "active_version_identity", None)
-        if identity is None or self._service is None or self._refresh_pending:
+        identity = self.identity
+        if identity is None or identity != self._state_identity or self._service is None or not self._state.can_manage:
             self.refresh()
             return
         if self._manager is not None and self._manager.isVisible():

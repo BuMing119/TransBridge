@@ -145,13 +145,17 @@ def capture_selection_intent(window, config):
     return SelectionCapture(window, config)
 
 
+def require_recoverable_task(record):
+    if record.get("origin") == "smart-assistant" or record.get("results_only"):
+        raise ValueError("助手任务只能查看和合并已保存的结果。")
+
+
 def recover_task_sources(selection, identity, mode, config, slots):
     """Shared recovery selection core; callers may provide live or frozen sources."""
     from transbridge.application.translation.task_config_snapshot import execution_signature as signature
 
     record, restart = selection
-    if record.get("origin") == "smart-assistant" or record.get("results_only"):
-        raise ValueError("助手任务只恢复已保存成果，请使用 get_task_result 查询、merge_task_result 合入。")
+    require_recoverable_task(record)
     if identity is None or tuple(map(str, identity)) != (record["project_id"], record["variant_id"]):
         raise ValueError("恢复任务的项目或版本已变化，请重新打开原版本。")
     if mode != record["mode"]:

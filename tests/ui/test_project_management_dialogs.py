@@ -136,7 +136,7 @@ def test_closed_history_window_ignores_late_callbacks(app, error):
     transfer.complete((ProjectSnapshotInfo("id", "一个还原点", 1),), error=error)
 
 
-def test_history_discards_old_result_and_only_explicit_refresh_reloads_original_version(app):
+def test_history_discards_old_result_and_reloads_original_version_once(app):
     context = _Context()
     transfer = _Transfer()
     dialog = SnapshotHistoryDialog(None, context, transfer=transfer)
@@ -146,16 +146,67 @@ def test_history_discards_old_result_and_only_explicit_refresh_reloads_original_
         assert not dialog._create.isEnabled()
         context.activate_variant("b")
         context.activate_variant("a")
+        context.workspace_changed.emit()
         transfer.complete((ProjectSnapshotInfo("stale", "陈旧的还原点", 1),))
         app.processEvents()
         assert dialog._snapshots.count() == 0
         assert not dialog._restore.isEnabled()
-        assert "刷新" in dialog._status.text()
-        dialog._reload.click()
+        assert "正在读取" in dialog._status.text()
         assert len(transfer.reads) == 2
+        assert transfer.reads[1][0] == ("project", "a")
+        previous = transfer.reads[0][1]
+        previous["on_result"]((ProjectSnapshotInfo("late", "迟到的还原点", 1),))
+        previous["on_finished"]()
+        assert not dialog._create.isEnabled() and dialog._snapshots.count() == 0
         transfer.complete(())
+        app.processEvents()
+        assert len(transfer.reads) == 2
         assert "尚无历史还原点" in dialog._status.text()
         assert dialog._create.isEnabled()
+    finally:
+        dialog.close()
+
+
+@pytest.mark.parametrize("retained", [True, False])
+def test_history_returns_to_original_version_with_scroll_and_only_a_valid_selection(app, retained):
+    context = _Context()
+    transfer = _Transfer()
+    dialog = SnapshotHistoryDialog(None, context, transfer=transfer)
+    records = [ProjectSnapshotInfo(f"id-{index}", "同名", 1) for index in range(60)]
+    try:
+        dialog.show()
+        transfer.complete(records)
+        dialog._snapshots.setCurrentRow(20)
+        app.processEvents()
+        scroll = dialog._snapshots.verticalScrollBar()
+        scroll.setValue(scroll.maximum() // 3)
+        position = scroll.value()
+        assert position > 0
+        context.activate_variant("b")
+        app.processEvents()
+        assert not dialog._reload.isEnabled() and dialog._snapshots.count() == 0
+        assert len(transfer.reads) == 1
+        context.activate_variant("a")
+        context.workspace_changed.emit()
+        context.project_changed.emit()
+        app.processEvents()
+        assert len(transfer.reads) == 2 and not dialog._restore.isEnabled()
+        records.pop(20)
+        if retained:
+            records.insert(21, ProjectSnapshotInfo("id-20", "已改名", 2))
+        transfer.complete(records)
+        app.processEvents()
+        assert scroll.value() == position
+        assert dialog._snapshots.currentRow() == (21 if retained else -1)
+        assert dialog._delete.isEnabled() is retained
+        if retained:
+            assert not dialog._status.text()
+            dialog._delete.click()
+            assert transfer.pending[0][:3] == ("remove", "id-20", ("project", "a"))
+        else:
+            assert "已不可用" in dialog._status.text()
+            dialog._apply(transfer.remove_snapshot)
+            assert not transfer.pending
     finally:
         dialog.close()
 
@@ -170,7 +221,8 @@ def test_history_read_failure_and_busy_rejection_allow_a_retry(app):
         transfer.accept = True
         dialog._reload.click()
         transfer.complete(error="模拟失败")
-        assert "模拟失败" in dialog._status.text()
+        assert "模拟失败" not in dialog._status.text()
+        assert "无法读取" in dialog._status.text()
         assert dialog._reload.isEnabled()
         dialog._reload.click()
         transfer.complete((ProjectSnapshotInfo("id", "备份", 1),))
@@ -226,7 +278,7 @@ def test_management_dialogs_recover_after_same_scope_retry_and_reselect_snapshot
         assert history._snapshots.count() == len(snapshots)
         assert history._snapshots.currentRow() == (1 if retained else -1)
         assert history._restore.isEnabled() is retained and history._delete.isEnabled() is retained
-        assert not history._status.text()
+        assert ("已不可用" in history._status.text()) is not retained
     finally:
         for dialog in (history, properties, versions):
             dialog.close()
@@ -276,6 +328,11 @@ def test_history_operations_use_selected_identity_and_reload_after_completion(ap
         finished()
         assert len(transfer.reads) == 2
         assert not dialog._restore.isEnabled()
+        remaining = [ProjectSnapshotInfo("id-1", "同名", 1)]
+        if verb != "remove":
+            remaining.insert(0, ProjectSnapshotInfo("id-2", "同名", 1))
+        transfer.complete(remaining)
+        assert dialog._snapshots.currentRow() == (-1 if verb == "remove" else 0)
     finally:
         dialog.close()
 

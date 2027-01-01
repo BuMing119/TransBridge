@@ -148,3 +148,44 @@ def test_open_failure_releases_other_channels_and_preserves_diagnostic(tmp_path,
     assert "disk unavailable" in store.last_error
     assert all(handle.closed for handle in opened_files)
     store.close()
+
+
+def test_parallel_clients_share_call_sequence_and_redact_cross_client_echo(tmp_path):
+    from transbridge.application.local_logs import shutdown_logs
+
+    store = WorkflowLogStore(None, workflow="test", log_base=tmp_path)
+    clients = [
+        WorkflowLoggingLLMClient(SimpleNamespace(_api_key=key, chat=lambda *args: args[0][0]["content"]), store)
+        for key in ("first-private", "second-private")
+    ]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        calls = [
+            pool.submit(client.chat, [{"content": echo}])
+            for client, echo in zip(clients, ("second-private", "first-private"), strict=True)
+        ]
+        assert [call.result() for call in calls] == ["second-private", "first-private"]
+    store.close()
+    shutdown_logs()
+    channels = sorted(Path(store.log_dir).glob("llm_call_*.log"))
+    assert len(channels) == 2
+    for channel in channels:
+        content = channel.read_text(encoding="utf-8")
+        assert content.count("[CALL ") == 1
+        assert "private" not in content
+
+
+def test_foreign_file_in_managed_group_is_not_overwritten_or_claimed(tmp_path):
+    import json
+
+    from transbridge.application.local_logs import shutdown_logs
+
+    store = WorkflowLogStore(None, workflow="test", log_base=tmp_path)
+    directory = Path(store.log_dir)
+    foreign = directory / "llm_call_001.log"
+    foreign.write_text("owner data", encoding="utf-8")
+    store.write_line("llm_call_001", "new response")
+    store.close()
+    shutdown_logs()
+    assert foreign.read_text(encoding="utf-8") == "owner data"
+    manifest = json.loads((directory / "summary.log").read_text(encoding="utf-8"))
+    assert not manifest["complete"] and foreign.name not in manifest["files"]

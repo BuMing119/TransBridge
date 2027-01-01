@@ -3,7 +3,7 @@
 
 from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, replace
 from itertools import count
 from pathlib import PurePosixPath
@@ -19,6 +19,7 @@ from transbridge.application.io.paratranz_context_order import PARATRANZ_CONTEXT
 from transbridge.application.io.paratranz_keys import split_ordered_key
 from transbridge.application.io.paratranz_mapping import paratranz_record_from_entry
 from transbridge.application.ports.paratranz import ExternalServiceCategory, ExternalServiceError
+from transbridge.application.sync_log.upload import finish_upload, upload_log, wire_mapping
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,6 +179,7 @@ def wire_records(file: CategorizedFile) -> tuple[dict, ...]:
     counts = Counter(split_ordered_key(record["key"])[0] for record in records)
     if any(count > 1 for count in counts.values()):
         raise ValueError("同一文件存在无法区分的重复词条，请检查本地 key 和原文身份。")
+    wire_mapping(file, records)
     return records
 
 
@@ -206,20 +208,23 @@ def execute_file_upload(
         raise ValueError("project_id must be a positive integer")
     if len({file.path.casefold() for file in files}) != len(files):
         raise ValueError("多个本地分类指向相同上传路径。")
-    if cancelled():
-        return FileUploadReceipt(
-            tuple(FileReceipt(file.path, "cancelled", "已取消，尚未上传。") for file in files), files
-        )
-    check_current()
-    if progress:
-        progress(0, len(files), "正在获取云端文件列表…")
-    paths = port.inventory(project_id)
-    if check_inventory is not None:
-        check_inventory(paths)
+    credentials = getattr(port, "diagnostic_context", nullcontext)
+    with credentials(), upload_log(project_id, files, mode), ExitStack() as resources:
+        if cancelled():
+            return _completed(
+                FileUploadReceipt(
+                    tuple(FileReceipt(file.path, "cancelled", "已取消，尚未上传。") for file in files), files
+                )
+            )
         check_current()
-    targets = reserved_paths.union(file.path for file in files)
-    inventory = UploadInventory(paths, reserved_paths=targets)
-    with ExitStack() as resources:
+        if progress:
+            progress(0, len(files), "正在获取云端文件列表…")
+        paths = port.inventory(project_id)
+        if check_inventory is not None:
+            check_inventory(paths)
+            check_current()
+        targets = reserved_paths.union(file.path for file in files)
+        inventory = UploadInventory(paths, reserved_paths=targets)
         archive_reader = None
         prepare = getattr(port, "force_comparison", None)
         if prepare is not None and mode != "trans_fill_empty":
@@ -234,7 +239,9 @@ def execute_file_upload(
                 )
                 state = "cancelled" if was_cancelled else "failed"
                 message = "已取消文件上传。" if was_cancelled else f"无法准备云端压缩包，本次未上传：{exc}"
-                return FileUploadReceipt(tuple(FileReceipt(file.path, state, message) for file in files), files)
+                return _completed(
+                    FileUploadReceipt(tuple(FileReceipt(file.path, state, message) for file in files), files)
+                )
         from .file_upload_renames import PendingFileRenames
         from .file_upload_stop import UploadStop
 
@@ -258,7 +265,12 @@ def execute_file_upload(
             archive_reader,
             defer if len(files) > 1 and mode in {"orig_only", "both"} else None,
         )
-        return pending.finish(receipt, project_id, port, stop)
+        return _completed(pending.finish(receipt, project_id, port, stop))
+
+
+def _completed(receipt):
+    finish_upload(receipt)
+    return receipt
 
 
 def _split_group(path):

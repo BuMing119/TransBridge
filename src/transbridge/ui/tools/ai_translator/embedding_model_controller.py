@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import logging
 from typing import Any, Protocol
 
 from PyQt6.QtWidgets import QMessageBox, QWidget
@@ -81,11 +82,12 @@ class EmbeddingModelController:
         current_path = controls.embed_local_model_edit.text().strip() or None
         try:
             store = EmbeddingModelStore()
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError):
+            logging.getLogger(__name__).exception("Could not open the local model directory")
             QMessageBox.critical(
                 self._parent,
                 "无法读取模型目录",
-                f"本地向量模型目录配置无效，请修正配置后重试。\n\n{exc}",
+                "无法访问本地向量模型目录。请检查目录设置和访问权限。",
             )
             return False
         dialog = EmbeddingModelManagerDialog(

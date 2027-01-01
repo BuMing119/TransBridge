@@ -80,7 +80,9 @@ class RecordBrowser(QObject):
         self.view.show_record(
             rows, row, record_type=record.signature, editor_id=record_editor_id(entry), form_id=record.form_id
         )
-        self.view.show_message(self._error or ("正在读取记录字段…" if self._rows is None else ""))
+        self.view.show_message(
+            self._error or ("正在读取记录字段…" if self._rows is None else ""), error=bool(self._error)
+        )
         return tuple(item.identity for item in rows)
 
     @property
@@ -106,9 +108,9 @@ class RecordBrowser(QObject):
             self._rows = rows
 
     @pyqtSlot(str)
-    def _failed(self, message):
+    def _failed(self, _message):
         if self._wanted == self._running:
-            self._error = f"读取 ESP 记录字段失败：{message}。重新打开词条可重试。"
+            self._error = "无法读取 ESP 记录的其他字段。请重新打开词条再试。"
 
     @pyqtSlot()
     def _finished(self):

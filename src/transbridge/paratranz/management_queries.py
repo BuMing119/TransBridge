@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Project browser and file revision queries shared by the desktop and assistant."""
+"""Validate ParaTranz management pages before presentation."""
 
 from collections.abc import Mapping
 
@@ -15,6 +15,18 @@ def _records(payload, *keys):
     if not isinstance(payload, list) or not all(isinstance(row, Mapping) for row in payload):
         raise ExternalServiceError(ExternalServiceCategory.INVALID_RESPONSE, "ParaTranz collection response is invalid")
     return payload
+
+
+def message_records(payload):
+    return _records(payload, "data", "results", "items")
+
+
+def read_issue_detail(api, project_id, issue_id):
+    detail = api.get_issue(project_id, issue_id)
+    if not isinstance(detail, Mapping) or detail.get("id", issue_id) != issue_id:
+        raise ExternalServiceError(ExternalServiceCategory.INVALID_RESPONSE, "Unexpected ParaTranz discussion")
+    _records(detail, "activities")
+    return detail
 
 
 def browse_projects(api, uid, cancellation=None):

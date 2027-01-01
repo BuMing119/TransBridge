@@ -47,6 +47,7 @@ class AlignmentBarBinding(QObject):
         self._attempted = []
         self._scheduled_key = None
         self._notice = ""
+        self._notice_key = None
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(delay_ms)
@@ -120,9 +121,10 @@ class AlignmentBarBinding(QObject):
             if not started:
                 self._attempted.remove(key)
                 return  # Await a real input/state change; do not poll an empty scope.
-        except Exception as exc:  # noqa: BLE001 - report capture failure once; never loop automatic requests
+        except Exception:  # noqa: BLE001 - report capture failure once; never loop automatic requests
             logger.warning("Cannot capture automatic terminology alignment input", exc_info=True)
-            self._notice = f"自动定位未开始：{exc}。可重新定位。"
+            self._notice_key = key
+            self._notice = "自动定位未开始，请核对当前工程的词条。"
         self.render()
 
     def render(self):
@@ -146,4 +148,5 @@ class AlignmentBarBinding(QObject):
             self._scheduled_key = None
             self._timer.stop()
         message = "" if preview is None else preview.alignment_message
-        self._bar.set_alignment_detail(self._notice or message)
+        notice = self._notice if ready and self._notice_key == self._key() else ""
+        self._bar.set_alignment_detail(notice or message)

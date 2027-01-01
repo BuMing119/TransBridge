@@ -99,11 +99,11 @@ def test_final_save_checks_drafts_created_after_close_started(guarded_shutdown, 
 
 @pytest.mark.parametrize("resolve", ["retry", "discard"])
 def test_resolved_draft_allows_normal_close_without_another_prompt(guarded_shutdown, monkeypatch, resolve):
-    widget, _context, entry, response, host, _registry, lifecycle, _scheduled = guarded_shutdown
+    widget, context, entry, response, host, _registry, lifecycle, _scheduled = guarded_shutdown
     widget._table.model().setData(widget._table.model().index(0, COL_TRANSLATION), "Draft", Qt.ItemDataRole.EditRole)
     response.is_success = True
     getattr(widget._inline_edits, resolve)()
-    assert entry.translation == ("Draft" if resolve == "retry" else "Old")
+    assert context.collection.get(entry.identity).translation == ("Draft" if resolve == "retry" else "Old")
     question = Mock()
     monkeypatch.setattr(QMessageBox, "question", question)
 

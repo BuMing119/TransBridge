@@ -58,7 +58,7 @@ class IntentRouter:
         if self._closed:
             return ActionAvailability(descriptor, False, "当前窗口已关闭")
         if intent_id not in self._handlers:
-            return ActionAvailability(descriptor, False, "此功能尚未接入当前界面")
+            return ActionAvailability(descriptor, False, "此操作在当前窗口不可用")
         provider = self._availability.get(intent_id)
         enabled, reason = (True, None) if provider is None else provider()
         return ActionAvailability(descriptor, enabled, reason)

@@ -193,3 +193,29 @@ def test_changed_options_queue_latest_preflight_without_showing_stale_error() ->
     assert dialog.preflight is not None
     assert dialog.errors == []
     assert not dialog.running
+
+
+def test_unexpected_check_failure_keeps_internal_details_out_of_window():
+    workers = []
+
+    def worker_factory(fn):
+        worker = _DeferredWorker(fn)
+        workers.append(worker)
+        return worker
+
+    def fail(_request):
+        raise OSError("internal error details")
+
+    coordinator = OperationPlanCoordinator(
+        OperationPlanPresenter((WriteOperationMapper(fail),), _Submitter()),
+        {OperationKind.WRITE: lambda _context, _batch, _values: _draft()},
+        owner_id=lambda _context: "gui",
+        preflight_worker_factory=worker_factory,
+        dialog_factory=_RefreshingDialog,
+    )
+    dialog = coordinator.begin_write(object())
+    dialog.preflight_requested.emit(dialog.plan.session_id, ())
+    workers[0].complete()
+    assert not dialog.running and dialog.preflight is None
+    assert len(dialog.errors) == 1
+    assert "来源" in dialog.errors[0] and "internal" not in dialog.errors[0]

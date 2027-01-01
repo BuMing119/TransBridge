@@ -5,6 +5,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from tests.entry_mutations import update_entry
 from tests.ui.tools.test_ai_task_session import _Context
 from transbridge.application.translation.task_config_snapshot import execution_signature as signature
 from transbridge.application.translation.task_entry_results import TaskEntryResults
@@ -98,9 +99,9 @@ def test_unavailable_entries_do_not_block_remaining_scope(tmp_path, restart, cha
     elif change == "key":
         window._ctx.slots["first"].collection = TranslationEntryCollection([])
     elif change == "empty":
-        next(iter(window._ctx.collection)).original = " "
+        update_entry(window._ctx.collection, next(iter(window._ctx.collection)), original=" ")
     else:
-        next(iter(window._ctx.collection)).stage = -1 if change == "hidden" else 9
+        update_entry(window._ctx.collection, next(iter(window._ctx.collection)), stage=-1 if change == "hidden" else 9)
     tasks = recovery_sources(window, request.config)
     assert [task.key for task in tasks if task.entries] == ["second", "third"]
 
@@ -116,10 +117,10 @@ def test_changed_original_cannot_be_mistaken_for_already_applied_result(tmp_path
             "stage": entry.stage,
         }
     ]
-    entry.original = "Changed source"
+    entry = update_entry(window._ctx.slots["second"].collection, entry, original="Changed source")
     restored = recovery_sources(window, request.config)
     assert restored[1].entries[0].original == "source"
-    assert entry.original == "Changed source"
+    assert window._ctx.slots["second"].collection.get(entry.identity).original == "Changed source"
 
 
 def test_empty_recovery_completes_without_claiming_project_was_saved(tmp_path):
@@ -127,7 +128,7 @@ def test_empty_recovery_completes_without_claiming_project_was_saved(tmp_path):
     binding.release()
     binding.record.pop("recovery_contract")
     for slot in window._ctx.slots.values():
-        next(iter(slot.collection)).stage = 9
+        update_entry(slot.collection, next(iter(slot.collection)), stage=9)
     window._task_project_directory_provider = lambda: tmp_path
     window._task_recovery_registry = SimpleNamespace(history_windows=[Mock()], changed=Mock())
     window.close = Mock()

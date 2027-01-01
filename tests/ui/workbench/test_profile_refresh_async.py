@@ -11,6 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6 import sip
 from PyQt6.QtCore import QObject, QThreadPool, pyqtSignal
 from PyQt6.QtWidgets import QApplication, QWidget
+import pytest
 
 from tests.ui.workbench.terminology_async_support import wait_profile, wait_until
 from transbridge.application.terminology_profiles import InMemoryTerminologyProfileRepository, TerminologyProfileService
@@ -144,6 +145,39 @@ def test_selection_commands_are_serial_and_in_submission_order():
     bar.close()
 
 
+def test_failed_reread_retains_preview_only_within_the_same_variant_and_blocks_writes(monkeypatch):
+    service, profile_id = _service("a")
+    service.select("a", "v", profile_id)
+    pool = _Pool()
+    ctx, bar, controller, previews = _controller(SimpleNamespace(profile_service_for=lambda _project: service), pool)
+    pool.calls[0].run()
+    wait_profile(controller)
+    selected = controller.state.selected_revision
+    assert selected is not None
+
+    def fail(_project):
+        raise PermissionError("private-path")
+
+    monkeypatch.setattr(service, "list_profile_summaries", fail)
+    controller.refresh()
+    pool.calls[-1].run()
+    wait_profile(controller)
+    assert previews[-1] is selected and controller.state.selected_revision is selected
+    assert not controller.write_ready and not controller.state.can_manage
+    assert "private-path" not in controller.write_error
+    with pytest.raises(RuntimeError, match="权限"):
+        controller.capture_write_projection()
+    with pytest.raises(RuntimeError, match="权限"):
+        controller.preview_source_import(None)
+
+    ctx.active_version_identity = ("a", "other")
+    ctx.variant_changed.emit("other")
+    pool.calls[-1].run()
+    wait_profile(controller)
+    assert previews[-1] is None and controller.state.selected_revision is None
+    bar.close()
+
+
 def test_close_rejects_queued_completion_and_read_errors_are_actionable():
     def fail(_project):
         raise PermissionError("workspace is read-only")
@@ -152,8 +186,9 @@ def test_close_rejects_queued_completion_and_read_errors_are_actionable():
     _ctx, bar, controller, previews = _controller(SimpleNamespace(profile_service_for=fail), pool)
     pool.calls[0].run()
     wait_profile(controller)
-    assert "workspace is read-only" in controller.state.detail
-    assert controller.state.load_error == "workspace is read-only"
+    assert "workspace is read-only" not in controller.state.detail
+    assert "权限" in controller.state.load_error
+    assert "workspace is read-only" not in bar.detail.toolTip()
     assert not controller.state.enabled
     controller.refresh()
     assert controller.state.loading

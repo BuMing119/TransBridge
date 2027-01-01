@@ -30,6 +30,7 @@ from transbridge.persistence.v2.models import SCHEMA_VERSION, ProjectDto, Schema
 from transbridge.persistence.v2.variant import VariantAggregate, VariantSnapshot
 
 from .models import ActiveProject
+from .operation_log import observe_provisioning
 from .provisioning_models import (
     PreparedProjectSource,
     PreparedSourceHydration,
@@ -96,6 +97,7 @@ class ProjectProvisioningService:
         self._issued_tokens: set[str] = set()
         self._lock = RLock()
 
+    @observe_provisioning
     def prepare(
         self,
         request: ProjectProvisioningRequest,

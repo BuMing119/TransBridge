@@ -102,11 +102,12 @@ class TaskResultDialog(QDialog):
         saved = "项目已保存" if record.get("project_saved", record.get("saved")) else "项目未保存"
         if record.get("target_unavailable"):
             saved = "原项目已删除"
-        version = record.get("version_label") or record.get("variant_id", "")
+        version = record.get("version_label") or "未命名版本"
         label = record.get("application_label") or f"{applied} · {saved}"
         if record.get("target_unavailable") and saved not in label:
             label = f"{label} · {saved}"
         self.project_status = QLabel(label)
+        self.project_status.setTextFormat(Qt.TextFormat.PlainText)
         self.project_status.setWordWrap(True)
         configure_task_title(self.project_status, "section")
         layout.addWidget(self.project_status)
@@ -144,7 +145,14 @@ class TaskResultDialog(QDialog):
         self.summary.setWordWrap(True)
         self.summary.setAccessibleName("结果条目计数")
         configure_task_title(self.summary, "hint")
-        layout.addWidget(self.summary)
+        summary_row = QHBoxLayout()
+        summary_row.addWidget(self.summary, 1)
+        self.diagnostic_toggle = QPushButton("查看诊断")
+        configure_task_button(self.diagnostic_toggle)
+        self.diagnostic_toggle.setAutoDefault(False)
+        self.diagnostic_toggle.setCheckable(True)
+        summary_row.addWidget(self.diagnostic_toggle)
+        layout.addLayout(summary_row)
         splitter = QSplitter(Qt.Orientation.Vertical)
         splitter.setProperty("tbReviewSplitter", True)
         self.table = QTableView()
@@ -170,6 +178,8 @@ class TaskResultDialog(QDialog):
         self.diagnostics.setAccessibleName("任务诊断")
         style_readonly_field(self.diagnostics)
         self.diagnostics.setMaximumHeight(100)
+        self.diagnostics.hide()
+        self.diagnostic_toggle.toggled.connect(self.diagnostics.setVisible)
         layout.addWidget(self.diagnostics)
         self.export_status = QLabel()
         self.export_status.setTextFormat(Qt.TextFormat.PlainText)
@@ -228,6 +238,8 @@ class TaskResultDialog(QDialog):
         self.model.set_entries(())
         self._projection = None
         self.detail.clear()
+        self.diagnostic_toggle.setChecked(False)
+        self.diagnostic_toggle.hide()
         self.summary.setText("正在整理任务结果…")
         self._reader.submit((source, query, status))
         self._update_export_actions()
@@ -257,13 +269,13 @@ class TaskResultDialog(QDialog):
         if self._diagnostic_text != projection.index.diagnostics:
             self._diagnostic_text = projection.index.diagnostics
             self.diagnostics.setPlainText(self._diagnostic_text)
-        self.diagnostics.setVisible(bool(projection.index.diagnostics))
+        self.diagnostic_toggle.setVisible(bool(projection.index.diagnostics))
         self._update_export_actions()
 
     @pyqtSlot(str)
-    def _projection_failed(self, error):
+    def _projection_failed(self, _error):
         self._projecting = False
-        self.summary.setText(f"无法整理任务结果：{error}")
+        self.summary.setText("无法整理任务结果。请核对所选来源和已保存的任务记录。")
 
     def _update_export_actions(self):
         available = bool(self._source().get("snapshot")) and not self.busy and not self._shutdown
@@ -308,8 +320,8 @@ class TaskResultDialog(QDialog):
         self._update_export_actions()
         worker.result.connect(lambda result: self._set_export_status(f"已导出：{result}", SemanticState.SUCCESS))
         worker.error.connect(
-            lambda error: self._set_export_status(
-                "导出已取消" if self._cancel.is_set() else f"导出失败：{error}",
+            lambda _error: self._set_export_status(
+                "导出已取消" if self._cancel.is_set() else "导出失败。请检查输出文件和写入权限。",
                 SemanticState.INFO if self._cancel.is_set() else SemanticState.ERROR,
             )
         )

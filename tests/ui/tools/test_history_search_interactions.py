@@ -96,6 +96,7 @@ def test_changed_or_failed_query_cannot_copy_old_rows_and_retry_restores_selecti
         history._reject_query(history._generation, RuntimeError("synthetic failure"))
         assert not window.copy_button.isEnabled()
         assert "失败" in window.status_label.text()
+        assert "synthetic" not in window.status_label.text()
         QTest.keyClick(window.search_edit, Qt.Key.Key_Return)
         history._accept_query(history._generation, HistorySearchPage((_hit("current translation"),), 1))
         assert window.copy_button.isEnabled()

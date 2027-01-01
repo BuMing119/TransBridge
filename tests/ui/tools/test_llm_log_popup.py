@@ -23,6 +23,31 @@ class _MenuPopupStyle(QProxyStyle):
         return super().styleHint(hint, option, widget, returnData)
 
 
+def test_read_failure_hides_exception_and_does_not_show_another_files_content(tmp_path, monkeypatch):
+    (tmp_path / "workflow.log").write_text("original diagnostic", encoding="utf-8")
+    (tmp_path / "second.log").write_text("RAW HTTP 503", encoding="utf-8")
+    viewer = _LLMLogViewer(str(tmp_path))
+    viewer.show()
+    viewer.stop_auto_refresh()
+    try:
+        wait_for(lambda: viewer._text_edit.toPlainText() == "original diagnostic")
+
+        def fail(_):
+            raise PermissionError("private diagnostic")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(viewer, "_read_visible_text", fail)
+            viewer._log_selector.setCurrentIndex(0)
+            wait_for(lambda: "无法读取" in viewer._refresh_status.text())
+            assert "private" not in viewer._refresh_status.text()
+            assert not viewer._text_edit.toPlainText()
+        viewer._refresh_btn.click()
+        wait_for(lambda: viewer._text_edit.toPlainText() == "RAW HTTP 503")
+        assert viewer._refresh_status.text() == "自动刷新"
+    finally:
+        viewer.close()
+
+
 @pytest.mark.parametrize("menu_style", [False, True])
 @pytest.mark.parametrize("font_size,window_size", [(9, (560, 420)), (14, (900, 640))])
 def test_log_popup_height_is_bounded_and_last_log_remains_selectable(

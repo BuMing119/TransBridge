@@ -20,18 +20,11 @@ _MUTATION_FILES = (
     "ui/tools/ai_translator/task_session.py",
     "ui/tools/dictionary_lookup.py",
     "ui/workbench/step2.py",
+    "ui/workbench/entry_state_commit.py",
     "ui/workbench/inline_edit.py",
     "ui/workbench/translation_reset.py",
     "ui/workbench/translation_stage_action.py",
 )
-
-_ALLOWED_PROJECTION_WRITES = {
-    ("ui/workbench/inline_edit.py", "_commit", "translation"),
-    ("ui/workbench/inline_edit.py", "_commit", "stage"),
-    ("ui/workbench/translation_reset.py", "run", "translation"),
-    ("ui/workbench/translation_reset.py", "run", "stage"),
-    ("ui/workbench/translation_stage_action.py", "run", "stage"),
-}
 
 
 class _ProjectionWriteVisitor(ast.NodeVisitor):
@@ -76,7 +69,12 @@ def test_known_translation_adapters_commit_or_fail_closed_for_v2_projects() -> N
     assert "return merge_saved_results(" in _source("smart_assistant/tools/translation_task_results.py")
     assert "commands.merge_entry_states(" in _source("smart_assistant/tools/translation_task_merge.py")
     assert "commands.merge_entry_states(" in _source("application/sync/download_merge.py")
-    assert "commands.replace_entry_states(" in _source("ui/workbench/translation_stage_action.py")
+    for action in ("translation_stage_action", "translation_reset"):
+        source = _source(f"ui/workbench/{action}.py")
+        assert "self._commit = EntryStateCommit(" in source
+        assert "return self._commit.apply(" in source
+    assert "commands.replace_entry_states(" in _source("ui/workbench/entry_state_commit.py")
+    assert "self.context.update_projected_entry(" in _source("ui/workbench/inline_edit.py")
 
     task_ai = _source("ui/tools/ai_translator/task_session_merge.py")
     assert "persistence.freeze_merge_translation(" in task_ai
@@ -97,11 +95,11 @@ def test_materialized_projection_divergence_guard_delegates_to_consistency_track
     assert "return self._consistency.diverged(" in _source("ui/project_view_binding.py")
 
 
-def test_direct_projection_writes_stay_inside_reviewed_commit_or_rollback_boundaries() -> None:
+def test_translation_adapters_do_not_write_directly_to_projection_rows() -> None:
     writes: set[tuple[str, str, str]] = set()
     for relative in _MUTATION_FILES:
         visitor = _ProjectionWriteVisitor(relative)
         visitor.visit(ast.parse(_source(relative), filename=relative))
         writes.update(visitor.writes)
 
-    assert writes == _ALLOWED_PROJECTION_WRITES
+    assert not writes

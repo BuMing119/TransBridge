@@ -259,15 +259,15 @@ class TaskRecoveryDiscovery(QObject):
         worker.finished.connect(finished)
         worker.start()
 
-    def _failed(self, error):
-        self.registry.recovery_error = f"读取未完成任务失败：{error}"
+    def _failed(self, _error):
+        self.registry.recovery_error = "无法读取任务恢复信息。原任务和工程内容未被修改。"
         self.registry.changed.emit()
-        if not self.registry.shutting_down:
+        if not self.registry.shutting_down and not any(view.isVisible() for view in self.registry.history_windows):
             dialog = QMessageBox()
             dialog.setWindowTitle("任务恢复信息读取失败")
             dialog.setTextFormat(Qt.TextFormat.PlainText)
             dialog.setText(self.registry.recovery_error)
-            dialog.setInformativeText("可在 AI 任务记录中刷新重试。原任务和项目内容未被修改。")
+            dialog.setInformativeText("请在 AI 任务记录中核对已保存的结果。")
             self.dialogs.append(dialog)
             dialog.show()
 

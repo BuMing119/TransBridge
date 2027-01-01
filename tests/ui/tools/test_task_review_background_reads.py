@@ -18,6 +18,7 @@ from transbridge.persistence.project_store.repository import ProjectStore
 from transbridge.persistence.v2.ids import ProjectId, VariantId
 from transbridge.ui.project_rows import ProjectRowsCollection
 from transbridge.ui.projection_types import CollectionSlot
+from transbridge.ui.tools.ai_translator.task_merge_dialog import TaskMergeDialog
 from transbridge.ui.tools.ai_translator.task_merge_review import TaskMergeReview
 
 qapp = support.qapp
@@ -102,7 +103,7 @@ def test_results_use_one_batch_and_leave_qt_responsive(qapp, case, monkeypatch):
 
 @pytest.mark.parametrize("change", ["identity", "revision", "collection", "close"])
 def test_changes_while_reading_do_not_publish_stale_current_values(qapp, case, monkeypatch, change):
-    entered, release, _ = block_reads(case, monkeypatch)
+    entered, release, calls = block_reads(case, monkeypatch)
     review = TaskMergeReview(case.ctx, case.directory, "run", store=case.results)
     try:
         review.refresh()
@@ -111,6 +112,9 @@ def test_changes_while_reading_do_not_publish_stale_current_values(qapp, case, m
             case.ctx.active_version_identity = ("other", "main")
         elif change == "revision":
             case.ctx.variant_revision += 1
+            entry = case.entries[0].state
+            case.collection._states = {item.state.entry_key: item.state for item in case.entries}
+            case.collection._states[entry.entry_key] = replace(entry, translation="用户最新修改")
         elif change == "collection":
             from copy import copy
 
@@ -119,17 +123,83 @@ def test_changes_while_reading_do_not_publish_stale_current_values(qapp, case, m
             review.close()
         release.set()
         support._wait(qapp, lambda: not review.busy)
-        assert not review.current
-        if change == "close":
-            assert not review.rows
+        if change in {"revision", "collection"}:
+            assert len(calls) == 2 and review.can_resolve and not review.error
+            assert len(review.current) == len(case.entries)
+            if change == "revision":
+                assert review.current[entry.entry_key].translation == "用户最新修改"
+        elif change == "close":
+            assert not review.rows and not review.current and len(calls) == 1
         else:
-            assert review.rows and review.error
+            assert review.rows and review.error and not review.current and len(calls) == 1
             review.resolve({case.entries[0].state.entry_key}, keep=True)
             assert not review.busy
     finally:
         release.set()
         support._wait(qapp, lambda: not review.busy)
         review.close()
+
+
+def test_continuous_edits_stop_after_one_automatic_read(qapp, case, monkeypatch):
+    entered, release, calls = block_reads(case, monkeypatch)
+    review = TaskMergeReview(case.ctx, case.directory, "run", store=case.results)
+
+    def edit_while_reading():
+        if review.busy:
+            case.ctx.variant_revision += 1
+
+    review.changed.connect(edit_while_reading)
+    try:
+        review.refresh()
+        support._wait(qapp, entered.is_set)
+        release.set()
+        support._wait(qapp, lambda: not review.busy)
+        assert len(calls) == 2 and not review.can_resolve and not review.current
+        assert "刷新当前内容" in review.error
+        review.changed.disconnect(edit_while_reading)
+        review.refresh()
+        support._wait(qapp, lambda: not review.busy)
+        assert len(calls) == 3 and review.can_resolve and not review.error
+    finally:
+        release.set()
+        support._wait(qapp, lambda: not review.busy)
+        review.close()
+
+
+@pytest.mark.parametrize("case", [4], indirect=True)
+def test_auto_read_preserves_latest_user_selection_only_for_same_task_and_version(qapp, case, monkeypatch):
+    rows = case.results.load_results("run")["rows"]
+    for row in rows:
+        row.update(text="AI 候选", before={"original": "原文"}, stage=1)
+    dialog = TaskMergeDialog(case.ctx, case.directory, "run", store=case.results)
+    support._wait(qapp, lambda: not dialog.busy)
+    entered, release, calls = block_reads(case, monkeypatch)
+    try:
+        dialog.table.selectRow(0)
+        dialog.buttons[3].click()
+        support._wait(qapp, entered.is_set)
+        dialog.table.selectRow(1)
+        selected = dialog.model.keys[1]
+        rows.reverse()
+        case.ctx.variant_revision += 1
+        release.set()
+        support._wait(qapp, lambda: not dialog.busy)
+        assert len(calls) == 2 and dialog.selected_keys() == {selected}
+        assert dialog.model.keys[dialog.table.currentIndex().row()] == selected
+        assert all("decision" not in row for row in rows)
+        dialog.review.task_id = "other-task"
+        dialog.review.refresh()
+        support._wait(qapp, lambda: not dialog.busy)
+        assert not dialog.selected_keys()
+        dialog.table.selectRow(2)
+        case.ctx.active_version_identity = ("other-project", "main")
+        dialog.review.refresh()
+        support._wait(qapp, lambda: not dialog.busy)
+        assert not dialog.selected_keys() and not dialog.review.can_resolve
+    finally:
+        release.set()
+        support._wait(qapp, lambda: not dialog.busy)
+        dialog.close()
 
 
 def test_frozen_batch_preserves_overlay_deletion_and_full_identity(case):

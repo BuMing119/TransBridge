@@ -33,7 +33,7 @@ class ProjectDialogs:
             or self._host.runtime_context is None
             or "project_snapshots" not in runtime.use_cases.names()
         ):
-            return False, "当前工程的历史还原服务不可用。"
+            return False, "暂时无法查看当前翻译版本的历史还原点。"
         return True, None
 
     def open_history(self) -> None:

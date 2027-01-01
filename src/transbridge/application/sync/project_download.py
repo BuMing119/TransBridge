@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-from collections import Counter
 from copy import copy
 from dataclasses import replace
 import logging
@@ -20,6 +19,8 @@ from transbridge.application.sync.batch_download import (
 )
 from transbridge.application.sync.download_review import DownloadDecision
 from transbridge.application.sync.models import ConflictPolicy, SyncAction
+from transbridge.application.sync_log.download import DownloadLog, merge_candidates
+from transbridge.application.sync_log.scope import event
 from transbridge.application.tasks import TaskCancelled
 from transbridge.application.translation.result_merge import (
     ResultConflictPolicy,
@@ -38,20 +39,10 @@ from .download_merge import (
     result_changes,
 )
 from .download_task_results import DownloadTaskResults
-from .download_view import DownloadPreview, DownloadSourceOption
+from .download_view import DownloadPreview, DownloadSourceOption, source_feedback
 from .review_view import review_rows
 
 _logger = logging.getLogger(__name__)
-_DOWNLOAD_FEEDBACK = {
-    "download_original_match": "按原文匹配",
-    "download_translation_consensus": "合并相同译文",
-    "download_key_match": "按原文和词条匹配",
-    "download_current_translation_match": "按已有译文匹配",
-    "no_matching_original": "无一致原文，保留本地",
-    "remote_untranslated": "云端无译文，保留本地",
-    "multiple_remote_translations": "不同译文待确认",
-    "local_content_changed": "同步期间新编辑待确认",
-}
 
 
 class ProjectDownloadSession:
@@ -79,6 +70,7 @@ class ProjectDownloadSession:
         self.plan = self.snapshot = None
         self._candidate_plan, self._candidates = None, ()
         self._diagnostic_id = uuid4().hex
+        self._log = None
         self.task_results = None
         self.source_ids, self.decisions = (), ()
         self.policy = ConflictPolicy.PREFER_REMOTE
@@ -170,7 +162,10 @@ class ProjectDownloadSession:
         if not self._lock.acquire(blocking=False):
             raise RuntimeError("正在处理当前下载，请等待完成。")
         try:
-            return self._compare(tuple(source_ids), policy, tuple(decisions), progress, cancel)
+            if self._log is None:
+                self._log = DownloadLog(self.target.project_id, self._diagnostic_id, self.request_context)
+            with self._log.bind(getattr(self.config, "token", ""), phase="compare"):
+                return self._compare(tuple(source_ids), policy, tuple(decisions), progress, cancel)
         except Exception:
             if self.task_results is None:
                 self.discard()
@@ -183,6 +178,7 @@ class ProjectDownloadSession:
             raise ValueError("请至少选择一个插件。")
         self._check_target()
         self.merge_policy = _merge_policy(policy)
+        event("download_selection", source_ids=source_ids, policy=self.merge_policy.value, decisions=decisions)
         with timed_phase("download_capture", operation_id=self._diagnostic_id, source_count=len(source_ids)):
             snapshot = self._capture(source_ids)
         scopes, sources, details = [], {}, []
@@ -226,6 +222,7 @@ class ProjectDownloadSession:
                     progress=progress,
                 )
             for scope, read in zip(missing, reads, strict=True):
+                event("download_source", source_id=scope.source_id, paths=read.paths, failed=bool(read.error))
                 if not read.error and read.paths:
                     self._reads[scope] = read
                 elif not read.error:
@@ -313,6 +310,7 @@ class ProjectDownloadSession:
                 tuple(row for plan in self.plan.plans for row in plan.download_review),
                 state="pending_confirmation" if preview.can_apply or preview.review_rows else "completed",
             )
+        self._log.preview(preview)
         if not preview.can_apply and not preview.review_rows:
             self.discard()
         return preview
@@ -321,6 +319,9 @@ class ProjectDownloadSession:
         """Release this round's in-memory inputs; the task owns saved candidates."""
         if self.task_results is not None:
             self.task_results.close()
+        if self._log is not None:
+            self._log.close()
+            self._log = None
         self._reads.clear()
         self._scopes.clear()
         self._bases.clear()
@@ -379,16 +380,11 @@ class ProjectDownloadSession:
                     project_id=self.target.project_id,
                     local_count=len(source.local_entries),
                     stale_decisions=bool(self.plan.cleared_decisions),
+                    source=source,
                 )
             except Exception:
                 _logger.exception("Download diagnostics failed; the content plan remains available")
-            counts = dict(plan.counts)
-            reasons = Counter(item.reason for item in plan.items)
-            handled = "；".join(
-                f"{label} {reasons[code]} 条" for code, label in _DOWNLOAD_FEEDBACK.items() if reasons[code]
-            )
-            message = f"{source.label}：预计更新 {counts.get('update_local', 0)}，待确认 {plan.conflicts}。"
-            details.append(message + (" " + handled + "。" if handled else ""))
+            details.append(source_feedback(source.label, plan))
         if self.plan.cleared_decisions:
             details.append(f"已自动清理 {len(self.plan.cleared_decisions)} 个失效选择，其他有效选择保留。")
         return tuple(details)
@@ -400,6 +396,7 @@ class ProjectDownloadSession:
             unchanged += sum(item.action is SyncAction.SKIP and item.entry_key in keys for item in plan.items)
         candidates = self._result_changes()
         policies, reviewed = merge_options(self, candidates)
+        merge_candidates(self.plan, candidates, self.merge_policy, policies)
         current = (
             {row.base.entry_key: row.base for row in candidates}
             if self.snapshot is None
@@ -471,8 +468,14 @@ class ProjectDownloadSession:
             self._lock.release()
 
     def _apply(self, progress, cancel, task_context, commit, cancellation):
-        with timed_phase("download_merge_save", operation_id=self._diagnostic_id):
-            return publish_results(self, task_context, commit, progress, cancel, cancellation)
+        with (
+            self._log.bind(getattr(self.config, "token", ""), phase="merge", execution_id=task_context.run_id),
+            timed_phase("download_merge_save", operation_id=self._diagnostic_id),
+        ):
+            event("merge_start", operation_id=self._diagnostic_id)
+            receipt = publish_results(self, task_context, commit, progress, cancel, cancellation)
+            self._log.applied(receipt)
+            return receipt
 
 
 def _require_success(result, message):

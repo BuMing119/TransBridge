@@ -10,6 +10,7 @@ an in-memory store.
 from __future__ import annotations
 
 from collections.abc import Callable
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +36,8 @@ from transbridge.ui.foundation.components.review import style_review_list
 
 from .embedding_download_worker import EmbeddingDownloadWorker as _DownloadWorker
 from .task_widget_style import configure_task_button, configure_task_host, configure_task_surface, configure_task_title
+
+logger = logging.getLogger(__name__)
 
 
 class LocalEmbeddingGuideDialog(QDialog):
@@ -223,9 +226,10 @@ class EmbeddingModelManagerDialog(QDialog):
         load_error = ""
         try:
             self._states = list(self._store.list_models())
-        except Exception as exc:
+        except Exception:
+            logger.exception("Could not list local embedding models")
             self._states = []
-            load_error = f"无法读取模型列表：{exc}"
+            load_error = "无法读取模型列表。请检查本地模型目录和读取权限。"
 
         self._model_list.clear()
         selected_row = -1
@@ -265,6 +269,7 @@ class EmbeddingModelManagerDialog(QDialog):
             try:
                 path = self._store.installed_path(str(state.preset.id))
             except Exception:
+                logger.exception("Could not verify the installed model path")
                 return False
         return path is not None and Path(path) == self._selected_model_path
 
@@ -327,6 +332,8 @@ class EmbeddingModelManagerDialog(QDialog):
         worker.start()
 
     def _on_download_progress(self, current: int, total: int, message: str) -> None:
+        if self._worker is not None and self._worker.cancel_requested:
+            return
         if total > 0:
             self._progress.setRange(0, total)
             self._progress.setValue(max(0, min(current, total)))
@@ -351,8 +358,7 @@ class EmbeddingModelManagerDialog(QDialog):
         if self._worker is not None and self._worker.cancel_requested:
             self._status.setText("下载已取消。")
             return
-        self._status.setText(f"下载失败：{error}")
-        QMessageBox.critical(self, "模型下载失败", error)
+        self._status.setText("模型下载失败。请检查网络连接和剩余磁盘空间后重试。")
 
     def _on_download_finished(self, worker: _DownloadWorker, model_id: str) -> None:
         status_message = self._status.text()
@@ -419,8 +425,9 @@ class EmbeddingModelManagerDialog(QDialog):
         model_id = str(state.preset.id)
         try:
             path = self._store.installed_path(model_id)
-        except Exception as exc:
-            QMessageBox.critical(self, "无法选择模型", str(exc))
+        except Exception:
+            logger.exception("Could not read the selected model")
+            self._status.setText("无法选择模型。请检查模型文件和读取权限。")
             return
         if path is None:
             QMessageBox.warning(self, "无法选择模型", "模型安装不完整，请重新下载。")
@@ -449,8 +456,9 @@ class EmbeddingModelManagerDialog(QDialog):
             self._on_before_remove_current()
         try:
             self._store.remove(model_id)
-        except Exception as exc:
-            QMessageBox.critical(self, "模型删除失败", str(exc))
+        except Exception:
+            logger.exception("Could not remove local embedding model")
+            self.refresh_models(preferred_id=model_id, status_message="模型删除未完成。请检查文件占用和写入权限。")
             return
         if was_current:
             self._selected_model_path = None

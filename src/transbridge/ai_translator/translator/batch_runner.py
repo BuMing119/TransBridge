@@ -85,7 +85,7 @@ class TranslationBatchRunner:
         llm_entries = entries
         key_map_all = {ai_entry_key(e): e for e in entries}
         if not repair_mode:
-            from .reuse import select_translation_reuse
+            from .reuse import report_reuse_failures, select_translation_reuse
 
             prepared = select_translation_reuse(entries, self.prepared_names, self.terms.manager)
             direct_fill.update(prepared.accepted)
@@ -94,8 +94,7 @@ class TranslationBatchRunner:
                 with lock:
                     result.failed_entries.extend(prepared.failures)
                     result.failed_count += len(prepared.failures)
-                for failure in prepared.failures:
-                    _log(f"  ⚠ {failure}")
+                report_reuse_failures(prepared.failures, _log)
 
         direct_success = 0
         if direct_fill:
@@ -120,7 +119,7 @@ class TranslationBatchRunner:
             return direct_success
 
         # ── LLM 翻译剩余条目 ──────────────────────────────────────────────────
-        _log("  LLM 响应中...")
+        _log(ActivityMessage("  LLM 响应中...", ActivityKind.DETAIL))
         effective_required_terms_by_entry: dict[str, dict[str, str]] = {}
 
         from .request import translation_request
@@ -255,7 +254,7 @@ class TranslationBatchRunner:
             for eid, translation in tuple(fallback_translations.items()):
                 if eid in key_to_entry and abnormal_translation(key_to_entry[eid].original, translation):
                     fallback_translations.pop(eid, None)
-                    _log("⚠ 模型返回异常重复文本，已拒绝写回")
+                    _log(ActivityMessage("模型返回异常重复文本，已拒绝写回", ActivityKind.WARNING))
 
         # 流式解析已记录完整条目，这里只记录兜底解析得到的译文。
         for eid, trans in fallback_translations.items():

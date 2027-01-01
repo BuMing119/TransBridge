@@ -34,6 +34,15 @@ OPEN_FILE_FORMATS = frozenset({
 })
 
 
+class OpenFileError(ValueError):
+    """Keep the useful recovery instruction separate from parser diagnostics."""
+
+    def __init__(self, reason: str, diagnostics=()) -> None:
+        self.reason = reason
+        self.diagnostics = tuple(diagnostics)
+        super().__init__("\n".join(f"{d.code}: {d.message}" for d in self.diagnostics) or reason)
+
+
 @dataclass(frozen=True, slots=True)
 class OpenedTranslationFile:
     source: PreparedProjectSource
@@ -94,12 +103,12 @@ def prepare_open_file(
     catalog = default_format_catalog()
     probe = catalog.resolve(ProbeRequest(descriptor, content, hint))
     if probe.status is ProbeStatus.AMBIGUOUS:
-        raise ValueError("文件格式不明确，请选择具体格式（例如 DSD JSON 或 ParaTranz JSON）。")
+        raise OpenFileError("文件格式不明确，请选择具体格式（例如 DSD JSON 或 ParaTranz JSON）。")
     if probe.status is not ProbeStatus.EXACT:
-        raise ValueError("文件内容与所选格式不符或无法识别，请检查文件并选择正确格式。")
+        raise OpenFileError("文件内容与所选格式不符或无法识别，请检查文件并选择正确格式。")
     format_id = probe.candidates[0]
     if format_id not in OPEN_FILE_FORMATS or format_id not in allowed_formats:
-        raise ValueError("此入口不支持该来源格式。")
+        raise OpenFileError("此入口不支持该来源格式。")
     read_options = {
         "input_encoding": input_encoding,
         "source_language": source_language,
@@ -119,12 +128,11 @@ def prepare_open_file(
         ParseRequest(descriptor, context, format_id, options=request_options, cancellation=cancellation)
     )
     if parsed.outcome is OperationOutcome.CANCELLED:
-        raise ValueError("已取消打开翻译文件。")
+        raise OpenFileError("已取消打开翻译文件。")
     if parsed.outcome is not OperationOutcome.COMPLETED or parsed.source_snapshot is None:
-        detail = "\n".join(f"{item.code}: {item.message}" for item in parsed.diagnostics)
-        raise ValueError(detail or "文件未完整解析，未添加到工程。")
+        raise OpenFileError("文件未完整解析，未添加到工程。", parsed.diagnostics)
     if parsed.source_snapshot.sha256 != hashlib.sha256(content).hexdigest():
-        raise ValueError("读取期间来源文件已变化，请重新打开。")
+        raise OpenFileError("读取期间来源文件已变化，请重新打开。")
     entries = parsed.entries
     if format_id is FormatId.JSON_PARATRANZ:
         entries = tuple(entry.to_translation_entry() for entry in entries)
@@ -132,7 +140,7 @@ def prepare_open_file(
     strings_lookup, note = None, ""
     if options.translation_path:
         if options.translation_format_hint == "strings-directory" and format_id is not FormatId.PLUGIN_SSE:
-            raise ValueError("Strings 目录只能应用到插件来源，请选择插件或使用其他译文文件。")
+            raise OpenFileError("Strings 目录只能应用到插件来源，请选择插件或使用其他译文文件。")
         imported = prepare_translation_import(
             options.translation_path,
             collection,
@@ -173,7 +181,7 @@ def register_opened_source(commands, opened, context, authority):
         expected_variant_revision=variant_revision,
     )
     if not added.is_success or added.value is None:
-        raise ValueError("\n".join(f"{d.code}: {d.message}" for d in added.diagnostics))
+        raise OpenFileError("无法将这个文件添加到当前翻译版本。", added.diagnostics)
     value = added.value
     hydration = replace(
         value.hydration,

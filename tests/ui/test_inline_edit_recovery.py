@@ -9,6 +9,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication
 import pytest
 
+from tests.entry_mutations import update_entry
 from tests.ui.fixtures.current_editing import CurrentEditingProject
 from transbridge.application.io.identity import EntryKey, SourceNamespace
 from transbridge.converter.translation_entry import TranslationEntry
@@ -29,7 +30,7 @@ def editing(monkeypatch):
     widget = Step2PreviewWidget(context)
     widget.refresh(context.collection)
     widget._editing_project = project
-    response = SimpleNamespace(is_success=False, diagnostics=[SimpleNamespace(message="文件暂时不可写")])
+    response = SimpleNamespace(is_success=False, diagnostics=[SimpleNamespace(message="sqlite3: read-only file")])
     update = context.update_projected_entry
     monkeypatch.setattr(
         context,
@@ -41,15 +42,17 @@ def editing(monkeypatch):
     project.close()
 
 
-def test_failed_edit_retains_complete_input_then_retries(editing):
-    widget, _context, entry, response = editing
+def test_failed_edit_retains_complete_input_then_retries(editing, caplog):
+    widget, context, entry, response = editing
     text = "  " + "完整译文" * 40 + "\n第二行  "
     widget._table.model().setData(widget._table.model().index(0, COL_TRANSLATION), text, Qt.ItemDataRole.EditRole)
     view = widget._inline_edits.view
     assert entry.translation == "Old"
     assert widget._table.model().index(0, COL_TRANSLATION).data(Qt.ItemDataRole.DisplayRole) == "Old"
     assert not view.isHidden()
-    assert "文件暂时不可写" in view.message.text()
+    assert "未能提交译文，请核对后重试。" in view.message.text()
+    assert "sqlite3: read-only file" not in view.message.text()
+    assert "sqlite3: read-only file" in caplog.text and "AttributeError" not in caplog.text
     assert view.text.toPlainText() == text
     assert view.committed.isReadOnly() and view.text.isReadOnly()
     assert view.committed.toPlainText() == "Old"
@@ -59,14 +62,18 @@ def test_failed_edit_retains_complete_input_then_retries(editing):
     assert QApplication.clipboard().text() == text
     response.is_success = True
     view.retry_button.click()
-    assert entry.translation == text.strip()
+    current = context.collection.get(entry.identity)
+    assert current.translation == text.strip()
+    assert entry.translation == "Old" and current.revision == entry.revision.next()
+    assert current is widget._table.entry_at_row(0)
+    assert widget._editing_project.aggregate.snapshot().entries[0].translation == current.translation
     assert view.isHidden()
 
 
 def test_changed_entry_blocks_retry_without_losing_draft(editing):
-    widget, _context, entry, response = editing
+    widget, context, entry, response = editing
     widget._table.model().setData(widget._table.model().index(0, COL_TRANSLATION), "Draft", Qt.ItemDataRole.EditRole)
-    entry.translation = "New committed value"
+    entry = update_entry(context.collection, entry, translation="New committed value")
     response.is_success = True
     widget._inline_edits.retry()
     assert entry.translation == "New committed value"
@@ -110,8 +117,46 @@ def test_commit_exception_keeps_input_and_diagnostic(editing, monkeypatch, caplo
     widget._table.model().setData(widget._table.model().index(0, COL_TRANSLATION), "Draft", Qt.ItemDataRole.EditRole)
     assert entry.translation == "Old"
     assert widget._inline_edits.view.text.toPlainText() == "Draft"
-    assert "disk unavailable" in widget._inline_edits.view.message.text()
-    assert "Inline translation commit failed" in caplog.text
+    assert "disk unavailable" not in widget._inline_edits.view.message.text()
+    assert "Inline translation commit failed" in caplog.text and "disk unavailable" in caplog.text
+
+
+def test_unreadable_entry_still_keeps_a_copyable_draft(editing, monkeypatch, caplog):
+    widget, context, entry, _response = editing
+
+    def fail(*_args):
+        raise OSError("page read failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(type(context.collection), "get", fail)
+        widget._inline_edits.edit_requested(entry, "Draft", 0)
+        view = widget._inline_edits.view
+        assert view.text.toPlainText() == "Draft" and entry.translation == "Old"
+        assert not view.retry_button.isEnabled() and view.copy_button.isEnabled()
+        assert "无法核对" in view.message.text() and "page read failed" not in view.message.text()
+        assert "page read failed" in caplog.text
+    context.project_changed.emit()
+    assert view.retry_button.isEnabled()
+
+
+def test_failed_edit_cannot_retry_during_recovery_and_stays_copyable(editing):
+    widget, context, entry, response = editing
+    widget._inline_edits.edit_requested(entry, "Draft", 0)
+    response.is_success = True
+    view = widget._inline_edits.view
+    token = context.begin_project_open()
+    try:
+        assert not view.retry_button.isEnabled() and view.copy_button.isEnabled()
+        widget._inline_edits.retry()
+        assert view.text.toPlainText() == "Draft" and entry.translation == "Old"
+        context.project_view_failed = True
+    finally:
+        context.finish_project_open(token)
+    assert not view.retry_button.isEnabled()
+    context.project_view_failed = False
+    assert view.retry_button.isEnabled()
+    view.retry_button.click()
+    assert context.collection.get(entry.identity).translation == "Draft"
 
 
 def test_multiple_original_qualified_entries_keep_independent_drafts(editing):
@@ -143,8 +188,8 @@ def test_multiple_original_qualified_entries_keep_independent_drafts(editing):
     assert view.text.toPlainText() == "Draft first"
     response.is_success = True
     view.retry_button.click()
-    assert entries[0].translation == "Draft first"
-    assert entries[1].translation == "Old"
+    assert context.collection.get(entries[0].identity).translation == "Draft first"
+    assert context.collection.get(entries[1].identity).translation == "Old"
     assert view.drafts.count() == 1
     assert view.text.toPlainText() == "Draft second"
 
@@ -152,7 +197,7 @@ def test_multiple_original_qualified_entries_keep_independent_drafts(editing):
 @pytest.mark.parametrize("target", [("other-project", "v1"), ("project", "v2")])
 def test_project_and_variant_switch_require_returning_to_original_scope(editing, monkeypatch, target):
     widget, context, entry, response = editing
-    active = [("project", "v1")]
+    active = [("project", "variant")]
     monkeypatch.setattr(type(context), "active_version_identity", property(lambda _: active[0]))
     widget._table.model().setData(widget._table.model().index(0, COL_TRANSLATION), "Draft", Qt.ItemDataRole.EditRole)
     active[0] = target
@@ -161,8 +206,8 @@ def test_project_and_variant_switch_require_returning_to_original_scope(editing,
     widget._inline_edits.retry()
     assert entry.translation == "Old"
     assert not widget._inline_edits.view.retry_button.isEnabled()
-    active[0] = ("project", "v1")
+    active[0] = ("project", "variant")
     context.project_changed.emit()
     assert widget._inline_edits.view.retry_button.isEnabled()
     widget._inline_edits.view.retry_button.click()
-    assert entry.translation == "Draft"
+    assert context.collection.get(entry.identity).translation == "Draft"

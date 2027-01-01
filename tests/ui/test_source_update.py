@@ -183,12 +183,13 @@ def test_recovery_update_targets_detached_project_and_preserves_active_workbench
 def test_failed_prepare_surfaces_diagnostic_and_does_not_commit(monkeypatch):
     host, events, service = _host(monkeypatch)
     service.prepare_batch = lambda *args: OperationResult.failed(
-        DomainError(ErrorCategory.CONFLICT, "SOURCE_CHANGED", "源文件在预览期间发生变化。")
+        DomainError(ErrorCategory.CONFLICT, "SOURCE_UPDATE_STALE", "source changed during preview")
     )
     coordinator = SourceUpdateCoordinator(host)
     coordinator.start_current()
     dialog = _select_replacement(coordinator)
-    assert "SOURCE_CHANGED" in dialog.feedback.text()
+    assert dialog.feedback.text() == "来源已变化，请重新选择源文件并核对更新内容。"
+    assert not any(event[0] in {"message", "warning"} for event in events)
     assert dialog.primary_button.isEnabled()
     assert not any(event[0] in {"commit", "open"} for event in events)
     dialog.reject()

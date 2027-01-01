@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from PyQt6.QtCore import QPoint, QSignalBlocker, Qt, QTimer
 from PyQt6.QtWidgets import (
     QAbstractItemView,
@@ -19,7 +21,7 @@ from PyQt6.QtWidgets import (
 from transbridge.application.tasks.history_service import TaskHistoryService
 from transbridge.application.translation.imported_task_history import ProjectTaskHistoryReader
 from transbridge.ui.foundation.components import ComponentStyle, SemanticState
-from transbridge.ui.foundation.components.review import wrap_review_table
+from transbridge.ui.foundation.components.review import literal_tooltip, wrap_review_table
 from transbridge.ui.paratranz._ui_primitives import ParaTranzSelectionBar
 from transbridge.ui.windowing import show_and_activate
 from transbridge.ui.workers import ApiWorker
@@ -27,6 +29,9 @@ from transbridge.ui.workers import ApiWorker
 from ._theme_support import AiThemeBinding
 from .task_recovery_prompt import RECOVERABLE_STATES, matches_version, read_recovery_records, recovery_summary
 from .task_widget_style import configure_task_button, configure_task_host
+
+_MISSING = "所选任务记录已不存在。"
+_RECOVERY_ERROR = "无法恢复此任务，请先查看已有结果。"
 
 STATE_LABELS = {
     "preparing": "准备中",
@@ -134,8 +139,8 @@ class TaskHistoryDialog(QDialog):
     def busy(self):
         return self.worker is not None
 
-    def refresh(self):
-        if self.worker is not None:
+    def refresh(self, *, notice=""):
+        if self.worker is not None or self._closed:
             return
         if self.store is None:
             self.status.setText("请先打开项目")
@@ -148,8 +153,8 @@ class TaskHistoryDialog(QDialog):
             records, recovery_records, recovery_error = result
             self._records = records
             self._recovery_records = {record["task_id"]: record for record in recovery_records}
-            self.status.setText(recovery_error or ("" if records or recovery_records else "暂无任务记录"))
-            self._populate()
+            self.status.setText(recovery_error or notice or ("" if records or recovery_records else "暂无任务记录"))
+            self._populate(catalog_loaded=True)
 
         def read():
             if self.history is not None:
@@ -163,13 +168,14 @@ class TaskHistoryDialog(QDialog):
             )
             try:
                 recovery_records = read_recovery_records(self.project_dir, project_id=self.project_id)
-            except (OSError, ValueError, RuntimeError) as exc:
-                return records, (), f"读取恢复信息失败：{exc}"
+            except (OSError, ValueError, RuntimeError):
+                logging.getLogger(__name__).exception("Could not read task recovery records")
+                return records, (), "无法读取恢复信息，仍可查看已有结果。"
             return records, recovery_records, ""
 
         self._dispatch(read, loaded)
 
-    def _populate(self):
+    def _populate(self, *, catalog_loaded=False):
         selected = self.tasks.currentItem()
         key = selected.data(0, Qt.ItemDataRole.UserRole) if selected else self._requested_run_id
         live = {
@@ -240,7 +246,7 @@ class TaskHistoryDialog(QDialog):
                 state,
                 summary,
                 project_state,
-                str(record.get("version_label") or record.get("variant_id") or "")
+                str(record.get("version_label") or "未命名版本")
                 if record.get("project_id")
                 else "未知归属（仅供查看）",
             ]
@@ -254,14 +260,19 @@ class TaskHistoryDialog(QDialog):
             row.setData(0, Qt.ItemDataRole.UserRole, run_id)
             for column, value in enumerate(values):
                 row.setText(column, value)
-                row.setToolTip(column, value)
+                row.setToolTip(column, literal_tooltip(value))
             if recovery is not None and recovery.get("recovery_error"):
-                row.setToolTip(2, f"无法恢复任务：{recovery['recovery_error']}")
+                row.setToolTip(2, _RECOVERY_ERROR)
             rows[run_id] = row
         for row in existing.values():
             self.tasks.takeTopLevelItem(self.tasks.indexOfTopLevelItem(row))
         current = rows.get(key)
-        if current is None and rows and self._requested_run_id is None:
+        missing = key is not None and current is None and (selected is not None or catalog_loaded or not self.busy)
+        if missing:
+            self._selection_cleared = True
+            self._requested_run_id = None
+            self.status.setText(_MISSING)
+        if current is None and rows and key is None and not self._selection_cleared:
             current = self.tasks.topLevelItem(0)
         if self.tasks.currentItem() is not current:
             self.tasks.setCurrentItem(current)
@@ -273,8 +284,6 @@ class TaskHistoryDialog(QDialog):
             self.tasks.verticalScrollBar().setValue(vertical)
         self.tasks.horizontalScrollBar().setValue(horizontal)
         del blocker
-        if self._requested_run_id is not None and self.tasks.currentItem() is None:
-            self.status.setText("所选任务记录已不存在，请刷新。")
         self._update_recovery_buttons()
 
     def _selected_row(self):
@@ -283,6 +292,8 @@ class TaskHistoryDialog(QDialog):
 
     def _selection_changed(self):
         self._selection_cleared = not self.tasks.selectedItems()
+        if not self._selection_cleared and self.status.text() == _MISSING:
+            self.status.clear()
         self._update_recovery_buttons()
 
     def _selected_recovery(self, *, restart=False):
@@ -305,7 +316,7 @@ class TaskHistoryDialog(QDialog):
         key = row.data(0, Qt.ItemDataRole.UserRole) if row else None
         self.selection_bar.update_selection(int(row is not None))
         error = self._recovery_records.get(key, {}).get("recovery_error", "")
-        text = f"无法恢复任务：{error}。原记录已保留，可查看结果。" if error else ""
+        text = _RECOVERY_ERROR if error else ""
         if text or self.status.text() == self._selection_recovery_error:
             self.status.setText(text)
         self._selection_recovery_error = text
@@ -356,25 +367,32 @@ class TaskHistoryDialog(QDialog):
             return
         if self.store is not None:
             generation = self._result_generation
-            self._dispatch(lambda: self.store.load(run_id), lambda record: self._open_record(record, generation))
+            self._dispatch(
+                lambda: self.store.load(run_id),
+                lambda record: self._open_record(record, generation),
+                refresh_on_error=True,
+            )
 
     def _delete_selected(self):
         row = self._selected_row()
         if self.history is None or row is None or not self.delete_button.isEnabled():
             return
         run_id = row.data(0, Qt.ItemDataRole.UserRole)
-        if self._recovery_records.get(run_id, {}).get("state") == "cleanup_pending":
-            self._dispatch(lambda: self.history.delete(run_id), lambda _: QTimer.singleShot(0, self.refresh))
+        cleanup = self._recovery_records.get(run_id, {}).get("state") == "cleanup_pending"
+        if (
+            not cleanup
+            and QMessageBox.question(
+                self,
+                "删除任务记录",
+                "删除此任务的执行记录、续跑材料和待合入成果？已保存的项目译文将保留。",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
             return
-        answer = QMessageBox.question(
-            self,
-            "删除任务记录",
-            "删除此任务的执行记录、续跑材料和待合入成果？已保存的项目译文将保留。",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if answer == QMessageBox.StandardButton.Yes:
-            self._dispatch(lambda: self.history.delete(run_id), lambda _: QTimer.singleShot(0, self.refresh))
+        if self._selected_row() is row and self.delete_button.isEnabled():
+            self._dispatch(lambda: self.history.delete(run_id), None, failure="任务记录未能完全清理。")
 
     def _reclaim_selected(self):
         if self.history is None or not self.reclaim_button.isEnabled():
@@ -385,10 +403,14 @@ class TaskHistoryDialog(QDialog):
             self._dispatch(
                 lambda: self.history.reclaim_checkpoints(run_id),
                 lambda _: self.status.setText("已回收临时检查点，任务成果和报告已保留。"),
+                failure="未能回收临时检查点。",
             )
 
     def _open_record(self, record, generation):
         if generation != self._result_generation or self._closed or self.registry.shutting_down:
+            return
+        row = self._selected_row()
+        if row is None or row.data(0, Qt.ItemDataRole.UserRole) != record["run_id"]:
             return
         from .task_result_dialog import TaskResultDialog
 
@@ -430,16 +452,27 @@ class TaskHistoryDialog(QDialog):
         if run_id is not None and row is not None and row.data(0, Qt.ItemDataRole.UserRole) == run_id:
             self.open_selected()
 
-    def _dispatch(self, action, completed):
+    def _dispatch(self, action, completed, *, failure="任务记录读取失败。", refresh_on_error=False):
         worker = ApiWorker(action, route_http_errors=False)
         self.worker = worker
         self._update_recovery_buttons()
-        worker.result.connect(completed)
-        worker.error.connect(lambda error: self.status.setText(f"读取失败：{error}"))
+        failed = False
+
+        def on_error(_error):
+            nonlocal failed
+            failed = True
+            self.status.setText(failure)
+
+        if completed is not None:
+            worker.result.connect(completed)
+        worker.error.connect(on_error)
 
         def finished():
             self.worker = None
             worker.deleteLater()
+            if not self._closed and (completed is None or failed and refresh_on_error):
+                self.refresh(notice=failure if failed else "")
+                return
             self._update_recovery_buttons()
             if self._auto_open_run_id is not None:
                 QTimer.singleShot(0, self._open_requested)

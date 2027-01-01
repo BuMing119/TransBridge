@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from PyQt6.QtCore import QEvent, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QPalette
 from PyQt6.QtWidgets import (
@@ -18,7 +20,7 @@ from PyQt6.QtWidgets import (
 )
 
 from transbridge.application.projects import normalize_paratranz_endpoint
-from transbridge.paratranz.project_binding import BindingSelection, binding_unavailable_reason
+from transbridge.paratranz.project_binding import BindingContextError, BindingSelection, binding_unavailable_reason
 from transbridge.paratranz.project_catalog import ParaTranzProjectCatalog
 from transbridge.ui.foundation.components import (
     ComponentDensity,
@@ -29,9 +31,14 @@ from transbridge.ui.foundation.components import (
     reserve_text_width,
 )
 from transbridge.ui.foundation.tabler_icons import tabler_pixmap
+from transbridge.ui.project_feedback import project_failure
 
 from .remote_target_dialog import ParaTranzTargetDialog
 from .remote_target_presenter import RemoteTargetPresenter
+
+_logger = logging.getLogger(__name__)
+_BIND_FAILURE = "未能确认同步目标已保存。请先核对本地工程和所选项目。"
+_CLEAR_FAILURE = "未能确认同步目标已解除绑定。请先核对本地工程的同步设置。"
 
 
 class _CompactTargetPillButton(QPushButton):
@@ -317,8 +324,12 @@ class RemoteTargetView(QWidget):
             return
         try:
             selection = BindingSelection.capture(self._ctx)
-        except ValueError as exc:
+        except BindingContextError as exc:
             QMessageBox.warning(self, "无法绑定", str(exc))
+            return
+        except ValueError:
+            _logger.exception("Could not capture ParaTranz binding settings")
+            QMessageBox.warning(self, "无法绑定", "请检查 ParaTranz 连接设置后再选择同步目标。")
             return
         project_generation = self._project_generation
         options = {}
@@ -360,12 +371,15 @@ class RemoteTargetView(QWidget):
             return
         try:
             result = dialog.binding_selection.bind(self._ctx, project)
-        except (RuntimeError, ValueError) as exc:
+        except BindingContextError as exc:
             QMessageBox.critical(self, "绑定失败", str(exc))
             return
+        except (RuntimeError, ValueError):
+            _logger.exception("Could not save ParaTranz binding for project %d", project.project_id)
+            QMessageBox.critical(self, "绑定失败", _BIND_FAILURE)
+            return
         if not result.is_success:
-            message = result.diagnostics[0].message if result.diagnostics else "未知错误"
-            QMessageBox.critical(self, "绑定失败", message)
+            QMessageBox.critical(self, "绑定失败", project_failure(result, _BIND_FAILURE))
             return
         self.binding_changed.emit()
 
@@ -374,12 +388,12 @@ class RemoteTargetView(QWidget):
             return
         try:
             result = self._ctx.clear_paratranz_binding()
-        except RuntimeError as exc:
-            QMessageBox.critical(self, "解除失败", str(exc))
+        except (RuntimeError, ValueError):
+            _logger.exception("Could not clear the local ParaTranz binding")
+            QMessageBox.critical(self, "解除失败", _CLEAR_FAILURE)
             return
         if not result.is_success:
-            message = result.diagnostics[0].message if result.diagnostics else "未知错误"
-            QMessageBox.critical(self, "解除失败", message)
+            QMessageBox.critical(self, "解除失败", project_failure(result, _CLEAR_FAILURE))
             return
         self.binding_changed.emit()
 

@@ -180,9 +180,9 @@ def test_current_window_project_open_shows_and_clears_start_center_progress(pref
     messages: list[str] = []
     restored_sources: list[str] = []
     operation_threads: dict[str, QThread] = {}
-    warning = "工程数据已保存，但启动项目偏好未能确认更新。"
+    warning = "工程数据已保存，但下次启动时可能需要手动打开工程。"
     diagnostics = (
-        (Diagnostic("PROJECT_ACTIVE_PREFERENCE_WRITE_FAILED", warning, DiagnosticSeverity.WARNING),)
+        (Diagnostic("PROJECT_ACTIVE_PREFERENCE_WRITE_FAILED", "raw preference error", DiagnosticSeverity.WARNING),)
         if preference_warning
         else ()
     )
@@ -390,7 +390,7 @@ def test_authoritative_hydrations_restore_all_sources_without_reparsing() -> Non
     assert all(slot.plugin is None for slot in context.slots.values())
 
 
-def test_authoritative_hydration_failure_is_visible_and_keeps_existing_slots(monkeypatch) -> None:
+def test_authoritative_hydration_failure_is_visible_and_keeps_existing_slots(monkeypatch, caplog) -> None:
     messages: list[str] = []
 
     class Context:
@@ -418,9 +418,10 @@ def test_authoritative_hydration_failure_is_visible_and_keeps_existing_slots(mon
     broken = SimpleNamespace(location="D:/mods/Broken.esp", entries=(), source_id="broken")
     error = coordinator._restore_plugin_sources((), (broken,))
 
-    assert error is not None and "broken hydration" in error
+    assert error is not None and "重新打开工程" in error and "broken hydration" not in error
+    assert "broken hydration" in caplog.text
     assert set(host.context.slots) == {"existing"}
-    assert messages == [error]
+    assert not messages  # The operation owns the single failure notification.
 
 
 def test_automatic_save_is_silent_and_does_not_disable_workbench() -> None:

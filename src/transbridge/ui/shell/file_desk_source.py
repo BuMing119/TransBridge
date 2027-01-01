@@ -10,7 +10,7 @@ from pathlib import Path
 from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtWidgets import QFileDialog, QInputDialog, QMessageBox
 
-from transbridge.application.contracts import DomainError, ErrorCategory, RequestContext
+from transbridge.application.contracts import Diagnostic, DomainError, ErrorCategory, RequestContext
 from transbridge.application.io.contracts import FormatId
 from transbridge.application.io.plugin_localized_sources import (
     LOCALIZED_RESOURCE_FINGERPRINTS,
@@ -159,14 +159,27 @@ class FileDeskSource(QObject):
         self._busy = True
         self.changed.emit()
 
-        def located(destination):
+        def locate() -> _FileDestination | Diagnostic:
+            try:
+                return _find_destination(host.context.project_catalog, selected, host.runtime_context)
+            except DomainError as exc:
+                logger.warning("Cannot locate source file (%s)", exc.code)
+                return Diagnostic.from_error(exc)
+
+        def located(destination: _FileDestination | Diagnostic):
             if host.close_pending or host.context.active_version_identity != identity:
                 self._finish()
+                return
+            if isinstance(destination, Diagnostic):
+                if destination.code == "PATH_OUTSIDE_GRANT":
+                    self._fail("源文件或所需的 Strings 资源超出授权范围。请授权访问所在目录后重试。")
+                else:
+                    self._fail("请检查源文件及其所需的资源是否可读。")
                 return
             self._open_destination(destination, selected, format_hint)
 
         if not host.start_foreground_task(
-            lambda: _find_destination(host.context.project_catalog, selected, host.runtime_context),
+            locate,
             message="正在打开源文件…",
             on_result=located,
             on_error=self._fail,

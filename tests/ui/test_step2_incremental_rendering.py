@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import os
 import time
-from types import SimpleNamespace
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -10,7 +9,6 @@ from PyQt6.QtCore import QPersistentModelIndex, Qt, QTimer
 from PyQt6.QtWidgets import QApplication
 
 from tests.ui.fixtures.current_editing import CurrentEditingProject
-from transbridge.application.projections import ProjectionSnapshot, ProjectionStore
 from transbridge.converter.translation_entry import (
     STAGE_QUESTIONABLE,
     STAGE_TRANSLATED,
@@ -102,102 +100,59 @@ def test_closed_preview_keeps_its_last_rows_when_context_changes(monkeypatch) ->
     assert not widget._paging._viewport_timer.isActive()
 
 
-class _RebuildingCommands:
-    def __init__(self) -> None:
-        self.context: context_module.AppContext | None = None
-
-    def update_entry(self, _key, _runtime_context, **_changes):
-        assert self.context is not None
-        # Reproduce a synchronous subscriber refresh that resets the edited
-        # model before update_projected_entry returns.
-        self.context.label_data_changed.emit()
-        return SimpleNamespace(is_success=True)
-
-
-class _ProjectionUpdatingCommands:
-    def __init__(self, store: ProjectionStore) -> None:
-        self.store = store
-
-    def update_entry(self, _key, _runtime_context, **_changes):
-        current = self.store.snapshot()
-        assert current is not None
-        self.store.rebuild(
-            ProjectionSnapshot(
-                current.stream_id,
-                current.revision + 1,
-                current.persisted_revision,
-                current.to_dict()["values"],
-            )
-        )
-        return SimpleNamespace(is_success=True)
-
-
 def test_translation_edit_survives_synchronous_table_rebuild(monkeypatch) -> None:
     app = _application()
     monkeypatch.setattr(context_module.ParatranzConfig, "create_or_load", lambda: _Config())
-    store = ProjectionStore(
-        ProjectionSnapshot(
-            "project:project-a",
-            1,
-            1,
-            {"variant_id": "variant-a", "label_library": {}, "entries": []},
-        )
-    )
-    commands = _RebuildingCommands()
-    context = context_module.AppContext(
-        project_projection=store,
-        project_commands=commands,
-        runtime_context=object(),
-    )
-    commands.context = context
-    collection = _entries(1)
+    project = CurrentEditingProject(_entries(1))
+    context = project.context
     widget = Step2PreviewWidget(context)
-    widget.refresh(collection)
+    widget.refresh(context.collection)
     app.processEvents()
+    generation = widget._table.render_session.generation
+    # Rebuild the table during publication, before the editing command returns.
+    context.dirty_changed.connect(context.label_data_changed.emit)
 
-    edited_item = widget._table.model().index(0, COL_TRANSLATION)
-    widget._table.model().setData(edited_item, "Translated", Qt.ItemDataRole.EditRole)
-    app.processEvents()
+    try:
+        edited_item = widget._table.model().index(0, COL_TRANSLATION)
+        widget._table.model().setData(edited_item, "Translated", Qt.ItemDataRole.EditRole)
+        app.processEvents()
 
-    assert collection.get_by_id("0").translation == "Translated"
-    assert widget._table.model().index(0, COL_TRANSLATION).data(Qt.ItemDataRole.DisplayRole) == "Translated"
-    context.close_projection()
+        assert widget._table.render_session.generation > generation
+        current = context.collection.get_by_id("0")
+        assert current.translation == "Translated"
+        assert widget._table.entry_at_row(0) is current
+        assert widget._table.model().index(0, COL_TRANSLATION).data(Qt.ItemDataRole.DisplayRole) == "Translated"
+    finally:
+        widget.close()
+        project.close()
 
 
 def test_translation_projection_update_does_not_restart_full_render(monkeypatch) -> None:
     app = _application()
     monkeypatch.setattr(context_module.ParatranzConfig, "create_or_load", lambda: _Config())
-    store = ProjectionStore(
-        ProjectionSnapshot(
-            "project:project-a",
-            1,
-            1,
-            {"variant_id": "variant-a", "label_library": {}, "entries": []},
-        )
-    )
-    context = context_module.AppContext(
-        project_projection=store,
-        project_commands=_ProjectionUpdatingCommands(store),
-        runtime_context=object(),
-    )
-    collection = _entries(1)
+    project = CurrentEditingProject(_entries(1))
+    context = project.context
     widget = Step2PreviewWidget(context)
-    widget.refresh(collection)
+    widget.refresh(context.collection)
     app.processEvents()
     generation = widget._table.render_session.generation
 
-    widget._table.model().setData(
-        widget._table.model().index(0, COL_TRANSLATION), "Translated", Qt.ItemDataRole.EditRole
-    )
-    app.processEvents()
+    try:
+        widget._table.model().setData(
+            widget._table.model().index(0, COL_TRANSLATION), "Translated", Qt.ItemDataRole.EditRole
+        )
+        app.processEvents()
 
-    assert widget._table.render_session.generation == generation
-    assert collection.get_by_id("0").translation == "Translated"
-    assert collection.get_by_id("0").stage == STAGE_TRANSLATED
-    assert widget._table.model().index(0, COL_TRANSLATION).data(Qt.ItemDataRole.DisplayRole) == "Translated"
-    assert widget._table.model().index(0, COL_CONTEXT).data(Qt.ItemDataRole.DisplayRole) == "NPC_:FULL"
-    assert "已翻译" in widget._table.model().index(0, COL_CONTEXT).data(Qt.ItemDataRole.ToolTipRole)
-    context.close_projection()
+        assert widget._table.render_session.generation == generation
+        current = context.collection.get_by_id("0")
+        assert current.translation == "Translated" and current.stage == STAGE_TRANSLATED
+        assert current.revision.value == context.variant_revision == 1
+        assert widget._table.model().index(0, COL_TRANSLATION).data(Qt.ItemDataRole.DisplayRole) == "Translated"
+        assert widget._table.model().index(0, COL_CONTEXT).data(Qt.ItemDataRole.DisplayRole) == "NPC_:FULL"
+        assert "已翻译" in widget._table.model().index(0, COL_CONTEXT).data(Qt.ItemDataRole.ToolTipRole)
+    finally:
+        widget.close()
+        project.close()
 
 
 def test_stage_change_updates_one_row_without_restarting_render(monkeypatch) -> None:
@@ -225,7 +180,8 @@ def test_stage_change_updates_one_row_without_restarting_render(monkeypatch) -> 
         assert all(index.isValid() for index in row_indices)
         assert tuple(table.model().index(1, column) for column in range(table.model().columnCount())) == row_indices
         assert resets == []
-        assert collection.get(entry.identity).stage == STAGE_QUESTIONABLE
+        assert project.context.collection.get(entry.identity).stage == STAGE_QUESTIONABLE
+        assert entry.stage == 0
         persisted = next(row for row in project.aggregate.snapshot().entries if row.entry_key == entry.identity)
         assert persisted.stage.value == STAGE_QUESTIONABLE
         assert table.model().index(1, COL_CONTEXT).data(Qt.ItemDataRole.DisplayRole) == "NPC_:FULL"

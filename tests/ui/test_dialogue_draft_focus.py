@@ -10,6 +10,24 @@ from transbridge.application.dialogue.index import build_dialogue_index
 editor = editor_tests.editor
 
 
+def test_apply_error_keeps_focus_and_full_text_without_exposing_exception(editor, monkeypatch, caplog):
+    editor.open_entry(dialogue_entries()[2].identity)
+    field = editor.view.translation
+    field.setPlainText("  keep my draft\n  ")
+    messages = []
+
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("internal detail")
+
+    monkeypatch.setattr(editor.context.project_commands, "replace_entry_states", fail)
+    monkeypatch.setattr(editor.view, "show_message", lambda message, **_: messages.append(message))
+    editor.apply()
+    editor_tests._APP.processEvents()
+    assert field.hasFocus() and field.toPlainText() == "  keep my draft\n  "
+    assert len(messages) == 1 and "草稿已保留" in messages[0]
+    assert "internal detail" in caplog.text and "internal detail" not in messages[0]
+
+
 def test_background_refresh_keeps_translation_focus_selection_and_undo(editor):
     editor.open_entry(dialogue_entries()[2].identity)
     field = editor.view.translation

@@ -456,7 +456,7 @@ class MainWindow(QMainWindow):
                 if on_error is not None:
                     on_error(error)
                 else:
-                    self.show_message(f"后台操作失败：{error}", error=True)
+                    self.show_message(error, error=True)
             elif "result" in outcome and on_result is not None:
                 on_result(outcome["result"])
             if on_finished is not None:
@@ -466,12 +466,12 @@ class MainWindow(QMainWindow):
             worker = ApiWorker(fn, route_http_errors=False)
             self._foreground_worker = worker
             worker.result.connect(lambda result: outcome.__setitem__("result", result))
-            worker.error.connect(lambda error: outcome.__setitem__("error", error))
+            worker.error.connect(lambda _error: outcome.__setitem__("error", "后台操作失败，请先核对处理结果。"))
             worker.finished.connect(_cleanup)
             worker.start()
-        except Exception as exc:
+        except Exception:
             logging.getLogger(__name__).exception("Cannot start foreground worker")
-            outcome["error"] = f"无法启动后台操作：{exc}"
+            outcome["error"] = "无法启动后台操作，请稍后重试。"
             _cleanup()
             if worker is not None:
                 worker.deleteLater()

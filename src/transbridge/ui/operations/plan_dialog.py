@@ -50,7 +50,7 @@ class OperationPlanDialog(QDialog):
         self._preflight: OperationPreflightResult | None = None
         self._field_edits: dict[str, QLineEdit | QCheckBox | QComboBox] = {}
         self.setWindowTitle(plan.title)
-        configure_accessible_widget(self, name=plan.title, description="检查操作范围、预检结果并确认执行")
+        configure_accessible_widget(self, name=plan.title, description="检查文件和输出位置，确认后开始")
         self.setMinimumWidth(520)
         layout = QVBoxLayout(self)
         self._summary = QLabel()
@@ -58,7 +58,7 @@ class OperationPlanDialog(QDialog):
         self._summary.setWordWrap(True)
         self._summary.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
         self._summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        configure_accessible_widget(self._summary, name="操作计划摘要")
+        configure_accessible_widget(self._summary, name="输出摘要")
         ComponentStyle.apply_static(self._summary, ComponentKind.NOTIFICATION)
         self._summary_scroll = QScrollArea(self)
         self._summary_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
@@ -67,17 +67,17 @@ class OperationPlanDialog(QDialog):
         self._summary_scroll.setMinimumHeight(90)
         self._summary_scroll.setMaximumHeight(180)
         self._summary_scroll.setWidget(self._summary)
-        configure_accessible_widget(self._summary_scroll, name="操作计划摘要详情")
+        configure_accessible_widget(self._summary_scroll, name="输出摘要详情")
         layout.addWidget(self._summary_scroll)
-        self._fields_group = QGroupBox("计划选项")
+        self._fields_group = QGroupBox("输出选项")
         self._fields_group.setProperty("tbTaskPanel", True)
         self._fields = QFormLayout(self._fields_group)
         self._fields.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
         layout.addWidget(self._fields_group)
-        self._checks = QLabel("尚未预检")
+        self._checks = QLabel()
         self._checks.setTextFormat(Qt.TextFormat.PlainText)
         self._checks.setWordWrap(True)
-        configure_accessible_widget(self._checks, name="操作预检状态", state_text="尚未预检")
+        configure_accessible_widget(self._checks, name="文件检查状态")
         ComponentStyle.apply_static(self._checks, ComponentKind.NOTIFICATION)
         ComponentStyle.apply_state(self._checks, SemanticState.INFO)
         self._checks_scroll = QScrollArea(self)
@@ -86,9 +86,9 @@ class OperationPlanDialog(QDialog):
         self._checks_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._checks_scroll.setFixedHeight(120)
         self._checks_scroll.setWidget(self._checks)
-        configure_accessible_widget(self._checks_scroll, name="操作预检详情")
+        configure_accessible_widget(self._checks_scroll, name="文件检查详情")
         layout.addWidget(self._checks_scroll)
-        self._preflight_button = QPushButton("运行预检")
+        self._preflight_button = QPushButton("检查文件")
         self._edit_button = QPushButton("返回编辑")
         self._confirm_button = QPushButton("确认并开始")
         for button in (self._preflight_button, self._edit_button, self._confirm_button):
@@ -115,7 +115,7 @@ class OperationPlanDialog(QDialog):
         self._plan = plan
         self._preflight = None
         self._confirm_button.setEnabled(False)
-        self._checks.setText(plan.submit_disabled_reason or "尚未预检")
+        self._checks.setText(plan.submit_disabled_reason or "尚未检查文件")
         update_accessible_state(self._checks, self._checks.text())
         self._checks.setProperty("tbStatusId", "not-run")
         ComponentStyle.apply_state(self._checks, SemanticState.INFO)
@@ -162,12 +162,14 @@ class OperationPlanDialog(QDialog):
             PreflightCheckStatus.WARNING: "!",
             PreflightCheckStatus.BLOCKED: "×",
         }
+        # A domain-specific remedy supersedes the shared conflict summary for display only.
+        has_output_conflict = any(item.check_id == "FOMOD_OVERWRITE_CONFIRMATION_REQUIRED" for item in result.checks)
         for item in result.checks:
-            if item.status is PreflightCheckStatus.PASSED:
+            if item.status is PreflightCheckStatus.PASSED or (has_output_conflict and item.check_id == "OVERWRITE"):
                 continue
             suffix = f"：{item.reason}" if item.reason else ""
             lines.append(f"{icons[item.status]} {item.label}{suffix}")
-        self._checks.setText("\n".join(lines) or "✓ 预检通过")
+        self._checks.setText("\n".join(lines) or "✓ 检查通过")
         update_accessible_state(self._checks, self._checks.text())
         statuses = {item.status for item in result.checks}
         if PreflightCheckStatus.BLOCKED in statuses:

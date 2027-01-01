@@ -1,5 +1,6 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 from dataclasses import replace
+import logging
 from pathlib import Path
 
 from PyQt6.QtWidgets import QMessageBox
@@ -43,7 +44,7 @@ class ParseCoordinator:
         """Open a non-blocking migration draft for the current collection."""
         slot = self._host.context.active_slot
         if not slot:
-            self._host.show_message("请先加载集合")
+            self._host.show_message("请先打开要补充译文的文件。")
             return
         authority = self.capture_authoritative_target()
         original_collection = slot.collection
@@ -55,7 +56,8 @@ class ParseCoordinator:
         if source_path is None:
             self.references.prefill(identity, dlg)
         if source_path is not None and not dlg.prefill_migration_source(source_path, drop_kind or "", format_id):
-            self._host.show_message("DROP_MIGRATION_ADAPTER_UNAVAILABLE: 已识别该来源，但当前工程尚无对应迁移适配器。")
+            self._host.show_message("无法从该文件导入译文。请在“导入译文…”中选择支持的文件格式。")
+            dlg.deleteLater()
             return
 
         def submit() -> None:
@@ -64,7 +66,7 @@ class ParseCoordinator:
                 or slot.collection is not original_collection
                 or not self.can_publish_authoritative_source(authority)
             ):
-                self._host.show_message("MIGRATION_TARGET_CHANGED: 当前工程版本或翻译内容已变化，请重新打开导入窗口。")
+                self._host.show_message("当前工程版本或翻译内容已变化，请核对目标后重新打开导入窗口。")
                 return
             cfg = dlg.get_config()
             json_path = getattr(cfg, "json_path", None)
@@ -81,9 +83,7 @@ class ParseCoordinator:
                 self._host.show_message("请先选择译文文件")
                 return
             if (json_path or sst_path or cfg.tp_path) and any([cfg.eet_path, cfg.xt_path, cfg.strings_dir]):
-                self._host.show_message(
-                    "MIGRATION_MIXED_LEGACY_UNSUPPORTED: 插件/JSON/SST 导入请与 EET/XT/Strings 来源分开执行。"
-                )
+                self._host.show_message("请选择一个译文来源。其他文件可以分次导入。")
                 return
             self.references.select(
                 identity, getattr(cfg, "import_source_path", None), getattr(cfg, "import_format_hint", None)
@@ -144,8 +144,9 @@ class ParseCoordinator:
             library = automatic_dictionary_library(
                 self._host.context, encodings=encodings, variant_identity=None if authority is None else authority[0]
             )
-        except (OSError, RuntimeError, ValueError) as exc:
-            self._host.show_message(f"无法读取项目文本编码：{exc}", error=True)
+        except (OSError, RuntimeError, ValueError):
+            logging.getLogger(__name__).exception("Could not load plugin import preferences")
+            self._host.show_message("无法读取导入设置。请检查工程文本编码和翻译词典设置。", error=True)
             return
         self._host.workbench.show_step2_progress(0, "解析中…")
         self._host.workbench.set_step2_parsing(True)
@@ -192,7 +193,7 @@ class ParseCoordinator:
             self._host.workbench.hide_step2_progress()
             self._host.workbench.set_step2_parsing(False)
             self._host.show_message(
-                f"解析失败：{esp_path}\n{msg}",
+                f"无法打开插件：{esp_path}。请检查文件和文本编码。",
                 error=True,
                 retry=self.parse_plugin,
                 retry_label="重新选择文件…",
@@ -216,8 +217,9 @@ class ParseCoordinator:
                 encodings=encodings,
                 variant_identity=None if publication[0] is None else batch_identity,
             )
-        except (OSError, RuntimeError, ValueError) as exc:
-            self._host.show_message(f"无法读取项目文本编码：{exc}", error=True)
+        except (OSError, RuntimeError, ValueError):
+            logging.getLogger(__name__).exception("Could not load batch plugin import preferences")
+            self._host.show_message("无法读取导入设置。请检查工程文本编码和翻译词典设置。", error=True)
             return
         self._host.workbench.show_step2_progress(total, f"批量解析中 (0/{total})…")
         self._host.workbench.set_step2_parsing(True)
@@ -236,8 +238,9 @@ class ParseCoordinator:
                 if current[0] and not self.can_publish_authoritative_source(publication[0]):
                     raise RuntimeError("解析期间活动工程版本或修订已变化。")
                 authority = self.capture_authoritative_target(expected_identity=batch_identity)
-            except RuntimeError as exc:
-                failures.append(str(exc))
+            except RuntimeError:
+                logging.getLogger(__name__).exception("Batch target changed")
+                failures.append("当前工程已变化，未继续打开其余文件。")
                 results.extend((path, None, None) for path in esp_paths[current[0] :])
                 _finish_batch()
                 return
@@ -279,7 +282,7 @@ class ParseCoordinator:
                 _parse_next()
 
             def _on_one_error(msg: str):
-                failures.append(f"{esp_path}: {msg}")
+                failures.append(f"无法打开插件：{esp_path}。请检查文件和文本编码。")
                 results.append((esp_paths[current[0]], None, None))
                 current[0] += 1
                 _parse_next()
@@ -385,7 +388,7 @@ class ParseCoordinator:
             self._host.workbench.hide_step2_progress()
             self._host.workbench.set_step2_parsing(False)
             self._host.show_message(
-                f"解析失败：{eet_path}\n{msg}",
+                f"无法打开 ESP-ESM Translator 文件：{eet_path}。请检查文件格式。",
                 error=True,
                 retry=self.parse_plugin,
                 retry_label="重新选择文件…",

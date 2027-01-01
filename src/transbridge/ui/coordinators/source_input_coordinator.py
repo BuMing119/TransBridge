@@ -9,6 +9,7 @@ from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QDialog, QFileDialog, QInputDialog
 
 from transbridge.application.io import FormatId
+from transbridge.ui.project_feedback import project_failure
 from transbridge.ui.source_input_state import missing_source_keys
 from transbridge.ui.source_supplement_dialog import SourceSupplementDialog
 
@@ -267,7 +268,7 @@ class SourceInputCoordinator:
             operation,
             message="正在补充处理所需的输入…",
             on_result=lambda result: QTimer.singleShot(0, lambda: callback(result)),
-            on_error=on_error or self._error,
+            on_error=lambda _: (on_error or self._error)("无法确认来源文件是否已补充，请检查当前工程。"),
             before_start=before_start,
         )
         if not started:
@@ -288,9 +289,9 @@ class SourceInputCoordinator:
                 mappings = dialog.mappings()
             finally:
                 dialog.deleteLater()
-        except Exception as exc:
+        except Exception:
             logger.exception("Could not display source input correspondence")
-            self._error(f"输入对应预览未能完成：{exc}。请重新发起本次操作。")
+            self._error("无法显示词条对应关系，请检查来源文件后重试。")
             return
         if not accepted or not self._current():
             self._cancel()
@@ -385,7 +386,7 @@ class SourceInputCoordinator:
             return False
         if result.is_success and result.value is not None:
             return True
-        self._error("\n".join(f"{item.code}: {item.message}" for item in result.diagnostics))
+        self._error(project_failure(result, "未能补充工程来源，请检查所选文件。"))
         return False
 
     def _error(self, message):

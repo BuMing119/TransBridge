@@ -107,7 +107,7 @@ def test_in_place_legacy_edit_after_prepare_is_preserved_before_publication(view
     original = view.entries[0]
     current, snapshot = _updated(view)
     _queue(view, snapshot)
-    with pytest.warns(DeprecationWarning, match="Direct TranslationEntry"):
+    with pytest.warns(DeprecationWarning, match=rf"^Direct TranslationEntry\.{field} mutation is deprecated"):
         setattr(original, field, "准备后原地新编辑")
 
     _APP.processEvents()

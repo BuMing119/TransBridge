@@ -7,6 +7,8 @@ import logging
 
 from PyQt6.QtCore import QObject, pyqtSignal
 
+from transbridge.ai_translator.activity import ActivityKind, ActivityMessage
+
 from .request_state_presentation import RequestStatePresentation
 from .source_outcome import SourceOutcome
 from .task_activity import ActivityBatch
@@ -14,7 +16,7 @@ from .task_completion import TaskCompletion
 from .task_progress_presentation import TaskProgressPresentation
 from .task_record_writer import TaskRecordWriter
 from .task_recovery_binding import TaskRecoveryBinding
-from .task_result_flow import TaskResultFlow
+from .task_result_flow import ApplicationFailure, TaskResultFlow
 from .task_result_preparation import TaskResultPreparation
 from .task_run_presentation import concise_event, source_label
 from .task_runtime_binding import AiTaskRuntimeBinding
@@ -41,6 +43,7 @@ class AiTaskRun(QObject):
         self.applying = False
         self._attempt = 0
         self.blocked = False
+        self.application_failure = None
         self.worker = None
         self.outcomes = {}
         self.log_paths = {}
@@ -69,7 +72,7 @@ class AiTaskRun(QObject):
         self.result_flow = TaskResultFlow(self)
         self.recovery = TaskRecoveryBinding(request, session, parent=self, asynchronous=True)
         self.recovery.changed.connect(self.changed)
-        self.recovery.failed.connect(lambda error: self.logged.emit(f"恢复记录保存失败：{error}；请勿依赖退出恢复。"))
+        self.recovery.failed.connect(self._recovery_failed)
         self.runtime_binding = AiTaskRuntimeBinding(self)
         self._project_saved_signal = getattr(session, "project_saved_signal", None)
         if self._project_saved_signal is not None:
@@ -95,6 +98,7 @@ class AiTaskRun(QObject):
             not self.running
             and not self.session.is_busy
             and bool(self.entries.failed_keys)
+            and not getattr(self.session, "pending_merge_record", None)
             and not self.cancelled
             and not self.blocked
             and not self.shutting_down
@@ -106,6 +110,7 @@ class AiTaskRun(QObject):
             not self.running
             and not self.session.is_busy
             and bool(self.entries.ready_keys)
+            and not getattr(self.session, "pending_merge_record", None)
             and not self.cancelled
             and not self.blocked
             and not self.shutting_down
@@ -127,8 +132,9 @@ class AiTaskRun(QObject):
         if self.cancelled:
             self._finish_cancelled()
             return
-        self.state, self.status = "error", f"任务未启动：{error}"
-        self.logged.emit("任务未启动")
+        logger.error("AI task %s preparation failed: %s", self.request.run_id, error)
+        self.state, self.status = "error", "任务未启动。请核对工程版本、处理范围和模型设置。"
+        self.logged.emit(ActivityMessage(self.status, ActivityKind.ERROR))
         self.session.rollback_uncommitted()
         self.activity.fail(error)
         if self.worker is None:
@@ -147,7 +153,7 @@ class AiTaskRun(QObject):
         self._attempt_keys = {entry.identity for task in tasks for entry in task.entries}
         self._attempt += 1
         if self._attempt > 1:
-            self.logged.emit(f"正在重试 {len(self._attempt_keys)} 条未完成条目")
+            self.logged.emit(ActivityMessage(f"正在重试 {len(self._attempt_keys)} 条未完成条目", ActivityKind.RETRY))
         worker = AiTaskWorker(
             self.request,
             tasks,
@@ -280,8 +286,14 @@ class AiTaskRun(QObject):
     def apply_results(self, preview=None):
         self.result_flow.apply(preview)
 
-    def _apply_failed(self, error):
+    def _apply_failed(self, error, phase=ApplicationFailure.PREPARING):
         self.applying = False
+        if getattr(self.session, "merge_unconfirmed", False):
+            phase = ApplicationFailure.UNCONFIRMED
+        self.application_failure = phase
+        if phase in {ApplicationFailure.UNCONFIRMED, ApplicationFailure.FINALIZING}:
+            self.blocked = True
+            self.activity.fail(error)
         if self.consistency is not None and self.consistency.error:
             self.blocked = True
         self.runtime_binding.synchronize()
@@ -293,8 +305,15 @@ class AiTaskRun(QObject):
         if self.cancelled:
             self._finish_cancelled()
         if not self.cancelled:
-            self.state, self.status = "failed", f"应用失败：{error}"
-            self.logged.emit(self.status)
+            logger.error("AI task %s result handling failed: %s", self.request.run_id, error)
+            self.state = "failed"
+            self.status = {
+                ApplicationFailure.SAVING_RESULTS: "AI 结果未能保存，尚未合并。请检查磁盘空间和写入权限。",
+                ApplicationFailure.UNCONFIRMED: "无法确认译文是否已合并。请返回原工程版本核对当前译文，避免重复应用。",
+                ApplicationFailure.FINALIZING: "已确认合并结果，但任务未能正常结束。请返回原工程版本核对译文。",
+                ApplicationFailure.PREPARING: "未能完成结果应用，请核对工程版本与当前译文。",
+            }[phase]
+            self.logged.emit(ActivityMessage(self.status, ActivityKind.ERROR))
         self._record()
         self.changed.emit()
         self.completion.notify()
@@ -359,19 +378,31 @@ class AiTaskRun(QObject):
             if not self.session.is_busy and self.state in {"completed", "partial"}:
                 self.completion.notify(refresh_only=True)
 
+    def _recovery_failed(self, _error):
+        if self.recovery.record is not None:
+            self.logged.emit(
+                ActivityMessage("恢复记录未能保存。请暂时不要退出，检查磁盘空间和写入权限。", ActivityKind.ERROR)
+            )
+
     def _record(self):
         frozen = self.entries.freeze()
         try:
             self.recovery.update(self, frozen_entry_results=frozen)
         except Exception as exc:
             logger.exception("AI task recovery state could not be queued")
-            self.logged.emit(f"恢复记录保存失败：{exc}；本轮结果仍按正常流程保存，请勿依赖退出恢复。")
+            self._recovery_failed(exc)
         if self.state in {"completed", "partial", "failed", "cancelled", "error", "pending_confirmation"}:
-            self.result_summary = self.entries.index.summary.text(cancelled=self.cancelled)
+            self.result_summary = (
+                "" if self.merge_unconfirmed else self.entries.index.summary.text(cancelled=self.cancelled)
+            )
             for key, summary in self.entries.index.sources.items():
                 self.rows[key] = ("已取消" if self.cancelled else "处理结束", summary.counts_text)
         outcomes = tuple(self.outcomes.get(task.key, SourceOutcome(task)) for task in self.session.tasks)
         self.records.write(outcomes, state=self.state, frozen_entry_results=frozen)
+
+    @property
+    def merge_unconfirmed(self):
+        return self.application_failure is ApplicationFailure.UNCONFIRMED
 
     def shutdown(self):
         self.shutting_down = True
@@ -398,4 +429,3 @@ class AiTaskRun(QObject):
                 client.close()
             except Exception:
                 logger.exception("AI task remote client cleanup failed")
-                self.logged.emit("远端连接关闭失败")

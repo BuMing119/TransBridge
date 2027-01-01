@@ -216,6 +216,9 @@ def test_long_result_metadata_and_source_fit_narrow_window_across_themes(views, 
     service = ThemeService(layout_app, create_builtin_registry(), preferences)
     assert service.start().status is not ThemeApplyStatus.FAILED
     dialog = views(record)
+    assert not dialog.diagnostics.isVisible()
+    QTest.mouseClick(dialog.diagnostic_toggle, Qt.MouseButton.LeftButton)
+    assert dialog.diagnostics.isVisible()
     dialog.table.selectRow(0)
     dialog.setFont(QFont("Microsoft YaHei", 14))
     try:
@@ -281,7 +284,22 @@ def test_result_empty_and_filtered_states_explain_next_action_and_clear_search(v
     assert "Original first" in result.detail.toPlainText()
     result.sources.setCurrentIndex(1)
     wait_for(lambda: not result._projecting)
-    assert result.model.rowCount() == 1 and result.diagnostics.isVisible()
+    assert result.model.rowCount() == 1 and not result.diagnostics.isVisible()
+    QTest.mouseClick(result.diagnostic_toggle, Qt.MouseButton.LeftButton)
+    assert result.diagnostics.isVisible()
+    result.sources.setCurrentIndex(0)
+    wait_for(lambda: not result._projecting)
+    assert not result.diagnostics.isVisible() and not result.diagnostic_toggle.isVisible()
+
+
+def test_result_failure_hides_internal_identifiers_and_errors(views, monkeypatch):
+    def fail(_request):
+        raise ValueError("private diagnostic")
+
+    monkeypatch.setattr(task_result_dialog, "ResultProjector", lambda: fail)
+    result = views(dict(_record(), variant_id="internal", version_label=""))
+    assert "internal" not in result.context_label.toolTip()
+    assert "无法整理" in result.summary.text() and "private diagnostic" not in result.summary.text()
 
 
 def test_filtered_export_keeps_complete_source_scope_and_uses_semantic_feedback(

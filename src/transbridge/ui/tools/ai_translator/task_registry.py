@@ -84,7 +84,13 @@ class AiTaskRegistry(QObject):
 
         def failed(error):
             self.release_recovery_request(task_id)
-            summary.update(supported=False, recovery_error=str(error))
+            if (
+                self.shutting_down
+                or directory != self.directory_provider()
+                or not matches_version(summary, getattr(self.ctx, "active_version_identity", None))
+            ):
+                return
+            summary.update(supported=False, recovery_error="无法读取已保存的任务结果。")
             self.recovery._failed(error)
 
         def finished():
@@ -118,6 +124,7 @@ class AiTaskRegistry(QObject):
                 or getattr(getattr(run, "records", None), "error", "")
                 or getattr(recovery, "error", "")
                 or getattr(evidence, "error", "")
+                or getattr(getattr(window, "session", None), "pending_merge_record", None)
                 or any(getattr(dialog, "busy", False) for dialog in getattr(window, "_dialogs", ()))
             ):
                 return False
@@ -235,7 +242,8 @@ class AiTaskRegistry(QObject):
             for message in (
                 window.run.records.error,
                 getattr(getattr(window.run, "recovery", None), "error", ""),
-                getattr(getattr(getattr(window, "session", None), "merge_evidence_writer", None), "error", ""),
+                getattr(getattr(getattr(window, "session", None), "pending_merge_record", None), "message", "")
+                or getattr(getattr(getattr(window, "session", None), "merge_evidence_writer", None), "error", ""),
             )
             if message
         )

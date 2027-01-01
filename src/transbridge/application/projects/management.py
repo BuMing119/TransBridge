@@ -7,6 +7,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from copy import deepcopy
 from dataclasses import dataclass
+import logging
 from typing import Protocol
 
 from transbridge.application.contracts import (
@@ -22,6 +23,8 @@ from transbridge.persistence.v2.ids import ProjectId, ProjectRef, VariantId, Var
 from transbridge.persistence.v2.models import ProjectDto, SchemaEnvelope
 
 from .lifecycle import ProjectLifecycleService
+
+INVALID_PROJECT_NAME = "工程名称须为 1 至 80 个字符，不能包含换行符或制表符。"
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,7 +69,16 @@ class ProjectManagementCommands:
                 raise DomainError(ErrorCategory.PREREQUISITE, "ACTIVE_PROJECT_REQUIRED", "请先打开一个本地工程。")
             if context.project_id not in (None, active.project_ref.identity.value):
                 raise DomainError(ErrorCategory.PERMISSION, "PROJECT_CONTEXT_MISMATCH", "工程上下文已经改变。")
-            canonical_name = project_display_name(name)
+            try:
+                canonical_name = project_display_name(name)
+            except ValueError as exc:
+                raise DomainError(
+                    ErrorCategory.INPUT,
+                    "PROJECT_RENAME_FAILED",
+                    INVALID_PROJECT_NAME,
+                    details={"reason": "INVALID_NAME"},
+                    cause=exc,
+                ) from exc
             if active.project.envelope.data.get("name") == canonical_name:
                 return OperationResult.completed(
                     {
@@ -100,16 +112,15 @@ class ProjectManagementCommands:
                 diagnostics=result.diagnostics,
                 run_id=context.run_id,
             )
+        except DomainError as exc:
+            return OperationResult.failed(exc, run_id=context.run_id)
         except Exception as exc:
-            error = (
-                exc
-                if isinstance(exc, DomainError)
-                else DomainError(
-                    ErrorCategory.INPUT,
-                    "PROJECT_RENAME_FAILED",
-                    str(exc),
-                    cause=exc,
-                )
+            logging.getLogger(__name__).exception("Could not confirm project rename")
+            error = DomainError(
+                ErrorCategory.INPUT,
+                "PROJECT_RENAME_FAILED",
+                "无法确认工程是否已重命名。请重新打开本地工程列表，核对工程名称。",
+                cause=exc,
             )
             return OperationResult.failed(error, run_id=context.run_id)
 
@@ -144,18 +155,17 @@ class ProjectManagementCommands:
                 diagnostics=lifecycle_result.diagnostics,
                 run_id=context.run_id,
             )
+        except DomainError as exc:
+            return OperationResult.failed(exc, run_id=context.run_id)
         except Exception as exc:
-            error = (
-                exc
-                if isinstance(exc, DomainError)
-                else DomainError(
-                    ErrorCategory.CONFLICT,
-                    "PROJECT_DELETE_FAILED",
-                    str(exc),
-                    cause=exc,
-                )
+            logging.getLogger(__name__).exception("Could not confirm project deletion")
+            error = DomainError(
+                ErrorCategory.CONFLICT,
+                "PROJECT_DELETE_FAILED",
+                "无法确认工程是否已删除。请重新打开本地工程列表，核对工程是否仍在列表中。",
+                cause=exc,
             )
             return OperationResult.failed(error, run_id=context.run_id)
 
 
-__all__ = ["ProjectDeletion", "ProjectManagementCommands", "ProjectManagementPersistencePort"]
+__all__ = ["INVALID_PROJECT_NAME", "ProjectDeletion", "ProjectManagementCommands", "ProjectManagementPersistencePort"]

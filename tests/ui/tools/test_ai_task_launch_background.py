@@ -31,7 +31,7 @@ def test_completed_recovery_releases_launch_if_window_refresh_fails(launch, monk
     active._empty_completed({"state": "completed"})
     assert active.finished and active not in task_launch._ACTIVE_LAUNCHES
     assert launch.window.run_controller.pending_launch is None
-    assert launch.messages == [("任务已完成", "任务记录已完成，界面刷新失败：history refresh failed")]
+    assert launch.messages == [("任务已完成", "任务记录已保存，界面未能更新。可在任务历史中查看。")]
     assert not launch.progress
 
 
@@ -116,7 +116,7 @@ def test_continue_recovery_keeps_real_window_alive_until_async_launch_finishes(l
         launch.wait(lambda: owner.run_controller.pending_launch is None)
         if blocked:
             assert not closed and owner.isVisible() and not launch.progress
-            assert launch.messages == [("AI 任务未启动", "恢复任务运行条件已变化")]
+            assert launch.messages == [("AI 任务未启动", "无法核对运行条件。请检查模型设置和术语来源。")]
         else:
             assert closed == [True] and not owner.isVisible()
             assert len(launch.progress) == 1 and launch.progress[0].running
@@ -261,5 +261,5 @@ def test_version_change_during_preparation_blocks_late_publication(launch, monke
         release.set()
         launch.wait(lambda: launch.window.run_controller.pending_launch is None)
     assert not launch.progress and not launch.controller.is_running
-    assert launch.messages == [("AI 任务未启动", "活动项目或版本已变化")]
+    assert launch.messages == [("AI 任务未启动", "当前工程或版本已变化，请重新选择处理范围。")]
     assert not any(event[0] in {"created", "shown", "prepared", "window-close"} for event in launch.events)

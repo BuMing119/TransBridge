@@ -55,11 +55,11 @@ class TaskSession:
         self._identity = capture.identity
         self.version_label = next(
             (
-                str(item.get("name") or item.get("id"))
+                str(item.get("name") or "未命名版本")
                 for item in getattr(ctx, "project_variants", ())
                 if self._identity is not None and str(item.get("id")) == str(self._identity[1])
             ),
-            str(self._identity[1]) if self._identity is not None else "",
+            "未命名版本",
         )
         if self._identity is None:
             raise RuntimeError("请先打开一个项目版本，再创建 AI 任务。")
@@ -82,6 +82,9 @@ class TaskSession:
         self._apply_delivery: ApplyDelivery | None = None
         self._captured = self._completed = self._discarded = False
         self._commit_result = None
+        self.pending_merge_record = None
+        self.merge_unconfirmed = False
+        self.project_write_confirmed = False
         self.commit_mutation: Callable[[Callable[[], None]], None] | None = None
         self._applied_keys: set[EntryKey] = set()
         self._applied_values = {}
@@ -147,7 +150,12 @@ class TaskSession:
 
     @property
     def can_save(self) -> bool:
-        return bool(self._applied_keys) and not self.project_saved
+        return (
+            bool(self._applied_keys)
+            and self.target_active
+            and not self.project_write_confirmed
+            and not self.project_saved
+        )
 
     @property
     def applied_keys(self) -> frozenset[EntryKey]:
@@ -202,6 +210,8 @@ class TaskSession:
             return keys
         if self._completed:
             raise RuntimeError("AI 任务已经结束，不能继续应用结果。")
+        if self.pending_merge_record is not None:
+            raise RuntimeError("请先重试保存上次合并的任务记录。")
         return keys
 
     def apply_entries_async(
@@ -226,7 +236,7 @@ class TaskSession:
         def operation():
             if background_validate is not None:
                 background_validate()
-            return require_success(merge_operation())
+            return merge_operation()
 
         worker = ApiWorker(operation, route_http_errors=False)
 
@@ -234,15 +244,18 @@ class TaskSession:
             # finished has arrived: callbacks may safely begin a subsequent save.
             self._worker = None
             self._apply_delivery = None
+            if error is not None:
+                on_error(error)
+                return
             try:
-                if error is not None:
-                    raise RuntimeError(error)
                 if entries is None:
-                    raise RuntimeError("应用准备线程未返回结果。")
-                if self._ctx.active_version_identity == self._identity:
+                    raise RuntimeError("无法核实合并结果，请先核对工程中的译文。")
+                entries, self.pending_merge_record = entries
+                if entries is not None and self._ctx.active_version_identity == self._identity:
                     self._persistence.acknowledge_merge(entries)
-                result = accept_result(self, entries.value, frozen)
+                result = accept_result(self, entries.value if entries is not None else None, frozen)
             except Exception as exc:
+                self.merge_unconfirmed = True
                 on_error(str(exc))
                 return
             on_success(result)
@@ -263,6 +276,7 @@ class TaskSession:
         operation = self._persistence.freeze_save_project()
 
         def saved(result):
+            self.project_write_confirmed = True
             try:
                 self._require_current(allow_discarded=True)
                 if not self._applied_values_match():
@@ -273,11 +287,7 @@ class TaskSession:
                 return
             on_success(result)
 
-        writer = self.merge_evidence_writer
-
         def persist():
-            if writer is not None:
-                writer.retry_receipts()
             return require_success(operation())
 
         self._run(
@@ -328,6 +338,8 @@ class TaskSession:
         self._run(lambda: draft.prepare_retry(keys), on_success=prepared, on_error=on_error)
 
     def _require_current(self, *, allow_discarded: bool = False) -> None:
+        if self.merge_unconfirmed:
+            raise RuntimeError("无法核实合并结果，请先核对工程中的译文。")
         if self._discarded and not allow_discarded:
             raise RuntimeError("AI 任务已取消，可在结果记录中处理已保存的成果。")
         if self._ctx.active_version_identity != self._identity:

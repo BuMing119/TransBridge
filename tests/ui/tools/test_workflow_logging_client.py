@@ -1,15 +1,19 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+import json
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
+from transbridge.application.local_logs import read_events, read_requests, shutdown_logs
 from transbridge.application.translation.ai_request_budget import AiRequestBudget
+from transbridge.application.translation.proofread_log_recovery import recover_proofread_logs
 from transbridge.infra.limited_llm_client import LimitedLLMClient
-from transbridge.infra.llm_client import AnthropicClient
+from transbridge.infra.llm_client import AnthropicClient, OpenAICompatibleClient
 from transbridge.infra.llm_request_config import TRANSLATION_OUTPUT_TOKENS
 from transbridge.infra.llm_structured_outputs import (
     LlmOutputSchema,
@@ -19,6 +23,7 @@ from transbridge.infra.llm_structured_outputs import (
     validate_structured_output,
 )
 from transbridge.infra.prepared_llm_request import PreparedLlmRequest
+from transbridge.ui.tools.ai_translator.llm_log_reader import read_log_tail
 from transbridge.ui.tools.ai_translator.workflow_log_store import WorkflowLogStore
 from transbridge.ui.tools.ai_translator.workflow_logging_client import WorkflowLoggingLLMClient
 
@@ -279,7 +284,7 @@ def test_provider_error_records_diagnostics_and_redacts_credentials(tmp_path: Pa
         "header-secret",
     ):
         assert secret not in content
-    assert "Authorization: Bearer prompt-secret sk-abcdefghijk" in content
+    assert "prompt-secret" not in content
     assert content.count("[END CALL]") == 1
 
 
@@ -390,3 +395,104 @@ def test_empty_successful_response_is_explicitly_classified(tmp_path: Path, resp
     assert "[EMPTY RESPONSE]" in content
     assert "empty successful response" in content
     assert content.count("[END CALL]") == 1
+
+
+def test_concurrent_providers_replay_real_parameters_and_salvage_from_group(tmp_path, monkeypatch):
+    entry = {
+        "entry_key": {"namespace": "plugin", "local_key": "item"},
+        "original": "Hello {name}",
+        "current_translation": "你好 {name}",
+        "terms": {"hello": "您好"},
+    }
+    request = [
+        {"role": "system", "content": "You proofread translations for a game"},
+        {"role": "user", "content": json.dumps({"entries": [entry]}, ensure_ascii=False)},
+    ]
+    response = json.dumps(
+        {"results": [{"entry_key": entry["entry_key"], "final_translation": "您好 {name}"}]}, ensure_ascii=False
+    )
+    claude = MagicMock()
+    claude.messages.create.return_value = SimpleNamespace(content=[SimpleNamespace(type="text", text=response)])
+    openai = MagicMock()
+    openai.chat.completions.create.return_value = SimpleNamespace(
+        choices=[SimpleNamespace(message=SimpleNamespace(content="pass"))]
+    )
+    monkeypatch.setattr(AnthropicClient, "_make_client", lambda _: claude)
+    monkeypatch.setattr(OpenAICompatibleClient, "_make_client", lambda _: openai)
+    store = WorkflowLogStore("测试.esp", workflow="校对", run_id="run-id", log_base=tmp_path)
+    with (
+        closing(AnthropicClient("first-credential", "claude")) as a,
+        closing(OpenAICompatibleClient("second-credential", "https://example.invalid", "gpt")) as b,
+        closing(store),
+        ThreadPoolExecutor(max_workers=2) as workers,
+    ):
+        first = WorkflowLoggingLLMClient(a, store, channel_prefix="proofread_call")
+        second = WorkflowLoggingLLMClient(b, store, channel_prefix="arbitration_call")
+        f1 = workers.submit(first.chat, request)
+        f2 = workers.submit(second.chat, [{"role": "user", "content": "另一项"}], 123)
+        assert f1.result() == response and f2.result() == "pass"
+    shutdown_logs()
+    directory = Path(store.log_dir)
+    assert directory.parent == tmp_path / "translation"
+    requests = dict(read_requests(directory))
+    calls = {event["channel"]: event["call_id"] for event in read_events(directory) if event["kind"] == "response"}
+    assert requests[calls["proofread_call_001"]] == claude.messages.create.call_args.kwargs
+    assert requests[calls["arbitration_call_001"]] == openai.chat.completions.create.call_args.kwargs
+    log = directory / "proofread_call_001.log"
+    assert "You proofread" not in log.read_text(encoding="utf-8")
+    assert "You proofread" in read_log_tail(str(log), 1024**2)
+    assert recover_proofread_logs(directory)["entries"][0]["candidate"] == "您好 {name}"
+    assert "您好 {name}" not in (directory / "events.jsonl").read_text(encoding="utf-8")
+    assert set(json.loads((directory / "summary.log").read_text(encoding="utf-8"))["files"]) == {
+        "events.jsonl",
+        "proofread_call_001.log",
+        "arbitration_call_001.log",
+    }
+
+
+def test_workflow_stream_interruption_records_complete_fragments_without_exposing_split_key(tmp_path, monkeypatch):
+    def chunks():
+        for value in ("token=quest ", "cli-", "secret"):
+            yield SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=value))])
+        raise RuntimeError("offline")
+
+    sdk = MagicMock()
+    sdk.chat.completions.create.return_value.__enter__.return_value = chunks()
+    monkeypatch.setattr(OpenAICompatibleClient, "_make_client", lambda _: sdk)
+    store = WorkflowLogStore("plugin.esp", workflow="translate", log_base=tmp_path)
+    received = []
+    with closing(OpenAICompatibleClient("cli-secret", "https://example.invalid", "gpt")) as provider, closing(store):
+        client = WorkflowLoggingLLMClient(provider, store)
+        with pytest.raises(RuntimeError, match="offline"):
+            client.chat_stream([{"role": "user", "content": "cli-secret"}], 123, received.append)
+    shutdown_logs()
+    assert received == ["token=quest ", "cli-", "secret"]
+    directory = Path(store.log_dir)
+    content = (directory / "llm_call_001.log").read_text(encoding="utf-8")
+    assert content.count("token=quest") == 1
+    assert "cli-" not in content and "cli-" not in (directory / "events.jsonl").read_text(encoding="utf-8")
+    response = next(event for event in read_events(directory) if event["kind"] == "response")
+    assert response["status"] == "interrupted" and response["chunk_lengths"] == [len(part) for part in received]
+
+
+def test_native_structured_error_keeps_prevalidation_text_once_and_only_in_its_channel(tmp_path, monkeypatch, caplog):
+    schema = LlmOutputSchema("value", {"type": "object", "additionalProperties": False})
+    message = attach_structured_output_directive({"role": "user", "content": "translate"}, schema)
+    raw = '  {"result":"private-response",'
+    sdk = MagicMock()
+    sdk.responses.create.return_value = SimpleNamespace(status="completed", output_text=raw, output=[])
+    monkeypatch.setattr(OpenAICompatibleClient, "_make_client", lambda _: sdk)
+    store = WorkflowLogStore("plugin.esp", workflow="translate", log_base=tmp_path)
+    with closing(OpenAICompatibleClient("credential", "https://example.invalid", "gpt")) as provider, closing(store):
+        client = WorkflowLoggingLLMClient(provider, store)
+        with pytest.raises(LlmStructuredOutputInvalidResponseError):
+            client.chat([message])
+    shutdown_logs()
+    directory = Path(store.log_dir)
+    channel = (directory / "llm_call_001.log").read_text(encoding="utf-8")
+    assert "[INVALID RESPONSE FROM LLM]" in channel and channel.count(raw) == 1
+    assert "private-response" not in caplog.text
+    assert "private-response" not in (directory / "events.jsonl").read_text(encoding="utf-8")
+    response = next(event for event in read_events(directory) if event["kind"] == "response")
+    assert response["status"] == "invalid"
+    assert dict(read_requests(directory))[response["call_id"]] == sdk.responses.create.call_args.kwargs

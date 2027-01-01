@@ -5,6 +5,7 @@ from dataclasses import dataclass, replace
 from transbridge.application.contracts import OperationOutcome
 
 from ..contracts import FormatId, ParseRequest, SourceDescriptor
+from ..export_log import observe_checks
 from ..operation_write import (
     HydratedWriteDraft,
     HydratedWritePreflight,
@@ -66,6 +67,7 @@ class PluginTransferPreflightService:
     def __init__(self, write_preflights: HydratedWritePreflightService | None = None) -> None:
         self._project_preflights = write_preflights or HydratedWritePreflightService()
 
+    @observe_checks
     def preflight(self, draft: PluginTransferDraft) -> PluginTransferPreflight:
         report = PluginTransferReport(source_count=len(draft.write.entries))
         checks: list[WritePreflightCheck] = []

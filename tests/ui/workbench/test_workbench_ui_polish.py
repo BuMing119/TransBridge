@@ -352,22 +352,13 @@ def test_labels_column_auto_hides_when_unlabeled_and_shows_when_labeled(monkeypa
 
 def test_selection_actions_bar_toggles_visibility_and_dispatches_bulk_stage(monkeypatch) -> None:
     monkeypatch.setattr(context_module.ParatranzConfig, "create_or_load", lambda: _Config())
-    monkeypatch.setattr(
-        QMessageBox,
-        "warning",
-        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("unexpected warning dialog")),
-    )
-    ctx = context_module.AppContext()
-    ctx._project_commands = SimpleNamespace(
-        replace_entry_states=lambda *_args, **_kwargs: SimpleNamespace(is_success=True, diagnostics=())
-    )
-    ctx._runtime_context = object()
-    monkeypatch.setattr(type(ctx), "active_version_identity", property(lambda _self: ("p1", "v1")))
-    widget = Step2PreviewWidget(ctx)
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *_args: warnings.append(_args[2]))
+    entries = [_entry(1, STAGE_UNTRANSLATED, ""), _entry(2, STAGE_UNTRANSLATED, "")]
+    project = CurrentEditingProject(entries)
+    widget = Step2PreviewWidget(project.context)
     try:
-        entries = [_entry(1, STAGE_UNTRANSLATED, ""), _entry(2, STAGE_UNTRANSLATED, "")]
-        collection = TranslationEntryCollection(entries)
-        ctx.add_slot("demo", context_module.CollectionSlot(label="Demo", collection=collection))
+        widget.refresh(project.context.collection)
         widget.resize(900, 600)
         widget.show()
         _APP.processEvents()
@@ -380,13 +371,20 @@ def test_selection_actions_bar_toggles_visibility_and_dispatches_bulk_stage(monk
 
         widget._selection_bar._doubt_btn.click()
         _APP.processEvents()
-        assert all(entry.stage == STAGE_QUESTIONABLE for entry in entries)
+        assert not warnings
+        states = {state.entry_key: state for state in project.aggregate.snapshot().entries}
+        for row, original in enumerate(entries):
+            current = project.context.collection.get(original.identity)
+            assert current.stage == states[original.identity].stage.value == STAGE_QUESTIONABLE
+            assert widget._table.entry_at_row(row).stage == STAGE_QUESTIONABLE
+            assert original.stage == STAGE_UNTRANSLATED
 
         widget._selection_bar._clear_btn.click()
         _APP.processEvents()
         assert widget._selection_bar.isHidden()
     finally:
         widget.close()
+        project.close()
 
 
 def test_workbench_embeds_compact_paratranz_pill_progress_bar_and_collection_badge(monkeypatch) -> None:

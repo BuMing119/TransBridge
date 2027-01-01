@@ -7,6 +7,7 @@ from collections.abc import Callable
 from copy import deepcopy
 from functools import partial
 
+from transbridge.application.assistant_feedback import Failure, connection_failure_text
 from transbridge.ui.workers import ApiWorker
 
 from .config_presenter import ConnectionTestResult, check_llm_connection
@@ -43,8 +44,8 @@ class LlmConnectionController:
             return False
         try:
             config = deepcopy(self._build_config())
-        except Exception as exc:
-            self._present(ConnectionTestResult("critical", "LLM 连接失败", str(exc)))
+        except Exception:
+            self._present(ConnectionTestResult("critical", "连接测试未开始", "无法读取配置，请检查模型设置。"))
             return False
         worker = ApiWorker(partial(check_llm_connection, config), route_http_errors=False)
         self._worker = worker
@@ -55,12 +56,12 @@ class LlmConnectionController:
         self._set_busy(True)
         try:
             worker.start()
-        except Exception as exc:
+        except Exception:
             _ACTIVE_WORKERS.discard(worker)
             self._worker = None
             worker.deleteLater()
             self._set_busy(False)
-            self._on_error(str(exc))
+            self._present(ConnectionTestResult("critical", "连接测试未开始", "无法启动连接测试，请稍后重试。"))
             return False
         return True
 
@@ -80,13 +81,16 @@ class LlmConnectionController:
                 signal.disconnect(slot)
 
     def _on_result(self, result: object) -> None:
-        if isinstance(result, ConnectionTestResult):
+        if isinstance(result, ConnectionTestResult) and result.level == "critical":
+            reason = result.failure or Failure.UNKNOWN
+            self._present(ConnectionTestResult("critical", "LLM 连接失败", connection_failure_text(reason), reason))
+        elif isinstance(result, ConnectionTestResult):
             self._present(result)
         else:
             self._on_error("连接测试返回了无效结果。")
 
-    def _on_error(self, message: str) -> None:
-        self._present(ConnectionTestResult("critical", "LLM 连接失败", message))
+    def _on_error(self, _message: str) -> None:
+        self._present(ConnectionTestResult("critical", "LLM 连接失败", connection_failure_text(Failure.UNKNOWN)))
 
     def _on_finished(self) -> None:
         self._worker = None

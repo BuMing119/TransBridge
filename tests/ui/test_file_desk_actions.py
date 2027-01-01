@@ -164,7 +164,8 @@ def test_export_waits_for_preview_once_and_in_the_original_desk(completion):
     assert not actions.busy
 
 
-def test_import_notice_scope_and_reset_on_new_action(monkeypatch):
+@pytest.mark.parametrize("start_failed", [False, True])
+def test_import_notice_scope_and_reset_on_new_action(monkeypatch, caplog, start_failed):
     a = SimpleNamespace(source_id="source-a")
     b = SimpleNamespace(source_id="source-b")
     context = SimpleNamespace(
@@ -172,10 +173,12 @@ def test_import_notice_scope_and_reset_on_new_action(monkeypatch):
         active_key="slot-a",
         active_version_identity=("project", "v1"),
     )
+    errors = []
     host = SimpleNamespace(
         context=context,
         close_pending=False,
         tool_windows=SimpleNamespace(open_ai_translator=lambda **_: None),
+        show_message=lambda text, *, error: errors.append((text, error)),
     )
     actions = FileDeskActions(host)
 
@@ -194,13 +197,21 @@ def test_import_notice_scope_and_reset_on_new_action(monkeypatch):
         def deleteLater(self):
             pass
 
+    def run_migration(_host, _slot, _config, on_finished):
+        if start_failed:
+            raise RuntimeError("private import diagnostic")
+        on_finished(3)
+
     monkeypatch.setattr("transbridge.ui.shell.file_desk_actions.TranslationImportDialog", _AcceptedDialog)
-    monkeypatch.setattr(
-        "transbridge.ui.shell.file_desk_actions.run_migration",
-        lambda _host, _slot, _config, on_finished: on_finished(3),
-    )
+    monkeypatch.setattr("transbridge.ui.shell.file_desk_actions.run_migration", run_migration)
     actions.run("import")
-    assert actions.reference_name == "donor.xml"
+    assert actions.reference_name == "donor.xml" and not actions.busy
+    if start_failed:
+        assert actions.notice == ""
+        assert errors == [("无法启动译文导入。已保留所选文件，请检查文件位置和格式。", True)]
+        assert "RuntimeError: private import diagnostic" in caplog.text
+        return
+    assert not errors
     assert actions.notice == "已导入 3 条译文"
     context.active_slot, context.active_key = b, "slot-b"
     assert actions.notice == ""
@@ -208,3 +219,30 @@ def test_import_notice_scope_and_reset_on_new_action(monkeypatch):
     assert actions.notice == "已导入 3 条译文"
     actions.run("ai")
     assert actions.notice == ""
+
+
+@pytest.mark.parametrize("switch_file", [False, True])
+def test_export_check_failure_only_notifies_the_original_file(caplog, switch_file):
+    context = SimpleNamespace(
+        active_slot=SimpleNamespace(source_id="source-a", collection=SimpleNamespace(collection_revision=1)),
+        active_key="slot-a",
+        active_version_identity=("project", "v1"),
+    )
+    callbacks = []
+    errors = []
+    host = SimpleNamespace(
+        context=context,
+        close_pending=False,
+        start_foreground_task=lambda _fn, **kw: callbacks.append(kw["on_error"]) or True,
+        show_message=lambda text, *, error: errors.append((text, error)),
+    )
+    actions = FileDeskActions(host)
+    actions.run("export")
+    assert actions.busy
+    if switch_file:
+        context.active_slot = SimpleNamespace(source_id="source-b")
+        context.active_key = "slot-b"
+    callbacks.pop()("private check diagnostic")
+    assert not actions.busy
+    assert errors == ([] if switch_file else [("无法检查当前文件的译文，尚未开始导出。请稍后再试。", True)])
+    assert "private check diagnostic" in caplog.text

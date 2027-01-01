@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 import sys
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -24,6 +25,44 @@ from transbridge.ui.shell.progressive_menu_bar import ProgressiveMenuBar
 from transbridge.ui.shell.status_presenter import StatusPresenter
 
 _APP = QApplication.instance() or QApplication([])
+
+
+@pytest.mark.parametrize("failure", ["start", "run"])
+@pytest.mark.parametrize("use_callback", [True, False])
+def test_foreground_failure_releases_workbench_without_exposing_exceptions(monkeypatch, failure, use_callback):
+    from transbridge.ui.main_window import ApiWorker, MainWindow
+
+    def start(worker):
+        if failure == "start":
+            raise RuntimeError("internal detail")
+        worker.error.emit("internal detail")
+        worker.finished.emit()
+
+    monkeypatch.setattr(ApiWorker, "start", start)
+    messages = []
+    host = SimpleNamespace(
+        _ctx=SimpleNamespace(),
+        _foreground_worker=None,
+        _save_worker=None,
+        _project_open_worker=None,
+        _workers=[],
+        _workbench=Mock(),
+        show_message=lambda message, *, error: messages.append(message),
+    )
+    finished = Mock()
+    assert MainWindow.start_foreground_task(
+        host,
+        lambda: None,
+        message="正在读取…",
+        on_error=messages.append if use_callback else None,
+        on_finished=finished,
+    )
+    assert len(messages) == 1 and "internal detail" not in messages[0]
+    assert ("稍后重试" if failure == "start" else "核对处理结果") in messages[0]
+    assert host._foreground_worker is None
+    host._workbench.hide_step2_progress.assert_called_once()
+    host._workbench.setEnabled.assert_called_with(True)
+    finished.assert_called_once()
 
 
 def _callbacks(calls: list[str]) -> MenuCallbacks:
@@ -57,6 +96,7 @@ def _callbacks(calls: list[str]) -> MenuCallbacks:
         show_user=callback("user"),
         show_mails=callback("mails"),
         show_about=callback("about"),
+        open_log_folder=callback("logs"),
         check_update=callback("check_update"),
         manual_save=callback("save"),
         exit_app=callback("exit"),
@@ -145,7 +185,7 @@ def test_menu_tree_has_the_approved_six_groups_and_keeps_legacy_handles() -> Non
                 IntentId.TERMINOLOGY_WORKBENCH,
                 IntentId.TRANSLATION_DICTIONARY,
                 None,
-                IntentId.TRANSLATION_DICTIONARY_SAVE,
+                "存入词典",
                 IntentId.TRANSLATION_DICTIONARY_APPLY,
                 None,
                 IntentId.PUBLISH_WRITE,
@@ -182,7 +222,13 @@ def test_menu_tree_has_the_approved_six_groups_and_keeps_legacy_handles() -> Non
         (
             "帮助",
             ActionSection.HELP,
-            (IntentId.HELP_CONTEXT, None, IntentId.HELP_CHECK_UPDATE, IntentId.HELP_ABOUT),
+            (
+                IntentId.HELP_CONTEXT,
+                IntentId.HELP_OPEN_LOG_FOLDER,
+                None,
+                IntentId.HELP_CHECK_UPDATE,
+                IntentId.HELP_ABOUT,
+            ),
         ),
     )
     actions = {}
@@ -198,8 +244,13 @@ def test_menu_tree_has_the_approved_six_groups_and_keeps_legacy_handles() -> Non
                     actual.append(None)
                     continue
                 if action.menu() is not None:
-                    assert name == "设置"
-                    assert action.menu() is handles.dictionary_settings
+                    if name == "翻译":
+                        assert action.menu().actions() == [handles.save_dictionary, handles.save_dictionary_batch]
+                        assert handles.save_dictionary.data() == IntentId.TRANSLATION_DICTIONARY_SAVE.value
+                        assert handles.save_dictionary_batch.data() == IntentId.TRANSLATION_DICTIONARY_SAVE_BATCH.value
+                    else:
+                        assert name == "设置"
+                        assert action.menu() is handles.dictionary_settings
                     actual.append(action.text())
                     continue
                 intent = IntentId(action.data())
@@ -214,6 +265,7 @@ def test_menu_tree_has_the_approved_six_groups_and_keeps_legacy_handles() -> Non
                     shortcuts.append(action.shortcut().toString())
             assert tuple(actual) == expected
         assert sorted(shortcuts) == ["Ctrl+Q", "Ctrl+R", "Ctrl+S", "Ctrl+Shift+I", "F1"]
+        actions[IntentId.HELP_OPEN_LOG_FOLDER].trigger()
         for intent in (IntentId.PROJECT_VARIANT_MANAGE, IntentId.PROJECT_SNAPSHOT_MANAGE, IntentId.PROJECT_PROPERTIES):
             actions[intent].trigger()
         assert not handles.variant_menu.isVisible()
@@ -222,6 +274,7 @@ def test_menu_tree_has_the_approved_six_groups_and_keeps_legacy_handles() -> Non
         handles.save_snapshot.trigger()
         handles.load_snapshot.trigger()
         assert calls == [
+            "logs",
             "versions",
             "snapshots",
             "properties",
@@ -234,7 +287,7 @@ def test_menu_tree_has_the_approved_six_groups_and_keeps_legacy_handles() -> Non
         window.close()
 
 
-def test_dictionary_menu_requires_current_file_and_tracks_busy_commands(monkeypatch) -> None:
+def test_dictionary_menu_allows_batch_without_current_file_and_tracks_busy_commands(monkeypatch) -> None:
     calls = []
 
     class Context(QObject):
@@ -249,6 +302,9 @@ def test_dictionary_menu_requires_current_file_and_tracks_busy_commands(monkeypa
             calls.append("save")
             self.busy = True
             self.busy_changed.emit()
+
+        def save_batch(self):
+            calls.append("batch")
 
         def apply(self):
             calls.append("apply")
@@ -284,11 +340,15 @@ def test_dictionary_menu_requires_current_file_and_tracks_busy_commands(monkeypa
     composition.bind_dictionary_menu(menu)
     commands_intents = (IntentId.TRANSLATION_DICTIONARY_SAVE, IntentId.TRANSLATION_DICTIONARY_APPLY)
     try:
-        assert menu.save_dictionary.text() == "存入词典"
+        assert menu.save_dictionary.text() == "存入当前文件"
+        assert menu.save_dictionary_batch.text() == "批量存入词典…"
         assert menu.apply_dictionary.text() == "套用词典"
         assert not menu.save_dictionary.isEnabled()
         assert not menu.apply_dictionary.isEnabled()
         assert all(not composition.router.availability(intent).enabled for intent in commands_intents)
+        assert menu.save_dictionary_batch.isEnabled()
+        menu.save_dictionary_batch.trigger()
+        assert calls.pop() == "batch"
         assert menu.dictionary.isEnabled()
         menu.dictionary.trigger()
         assert calls == ["lookup"]
@@ -300,14 +360,17 @@ def test_dictionary_menu_requires_current_file_and_tracks_busy_commands(monkeypa
         assert all(composition.router.availability(intent).enabled for intent in commands_intents)
         menu.save_dictionary.trigger()
         assert not menu.save_dictionary.isEnabled()
+        assert not menu.save_dictionary_batch.isEnabled()
         assert not menu.apply_dictionary.isEnabled()
         assert menu.dictionary.isEnabled()
+        assert not composition.dispatch(IntentId.TRANSLATION_DICTIONARY_SAVE_BATCH).accepted
         assert not composition.dispatch(IntentId.TRANSLATION_DICTIONARY_APPLY).accepted
         assert calls == ["lookup", "save"]
 
         commands.busy = False
         commands.busy_changed.emit()
         assert menu.save_dictionary.isEnabled()
+        assert menu.save_dictionary_batch.isEnabled()
         assert menu.apply_dictionary.isEnabled()
         menu.apply_dictionary.trigger()
         assert calls == ["lookup", "save", "apply"]

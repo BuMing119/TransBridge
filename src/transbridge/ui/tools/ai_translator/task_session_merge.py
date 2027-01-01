@@ -4,8 +4,11 @@
 from __future__ import annotations
 
 from transbridge.application.tasks.result_application import ResultApplication
-from transbridge.application.translation.result_merge import ResultEntryChange, ResultEntryState
-from transbridge.application.translation.saved_candidates import apply_saved_candidates
+from transbridge.application.translation.result_merge import ResultEntryChange, ResultEntryState, ResultMergePlan
+from transbridge.application.translation.saved_candidates import commit_saved_candidates
+
+from .task_merge_record import finish_merge_record
+from .version_operations import require_success
 
 
 def freeze_changes(draft, keys):
@@ -41,21 +44,38 @@ def freeze_application(session, candidates):
     )
 
     def operation():
-        return apply_saved_candidates(
+        outcome = commit_saved_candidates(
             recovery=recovery,
             service=service,
             task_id=task_id,
             identity=session.version_identity,
             candidates=candidates,
             policy=policy,
-            writer=writer,
             merge=merge,
-        ).result
+        )
+        if outcome.result is None:
+            return None, None
+        result = require_success(outcome.result)
+        if not isinstance(result.value, ResultMergePlan):
+            # Never write an acknowledgement for a missing command receipt.
+            return result, None
+        pending = finish_merge_record(
+            result.value,
+            candidates,
+            policy,
+            writer=None if outcome.previously_applied else writer,
+            service=service,
+            application=outcome.application,
+        )
+        return result, pending
 
     return operation
 
 
 def accept_result(session, plan, candidates):
+    if not isinstance(plan, ResultMergePlan):
+        session.merge_unconfirmed = True
+        raise RuntimeError("无法核实合并结果，请先核对工程中的译文。")
     applied = {row.entry_key for row in plan.applied} | set(plan.unchanged_keys)
     session._applied_keys.update(applied)
     values = {row.incoming.entry_key: row.incoming for row in candidates}
@@ -64,6 +84,7 @@ def accept_result(session, plan, candidates):
         row = values[key]
         session._applied_values[key] = (row.original, row.translation, row.stage, row.context or "")
     session._commit_result = plan
+    session.project_write_confirmed = False
     if plan.applied:
         signal = (
             getattr(session._ctx, "collection_changed", None)
@@ -78,11 +99,10 @@ def accept_result(session, plan, candidates):
 def apply_result(session, candidates):
     """Commit selected fields against the current version; retain the frozen task base."""
     if getattr(session, "task_store", None) is not None:
-        from .version_operations import require_success
-
-        result = require_success(freeze_application(session, candidates)())
-        session._persistence.acknowledge_merge(result)
-        return accept_result(session, result.value, candidates)
+        result, session.pending_merge_record = freeze_application(session, candidates)()
+        if result is not None:
+            session._persistence.acknowledge_merge(result)
+        return accept_result(session, result.value if result is not None else None, candidates)
     persistence = session._persistence
 
     def preserve(plan):
@@ -94,14 +114,14 @@ def apply_result(session, candidates):
             return
         session.merge_evidence_writer.save(candidates, plan, session.policy)
 
-    from .version_operations import require_success
-
     result = require_success(
         persistence.merge_translation(
             candidates, session.policy, commit_mutation=session.commit_mutation, before_commit=preserve
         )
     )
     plan = result.value
-    if session.merge_evidence_writer is not None:
-        session.merge_evidence_writer.acknowledge(candidates, plan, session.policy)
+    if isinstance(plan, ResultMergePlan):
+        session.pending_merge_record = finish_merge_record(
+            plan, candidates, session.policy, writer=session.merge_evidence_writer, service=None, application=None
+        )
     return accept_result(session, plan, candidates)

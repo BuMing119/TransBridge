@@ -21,11 +21,13 @@ import secrets
 import shutil
 
 from transbridge.application.contracts import Diagnostic, DiagnosticSeverity, OperationOutcome
+from transbridge.application.local_logs import current_group
 from transbridge.fileops.archive import inspect_archive, pack
 from transbridge.fileops.archive_policy import ArchivePolicy, ArchivePolicyError
 
 from .manifest import FomodManifest
 from .models import FomodRunSpec
+from .publication_log import observe_publication, record_members
 
 
 class CleanupPolicy(StrEnum):
@@ -87,6 +89,7 @@ class StagingPackPublisher:
     def __init__(self, policy: ArchivePolicy | None = None) -> None:
         self._policy = policy
 
+    @observe_publication
     def publish(
         self,
         spec: FomodRunSpec,
@@ -206,6 +209,7 @@ class StagingPackPublisher:
                     cleanup_policy,
                 )
 
+            record_members(archive_manifest.files)
             artifact_sha256 = _sha256_file(Path(staged.path))
             artifact_size = Path(staged.path).stat().st_size
             if _cancelled(cancellation):
@@ -240,6 +244,7 @@ class StagingPackPublisher:
             backup = None
             if current is not None:
                 backup = self._backup_verified(target, current)
+                current_group().event("backup", target=str(target), backup=backup, verified=True)
 
             manifest = FomodManifest.from_spec(
                 spec,

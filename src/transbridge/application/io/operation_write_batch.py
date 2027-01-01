@@ -17,7 +17,9 @@ from transbridge.application.contracts import (
     OperationResult,
 )
 
+from .export_log import export_event, run_export
 from .operation_write import HydratedWriteDraft, HydratedWritePreflight, HydratedWriteWorkload, WritePreflightCheck
+from .operation_write.batch_status import batch_status
 from .plugin_transfer import PluginTransferPreflight, PluginTransferWorkload
 
 
@@ -81,26 +83,33 @@ class HydratedWriteBatchWorkload:
         self._preflights = tuple(preflights)
 
     def __call__(self, run_context):
+        return run_export(run_context, self._preflights, self._execute)
+
+    def _execute(self, run_context):
         outcomes = []
         diagnostics = []
         artifacts = []
+        backups = []
         succeeded = failed = cancelled = partial = 0
         for checked in self._preflights:
             draft = checked if isinstance(checked, WriteBatchFailure) else checked.draft
             if bool(getattr(run_context.cancellation, "is_cancelled", False)):
                 cancelled += 1
                 outcomes.append(_write_object_outcome(draft, "cancelled", "WRITE_CANCELLED"))
+                export_event("member", target=draft.target_path, status="cancelled", code="WRITE_CANCELLED")
                 continue
             result = _run_batch_member(checked, run_context)
+            status, retryable = batch_status(
+                result,
+                getattr(checked, "artifact_fingerprints", ()),
+                can_rebuild=isinstance(checked, HydratedWritePreflight),
+            )
             if result.outcome is OperationOutcome.COMPLETED:
                 succeeded += 1
-                status = "succeeded"
             elif result.outcome is OperationOutcome.CANCELLED:
                 cancelled += 1
-                status = "cancelled"
             else:
                 failed += 1
-                status = "failed"
                 if result.outcome is OperationOutcome.PARTIAL:
                     partial += 1
             diagnostics.extend(result.diagnostics)
@@ -110,10 +119,16 @@ class HydratedWriteBatchWorkload:
                 result.diagnostics[0].code if result.diagnostics else result.outcome.value,
             )
             item["outcome"] = result.outcome.value
+            item["retryable"] = retryable
             item["artifact_refs"] = tuple(result.artifact_refs)
+            payload = result.value if isinstance(result.value, dict) else {}
+            backups.extend(payload.get("backup_paths", ()))
+            if payload.get("backup_path"):
+                backups.append(payload["backup_path"])
             outcomes.append(item)
+            export_event("member", target=draft.target_path, status=status, code=item["code"], retryable=retryable)
             artifacts.extend(result.artifact_refs)
-        value = {"outcomes": tuple(outcomes)}
+        value = {"outcomes": tuple(outcomes), "is_batch": True, "backup_paths": tuple(backups)}
         # A partial member has committed output and a remaining failure. Count
         # both so the batch retains those side effects without calling it safe.
         counts = OperationCounts(succeeded=succeeded + partial, failed=failed, cancelled=cancelled)

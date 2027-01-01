@@ -11,8 +11,9 @@ from pathlib import Path
 from transbridge.application.io import FormatId, legacy_migration, migration_import
 from transbridge.application.io.eet_source import probe_eet_format
 from transbridge.application.io.migration_import import MigrationImportError
-from transbridge.application.io.migration_target import TARGET_CHANGED as _TARGET_CHANGED, MigrationTarget
+from transbridge.application.io.migration_target import MigrationTarget, MigrationTargetChanged
 from transbridge.application.io.translation_import import changed_translation_states, prepare_translation_import
+from transbridge.application.projects.import_log import begin_import, record_candidates
 from transbridge.converter.translation_entry import STAGE_HIDDEN
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 from transbridge.persistence.v2.ids import ProjectId, VariantId, VariantRef
@@ -70,6 +71,14 @@ def run_migration(host, slot, config, *, source_keys=None, on_finished=None) -> 
         if path
     )
     single_source = getattr(cfg, "import_source_path", None)
+    inputs = (
+        (single_source,)
+        if single_source
+        else (cfg.eet_path, cfg.xt_path, cfg.strings_dir, *(path for path, _hint in sources))
+    )
+    log = begin_import(
+        "导入译文", inputs, authority, runtime_context, replace_existing=getattr(cfg, "replace_existing", False)
+    )
     host.workbench.show_step2_progress(0, "正在导入译文…" if single_source else "验证迁移源中…")
 
     def prepare():
@@ -121,6 +130,7 @@ def run_migration(host, slot, config, *, source_keys=None, on_finished=None) -> 
                 labels.extend(formats)
                 skipped += unmatched
             changes = changed_translation_states(entries, candidate)
+            record_candidates(log, target, candidate, changes)
             for key, state in changes.items():
                 if key in states and states[key] != state:
                     raise MigrationImportError(
@@ -140,11 +150,11 @@ def run_migration(host, slot, config, *, source_keys=None, on_finished=None) -> 
             or not all(target.is_current(context) for target in targets)
             or (apply_all and tuple(context.slots.values()) != slots)
         ):
-            failed(_TARGET_CHANGED)
+            target_changed()
             return
         if authoritative and states:
             if authority[0] is None:
-                failed("ACTIVE_VARIANT_REQUIRED: 导入草稿没有绑定活动工程版本。")
+                failed("ACTIVE_VARIANT_REQUIRED", "请先打开要导入译文的工程版本。")
                 return
             (project_id, variant_id), project_revision, variant_revision = authority
             committed = context.project_commands.replace_entry_states(
@@ -156,8 +166,9 @@ def run_migration(host, slot, config, *, source_keys=None, on_finished=None) -> 
             )
             if not committed.is_success:
                 diagnostic = committed.diagnostics[0]
-                failed(f"{diagnostic.code}: {diagnostic.message}")
+                failed(diagnostic.code, "未能应用这些译文。请检查当前工程版本和译文。")
                 return
+            log.event("applied", count=len(states), destination="working_copy")
         updated = 0
         for target, candidate, changes, eet_source, xt_source, strings_source, legacy in prepared:
             if legacy.strings_lookup is not None:
@@ -178,6 +189,8 @@ def run_migration(host, slot, config, *, source_keys=None, on_finished=None) -> 
                 target.slot.sst_path = cfg.sst_path
             if changes and eet_source and target.slot.eet_path is None:
                 target.slot.eet_path = eet_source
+        log.event("import_result", count=len(states), skipped=skipped)
+        log.close("completed")
         host.workbench.hide_step2_progress()
         formats = f"（{' + '.join(labels)}）" if labels else ""
         scope = f"共 {updated} 个集合，" if apply_all and updated > 1 else ""
@@ -193,22 +206,44 @@ def run_migration(host, slot, config, *, source_keys=None, on_finished=None) -> 
                 sum(stage != STAGE_HIDDEN and bool(translation.strip()) for translation, stage in states.values())
             )
 
-    def failed(message):
+    def failed(code, reason):
+        log.event("rejected", code=code)
+        log.close("failed")
         host.workbench.hide_step2_progress()
-        host.show_message(f"{'导入失败' if single_source else '迁移失败'}：{message}")
+        host.show_message(f"{'导入失败' if single_source else '迁移失败'}：{reason}")
         if on_finished is not None:
             on_finished(0)
+
+    def target_changed():
+        failed("MIGRATION_TARGET_CHANGED", "当前工程版本或翻译内容已变化，请核对目标后重新导入。")
+
+    def preparation_failed(error):
+        if isinstance(error, MigrationTargetChanged):
+            target_changed()
+            return
+        code = error.code if isinstance(error, MigrationImportError) else type(error).__name__
+        if code in {"MIGRATION_STRINGS_INVALID", "MIGRATION_STRINGS_DIRECTORY_INVALID"}:
+            reason = "无法读取 Strings 译文。请检查目录、文件和所选语言。"
+        elif code == "MIGRATION_ENTRY_KEY_CONFLICT":
+            reason = "不同来源为同一词条提供了不同的译文。请核对后分别导入。"
+        elif code == "MIGRATION_SOURCE_EMPTY":
+            reason = "所选来源没有可导入的词条，请选择包含译文的文件。"
+        elif code == "PARATRANZ_JSON_INVALID":
+            reason = "无法读取 ParaTranz JSON，请检查文件内容和所选格式。"
+        else:
+            reason = "请检查译文文件和所选格式。"
+        failed(code, reason)
 
     def completed(result):
         try:
             publish(result)
         except Exception as exc:
             logger.exception("Migration draft publication failed")
-            failed(str(exc))
+            failed(type(exc).__name__, "还不能确认导入结果，请先核对当前译文。")
 
     worker = ApiWorker(prepare)
     worker.result.connect(completed)
-    worker.error.connect(failed)
+    worker.exception.connect(preparation_failed)
     host.workers.append(worker)
     worker.start()
 

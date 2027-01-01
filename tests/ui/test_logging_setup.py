@@ -14,9 +14,9 @@ from transbridge.ui import app as app_module
 @pytest.fixture
 def isolated_logging(monkeypatch, tmp_path):
     root = logging.getLogger()
-    original_handlers = root.handlers[:]
+    original_handlers = [(handler, handler.filters[:]) for handler in root.handlers]
     original_level = root.level
-    for handler in original_handlers:
+    for handler, _filters in original_handlers:
         root.removeHandler(handler)
     monkeypatch.setattr(app_module, "_file_log_handler", None)
     monkeypatch.setattr(app_module.ParatranzConfig, "get_data_dir", lambda: str(tmp_path))
@@ -25,15 +25,16 @@ def isolated_logging(monkeypatch, tmp_path):
     finally:
         for handler in root.handlers[:]:
             root.removeHandler(handler)
-        if app_module._file_log_handler is not None:
-            app_module._file_log_handler.close()
+        app_module._close_logging()
         root.setLevel(original_level)
-        for handler in original_handlers:
+        # Pytest reuses its capture handlers after the GUI has attached console filters.
+        for handler, filters in original_handlers:
+            handler.filters[:] = filters
             root.addHandler(handler)
 
 
 def _log_text(tmp_path: Path) -> str:
-    (log_file,) = (tmp_path / "log").glob("*.log")
+    (log_file,) = (tmp_path / "log" / "application").glob("*/runtime.log")
     return log_file.read_text(encoding="utf-8")
 
 
@@ -94,6 +95,8 @@ def test_setup_closes_owned_handler_when_data_directory_changes(isolated_logging
 
 
 def test_file_logging_retains_credential_protection(isolated_logging, tmp_path):
+    console = io.StringIO()
+    isolated_logging.addHandler(logging.StreamHandler(console))
     app_module._setup_logging()
     with diagnostic_credentials("opaque-test-credential"):
         try:
@@ -101,8 +104,52 @@ def test_file_logging_retains_credential_protection(isolated_logging, tmp_path):
         except RuntimeError:
             logging.getLogger("transbridge.test.logging").exception("request failed: api_key=secret-test-value")
 
-    text = _log_text(tmp_path)
+    text = _log_text(tmp_path) + console.getvalue()
     assert "opaque-test-credential" not in text
     assert "secret-test-value" not in text
     assert "RuntimeError" in text
     assert "request failed" in text
+
+
+def test_unavailable_log_root_does_not_prevent_startup(isolated_logging, tmp_path):
+    (tmp_path / "log").write_text("reserved", encoding="utf-8")
+    app_module._setup_logging()
+    assert app_module._file_log_handler is None
+    assert (tmp_path / "log").read_text(encoding="utf-8") == "reserved"
+
+
+def test_early_failure_releases_log_lease_and_restores_hook(isolated_logging, tmp_path, monkeypatch):
+    def fail(_options):
+        raise RuntimeError("unavailable")
+
+    previous = app_module.sys.excepthook
+    monkeypatch.setattr(app_module, "build_runtime", fail)
+    with pytest.raises(RuntimeError, match="unavailable"):
+        app_module._run_window(None, None, None, None)
+    assert app_module.sys.excepthook is previous
+    assert app_module.log_root() is None
+    assert app_module._file_log_handler is None
+
+
+def test_provider_debug_payloads_do_not_duplicate_deletable_conversations(isolated_logging, tmp_path):
+    console = io.StringIO()
+    isolated_logging.addHandler(logging.StreamHandler(console))
+    app_module._setup_logging()
+    for source in ("openai._base_client", "anthropic._base_client", "httpcore.http11", "urllib3.connectionpool"):
+        logging.getLogger(source).debug("request options: %s", {"body": "private-message-body"})
+    assert "private-message-body" not in _log_text(tmp_path) + console.getvalue()
+
+
+def test_log_write_failure_cannot_dump_sensitive_arguments_to_stderr(isolated_logging, monkeypatch, capsys):
+    from transbridge.application.local_logs.runtime import logging_incomplete
+
+    app_module._setup_logging()
+
+    def full(_message):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(app_module._file_log_handler.stream, "write", full)
+    with diagnostic_credentials("opaque-private-value"):
+        logging.getLogger("transbridge.test.logging").error("failed: %s", "opaque-private-value")
+    assert logging_incomplete()
+    assert "opaque-private-value" not in capsys.readouterr().err

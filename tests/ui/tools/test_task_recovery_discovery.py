@@ -275,7 +275,9 @@ def test_direct_resume_rejects_bad_config_without_starting(monkeypatch, qapp):
     task_recovery_binding.open_recovery(window, record())
     window.on_start.assert_not_called()
     window.close.assert_called_once_with()
-    warning.assert_called_once_with(window, "AI 任务未启动", "配置不匹配")
+    warning.assert_called_once_with(
+        window, "AI 任务未启动", "无法恢复原任务。请在任务历史中核对工程版本和已保存的结果。"
+    )
 
 
 def test_corrupt_recovery_is_isolated_without_extra_prompt(setup_registry, tmp_path):

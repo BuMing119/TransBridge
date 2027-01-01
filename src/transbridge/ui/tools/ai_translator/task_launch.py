@@ -102,7 +102,7 @@ class TaskLaunch(QObject):
         if selection and registry is not None and hasattr(registry, "reserve_recovery_launch"):
             task_id = selection[0]["task_id"]
             if not registry.reserve_recovery_launch(task_id, self):
-                self._failed("此任务已在准备或执行中，请查看现有任务。")
+                self._failed(LaunchError("AI 任务未启动", "此任务已在准备或执行中，请查看现有任务。"))
                 return
             self._reservation_task_id = task_id
         _ACTIVE_LAUNCHES.add(self)
@@ -130,6 +130,7 @@ class TaskLaunch(QObject):
             from .task_source_selection import capture_selection_intent
 
             window = self.window
+            self._initial_identity = getattr(window._ctx, "active_version_identity", None)
             self.config = FrozenExecutionConfig(window._config_presenter.build()).copy()
             self.selection = getattr(window, "_recovery_selection", None)
             self.mode = self.selection[0]["mode"] if self.selection else window._view_port.mode
@@ -145,7 +146,7 @@ class TaskLaunch(QObject):
                     for item in registry.windows.values()
                 )
             ):
-                raise RuntimeError("此任务已在当前程序中打开，请从 AI 任务记录查看或继续现有任务。")
+                raise LaunchError("AI 任务未启动", "此任务已打开，请从 AI 任务记录查看或继续现有任务。")
             # Production windows capture intent first. Selection then runs over
             # the same detached snapshot used by the session's final guard.
             selection_intent = capture_selection_intent(window, self.config) if hasattr(window, "_task_scope") else None
@@ -187,7 +188,7 @@ class TaskLaunch(QObject):
                 selection_intent=selection_intent,
             )
         except Exception as exc:
-            self._failed(str(exc), title=getattr(exc, "title", "AI 任务未启动"))
+            self._failed(exc)
 
     def _captured(self, session):
         self.session = session
@@ -199,7 +200,7 @@ class TaskLaunch(QObject):
             self.selection = intent.recovery
         if not session.tasks:
             if self.selection is None:
-                self._failed("所选来源没有符合范围的可处理词条。", title="AI 翻译")
+                self._failed(LaunchError("AI 翻译", "所选来源没有符合范围的可处理词条。"))
                 return
             from .task_empty_recovery import EmptyRecoveryCompletion
 
@@ -222,7 +223,7 @@ class TaskLaunch(QObject):
             self.dialog.setCancelButton(None)
             self.worker.start(prepared.commit, on_success=self._empty_completed, on_error=self._failed)
         except Exception as exc:
-            self._failed(str(exc))
+            self._failed(exc)
 
     def _empty_completed(self, _result):
         try:
@@ -230,9 +231,9 @@ class TaskLaunch(QObject):
                 from .task_empty_recovery import publish_empty_recovery
 
                 publish_empty_recovery(self.window)
-        except Exception as exc:
+        except Exception:
             logger.exception("Completed recovery could not refresh its windows")
-            QMessageBox.warning(self.window, "任务已完成", f"任务记录已完成，界面刷新失败：{exc}")
+            QMessageBox.warning(self.window, "任务已完成", "任务记录已保存，界面未能更新。可在任务历史中查看。")
         finally:
             self._finish()
 
@@ -302,7 +303,7 @@ class TaskLaunch(QObject):
                 lambda: TaskConsistency.capture(request, owner), on_success=self._publish, on_error=self._failed
             )
         except Exception as exc:
-            self._failed(str(exc), title=getattr(exc, "title", "AI 任务未启动"))
+            self._failed(exc)
 
     def _publish(self, consistency):
         if self.cancelled:
@@ -336,17 +337,30 @@ class TaskLaunch(QObject):
             self._finish(published=True)
             self.window.close()
         except Exception as exc:
-            self._failed(str(exc))
+            self._failed(exc)
 
-    def _failed(self, error, *, title="AI 任务未启动"):
+    def _failed(self, error):
         if not self.cancelled:
-            logger.error("AI task startup failed: %s", error)
+            logger.error("AI task startup failed: %s", error, exc_info=error if isinstance(error, Exception) else None)
             if self.progress is not None:
-                self.progress._prepare_failed(error)
+                self.progress._prepare_failed(str(error))
                 self.progress.close()
             elif self.activity is not None:
-                self.activity.fail(error)
-            QMessageBox.warning(self.window, title, error)
+                self.activity.fail(str(error))
+            title = "AI 任务未启动"
+            if isinstance(error, LaunchError):
+                title, message = error.title, str(error)
+            elif getattr(self.window._ctx, "active_version_identity", None) != self._initial_identity:
+                message = "当前工程或版本已变化，请重新选择处理范围。"
+            elif self.request is not None:
+                message = "无法启动 AI 任务。请核对工程版本和模型设置。"
+            elif self.session is None:
+                message = "无法准备任务输入。请核对工程位置和所选来源。"
+            elif not self.session.tasks:
+                message = "未能确认恢复任务的保存状态。请先核对任务历史。"
+            else:
+                message = "无法核对运行条件。请检查模型设置和术语来源。"
+            QMessageBox.warning(self.window, title, message)
         self._finish()
 
     def _finish(self, *, published=False):

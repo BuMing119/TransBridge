@@ -73,6 +73,7 @@ def test_task_center_tracks_runtime_events_and_only_enables_real_actions(qapp):
     panel.show()
     qapp.processEvents()
     assert panel._selection_actions.isHidden()
+    assert all(button.isHidden() for button in (panel._recover, panel._retry, panel._open_result, panel._open_log))
     assert panel._tabs.property("tbComponentKind") == "tabs"
     assert panel.accessibleName() == "任务活动中心"
     assert all(button.accessibleName() for button in (panel._pause, panel._resume, panel._cancel))
@@ -170,6 +171,64 @@ def test_task_center_and_assistant_use_the_same_revision_checked_controls(qapp):
         controller.close()
         TaskManager.reset()
         panel.close()
+
+
+def test_same_named_agent_jobs_control_only_selected_run_and_keep_live_names_private(qapp):
+    from transbridge.application.contracts import RequestContext
+    from transbridge.application.tasks.projection import job_snapshot_to_public_dict
+    from transbridge.smart_assistant.agents.agent_task_runtime import AgentTaskRuntime
+
+    tasks = TaskRuntime(id_generator=_Ids(), clock=_Clock())
+    context = RequestContext("owner", session_id="session")
+    projection = RuntimeTaskProjection(tasks)
+    runtime = SimpleNamespace(
+        tasks=tasks,
+        task_projection=projection,
+        use_cases=UseCaseRegistry({"task_history": _Catalog(), "task_recovery": _Catalog()}),
+    )
+    agents = AgentTaskRuntime(tasks, context)
+    goal = "检查同伴称呼"
+    first, second = [agents.reserve("request", 1, key, goal) for key in ("first", "second")]
+    panel = TaskCenterPanel()
+    panel.resize(420, 340)
+    panel.show()
+    controller = TaskCenterController(runtime, context, panel)
+    controller.start()
+    try:
+        for handle in (first, second):
+            snapshot = tasks.start(handle.ref, handle.owner)
+            assert goal not in str(job_snapshot_to_public_dict(snapshot))
+        item = panel._find(panel._current, second.run_id)
+        panel._current.setCurrentItem(item)
+        qapp.processEvents()
+        second.progress(complete=80, partial=5, unread=35, total=120)
+        assert goal in item.text() and second.run_id not in item.toolTip()
+        QTest.mousePress(panel._cancel, Qt.MouseButton.LeftButton)
+        panel._current.setCurrentItem(panel._find(panel._current, first.run_id))
+        QTest.mouseRelease(panel._cancel, Qt.MouseButton.LeftButton)
+        assert all(tasks.get(handle.ref, handle.owner).state is JobState.RUNNING for handle in (first, second))
+        panel._current.setCurrentItem(item)
+        assert "完整读取 80 条" in item.text() and "部分读取 5 条" in item.text() and "未读 35 条" in item.text()
+        assert "%" not in item.text() and "已完成" not in item.text()
+        for button, expected in (
+            (panel._pause, JobState.PAUSED),
+            (panel._resume, JobState.RUNNING),
+            (panel._cancel, JobState.CANCELLING),
+        ):
+            button.setFocus()
+            QTest.keyClick(button, Qt.Key.Key_Space)
+            qapp.processEvents()
+            assert panel._current.hasFocus() and panel._current.currentItem() is item
+            assert tasks.get(second.ref, second.owner).state is expected
+            assert tasks.get(first.ref, first.owner).state is JobState.RUNNING
+    finally:
+        controller.close()
+        panel.close()
+        for handle in (first, second):
+            if tasks.get(handle.ref, handle.owner).state is JobState.RUNNING:
+                tasks.cancel(handle.ref, handle.owner)
+            tasks.finish_cancelled(handle.ref, handle.owner)
+        tasks.close()
 
 
 def test_current_task_cancel_only_and_busy_transitions_keep_the_selected_scope(qapp):
@@ -272,7 +331,8 @@ def test_task_center_renders_and_routes_only_catalog_available_actions(qapp) -> 
     assert not any(button.isEnabled() for button in (panel._pause, panel._resume, panel._cancel, panel._recover))
     assert all(button.isEnabled() for button in (panel._retry, panel._open_result, panel._open_log))
     record = actions.history[0]
-    assert panel._reason.message == f"{record.display_name} · {record.state_label}"
+    assert panel._reason.message == f"{record.display_name} · 失败"
+    assert record.run_id not in panel._history.item(0).toolTip()
     reason = "输出文件不存在，请重新执行任务。"
     updated = replace(actions.history[0], reason_message=reason, display_name="历史翻译任务" * 100)
     panel.render_history((updated,))
@@ -299,6 +359,37 @@ def test_task_center_renders_and_routes_only_catalog_available_actions(qapp) -> 
     ))
     assert panel._selection_actions.isHidden() and panel._reason.message == reason
     controller.close()
+
+
+def test_history_refresh_keeps_valid_selection_and_never_redirects_old_menu_actions(qapp):
+    panel = TaskCenterPanel()
+    panel.resize(420, 340)
+    panel.show()
+    calls = []
+    panel.action_requested.connect(lambda *args: calls.append(args))
+    template = _TaskCenterActions().history[0]
+    records = [replace(template, key=f"key-{i}", run_id=f"run-{i}") for i in range(60)]
+    try:
+        panel._tabs.setCurrentWidget(panel._history)
+        panel.render_history(records)
+        qapp.processEvents()
+        panel._history.setCurrentRow(30)
+        bar = panel._history.verticalScrollBar()
+        bar.setValue(25)
+        position = bar.value()
+        panel._populate_more()
+        stale = panel._more.actions()[0]
+        records[30] = replace(records[30], revision=8)
+        panel.render_history(records)
+        assert panel._selected_state() == records[30] and bar.value() == position
+        stale.trigger()
+        assert not calls and "变化" in panel._reason.message
+        panel.render_history(records[:30] + records[31:])
+        assert not panel._history.selectedItems() and "不可用" in panel._reason.message
+        panel._retry.click()
+        assert not calls
+    finally:
+        panel.close()
 
 
 class _TaskPanelStub(QWidget):
