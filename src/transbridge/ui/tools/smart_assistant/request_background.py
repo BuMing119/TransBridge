@@ -3,6 +3,8 @@
 
 import logging
 
+from transbridge.application.security import diagnostic_exception_text
+
 logger = logging.getLogger(__name__)
 
 
@@ -30,7 +32,7 @@ class RequestBackground:
             try:
                 result = future.result()
             except Exception as exc:
-                logger.warning("Assistant background operation failed", exc_info=True)
+                logger.warning("Assistant background operation failed: %s", diagnostic_exception_text(exc))
                 if current():
                     (failed or binding.fail)(exc)
                 return
@@ -40,7 +42,8 @@ class RequestBackground:
                 try:
                     received(result)
                 except Exception as exc:
-                    binding.fail(f"已保存操作的界面交付失败：{exc}")
+                    logger.warning("Assistant delivery failed: %s", diagnostic_exception_text(exc))
+                    binding.fail("操作已保存，但界面未能更新，请重新打开会话核对。")
                     return
             if wake:
                 binding.wake()

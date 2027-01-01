@@ -81,7 +81,7 @@ def test_archive_replacement_retains_full_late_evidence_and_previous_backup(tmp_
     store.validate("s", manifest)
 
 
-def test_terminal_with_unsettled_effect_remains_inline_and_summary_cache_is_disposable(tmp_path):
+def test_terminal_with_unsettled_effect_remains_inline_and_context_references_survive(tmp_path):
     old = _request("old")
     unsettled = replace(
         _request("unknown"),
@@ -96,13 +96,13 @@ def test_terminal_with_unsettled_effect_remains_inline_and_summary_cache_is_disp
     )
     state = {
         "requests": [old.to_dict(), unsettled.to_dict()],
-        "request_summaries": {"old": {"derived": True}, "unknown": {"derived": True}},
+        "context_heads": {"old": {"derived": True}, "unknown": {"derived": True}},
     }
     compact, manifest = compact_request_state(
         state, TranscriptManifest(), "s", AssistantTranscriptStore(str(tmp_path)), keep_recent_terminal=0
     )
     assert [r["request_id"] for r in compact["requests"]] == ["unknown"]
-    assert compact["request_summaries"] == state["request_summaries"]
+    assert compact["context_heads"] == state["context_heads"]
     assert len(manifest.artifacts) == 1
 
 
@@ -133,7 +133,7 @@ def test_recent_terminal_order_uses_completion_event_not_request_creation_order(
     assert compact["requests"][0]["request_id"] == "first-created-last-completed"
 
 
-@pytest.mark.parametrize("damage", ["scope", "version", "position", "digest", "bytes"])
+@pytest.mark.parametrize("damage", ["scope", "version", "old-version", "position", "digest", "bytes"])
 def test_damaged_archive_fails_closed_instead_of_dropping_old_request(tmp_path, damage):
     store = AssistantTranscriptStore(str(tmp_path))
     compact, manifest = compact_request_state(
@@ -142,8 +142,8 @@ def test_damaged_archive_fails_closed_instead_of_dropping_old_request(tmp_path, 
     entry = compact["request_archives"][0]
     if damage == "scope":
         entry["session_id"] = "other"
-    elif damage == "version":
-        entry["version"] = 99
+    elif damage in {"version", "old-version"}:
+        entry["version"] = 1 if damage == "old-version" else 99
     elif damage == "position":
         entry["position"] = 100
     elif damage == "digest":

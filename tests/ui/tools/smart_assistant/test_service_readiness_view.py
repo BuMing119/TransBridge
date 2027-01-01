@@ -52,3 +52,20 @@ def test_name_without_key_keeps_settings_discoverable_until_configuration_is_rea
         panel.close()
         header.close()
         onboarding.close()
+
+
+def test_invalid_address_and_secret_stay_out_of_header_and_accessibility(qapp):
+    config = LLMConfig(model="示例模型", provider="anthropic", base_url="https://invalid/?key=private-value")
+    config.api_key = "private-key"
+    panel = QWidget()
+    panel.is_disposed = False
+    header = AssistantPanelHeader()
+    presentation = AssistantWindowPresentation(panel, header, lambda: service_availability(config))
+    try:
+        presentation.refresh()
+        assert not header.model_configured
+        assert "地址" in header.service_availability.message
+        assert "private" not in header.accessibleDescription() + header.service_availability.message
+    finally:
+        panel.close()
+        header.close()

@@ -78,6 +78,7 @@ class ChatInputView:
         self._action_layout: QHBoxLayout | None = None
         self._upload_button: QPushButton | None = None
         self._more_button: QPushButton | None = None
+        self._model_selector = None
         self._closed = False
         self._running = False
         self._preparing_attachments = False
@@ -193,6 +194,11 @@ class ChatInputView:
         self._action_layout.addWidget(send_button)
         self.apply_theme(self._theme)
 
+    def add_model_selector(self, selector):
+        self._model_selector = selector
+        self._card_layout.insertWidget(1, selector)
+        self._theme.apply_surface(selector)
+
     def set_running(self, running: bool) -> None:
         if self._running == running:
             return
@@ -280,6 +286,8 @@ class ChatInputView:
             self._more_button.setIconSize(QSize(17, 17))
         if self.input is not None:
             theme.apply_surface(self.input)
+        if self._model_selector is not None:
+            theme.apply_surface(self._model_selector)
         if self.send_button is not None:
             self._update_primary()
 

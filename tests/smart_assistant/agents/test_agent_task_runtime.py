@@ -68,18 +68,19 @@ def test_backend_start_failure_leaves_one_terminal_receipt(setup, monkeypatch):
     assert terminal == [(JobState.FAILED, None)]
 
 
-def _admit(setup, tasks):
+def _admit(setup, tasks, *, goals=None):
     service, context, gate, _, _ = setup
     request = gate.current_request()
     scope = (("owner_id", context.owner_id), ("session_id", context.session_id))
     dispatches = []
     for identity, task in tasks.items():
         execution = AssistantExecutionRef("request", 1, ("write",), "attempt", identity, "turn", context.session_id)
-        grant = Delegation("batch", request.lease_epoch, "scope", "investigate", ("read_entries",))
+        grant = Delegation(
+            "batch", request.lease_epoch, "scope", (goals or {}).get(identity, "investigate"), ("read_entries",)
+        )
         dispatches.append(ExecutionDispatch(identity, execution, task.job_id, task.run_id, delegation=grant))
 
     def publish(state):
-        state["delegation_format"] = 1
         state["requests"] = [replace(request, scope=scope, dispatches=tuple(dispatches)).to_dict()]
 
     service.transact(context, publish)

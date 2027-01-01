@@ -2,7 +2,6 @@
 """Reviewing an investigation can only choose between evidence-backed suggestions."""
 
 from dataclasses import replace
-from threading import Event
 from types import SimpleNamespace
 
 from PyQt6.QtCore import Qt
@@ -15,8 +14,8 @@ from transbridge.application.assistant_requests.agent_findings import AgentFindi
 from transbridge.application.assistant_requests.result_review import RecordedChange, RecordedOutcome, RequestReview
 from transbridge.application.io.identity import EntryKey, SourceNamespace
 from transbridge.ui.tools.smart_assistant.agent_result_view import AgentResultView
-from transbridge.ui.tools.smart_assistant.request_list_view import RequestListView
-from transbridge.ui.tools.smart_assistant.request_progress_view import RequestProgressCard, RequestProgressPresenter
+from transbridge.ui.tools.smart_assistant.operation_preview import operation_summary
+from transbridge.ui.tools.smart_assistant.request_progress_view import RequestProgressCard
 from transbridge.ui.tools.smart_assistant.result_review import RequestResultReviewBinding, RequestReviewDialog
 from transbridge.ui.tools.smart_assistant.theme_support import SmartAssistantTheme
 
@@ -55,8 +54,8 @@ def _sample():
     return AgentFindings(
         suggestions=(first, second, other),
         coverage=(
-            {"goal": "术语", "total": 1000, "complete": 20, "partial": 3, "unread": 977},
-            {"goal": "语气", "total": None, "reason": "缺少关联对话"},
+            {"goal": "术语", "total": 120, "complete": 80, "partial": 5, "unread": 35, "run_id": "left"},
+            {"goal": "语气", "total": None, "reason": "internal", "run_id": "right"},
         ),
         gaps=("缺少资料",),
         executable=True,
@@ -64,10 +63,10 @@ def _sample():
 
 
 @pytest.mark.parametrize("scale", [1, 1.5])
-def test_review_shows_literal_evidence_preserves_focus_and_requires_explicit_choice(scale):
+def test_review_shows_literal_evidence_preserves_focus_and_requires_explicit_choice(scale, own_window):
     findings = _sample()
     choices = []
-    view = AgentResultView(findings, edits_enabled=True)
+    view = own_window(AgentResultView(findings, edits_enabled=True))
     view.choose.connect(choices.append)
     font = view.font()
     font.setPointSizeF(max(9, font.pointSizeF()) * scale)
@@ -77,11 +76,21 @@ def test_review_shows_literal_evidence_preserves_focus_and_requires_explicit_cho
     try:
         _APP.processEvents()
         assert view.table.model().rowCount() == 3 and view.detail.isReadOnly()
+        assert view.table.isColumnHidden(3) and view.table.isColumnHidden(4)
+        view.resize(870, 570)
+        _APP.processEvents()
+        assert not view.table.isColumnHidden(3) and not view.table.isColumnHidden(4)
+        view.resize(320, 570)
+        _APP.processEvents()
         assert "有分歧" == view.model.index(0, 0).data()
         coverage = view.coverage.toPlainText()
-        assert "完整读取 20 条" in coverage and "未读 977 条" in coverage
+        assert "完整读取 80 条" in coverage and "未读 35 条" in coverage
         assert "范围未知" in coverage and "缺少资料" in coverage
-        assert all(text in view.detail.toPlainText() for text in ("<b>台词</b>", "人物身份", "术语表", "left", "right"))
+        assert "部分读取 5 条" in coverage and "%" not in coverage and "检查完" not in coverage
+        assert "internal" not in coverage
+        detail = view.detail.toPlainText()
+        assert all(text in detail for text in ("<b>台词</b>", "人物身份", "术语表", "来源 · 术语、语气", "词条 · key"))
+        assert not any(token in detail for token in ("left", "right", "版本", "原文标识", "source", "legacy:v1"))
         view.table.selectRow(2)
         assert "Book" in view.detail.toPlainText() and view.select.isHidden()
         assert view.model.index(2, 0).data() == "已过期"
@@ -96,14 +105,14 @@ def test_review_shows_literal_evidence_preserves_focus_and_requires_explicit_cho
         view.display(replace(findings, selected_refs=choices[0]), chosen=choices[0])
         assert view.model.index(1, 0).data() == "已选定"
         assert not view.select.isEnabled() and "刀" in view.detail.toPlainText()
-        assert "确认卡" in view.notice.text()
+        assert view.notice.text() == "已选“刀”"
         view.unavailable()
         assert view.model.rowCount() == 0 and not view.detail.toPlainText() and not view.coverage.toPlainText()
     finally:
         view.close()
 
 
-def test_recorded_changes_and_failures_are_distinct_from_suggestions_and_material_gaps():
+def test_recorded_changes_and_failures_are_distinct_from_suggestions_and_material_gaps(own_window):
     review = RequestReview(
         "r",
         "审查",
@@ -111,10 +120,10 @@ def test_recorded_changes_and_failures_are_distinct_from_suggestions_and_materia
         changes=(RecordedChange("saved", "Book", "old", "new", 1, 1, "edit_translation"),),
         outcomes=(RecordedOutcome("edit_translation", "failed", "已跳过手动变更", "key"),),
     )
-    dialog = RequestReviewDialog(review, findings=_sample(), failures_only=True)
+    dialog = own_window(RequestReviewDialog(review, findings=_sample(), failures_only=True))
     dialog.show()
     try:
-        assert dialog.tabs.tabText(dialog.tabs.currentIndex()) == "操作凭据"
+        assert dialog.tabs.tabText(dialog.tabs.currentIndex()) == "操作记录"
         assert "已跳过手动变更" in dialog.outcomes.toPlainText()
         assert "已保存 1 条" in dialog.summary.text()
         dialog.tabs.setCurrentIndex(0)
@@ -122,18 +131,18 @@ def test_recorded_changes_and_failures_are_distinct_from_suggestions_and_materia
         assert dialog.investigations.select.isHidden()
     finally:
         dialog.close()
-    view = AgentResultView(AgentFindings(gaps=("材料失效",)))
+    view = own_window(AgentResultView(AgentFindings(gaps=("材料失效",))))
     assert not view.model.rowCount() and "材料失效" in view.coverage.toPlainText()
-    assert "没有可核验" in view.notice.text() and view.select.isHidden()
+    assert "没有可用" in view.notice.text() and view.select.isHidden()
     view.close()
 
 
 @pytest.fixture
-def review_case(composed):
+def review_case(composed, own_window):
     _, service, context = composed
     pending = []
     wake = []
-    parent = QWidget()
+    parent = own_window(QWidget())
     binding = SimpleNamespace(
         facade=parent,
         service=service,
@@ -186,7 +195,7 @@ def test_inspection_writes_nothing_and_a_preference_never_approves_an_edit(compo
         received(work())
         state = case.service.state(case.context)
         assert state["agent_choices"]["r"]["refs"] == list(view.model.rows[1].refs)
-        assert case.wake and "已记录选择" in view.notice.text()
+        assert case.wake and "已选" in view.notice.text()
         assert not state.get("confirmations")
         assert not case.service.requests(state)[0].effects
     else:
@@ -228,7 +237,7 @@ def test_revoke_or_close_before_delivery_never_selects_another_run(composed, rev
     assert case.review.dialog is None
 
 
-def test_open_request_exposes_suggestion_review_before_final_confirmation(composed):
+def test_open_request_exposes_suggestion_review_before_final_confirmation(composed, own_window):
     from tests.application.assistant_requests.test_agent_findings import seed_findings
 
     seed_findings(composed)
@@ -243,61 +252,110 @@ def test_open_request_exposes_suggestion_review_before_final_confirmation(compos
         theme=SmartAssistantTheme(),
         review=lambda rid, failed: opened.append((rid, failed)),
     )
+    own_window(card)
     try:
-        assert not card.review.isHidden() and card.review.text() == "审查建议"
+        assert not card.review.isHidden() and card.review.text() == "查看修改建议"
         card.review.click()
         assert opened == [("r", False)]
     finally:
         card.close()
 
 
-def test_undelegated_project_card_reviews_only_the_bound_target_and_releases_access(review_case, composed):
+def test_followup_review_limits_choices_to_authorized_findings_without_opening_source_pages(own_window):
     from transbridge.application.assistant_requests.models import ItemKind, RequestItem, UserRequest
 
-    case = review_case
-    binding = case.binding
-    services = composed[0]
-    project = replace(case.context, session_id=None, project_id="project", variant_id="variant")
-    assert services.gui_session_commands.create_and_activate("Project", project).is_success
-    target = binding.context = replace(
-        project, session_id=services.session_lifecycle.active.aggregate.ref.identity.value
+    request = UserRequest(
+        "edit",
+        "s",
+        "只改术语",
+        (RequestItem("i", "改术语", ItemKind.EXECUTION),),
+        related_to="original",
+        source_message_ids=("message",),
+        agent_edit_sources=(("left", 4), ("right", 4)),
     )
-    scope = tuple((name, getattr(target, name)) for name in ("owner_id", "session_id", "project_id", "variant_id"))
-    request = UserRequest("r", target.session_id, "检查", (RequestItem("i", "检查", ItemKind.ANSWER),), scope=scope)
-    case.service.transact(target, lambda state: state.update(requests=[request.to_dict()]))
-    released = Event()
-    loaded = Event()
-    calls = []
-
-    def candidates(context, request_id):
-        calls.append((context, request_id))
-        loaded.set()
-        return ()
-
-    case.service.agent_runtime = SimpleNamespace(
-        projects=SimpleNamespace(subscribe=lambda callback: released.set, result_candidates=candidates)
+    sample = _sample()
+    findings = replace(
+        sample,
+        suggestions=sample.suggestions[:2],
+        coverage=tuple(dict(row, request_id="original", version=4, finding_count=2) for row in sample.coverage),
     )
-    binding.view = RequestListView(binding.facade)
-    binding.control = None
-    binding.management = SimpleNamespace(show_timeline=None)
-    binding.result_review = case.review
-    messages = SimpleNamespace(attach=lambda *args: None, detach=lambda card: card.close())
-    presenter = RequestProgressPresenter(binding, messages, SmartAssistantTheme())
+    opened, choices, pages = [], [], []
+    card = RequestProgressCard(
+        request,
+        control=None,
+        timeline=None,
+        undo=lambda: None,
+        theme=SmartAssistantTheme(),
+        review=lambda rid, failed: opened.append(rid),
+    )
+    own_window(card)
+    dialog = RequestReviewDialog(
+        RequestReview(request.request_id, request.goal, ()),
+        findings=findings,
+        choose=choices.append,
+        read_page=lambda *args: pages.append(args),
+    )
+    own_window(dialog)
     try:
-        presenter.display((request,))
-        card = presenter.cards["r"]
-        assert not card.review.isHidden() and card.review.text() == "跨工程汇总"
+        assert not card.review.isHidden()
         card.review.click()
-        work, received, _ = case.pending.pop()
-        received(work())
-        dialog = case.review.dialog
-        assert dialog.investigations is None
-        assert dialog.tabs.tabText(dialog.tabs.currentIndex()) == "跨工程汇总"
-        assert loaded.wait(2) and calls == [(target, "r")]
-        dialog.close()
-        assert released.wait(2)
-        binding.context = replace(target, project_id="other")
-        presenter.display((request,))
-        assert card.review.isHidden()
+        assert opened == ["edit"] and dialog.evidence is None
+        dialog.investigations.table.selectRow(1)
+        dialog.investigations.select.click()
+        assert choices == [findings.suggestions[1].refs] and not pages
     finally:
-        presenter.close()
+        card.close()
+        dialog.close()
+
+
+def test_missing_context_omitted_and_literal_none_preserved(own_window):
+    sample = _sample()
+    row = replace(sample.suggestions[0], context=None, original="None", translation="None")
+    view = own_window(AgentResultView(replace(sample, suggestions=(row,))))
+    try:
+        detail = view.detail.toPlainText()
+        assert "原文 · None" in detail and "检查时译文 · None" in detail
+        assert "语境" not in detail
+    finally:
+        view.close()
+
+
+def test_completed_check_without_suggestions_differs_from_unavailable_results(own_window):
+    row = {
+        "goal": "术语",
+        "total": 2,
+        "complete": 2,
+        "partial": 0,
+        "unread": 0,
+        "status": "completed",
+        "finding_count": 1,
+    }
+    view = own_window(AgentResultView(AgentFindings(coverage=(row,))))
+    try:
+        assert view.notice.text() == "检查已结束，没有修改建议。"
+        view.display(AgentFindings(gaps=("检查中断",)))
+        assert "检查已结束" not in view.notice.text() and "检查中断" in view.coverage.toPlainText()
+    finally:
+        view.close()
+
+
+def test_serialized_entry_keys_are_displayed_locally_but_still_locate_original(own_window):
+    key = EntryKey(SourceNamespace.legacy(), "INFO:123", "Sword").serialize()
+    assert operation_summary({"tool": "edit_translation", "args": {"entry_id": key}}) == "目标词条：INFO:123"
+    review = RequestReview(
+        "r",
+        "检查",
+        (),
+        changes=(RecordedChange(key, "Sword", "刀", "剑", 1, 1, "edit_translation"),),
+        outcomes=(RecordedOutcome("edit_translation", "failed", "词条已改动", key),),
+    )
+    located = []
+    dialog = own_window(RequestReviewDialog(review, locate=located.append))
+    try:
+        assert dialog.changes.model.index(0, 0).data() == "INFO:123"
+        assert "legacy:v1" not in dialog.changes.full_text.toPlainText()
+        assert "INFO:123" in dialog.outcomes.toPlainText() and "legacy:v1" not in dialog.outcomes.toPlainText()
+        dialog.locate.click()
+        assert located == [(key,)]
+    finally:
+        dialog.close()

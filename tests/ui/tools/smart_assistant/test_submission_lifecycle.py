@@ -42,7 +42,9 @@ def test_queued_submission_cannot_start_after_replacement_switch_or_close():
 
 
 @pytest.fixture
-def manager():
+def manager(monkeypatch):
+    spec = ToolSpec("start_translation", "翻译", "翻译", {}, permission="write", require_confirmation=True)
+    monkeypatch.setattr(ToolRegistry, "_namespaced_tools", {"default": {spec.name: spec}})
     TaskManager.reset()
     yield TaskManager()
     TaskManager.reset()
@@ -219,7 +221,8 @@ def test_detached_synchronous_plan_remains_scoped_cancellable_and_persisted(chat
     ]
     controller.handle_user_message("run plan")
     controller.handle_llm_response({"mode": "plan", "steps": steps})
-    panel.chat._plan_execution.confirm(steps, panel.chat._confirmation_view)
+    assert controller.pending_confirmation_id is None
+    assert panel.chat._plan_execution.engine is not None
     try:
         _until(entered.is_set)
         jobs = chat_environment.lifecycle.active.aggregate.snapshot().jobs

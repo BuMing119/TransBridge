@@ -154,7 +154,7 @@ def build_native_tool_definitions(
             definitions.append(
                 LlmToolDefinition(
                     CANCEL_AGENT,
-                    "Cancel one investigation only on an explicit user stop request naming its run ID.",
+                    "Cancel only the check targeted by a verified user stop request. Never guess a target.",
                     {
                         "type": "object",
                         "properties": {"run_id": {"type": "string", "minLength": 1}},

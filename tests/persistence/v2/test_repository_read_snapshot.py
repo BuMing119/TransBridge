@@ -15,10 +15,6 @@ from transbridge.persistence.v2 import (
     ProjectRef,
     ProjectRepository,
     SchemaValidationError,
-    SessionDto,
-    SessionId,
-    SessionRef,
-    SessionRepository,
     VariantDto,
     VariantId,
     VariantRef,
@@ -33,11 +29,10 @@ ROOT = os.path.abspath(os.path.join(os.sep, "transbridge-snapshot"))
 RECORDS = (
     (ProjectRepository, ProjectRef(ProjectId("project-1")), ProjectDto, "project-v1.json"),
     (VariantRepository, VariantRef(VariantId("main"), ProjectId("project-1")), VariantDto, "variant-v1.json"),
-    (SessionRepository, SessionRef(SessionId("session-1")), SessionDto, "session-v1.json"),
 )
 
 
-@pytest.fixture(params=RECORDS, ids=("project", "variant", "session"))
+@pytest.fixture(params=RECORDS, ids=("project", "variant"))
 def record(request):
     repository, ref, dto_type, fixture_name = request.param
     filesystem = MemoryFilesystem()

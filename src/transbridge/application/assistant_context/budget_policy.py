@@ -47,17 +47,7 @@ def summary_call_budget(budget, max_tokens):
 def current_state_item(epoch):
     """Sequence, not position or a recurring payload hash, identifies current decision material."""
     versioned = [(state_material(i)[0], i) for i in epoch.items if i.kind == "state"]
-    if any(sequence for sequence, _ in versioned):
-        return max(versioned, key=lambda pair: pair[0])[1]
-    # Read-only compatibility for pre-sequence epochs, before append_context upgrades them.
-    return next(
-        (
-            i
-            for i in reversed(epoch.items)
-            if i.kind == "state" and (not epoch.state_digest or i.source_digest == epoch.state_digest)
-        ),
-        None,
-    )
+    return max(versioned, key=lambda pair: pair[0])[1] if versioned else None
 
 
 def complete_groups(items):

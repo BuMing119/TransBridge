@@ -63,23 +63,12 @@ def test_v2_repository_roundtrip_and_compare_and_swap_revision() -> None:
     assert error.value.code == "SESSION_REVISION_CONFLICT"
 
 
-def test_legacy_owner_scope_is_rebound_to_request_but_never_claimed_full_recovery() -> None:
+def test_missing_owner_is_never_inferred_from_reader() -> None:
     repository = _Repository(_snapshot())
-    data = repository.dto.envelope.data
-    data.pop("owner")
-    data.pop("history")
+    repository.dto.envelope.data.pop("owner")
     adapter = V2SessionSnapshotRepository(repository)
-
-    loaded = adapter.load(
-        SessionRef(SessionId("session-a")),
-        RequestContext("owner", session_id="session-a", permissions=frozenset({"session:read"})),
-    )
-
-    assert loaded.owner.owner_id == "owner"
-    assert loaded.owner.permissions == frozenset({"session:read"})
-    assert loaded.recovery.value == "degraded"
-    assert "owner_scope_inferred_from_request" in loaded.degradation_reasons
-    assert "backend_history_missing" in loaded.degradation_reasons
+    with pytest.raises(ValueError, match="owner"):
+        adapter.load(SessionRef(SessionId("session-a")), RequestContext("owner", session_id="session-a"))
     assert repository.save_calls == []
 
 

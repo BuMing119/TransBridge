@@ -29,14 +29,16 @@ def switch_assistant_project(host, context: RequestContext, on_finished: Callabl
         host.show_message("当前工程仍有后台操作，请等待完成后再切换对话所属工程。")
         on_finished(False)
         return
+    if not context.project_id or not context.variant_id:
+        host.show_message("无法确定此对话所属的工程和翻译版本。")
+        on_finished(False)
+        return
     if (
-        not context.project_id
-        or not context.variant_id
-        or not getattr(host.context, "uses_authoritative_projection", False)
+        not getattr(host.context, "uses_authoritative_projection", False)
         or getattr(host, "current_project_opener", None) is None
         or getattr(host, "runtime_context", None) is None
     ):
-        host.show_message("此对话没有可打开的工程版本绑定，或当前工程服务不可用。")
+        host.show_message("暂时无法打开此对话所属的工程和翻译版本。")
         on_finished(False)
         return
     if host.context.active_version_identity == (context.project_id, context.variant_id) and not getattr(
@@ -50,8 +52,8 @@ def switch_assistant_project(host, context: RequestContext, on_finished: Callabl
 def session_project_labels(host, project_id: str | None, variant_id: str | None) -> dict:
     """Read only Project metadata; never load a Variant's translation entries."""
     labels = {
-        "project_name": project_id or "未归属对话",
-        "variant_name": variant_id or "未绑定版本",
+        "project_name": None,
+        "variant_name": None,
         "available": False,
         "reason": "此对话没有绑定工程和版本。",
     }
@@ -59,7 +61,7 @@ def session_project_labels(host, project_id: str | None, variant_id: str | None)
         return labels
     runtime = getattr(host, "app_runtime", None)
     if runtime is None or "persistence_v2" not in runtime.use_cases.names():
-        labels["reason"] = "工程目录服务不可用。"
+        labels["reason"] = "暂时无法读取此对话所属的工程和翻译版本信息。"
         return labels
     try:
         persistence = runtime.use_cases.resolve("persistence_v2")

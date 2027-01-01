@@ -39,7 +39,12 @@ def state_section(service, context, admission, section):
         for row in value:
             require_agent_access(service, context, request.request_id, row["run_id"], state=state)
     elif section == "dispatches":
-        value = [entry for entry in request.to_dict()["dispatches"] if "delegation" not in entry]
+        value = []
+        for dispatch in request.dispatches:
+            if dispatch.delegation is None:
+                entry = asdict(dispatch)
+                del entry["delegation"]
+                value.append(entry)
     else:
         value = [asdict(record) for record in getattr(request, section)]
     text = json.dumps(value, ensure_ascii=False, sort_keys=True)

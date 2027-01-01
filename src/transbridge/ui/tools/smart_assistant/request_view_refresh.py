@@ -5,6 +5,7 @@ import logging
 
 from transbridge.application.assistant_requests.routing_recovery import unresolved_directives
 
+from .check_progress import saved_checks
 from .submission_scope import saved_scopes
 
 logger = logging.getLogger(__name__)
@@ -37,7 +38,16 @@ class RequestViewRefresh:
             pending = len(unresolved)
             replanning = sum(kind == "replan" for _, _, kind in unresolved)
             routing = sum(batch.get("status") in {"routing", "user_paused"} for batch in state.get("batches", ()))
-            return requests, pending, routing, replanning, state.get("context_waits", {}), saved_scopes(state, requests)
+            checks = saved_checks(requests, state, service=binding.service, context=context)
+            return (
+                requests,
+                pending,
+                routing,
+                replanning,
+                checks,
+                state.get("context_waits", {}),
+                saved_scopes(state, requests),
+            )
 
         future = binding._queue.submit(read_projection)
 
@@ -47,10 +57,11 @@ class RequestViewRefresh:
             if binding._closed:
                 return
             try:
-                requests, pending, routing, replanning, waits, (scopes, message_scopes) = future.result()
+                requests, pending, routing, replanning, checks, waits, (scopes, message_scopes) = future.result()
                 if binding.context == context:
                     binding.view.set_scopes(scopes, message_scopes)
                     binding.view.context_waits = waits
+                    binding.view.check_states = checks
                     binding.view.display(requests)
                     binding.undo.observe(requests)
                     binding.view.set_pending(pending, routing, replanning)

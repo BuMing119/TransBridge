@@ -66,7 +66,7 @@ class RequestUndoBinding:
         self._round_id = request.work_round_id
         self._request = request
         if not self._round_id:
-            self.binding.view.show_undo("本轮已停止。旧记录没有可核验的用户轮次归属，不能自动撤销。", available=False)
+            self.binding.view.show_undo("无法确定哪些修改属于这次输入，不能自动撤销。", available=False)
             return
         if not self._previewed and not self._previewing:
             self._preview(target, clicked=False)
@@ -200,10 +200,25 @@ class RequestUndoBinding:
             snapshot = binding.service.lifecycle.read_session(SessionRef(SessionId(target[0].session_id)), target[0])
             return {**result, "records": snapshot.backend_messages()}
 
-        binding.background.submit(apply, received, failed=lambda exc: self._failed(target, exc), wake=True)
+        binding.background.submit(
+            apply, received, failed=lambda exc: self._failed(target, exc, applying=True), wake=True
+        )
 
-    def _failed(self, target, exc):
+    def _failed(self, target, exc, *, applying=False):
         if self._current(target):
             self._previewing = False
             self._previewed = True
-            self.binding.view.show_undo(f"撤销未完成：{exc}。请核对结果，不会自动重试。", available=False)
+            code = getattr(exc, "code", None)
+            if code == "UNDO_VIEW_CHANGED":
+                message = "工作台已切换，撤销已取消。"
+            elif code in {"UNDO_SCOPE_MISMATCH", "UNDO_TARGET_MISSING"}:
+                message = "请先打开原会话所属的工程和翻译版本。"
+            elif code == "UNDO_NOT_SETTLED":
+                message = "请先停止任务并等待后台操作结束。"
+            elif code == "UNDO_FILES_INCOMPLETE":
+                message = "部分文件未能恢复，请核对文件和备份。"
+            elif applying:
+                message = "还不能确认撤销结果，请先核对修改和操作记录。"
+            else:
+                message = "无法确定可撤销的范围，请先核对操作记录。"
+            self.binding.view.show_undo(message, available=False)

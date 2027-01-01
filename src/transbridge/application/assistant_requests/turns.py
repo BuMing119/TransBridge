@@ -14,6 +14,7 @@ def accept_turn(service, context, selection):
     def accept(current):
         if (
             current.revision != admission.request_revision
+            or current.model_binding != admission.model_binding
             or current.lease_epoch != admission.request_lease_epoch
             or not set(admission.ready_item_ids) <= set(ready_item_ids(current))
         ):
@@ -40,15 +41,16 @@ def accept_turn(service, context, selection):
         raise
 
 
-def record_turn_failure(service, context, admission, *, batch=None, history=()):
+def record_turn_failure(service, context, admission, *, batch=None, history=(), reason=None):
+    details = {"failure": reason} if reason else {}
     if admission.request_id:
-        service.command(
+        return service.command(
             context,
             admission.request_id,
             "pause",
             admission.request_revision,
             reason="user_paused",
-            cause=EventCause("turn.failed", references={"turn_id": admission.turn_id}),
+            cause=EventCause("turn.failed", references={"turn_id": admission.turn_id}, details=details),
         )
     elif batch is not None:
         service.transact(
@@ -62,7 +64,7 @@ def record_turn_failure(service, context, admission, *, batch=None, history=()):
                     "batch_id": batch.batch_id,
                     "message_ids": [source.message_id for source in batch.sources],
                 },
-                details={"code": "MODEL_TURN_FAILED"},
+                details={"code": "MODEL_TURN_FAILED", **details},
                 record_unchanged=True,
             ),
         )
@@ -84,7 +86,11 @@ def reject_routing_input(service, context, admission, batch, *, code):
                 item.update(status="rejected", rejection_code=code)
 
     with service.serialized(context), service.scheduler.serialized(admission):
-        if admission.stage != "routing" or admission.session_id != context.session_id:
+        if (
+            admission.stage != "routing"
+            or admission.session_id != context.session_id
+            or admission.model_binding != batch.model_binding
+        ):
             raise RequestError("TURN_LEASE_STALE", "input rejection belongs to another routing turn")
         service.transact(
             context,

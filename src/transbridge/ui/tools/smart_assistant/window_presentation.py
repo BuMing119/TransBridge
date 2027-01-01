@@ -23,17 +23,23 @@ def configured_model_name() -> str:
 
 
 class AssistantWindowPresentation(QObject):
-    def __init__(self, panel, header, read_availability=read_service_availability):
+    def __init__(self, panel, header, read_availability=read_service_availability, *, defer=False):
         super().__init__(panel)
         self._panel = panel
         self._header = header
         self._read_availability = read_availability
         panel.installEventFilter(self)
-        self.refresh()
+        if not defer:
+            self.refresh()
 
     def refresh(self):
         if not self._panel.is_disposed:
-            self._header.set_service_availability(self._read_availability())
+            binding = getattr(getattr(self._panel, "chat", None), "request_activity", None)
+            models = getattr(binding, "models", None)
+            if models is not None:
+                models.refresh()
+            else:
+                self._header.set_service_availability(self._read_availability())
         return self._header.service_availability
 
     def eventFilter(self, watched, event):

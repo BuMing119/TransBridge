@@ -4,7 +4,19 @@
 from PyQt6.QtCore import QAbstractTableModel, QModelIndex, Qt
 from PyQt6.QtWidgets import QAbstractItemView, QHeaderView, QPlainTextEdit, QTableView, QVBoxLayout, QWidget
 
+from transbridge.application.io.identity import EntryKey
 from transbridge.ui.foundation.components.review import style_readonly_field, wrap_review_table
+
+
+def entry_label(value):
+    """Show the local key while keeping the original identity for navigation."""
+    if isinstance(value, str) and value.startswith("["):
+        try:
+            return EntryKey.deserialize(value).local_key
+        except ValueError:
+            # Plain entry IDs may themselves contain brackets.
+            return value
+    return value
 
 
 class ChangeTableModel(QAbstractTableModel):
@@ -23,7 +35,7 @@ class ChangeTableModel(QAbstractTableModel):
     def values(self, row):
         item = self.rows[row]
         return (
-            item.entry_id,
+            entry_label(item.entry_id),
             "未保存或无法核验原文" if item.original is None else item.original,
             "未知，无法核验旧值" if item.before is None else item.before,
             "执行时生成，尚未确定" if item.after is None else item.after,

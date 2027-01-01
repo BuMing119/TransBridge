@@ -19,6 +19,7 @@ from transbridge.smart_assistant.step_execution import execute_retrying_step, re
 from transbridge.smart_assistant.tool_observation_publisher import ToolObservationPublisher
 from transbridge.smart_assistant.tools.base import ToolResult
 
+from .card_approval import CardApproval
 from .tool_confirmation import confirmation_rejection
 
 logger = logging.getLogger(__name__)
@@ -80,10 +81,9 @@ class ToolExecutionHandler:
         self._on_confirm_permission = on_confirm_permission
         self._choose_artifact_output = choose_artifact_output
         self._confirmation_authority = ConfirmationAuthority(ttl_seconds=60.0)
+        self._card: CardApproval | None = None
         self._fallback_owner_id = f"gui:{id(ctx)}"
-        self._observations = ToolObservationPublisher(
-            conversation_manager, self._on_system_message, self._on_tool_result
-        )
+        self._observations = ToolObservationPublisher(conversation_manager, self._on_tool_result)
         self._retry_handler = retry_handler or RetryHandler(llm_client_provider=llm_client_provider)
         self._retry_executor = ToolRetryExecutor(self._retry_handler)
 
@@ -120,7 +120,6 @@ class ToolExecutionHandler:
             middlewares.append(InputValidationGuard(getattr(cfg, "guardrails_max_input_size", 102400)))
         middlewares.append(
             PermissionGuard(
-                enable_admin_confirm=getattr(cfg, "guardrails_enable_admin_confirm", True),
                 write_require_confirm=getattr(cfg, "guardrails_write_require_confirm", False),
             )
         )
@@ -135,22 +134,15 @@ class ToolExecutionHandler:
 
     # ── 权限检查 ──────────────────────────────────────────
 
-    def _needs_confirm(self, step: dict) -> bool:
-        """检查步骤是否需要用户确认（admin 级或显式标记）。"""
-        from .tool_registry import ToolRegistry
+    def clear_card(self):
+        self._card = None
 
-        if step.get("tool") == "stop_task" and step.get("args", {}).get("all_tasks", False):
-            return True
-        if step.get("tool") == "edit_translation":
-            from .agent_edit_review import needs_edit_card
+    def prepare_card(self, steps, mode):
+        self._card = CardApproval(steps, mode, self.build_execution_context())
 
-            provider = getattr(self, "assistant_gate_provider", None)
-            if provider is not None and needs_edit_card(provider()):
-                return True
-        spec = ToolRegistry.get(step.get("tool", ""))
-        if spec is None:
-            return False
-        return getattr(spec, "permission", "") == "admin" or getattr(spec, "require_confirmation", False)
+    def approve_card(self, steps):
+        if self._card is not None:
+            self._card.approve(steps, self.build_execution_context())
 
     # ── 执行上下文构建 ──────────────────────────────────
 
@@ -176,6 +168,8 @@ class ToolExecutionHandler:
         if provider is not None:
             context.assistant_gate = provider()
             context.assistant_required = True
+        if self._card is not None and self._card.applies(context):
+            context.card_approval = self._card
         return context
 
     def _build_execution_context(self):
@@ -215,6 +209,9 @@ class ToolExecutionHandler:
         if perm_guard is None:
             return True, middlewares
 
+        if exec_ctx.card_approval is not None and exec_ctx.card_approval.bind(exec_ctx, step):
+            # The normal middleware consumes this exact token once, just before execution.
+            return True, middlewares
         perm_result = perm_guard.before_execute(step, exec_ctx)
         if perm_result.allowed or not perm_result.requires_confirmation:
             return True, middlewares
@@ -238,10 +235,9 @@ class ToolExecutionHandler:
             plan_hash=exec_ctx.plan_hash,
         )
         started = time.monotonic()
-        confirmed = self._on_confirm_permission(
-            "操作确认",
-            f"工具 '{tool_name}' 需要{perm_label}权限确认。是否继续？",
-        )
+        from .tool_registry import ToolRegistry
+
+        confirmed = self._on_confirm_permission("操作确认", f"确认执行“{ToolRegistry.get(tool_name).display_name}”？")
         elapsed = time.monotonic() - started
         request_context = self._current_request_context()
         rejection = confirmation_rejection(
@@ -303,8 +299,8 @@ class ToolExecutionHandler:
             cancelled=cancelled,
             on_retry=on_retry
             or (
-                lambda next_attempt, max_attempts, result: self._on_system_message(
-                    f"[重试 {next_attempt}/{max_attempts}] {spec.name}: {result.message}"
+                lambda next_attempt, max_attempts, result: logger.debug(
+                    "Retrying %s (%d/%d)", spec.name, next_attempt, max_attempts
                 )
             ),
         )
@@ -360,7 +356,7 @@ class ToolExecutionHandler:
             retry_messages: list[str] = []
 
             def report_retry(next_attempt, max_attempts, failure, name=spec.name):
-                message = f"[重试 {next_attempt}/{max_attempts}] {name}: {failure.message}"
+                message = f"Retrying {name} ({next_attempt}/{max_attempts})"
                 if on_retry_message is None:
                     retry_messages.append(message)
                 else:
@@ -377,17 +373,25 @@ class ToolExecutionHandler:
             completed.append(DetachedToolResult(step, result, tuple(retry_messages), source_step=original_step))
         return tuple(completed)
 
-    def complete_detached(self, completed: tuple[DetachedToolResult, ...]) -> None:
+    def complete_detached(self, completed: tuple[DetachedToolResult, ...]) -> bool:
         """Finalize detached results on the owning UI thread."""
+        delivered = False
         for item in completed:
             for message in item.retry_messages:
-                self._on_system_message(message)
-            self._handle_result(item.step, item.result, skip_react_continue=True, result_step=item.source_step)
+                logger.debug("%s", message)
+            displayed = self._handle_result(
+                item.step, item.result, skip_react_continue=True, result_step=item.source_step
+            )
+            delivered = delivered or displayed
+        return delivered
 
-    def report_unavailable_results(self, steps: list[dict], message: str) -> None:
+    def report_unavailable_results(self, steps: list[dict], message: str, *, unknown_write=False) -> bool:
         """Report missing worker outcomes without inventing a business observation."""
+        delivered = False
         for step in steps:
-            self._on_tool_result(step, ToolResult.fail(message, error_code="RESULT_UNAVAILABLE"))
+            code = "OUTCOME_UNKNOWN" if unknown_write else "RESULT_UNAVAILABLE"
+            delivered = self._on_tool_result(step, ToolResult.fail(message, error_code=code)) or delivered
+        return delivered
 
     # ── 单步执行 ──────────────────────────────────────────
 
@@ -518,7 +522,7 @@ class ToolExecutionHandler:
         mode: str = "react",
         *,
         result_step: dict | None = None,
-    ) -> None:
+    ) -> bool:
         """统一处理工具执行结果，使用 ToolResult.to_observation() 生成富文本观察。
 
         Args:
@@ -527,11 +531,12 @@ class ToolExecutionHandler:
             skip_react_continue: 为 True 时不触发 ReAct 继续（批量场景由调用方统一触发）。
             mode: "react" 或 "plan"，plan 模式下不触发 ReAct 继续。
         """
-        self._observations.publish(step, result, result_step=result_step)
+        delivered = self._observations.publish(step, result, result_step=result_step)
 
         # FR12: plan 模式下不触发 ReAct 继续；通过 on_step_completed 通知 Controller
         if not skip_react_continue and mode != "plan":
             self._on_step_completed()
+        return delivered
 
     def get_structured_observations(self) -> tuple:
         """Return complete business results, independent from LLM display text."""

@@ -4,6 +4,8 @@
 import re
 
 from transbridge.application.assistant_requests.attachments import display_user_content
+from transbridge.application.assistant_requests.model_scope import scoped_history
+from transbridge.application.assistant_requests.models import same_account
 
 from .request_protocol import COVERAGE_TOOL
 
@@ -19,7 +21,11 @@ def _terms(text):
 
 def request_candidates(batch, requests):
     scopes = {source.scope for source in batch.sources}
-    available = [r for r in requests if r.session_id == batch.session_id and r.scope in scopes]
+    available = [
+        r
+        for r in requests
+        if r.session_id == batch.session_id and r.scope in scopes and same_account(r.model_binding, batch.model_binding)
+    ]
     active = [r for r in available if not r.terminal]
     terminal = [r for r in available if r.terminal]
     query = " ".join(s.text for s in batch.sources)
@@ -36,11 +42,11 @@ def request_candidates(batch, requests):
     return candidates, len(available) - len(candidates)
 
 
-def recent_conversation(batch, history, *, limit=12, character_budget=12000):
+def recent_conversation(batch, history, *, state=None, limit=12, character_budget=12000):
     """Historical excerpts are data, never replayed tool calls or new ingress."""
     current = {s.message_id for s in batch.sources}
     selected = []
-    for message in reversed(history):
+    for message in reversed(scoped_history(state or {}, history, batch.model_binding, batch=batch)):
         text = display_user_content(message.get("content", ""))
         if (
             message.get("message_id") in current

@@ -72,12 +72,11 @@ def test_session_snapshot_roundtrip_preserves_full_backend_and_returns_defensive
     assert restored.recovery is RecoveryStatus.COMPLETE
 
 
-def test_legacy_messages_only_load_is_explicitly_degraded() -> None:
+def test_current_session_with_missing_controller_and_foreign_job_is_explicitly_degraded() -> None:
     snapshot = _snapshot()
     dto = snapshot.to_dto()
     data = dto.envelope.data
-    for key in ("owner", "controller", "history", "backend_summary"):
-        data.pop(key)
+    data.pop("controller")
     data["job_refs"] = [
         {
             "ref": {"job_id": "bad", "owner_id": "attacker", "run_id": "run"},
@@ -88,14 +87,12 @@ def test_legacy_messages_only_load_is_explicitly_degraded() -> None:
     restored = SessionSnapshot.from_dto(dto, snapshot.ref)
 
     assert restored.visible_messages() == snapshot.visible_messages()
-    assert restored.backend_messages() == ()
+    assert restored.backend_messages() == snapshot.backend_messages()
     assert restored.jobs == ()
     assert restored.recovery is RecoveryStatus.DEGRADED
     assert {
-        "backend_history_missing",
         "controller_state_missing",
         "job_ref_dropped",
-        "owner_scope_missing",
     }.issubset(restored.degradation_reasons)
 
 

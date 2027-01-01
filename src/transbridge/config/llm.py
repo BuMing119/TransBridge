@@ -194,6 +194,22 @@ class LLMConfig:
         copied.config_revision = self.config_revision
         return copied
 
+    def model_preset_store(self):
+        """Use this settings window's repository, including test and portable stores."""
+        from .model_presets import ModelPresetStore
+
+        return ModelPresetStore(
+            self._repository, credential_store=self._credential_store, environment=self._environment
+        )
+
+    def apply_assistant_policy(self, snapshot: ConfigSnapshot) -> None:
+        """Read shared policy without loading the translator's endpoint or credentials."""
+        for attr, key, kind in self._CONFIG_FIELDS:
+            if attr in {"assistant_auto_compaction", "assistant_prompt_cache", "llm_max_retries", "temperature"}:
+                _load_field(self, snapshot, "llm", attr, key, kind)
+        for attr, key, kind in self._GUARDRAILS_FIELDS:
+            _load_field(self, snapshot, "guardrails", attr, key, kind)
+
     def save_to_file(
         self,
         *,
@@ -268,10 +284,21 @@ class LLMConfig:
             repo = ConfigRepository(path=config_path, legacy_path=config_path, credential_store=store)
         else:
             repo = default_config_repository(credential_store=store)
-        snapshot = repo.load()
+        return cls.from_snapshot(repo.load(), repository=repo, credential_store=store, environment=environment)
+
+    @classmethod
+    def from_snapshot(
+        cls,
+        snapshot: ConfigSnapshot,
+        *,
+        repository: ConfigRepository,
+        credential_store: CredentialStore,
+        environment: Mapping[str, str] | None = None,
+    ) -> LLMConfig:
+        store = credential_store
         obj = cls()
         obj.config_revision = snapshot.revision
-        obj._repository = repo
+        obj._repository = repository
         obj._credential_store = store
         obj._environment = environment
         obj.provider = snapshot.value("llm", "provider", obj.provider) or obj.provider
@@ -424,10 +451,16 @@ def _resolve_secret(
 ) -> str:
     value = EnvironmentCredentialProvider(environment, variable).get(reference)
     if value is None:
-        try:
-            value = store.get(reference)
-        except CredentialStorageError:
-            return ""
+        return read_stored_secret(store, reference)
+    return value._reveal_for_request()
+
+
+def read_stored_secret(store: CredentialStore, reference: CredentialRef) -> str:
+    """Look up only the requested account. Unreadable credentials cannot authorize a request."""
+    try:
+        value = store.get(reference)
+    except CredentialStorageError:
+        return ""
     return value._reveal_for_request() if value is not None else ""
 
 
@@ -442,10 +475,15 @@ def _persist_secret(
         return
     if EnvironmentCredentialProvider(environment, variable).get(reference) is not None:
         return
+    store_verified_secret(store, reference, plaintext)
+
+
+def store_verified_secret(store: CredentialStore, reference: CredentialRef, plaintext: str) -> None:
+    """A bound account always writes its own key even if a global override exists."""
     if not store.capability.writable:
         raise CredentialStorageError("secure credential storage is not writable")
     secret = SecretValue(plaintext)
     store.set(reference, secret)
     verified = store.get(reference)
-    if verified is None or not hmac.compare_digest(verified._reveal_for_request(), plaintext):
+    if verified is None or not hmac.compare_digest(verified._reveal_for_request().encode(), plaintext.encode()):
         raise CredentialStorageError("secure credential verification failed")

@@ -110,6 +110,19 @@ def test_delete_menu_switches_to_existing_or_new_session(panel_services, with_ot
     assert not repository._filesystem.exists(repository.path_for(target))
 
 
+def test_delete_menu_warns_when_logs_cannot_be_removed_without_restoring_session(panel_services, monkeypatch):
+    panel, commands, lifecycle, repository = panel_services
+    target = lifecycle.active.aggregate.ref
+    warnings = []
+    monkeypatch.setattr("transbridge.application.sessions.commands.delete_session_logs", lambda *_args: False)
+    monkeypatch.setattr(module.QMessageBox, "warning", lambda _, title, message: warnings.append((title, message)))
+    panel._session_list.delete_session.emit(target.identity.value)
+    _until(lambda: panel._workspace.ready() and panel._current_session_id() != target.identity.value)
+    assert len(warnings) == 1 and "会话已删除" in warnings[0][1] and "日志尚未清理" in warnings[0][1]
+    assert all(row["session_id"] != target.identity.value for row in commands.list_sessions())
+    assert not repository._filesystem.exists(repository.path_for(target))
+
+
 def test_delete_menu_displays_failure_and_keeps_session_selectable(panel_services, monkeypatch):
     panel, commands, lifecycle, repository = panel_services
     target = lifecycle.active.aggregate.ref
@@ -130,7 +143,8 @@ def test_delete_menu_displays_failure_and_keeps_session_selectable(panel_service
     assert commands.list_sessions()[0]["session_id"] == target.identity.value
     assert panel.chat.messages == [{"role": "user", "content": "must survive failed delete"}]
     assert warnings[0][0] == "删除会话失败"
-    assert "SESSION_DELETE_FAILED" in warnings[0][1]
+    assert len(warnings) == 1 and "核对删除结果" in warnings[0][1]
+    assert "SESSION_DELETE_FAILED" not in warnings[0][1] and "record locked" not in warnings[0][1]
 
 
 def test_model_summary_refreshes_on_show_and_activation(panel_services):

@@ -8,7 +8,7 @@ from transbridge.application.tools.schema import validate_arguments
 from .agent_access import require_agent_access
 from .agent_usage import require_active_run
 from .attachments import attachment_snapshot
-from .models import RequestError
+from .models import RequestError, UserRequest
 from .task_controls import agent_dispatch
 
 SEND_MESSAGE_SCHEMA = {
@@ -22,43 +22,53 @@ SEND_MESSAGE_SCHEMA = {
 }
 
 
-_SUPPLEMENT_PREFIX = "补充调查 "
-
-
-def supplement_command(run_id):
-    return _SUPPLEMENT_PREFIX + run_id
-
-
-def supplement_target(text):
-    command, separator, body = text.partition("\n")
-    if separator and body.strip() and command.startswith(_SUPPLEMENT_PREFIX):
-        return command[len(_SUPPLEMENT_PREFIX) :].strip()
-    return ""
-
-
-def _request_spans(batch, request_id, message_id, text):
+def _request_spans(batch, request, message_id, text, action, dispatch):
     # A single input can create several requests, even in the same project.
     # Only the committed spans for this request are available to its child.
     applied = {
         receipt["local_id"]
         for receipt in batch.get("receipts", ())
-        if receipt["status"] == "applied" and receipt["request_id"] == request_id
+        if receipt["status"] == "applied" and receipt["request_id"] == request.request_id
     }
-    own, other = [], []
+    if not any(
+        row["message_id"] == message_id and row["text"] == text and row.get("kind") == "user"
+        for row in batch.get("sources", ())
+    ):
+        return ()
+    own, other, matched = [], [], []
     for directive in (batch.get("proposal") or {}).get("directives", ()):
         if directive["message_id"] != message_id:
             continue
         start, end = directive["span"]
         if not 0 <= start < end <= len(text):
             return ()
-        spans = own if directive["local_id"] in applied else other
-        spans.append((start, end))
+        proposed = directive.get("investigation", {})
+        follow_up = directive["action"] == "FOLLOW_UP"
+        if (
+            directive["local_id"] in applied
+            and proposed.get("action") == action
+            and (
+                action is None
+                or (
+                    directive.get("target_id") == (request.related_to if follow_up else request.request_id)
+                    and (request.revision == 1 if follow_up else directive["expected_revision"] == request.revision)
+                )
+            )
+            and (
+                dispatch is None
+                or (proposed["run_id"] == dispatch.run_id and proposed["version"] == dispatch.last_sequence)
+            )
+        ):
+            own.append((start, end))
+            matched.append((directive, text[start:end]))
+        else:
+            other.append((start, end))
     if any(start < right and left < end for start, end in own for left, right in other):
         return ()
-    return tuple(text[start:end] for start, end in own)
+    return tuple(matched)
 
 
-def _sources(request, state):
+def action_sources(request, state, action=None, dispatch=None):
     ids = request.source_message_ids
     if request.revisions:
         boundary = request.revisions[-1].source_message_id
@@ -66,7 +76,11 @@ def _sources(request, state):
             return {}
         ids = ids[ids.index(boundary) :]
     allowed = set(ids)
-    batches = {b["batch"]["batch_id"]: b["batch"] for b in state.get("batches", ()) if b["status"] == "applied"}
+    batches = {
+        b["batch"]["batch_id"]: b["batch"]
+        for b in state.get("batches", ())
+        if b["status"] in {"applied", "needs_clarification"}
+    }
     result = {}
     scope = dict(request.scope)
     for row in state.get("ingress", ()):
@@ -83,38 +97,91 @@ def _sources(request, state):
         if state.get("message_owners", {}).get(identity, request.request_id) != request.request_id:
             continue
         text = row["text"]
-        if row.get("batch_id"):
-            excerpts = _request_spans(batches.get(row["batch_id"], {}), request.request_id, identity, text)
-        else:
-            excerpts = (text,)
+        excerpts = _request_spans(batches.get(row.get("batch_id"), {}), request, identity, text, action, dispatch)
         if excerpts:
             result[identity] = text, excerpts
     return result
 
 
+def _management_origin(request, state):
+    """Follow trusted restart and replan receipts for local model choice only."""
+    seen = set()
+    while request.revision == 1 and request.source_message_ids and request.request_id not in seen:
+        seen.add(request.request_id)
+        source = request.source_message_ids[0]
+        command = state.get("management_commands", {}).get(source)
+        if not command:
+            break
+        row = next((i for i in state.get("ingress", ()) if i["message_id"] == source), None)
+        if (
+            not row
+            or row.get("status") != "applied"
+            or row.get("management_kind") != command["kind"]
+            or any(row["context"].get(k) != v for k, v in request.scope)
+        ):
+            break
+        if command["kind"] == "replan":
+            original = next((i for i in state["ingress"] if i["message_id"] == row.get("original_message_id")), None)
+            if (
+                original
+                and original["status"] == "applied"
+                and not original.get("management_kind")
+                and original["context"] == row["context"]
+                and original.get("model_binding") == row.get("model_binding")
+            ):
+                return (original["text"],)
+            break
+        if (
+            command["kind"] != "restart"
+            or command["request_ids"] != [request.request_id]
+            or not any(e.kind == "retry_of" and e.reference == request.related_to for e in request.evidence)
+        ):
+            break
+        parent = next((r for r in state["requests"] if r["request_id"] == request.related_to), None)
+        if not parent:
+            break
+        previous = UserRequest.from_dict(parent)
+        if (
+            not previous.terminal
+            or previous.session_id != request.session_id
+            or previous.scope != request.scope
+            or previous.model_binding != request.model_binding
+            or previous.goal != request.goal
+        ):
+            break
+        request = previous
+        if sources := action_sources(request, state):
+            return tuple(text for text, _ in sources.values())
+    return ()
+
+
+def request_instructions(request, state, *, recheck_source="") -> tuple[str, ...]:
+    """Local validation only. A model-proposed span may omit the user's model choice."""
+    sources = action_sources(request, state, "recheck" if recheck_source else None)
+    if not sources and not recheck_source:
+        return _management_origin(request, state)
+    return tuple(text for key, (text, _) in sources.items() if not recheck_source or key == recheck_source)
+
+
 def message_sources(request, state) -> list[str]:
     """Publish identifiers only, using the same scope as actual delivery."""
-    return list(_sources(request, state))
+    return list(action_sources(request, state, "supplement"))
 
 
-def _read_material(service, context, sources, identity, run_id):
+def read_source(service, context, sources, identity):
     if identity not in sources:
-        raise RequestError("REQUEST_SCOPE_MISMATCH", "补充材料不属于本次请求修订")
+        raise RequestError("REQUEST_SCOPE_MISMATCH", "未能核对这项检查对应的用户要求")
     expected, excerpts = sources[identity]
     try:
         original = service.input_content(context, identity)
     except RequestError as exc:
         if exc.code != "INPUT_NOT_FOUND":
             raise
-        raise RequestError("ARTIFACT_UNAVAILABLE", "补充材料原文缺失") from exc
+        raise RequestError("ARTIFACT_UNAVAILABLE", "用户要求原文缺失") from exc
     attachment = attachment_snapshot(original)
     if (attachment["user_request"] if attachment else original) != expected:
-        raise RequestError("ARTIFACT_UNAVAILABLE", "补充材料与已接纳的原文不符")
-    if target := supplement_target(expected):
-        if target != run_id or excerpts != (expected,):
-            raise RequestError("REQUEST_SCOPE_MISMATCH", "补充材料只能发送给用户指定的调查")
-        excerpts = (expected.partition("\n")[2],)
-    return {"source_message_id": identity, "excerpts": list(excerpts)}
+        raise RequestError("ARTIFACT_UNAVAILABLE", "要求与已接纳的原文不符")
+    return {"source_message_id": identity, "excerpts": [text for _, text in excerpts]}
 
 
 def _box(state, dispatch, *, create=False):
@@ -167,7 +234,7 @@ def queue_message(service, context, request_id, state, arguments):
     request, owned = agent_dispatch(service, state, snapshot)
     if dispatch != owned or snapshot.is_terminal or snapshot.state == JobState.CANCELLING:
         raise RequestError("REQUEST_STATE_CHANGED", "调查已结束或正在取消")
-    _read_material(service, context, _sources(request, state), source, target)
+    read_source(service, context, action_sources(request, state, "supplement", dispatch), source)
     box = _box(state, dispatch, create=True)
     if box.get("closed"):
         raise RequestError("REQUEST_STATE_CHANGED", "调查正在生成最终结果")
@@ -200,8 +267,8 @@ class AgentInbox:
             return []
         require_agent_access(self._service, self._context, self._run.request_id, self._run.run_id, state=state)
         request = next(r for r in self._service.requests(state) if r.request_id == self._run.request_id)
-        sources = _sources(request, state)
-        return [_read_material(self._service, self._context, sources, source, self._run.run_id) for source in pending]
+        sources = action_sources(request, state, "supplement", dispatch)
+        return [read_source(self._service, self._context, sources, source) for source in pending]
 
     def confirm_delivery(self, attempt_id, messages):
         if not messages:

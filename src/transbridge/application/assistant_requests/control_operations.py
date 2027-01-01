@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from transbridge.application.assistant_agents.capabilities import AGENT_STARTS, CANCEL_AGENT, READ_AGENT, SEND_MESSAGE
 from transbridge.application.assistant_context.history_queries import read_request_history
 from transbridge.application.assistant_context.state_queries import read_request_state
+from transbridge.application.assistant_feedback import classify_failure, failure_text
 from transbridge.persistence.v2.ids import SessionId, SessionRef
 
 from .control_results import CONTROL_RESULT_TOOLS, cancellation_receipt, commit_control_result, finish_control_calls
@@ -136,7 +137,10 @@ def run_control_call(service, context, admission, parsed, parent, *, stop_reason
         }:
             raise
         # One terminal error is saved. No retry, re-query, or fallback authority.
-        return finish_control_calls(service, context, admission, [(identity, name)], reason=str(exc))[0]
+        failure = classify_failure(exc)
+        return finish_control_calls(
+            service, context, admission, [(identity, name)], reason=failure_text(failure), failure=failure
+        )[0]
 
 
 def recover_control_calls(service, context):

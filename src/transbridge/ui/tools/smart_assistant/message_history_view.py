@@ -1,23 +1,23 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Read-only conversation records reconciled with the complete canonical transcript."""
 
+from transbridge.application.assistant_agents.capabilities import AGENT_STARTS
+from transbridge.application.assistant_requests.control_results import CONTROL_RESULT_TOOLS
+
+_INTERNAL = (CONTROL_RESULT_TOOLS | AGENT_STARTS | {"submit_request_routing"}) - {"report_answer_coverage"}
+
 
 def visible_record(message):
     role = message.get("role")
     if role == "assistant" and (
         message.get("control_batch_id")
         or message.get("display_duplicate_of")
-        or any(call.get("name") == "submit_request_routing" for call in message.get("tool_calls", ()))
+        or any(call.get("name") in _INTERNAL for call in message.get("tool_calls", ()))
     ):
         return None  # Routing prose and exact declaration-repair copies are not new replies.
     content = message.get("content", "")
-    if role == "tool":
-        content = message.get("display_summary", "")
-        role = "system"
-    if role not in {"user", "assistant", "system"} or not isinstance(content, str) or not content:
+    if role not in {"user", "assistant"} or not isinstance(content, str) or not content:
         return None
-    if role == "system" and message.get("role") != "tool":
-        return None  # Internal prompts are not conversation messages.
     if role == "user":
         from transbridge.application.assistant_requests.attachments import display_user_content
 

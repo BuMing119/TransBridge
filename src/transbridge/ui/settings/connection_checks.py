@@ -10,6 +10,7 @@ from dataclasses import replace
 from PyQt6.QtCore import QObject
 from PyQt6.QtWidgets import QLabel, QPushButton, QWidget
 
+from transbridge.application.assistant_feedback import Failure, connection_failure_text
 from transbridge.ui.foundation.accessibility import configure_accessible_widget, update_accessible_state
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
 from transbridge.ui.tools.ai_translator.config_presenter import ConnectionTestResult, check_llm_connection
@@ -123,7 +124,9 @@ class SettingsConnectionController(QObject):
     def _present(self, result: ConnectionTestResult) -> None:
         if self._closed:
             return
-        message = result.message if result.level != "critical" else "连接失败，请检查服务地址、模型和凭据。"
+        message = (
+            result.message if result.level != "critical" else connection_failure_text(result.failure or Failure.UNKNOWN)
+        )
         state = {
             "critical": SemanticState.ERROR,
             "warning": SemanticState.WARNING,

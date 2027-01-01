@@ -5,7 +5,9 @@ from dataclasses import dataclass, replace
 from itertools import batched
 
 from transbridge.application.assistant_agents.findings import Suggestion, aggregate_suggestions, extract_suggestion
+from transbridge.application.assistant_feedback import Failure, classify_failure, failure_text
 
+from .agent_edit_sources import bound_edit_item, edit_sources
 from .agent_results import verified_material
 from .models import ItemKind, ItemStatus, RequestError, RequestStatus
 
@@ -79,6 +81,8 @@ def selected_refs(request, state) -> tuple[dict, ...]:
         and d.execution.request_revision == request.revision
         and active.intersection(d.execution.item_ids)
     }
+    if bound_edit_item(request) in active:
+        versions.update(request.agent_edit_sources)
     return tuple(
         dict(ref)
         for ref in record["refs"]
@@ -103,6 +107,10 @@ def _read_material(material, dispatch, candidates, coverage, gaps):
     counts = material.get("coverage") or {}
     coverage.append({
         "run_id": dispatch.run_id,
+        "request_id": dispatch.execution.request_id,
+        "version": dispatch.last_sequence,
+        "status": dispatch.status,
+        "finding_count": len(material["findings"]),
         "goal": goal,
         "total": counts.get("total"),
         "complete": counts.get("complete", 0),
@@ -110,17 +118,19 @@ def _read_material(material, dispatch, candidates, coverage, gaps):
         "unread": counts.get("unread"),
         "reason": counts.get("reason", ""),
     })
-    gaps.extend(f"{goal}：{gap}" for gap in material.get("gaps", ()))
     if dispatch.status not in {"completed", "partial"}:
-        gaps.append(f"{goal}：调查未完成")
+        reason = Failure.CANCELLED if dispatch.status == "cancelled" else material.get("failure")
+        gaps.append(f"{goal}：{failure_text(reason)}")
         return
+    if dispatch.status == "partial":
+        gaps.append(f"{goal}：只完成了部分检查，请核对已检查的范围。")
     for index in range(len(material["findings"])):
         try:
             candidate = extract_suggestion(
                 material, index=index, version=dispatch.last_sequence, item_ids=dispatch.execution.item_ids
             )
-        except ValueError as exc:
-            gaps.append(f"{goal}：第 {index + 1} 条建议不可用，{exc}")
+        except ValueError:
+            gaps.append(f"{goal}：第 {index + 1} 条建议缺少有效依据，无法采用。")
             continue
         if candidate is not None:
             candidates.append(candidate)
@@ -136,23 +146,30 @@ def _current_entries(scope, suggestions):
 def _review(service, context, request, state) -> AgentFindings:
     candidates, gaps, coverage = [], [], []
     blocked_items = set()
-    for dispatch in request.dispatches:
-        if not dispatch.delegation or dispatch.execution.request_revision != request.revision:
+    try:
+        sources = edit_sources(service, context, request, state)
+    except RequestError:
+        return AgentFindings(gaps=("原检查建议不可用，请核对选区和权限。",))
+    edits = tuple(i.item_id for i in request.items if i.kind == ItemKind.EXECUTION)
+    for dispatch in sources or request.dispatches:
+        if not dispatch.delegation or (not sources and dispatch.execution.request_revision != request.revision):
             continue
         if dispatch.status == "running":
-            gaps.append("仍有调查未完成")
+            gaps.append(f"{dispatch.delegation.goal}：正在检查。")
             blocked_items.update(dispatch.execution.item_ids)
             continue
         if not dispatch.delegation.result_ref and dispatch.status in {"interrupted", "cancelled", "failed"}:
             # A stopped run never published findings. A separate, explicitly
             # resumed investigation can still produce usable evidence.
-            gaps.append("有调查中断或停止，未产生可用的建议")
+            status = "已停止" if dispatch.status == "cancelled" else "未完成"
+            gaps.append(f"{dispatch.delegation.goal}：检查{status}，没有可用建议。")
             continue
         try:
-            material = verified_material(service, context, request.request_id, dispatch.run_id, dispatch.last_sequence)
+            owner = request.related_to if sources else request.request_id
+            material = verified_material(service, context, owner, dispatch.run_id, dispatch.last_sequence)
         except RequestError as exc:
-            gaps.append(f"调查材料缺失、过期或无权访问（{exc.code}）")
-            blocked_items.update(dispatch.execution.item_ids)
+            gaps.append(f"{dispatch.delegation.goal}：{failure_text(classify_failure(exc))}")
+            blocked_items.update(edits if sources else dispatch.execution.item_ids)
             continue
         _read_material(material, dispatch, candidates, coverage, gaps)
 
@@ -163,9 +180,21 @@ def _review(service, context, request, state) -> AgentFindings:
     try:
         scope = runtime.scope_for(context, request)
         scope.require_current()
+        if sources:
+            original = next(r for r in service.requests(state) if r.request_id == request.related_to)
+            source = runtime.scope_for(context, original)
+            source.require_current()
+            keys = set(scope.keys or ()).intersection(source.keys or ())
+            suggestions = tuple(
+                replace(row, item_ids=edits)
+                for row in suggestions
+                if row.entry_key in keys and (row.source_id, row.version) == (source.source_id, source.version)
+            )
+            if not suggestions:
+                gaps.append("当前选区没有可采用的原检查建议，请核对选区。")
         current = _current_entries(scope, suggestions)
-    except (ValueError, PermissionError, LookupError) as exc:
-        gaps.append(f"调查选区已变化或不可读取（{type(exc).__name__}）")
+    except (ValueError, PermissionError, LookupError):
+        gaps.append("选区已改变或无法读取，请重新核对。")
         return AgentFindings(gaps=tuple(gaps), coverage=tuple(coverage))
     execution = _execution_ids(request) - blocked_items if getattr(runtime, "edits_enabled", False) else set()
     reviewed, chosen = [], []
@@ -203,12 +232,15 @@ def pending_choices(service, context, request):
     from .scheduler import ready_item_ids
 
     ready = _execution_ids(request).intersection(ready_item_ids(request))
-    if not ready or not any(
-        d.delegation
-        and d.delegation.result_ref
-        and d.execution.request_revision == request.revision
-        and ready.intersection(d.execution.item_ids)
-        for d in request.dispatches
+    if not ready or not (
+        request.agent_edit_sources
+        or any(
+            d.delegation
+            and d.delegation.result_ref
+            and d.execution.request_revision == request.revision
+            and ready.intersection(d.execution.item_ids)
+            for d in request.dispatches
+        )
     ):
         return request
     review = read_agent_findings(service, context, request.request_id)
@@ -242,6 +274,8 @@ def _resolve(request, review, refs, item_ids=None, *, choosing=False):
             raise RequestError("REQUEST_SCOPE_MISMATCH", "目标必须是当前可执行的修改事项")
         execution = set(item_ids)
     owners = {d.run_id: d.execution.item_ids for d in request.dispatches if d.delegation}
+    if item_id := bound_edit_item(request):
+        owners.update((run, (item_id,)) for run, _ in request.agent_edit_sources)
     chosen = {}
     for ref in refs:
         row = next((s for s in review.suggestions if ref in s.refs), None)

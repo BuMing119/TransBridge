@@ -44,6 +44,7 @@ class AgentTaskRuntime:
             input_ref=dispatch_id,
             input_fingerprint=f"{request_id}:{revision}:{dispatch_id}",
             display_name="助手调查",
+            activity_title=goal,
             capabilities=JobCapabilities(supports_pause=True, supports_resume=True),
             metadata=(
                 (AGENT_JOB_METADATA, "true"),
@@ -146,6 +147,8 @@ class AgentTaskHandle:
                 self._result = result
             if result.status == "cancelled":
                 raise TaskCancelled("调查已取消")
+            if result.status == "partial":
+                self.progress(operation_outcome="partial")
             if result.status not in {"completed", "partial"}:
                 raise RuntimeError("调查未能完成")
 

@@ -272,6 +272,26 @@ def test_busy_workbench_does_not_prompt_or_start_switch(navigation, monkeypatch,
     assert case.services.project_lifecycle.active is case.old
 
 
+@pytest.mark.parametrize("bound", [True, False])
+def test_switch_distinguishes_unbound_dialogue_from_unavailable_project_open(navigation, bound):
+    case = navigation
+    case.host.current_project_opener = None
+    target = case.target if bound else replace(case.target, variant_id=None)
+    outcomes = []
+    case.switch(target, outcomes.append)
+    assert outcomes == [False] and not case.host.workers
+    expected = "暂时无法打开此对话所属的工程和翻译版本。" if bound else "无法确定此对话所属的工程和翻译版本。"
+    assert case.host.messages == [expected]
+
+
+def test_project_labels_report_unavailable_metadata_without_claiming_missing_binding(navigation):
+    case = navigation
+    case.host.app_runtime = None
+    labels = case.ports["session_project_labels"](case.target.project_id, case.target.variant_id)
+    assert not labels["available"]
+    assert labels["reason"] == "暂时无法读取此对话所属的工程和翻译版本信息。"
+
+
 def test_project_labels_read_metadata_without_loading_translations(navigation, monkeypatch):
     case = navigation
     monkeypatch.setattr(case.services.variants, "read_snapshot", lambda *_: pytest.fail("Loaded translation data"))

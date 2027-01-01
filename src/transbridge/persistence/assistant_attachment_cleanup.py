@@ -10,16 +10,16 @@ import hashlib
 import os
 import re
 
+from transbridge.application.assistant_requests.archival import REQUEST_ARCHIVE_VERSION
 from transbridge.application.assistant_requests.transcript import AttachmentRef, TranscriptManifest
 
 from .assistant_transcript_store import AssistantTranscriptStore
 from .v2.filesystem import OsPersistenceFilesystem, RepositoryPaths
 from .v2.ids import SessionId, SessionRef
-from .v2.migration import migrate_to_current
 from .v2.models import SCHEMA_VERSION, BackupVerificationError, PathBoundaryError, SchemaValidationError
 from .v2.project_write_lock import project_write_lock_for
 from .v2.schema import parse_json_bytes, validate_v2, version_of
-from .v2.schema_versions import supported_versions
+from .v2.schema_versions import SESSION_SCHEMA_VERSION
 from .v2.session_archives import validated_request_material
 from .v2.session_write_lease import session_write_lease
 
@@ -97,15 +97,10 @@ class AssistantAttachmentCleanup:
             manifest = self._manifest(data.get("transcript_manifest", {}))
             self._retain_manifest(sid, manifest, reached)
             state = data.get("assistant_state", {})
-            hydrated = validated_request_material(sid, document["schema_version"], state, manifest, self._store)
+            hydrated = validated_request_material(sid, state, manifest, self._store)
             if state.get("request_archives"):
                 self._retain_values(sid, hydrated, reached)
-            self._retain_values(sid, data, reached)
-            original = parse_json_bytes(raw)
-            original_data = original.get("data", original)
-            if isinstance(original_data, dict) and "transcript_manifest" in original_data:
-                self._retain_manifest(sid, self._manifest(original_data["transcript_manifest"]), reached)
-            self._retain_values(sid, original, reached)
+            self._retain_values(sid, document, reached)
         for sid, manifest in retained_manifests:
             if not isinstance(manifest, TranscriptManifest):
                 raise TypeError("retained manifests must be typed TranscriptManifest values")
@@ -193,13 +188,10 @@ class AssistantAttachmentCleanup:
         if expected_digest and hashlib.sha256(raw).hexdigest() != expected_digest:
             raise BackupVerificationError("Session backup/retained payload checksum does not match its identity")
         reference = SessionRef(SessionId(sid))
-        version = version_of(document)
-        supported = supported_versions(reference.kind)
-        if version > max(supported):
-            raise BackupVerificationError("future Session formats prevent proving attachment reachability")
-        migrated = document if version in supported else migrate_to_current(document, reference).document
-        validate_v2(migrated, reference)
-        return sid, migrated, raw
+        if version_of(document) != SESSION_SCHEMA_VERSION:
+            raise BackupVerificationError("unsupported Session format prevents proving attachment reachability")
+        validate_v2(document, reference)
+        return sid, document, raw
 
     @staticmethod
     def _manifest(data):
@@ -238,7 +230,8 @@ class AssistantAttachmentCleanup:
             versioned = (
                 document["kind"] in {"assistant_request_archive", "assistant_agent_result"}
                 and type(document.get("version")) is int
-                and document["version"] == 1
+                and document["version"]
+                == (REQUEST_ARCHIVE_VERSION if document["kind"] == "assistant_request_archive" else 1)
             )
             context = (
                 document.get("kind") == "assistant_context"

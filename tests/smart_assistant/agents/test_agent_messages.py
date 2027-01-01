@@ -43,12 +43,12 @@ def test_targeted_supplement_when_no_other_item_is_ready(setup, case):
     (request,) = service.requests(service.state(context))
     assert not ready_item_ids(request)
     run = "other" if case == "foreign" else task.run_id
-    text = f"补充调查 {run}\n前文用词参考"
+    text = "前文用词参考"
     service.accept_input(context, text, command_id="more", selection={})
     batch = service.prepare_batch(context)
     messages = routing_messages(batch, (request,), messaging_enabled=service.agent_runtime.messaging_enabled)
-    target = json.loads(messages[-1]["content"])["inputs"][0].get("continue_request_id")
-    assert target == ("request" if case in {"ok", "stopped"} else None)
+    target = json.loads(messages[-1]["content"])["requests"][0]["investigations"][0]
+    assert ("supplement" in target["actions"]) == (case != "disabled")
     if case == "stopped":
         task.cancel()
     admission = service.scheduler.acquire_routing(context.session_id, "view")
@@ -62,6 +62,7 @@ def test_targeted_supplement_when_no_other_item_is_ready(setup, case):
                 "action": "RESUME",
                 "target_id": "request",
                 "expected_revision": 1,
+                "investigation": {"action": "supplement", "run_id": run, "version": target["version"]},
             }
         ],
     }
@@ -92,17 +93,19 @@ def test_targeted_supplement_when_no_other_item_is_ready(setup, case):
         ]
     else:
         assert not state.get("agent_messages")
-        if case == "disabled":
+        if case == "foreign":
             assert not deliveries
+            assert json.loads(receipt["content"])["receipts"][0]["status"] == "clarified"
         else:
             assert deliveries[0]["status"] == "undelivered"
+            assert deliveries[0]["goal"] == "investigate"
 
 
 @pytest.fixture
 def case(setup):
     service, context, gate, _, manager = setup
     one, two = _reserve(setup, "one"), _reserve(setup, "two")
-    _admit(setup, {"one": one, "two": two})
+    _admit(setup, {"one": one, "two": two}, goals={"one": "术语检查", "two": "语气检查"})
     service.scheduler.release(gate.admission)
     service.agent_runtime = SimpleNamespace(
         tasks=manager.runtime, messaging_enabled=True, enabled=True, authorized=lambda *a: True
@@ -121,6 +124,7 @@ def case(setup):
         "directives": [
             {
                 "local_id": "d1",
+                "investigation": {"action": "supplement", "run_id": one.run_id, "version": -1},
                 "message_id": "more",
                 "span": [0, 5],
                 "action": "RESUME",
@@ -150,7 +154,7 @@ def case(setup):
     ).admission
     assert admission.ready_item_ids == ("reply",)
     original = request.source_message_ids[0]
-    assert message_sources(request, state) == [original, "more"]
+    assert message_sources(request, state) == ["more"]
 
     def send(identity="send", source="more", *, target=one.run_id, cancelled=None, **extra):
         arguments = {"run_id": target, "source_message_id": source, **extra}
@@ -164,7 +168,7 @@ def case(setup):
         }
         return run_control_call(service, context, admission, parsed, parent, cancelled=cancelled)
 
-    task = AgentTask("investigate", ("write",), ("read_entries",))
+    task = AgentTask("术语检查", ("write",), ("read_entries",))
     run = AgentRun("request", 1, "one", one.run_id, task, frozenset(task.tools))
     sibling = replace(run, dispatch_id="two", run_id=two.run_id)
     try:
@@ -178,6 +182,7 @@ def case(setup):
             state=lambda: service.state(context),
             inbox=AgentInbox(service, context, run),
             sibling=AgentInbox(service, context, sibling),
+            sibling_id=sibling.run_id,
             usage=AgentUsage(service, context, run),
         )
     finally:
@@ -190,11 +195,11 @@ def test_same_receipt_and_distinct_call_ids_do_not_duplicate_or_cross_runs(case)
     assert not receipt["is_error"]
     assert case.send() == receipt
     assert json.loads(case.send("retry")["content"])["sequence"] == 1
-    assert json.loads(case.send("next", case.original)["content"])["sequence"] == 2
+    assert case.send("next", case.original)["is_error"]
+    assert case.send("wrong", target=case.sibling_id)["is_error"]
     assert case.sibling.pending() == []
     assert case.inbox.pending() == [
         {"source_message_id": "more", "excerpts": ["术语参考。"]},
-        {"source_message_id": case.original, "excerpts": ["write"]},
     ]
     assert not case.inbox.close_if_empty()
     assert "术语参考" not in str(case.state()["agent_messages"])
@@ -252,7 +257,7 @@ def test_revision_invalidates_previous_supplements(case):
     case.service.command(case.context, "request", "amend", 1, source_message_id="more", goal="new goal")
     state = case.state()
     request = case.service.requests(state)[0]
-    assert message_sources(request, state) == ["more"]
+    assert message_sources(request, state) == []
     with pytest.raises(RequestError):
         case.inbox.pending()
     assert case.send("later")["is_error"]
@@ -330,7 +335,7 @@ def test_during_finish_new_material_wins_one_safe_point_and_is_charged_once(case
     )
     assert result.status == "completed", result.gaps
     assert len(seen) == 3
-    assert all(t["goal"] == "investigate" and t["previous_result"]["run_id"] == "prior" for t in seen)
+    assert all(t["goal"] == "术语检查" and t["previous_result"]["run_id"] == "prior" for t in seen)
     assert [t.get("supplements") for t in seen] == [
         None,
         None,

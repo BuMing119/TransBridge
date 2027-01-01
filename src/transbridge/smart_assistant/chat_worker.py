@@ -2,6 +2,9 @@
 import logging
 import time
 
+from transbridge.application.assistant_feedback import Failure, classify_failure
+from transbridge.application.assistant_requests.local_history import TurnTrace
+from transbridge.application.security.diagnostic_logging import protect_client_credentials
 from transbridge.smart_assistant.llm_turn_runner import TurnCancelled, run_turn
 from transbridge.smart_assistant.workers.async_worker import AsyncWorker
 
@@ -25,6 +28,8 @@ class ChatWorker(AsyncWorker):
         self._max_tokens = max_tokens
         self._tools = tools
         self._purpose = purpose
+        self.failure = Failure.UNKNOWN
+        self.trace = TurnTrace()
 
     def run(self) -> None:
         try:
@@ -44,16 +49,19 @@ class ChatWorker(AsyncWorker):
                     chunk_buffer.clear()
                     last_chunk_time = now
 
-            finished_value = run_turn(
-                self._client,
-                self._messages,
-                max_tokens=self._max_tokens,
-                tools=self._tools,
-                purpose=self._purpose,
-                cancelled=self.is_cancelled,
-                on_chunk=_chunk_cb,
-                on_usage=self.on_usage,
-            )
+            if self.trace.group is not None:
+                protect_client_credentials(self._client, self.trace.group.protect_credentials)
+            with self.trace.bind(phase="model"):
+                finished_value = run_turn(
+                    self._client,
+                    self._messages,
+                    max_tokens=self._max_tokens,
+                    tools=self._tools,
+                    purpose=self._purpose,
+                    cancelled=self.is_cancelled,
+                    on_chunk=_chunk_cb,
+                    on_usage=self.on_usage,
+                )
             # Flush remaining buffered chunks at end of stream
             if chunk_buffer and self.on_chunk:
                 self.on_chunk("".join(chunk_buffer))
@@ -72,11 +80,14 @@ class ChatWorker(AsyncWorker):
                 if self.on_finished:
                     self.on_finished(finished_value)
         except TurnCancelled:
+            self.trace.event("turn_cancelled")
             return
         except Exception as exc:
+            self.trace.event("turn_cancelled" if self.is_cancelled() else "turn_failed", error=type(exc).__name__)
             if not self._cancelled.is_set() and self.on_error:
                 from transbridge.application.security import diagnostic_exception_text
 
+                self.failure = classify_failure(exc)
                 self.on_error(diagnostic_exception_text(exc))
 
     def cancel(self) -> None:

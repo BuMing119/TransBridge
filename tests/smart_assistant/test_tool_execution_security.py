@@ -418,5 +418,4 @@ def test_detached_read_retry_defers_conversation_and_ui_finalization() -> None:
     assert calls == [{"value": 1}, {"value": 2}]
     assert len(conversation.tool_results) == 1
     assert conversation.tool_results[0]["tool_call_id"] == "call-detached"
-    assert messages[0].startswith("[重试 2/4]")
-    assert messages[1].startswith("[OK]")
+    assert messages == []

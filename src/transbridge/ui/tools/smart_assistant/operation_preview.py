@@ -13,7 +13,7 @@ from transbridge.application.security import project_business_data
 from transbridge.converter.translation_entry import STAGE_LABELS
 from transbridge.smart_assistant.tool_registry import ToolRegistry
 
-from .change_preview_view import ChangeReviewView
+from .change_preview_view import ChangeReviewView, entry_label
 
 
 def _shorten(text):
@@ -23,7 +23,7 @@ def _shorten(text):
 def operation_name(step: dict) -> str:
     name = str(step.get("tool", "?"))
     spec = ToolRegistry.get(name)
-    return spec.display_name if spec is not None else name
+    return spec.display_name if spec is not None and spec.display_name != name else "操作"
 
 
 def operation_summary(step: dict, preview=None) -> str:
@@ -40,19 +40,20 @@ def operation_summary(step: dict, preview=None) -> str:
     elif isinstance(args.get("entry_ids"), list):
         parts.append(f"目标：{len(args['entry_ids'])} 条词条")
     elif args.get("entry_id"):
-        parts.append(f"目标词条：{args['entry_id']}")
+        parts.append(f"目标词条：{entry_label(str(args['entry_id']))}")
     elif args.get("scope"):
         scopes = {"all": "全部符合条件的词条", "passed": "已通过词条", "has_issues": "有问题的词条"}
         scope = args["scope"]
-        parts.append(f"范围：{scopes.get(scope, scope) if isinstance(scope, str) else scope}（数量待执行时确定）")
+        label = scopes.get(scope) if isinstance(scope, str) else None
+        parts.append(f"范围：{label or '请核对操作详情'}（数量待执行时确定）")
     elif step.get("tool") in {"start_translation", "start_polish"}:
         parts.append("范围：请求保存的默认处理范围（数量待执行时确定）")
     elif args.get("task_id"):
-        parts.append(f"目标任务：{args['task_id']}")
+        parts.append("范围：本次请求中指定的一项任务")
     elif args.get("all_tasks"):
         parts.append("范围：本请求范围内的全部任务")
     elif args.get("project_id"):
-        parts.append(f"目标项目：{args['project_id']}")
+        parts.append("请在操作详情中核对目标工程")
     if step.get("tool") in FILE_IMPORT_TOOLS:
         if args.get("action", "create_slot") == "append":
             behavior = "替换已有译文" if args.get("replace_existing") else "保留已有译文"

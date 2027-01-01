@@ -5,6 +5,7 @@ from copy import deepcopy
 import logging
 
 from PyQt6 import sip
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QFrame, QLabel, QPushButton, QVBoxLayout
 
 from transbridge.application.assistant_requests.models import RequestError
@@ -48,6 +49,7 @@ class AssistantSourceInputBinding:
         names = [slots[key].label for key in intent.get("missing_source_keys", ()) if key in slots]
         missing_label = "、".join(names) if names else "对应来源输入"
         label = QLabel(f"本次操作需要补充：{missing_label}。查看清单后可批量补充，再确认执行范围。", card)
+        label.setTextFormat(Qt.TextFormat.PlainText)
         label.setWordWrap(True)
         layout.addWidget(label)
         button = QPushButton("补充输入并重新准备", card)
@@ -84,7 +86,20 @@ class AssistantSourceInputBinding:
             logger.warning("Assistant source input could not be resumed", exc_info=exc)
             if sip.isdeleted(label) or not self._current(intent, context):
                 return
-            label.setText(f"本次操作尚未继续：{exc}")
+            code = getattr(exc, "code", None)
+            if code in {
+                "SOURCE_INPUT_REPAIR_STALE",
+                "REQUEST_REVISION_CONFLICT",
+                "TURN_LEASE_STALE",
+                "REQUEST_NOT_READY",
+            }:
+                label.setText("原任务已变化，请先核对任务状态和要处理的词条。")
+            elif code == "SOURCE_INPUT_REPAIR_BUSY":
+                label.setText("还有任务正在处理，请稍后再补充输入。")
+            elif code == "CONFIRMATION_STALE":
+                label.setText("原操作正在等待确认，请先处理原来的确认提示。")
+            else:
+                label.setText("未能继续原操作，请核对来源文件和处理范围。")
             button.setEnabled(True)
 
         def validated(_request=None):

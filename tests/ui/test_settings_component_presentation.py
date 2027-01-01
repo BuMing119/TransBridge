@@ -71,8 +71,7 @@ def test_settings_editors_and_environment_credentials_keep_their_roles(layout_ap
     try:
         dialog.resize(720, 480)
         dialog.show()
-        for section in SettingsSection:
-            page = dialog._settings_pages[section]
+        for section, page in dialog._settings_pages.items():
             for field in page.findChildren((QComboBox, QAbstractSpinBox, QLineEdit)):
                 if isinstance(field, QLineEdit) and isinstance(field.parentWidget(), QAbstractSpinBox):
                     continue

@@ -9,12 +9,12 @@ from types import SimpleNamespace
 import pytest
 
 from tests.application.assistant_context.test_history_queries import _request
-from tests.application.assistant_requests.test_request_repository import _proposal
+from tests.application.assistant_requests.test_request_repository import _proposal, _snapshot
 from tests.routing_fixtures import apply_routing_fixture
-from transbridge.application.assistant_context.admission import clear_wait, save_wait
+from transbridge.application.assistant_context.admission import available_requests, clear_wait, save_wait
 from transbridge.application.assistant_context.models import CompactionSummary, PreparationWait
 from transbridge.application.assistant_context.projection import append_context, project_result
-from transbridge.application.assistant_requests.models import RequestItem, UserRequest
+from transbridge.application.assistant_requests.models import ModelBinding, RequestItem, UserRequest
 from transbridge.config.llm import LLMConfig
 from transbridge.config.paratranz_credentials import UnavailableCredentialStore
 from transbridge.config.repository import ConfigRepository
@@ -105,6 +105,49 @@ def test_independent_followup_receives_authorized_parent_decision_context(compos
     assert "DECISION-ALPHA" in str(messages)
     after = service.state(context)
     assert after["requests"] == state["requests"]
+
+
+def test_other_account_cannot_resume_a_wait_or_replace_its_pending_summary(composed):
+    services, service, context = composed
+    for label in ("one", "two"):
+        service.accept_input(
+            context, f"source-{label}", selection={}, model_binding=ModelBinding(label, 1, label, f"account-{label}")
+        )
+        batch = service.prepare_batch(context)
+        state = apply_routing_fixture(service, context, batch.batch_id, _proposal(batch))
+        history = list(_snapshot(services, context).backend_messages())
+        history.append({"role": "assistant", "message_id": label, "content": f"private-{label}"})
+        service.save_history(context, history, request_id=state["requests"][-1]["request_id"])
+    first, second = service.requests(state)
+    _, admission = _admit(service, context, first.request_id)
+    runtime = ContextRuntime(service, context, admission, client=object(), config=LLMConfig())
+    prepared = RequestModelInput((), (), ContextBudget(), request=first)
+    messages, _ = runtime.prepare(prepared)
+    assert "private-one" in str(messages) and "private-two" not in str(messages)
+    head = service.state(context)["context_heads"][first.request_id]
+    committed = runtime.store.read(context.session_id, first.request_id, first.scope, head)
+    partial = replace(
+        committed.epoch,
+        epoch_id="pending-one",
+        summaries=(CompactionSummary("summary", "PROGRESS-ONE", ("one",)),),
+        items=tuple(i for i in committed.epoch.items if i.item_id != "one"),
+        reason="compaction",
+    )
+    save_wait(
+        service,
+        context,
+        admission,
+        PreparationWait("COMPACTION_CALL_LIMIT", "continue explicitly"),
+        config_digest=runtime.config_digest,
+        pending=runtime.store.stage(partial, committed),
+    )
+    history = list(_snapshot(services, context).backend_messages())
+    history.append({"role": "assistant", "message_id": "extra", "content": "private-two-extra"})
+    service.save_history(context, history, request_id=second.request_id)
+    assert available_requests(service.state(context), (first,), "another-config") == ()
+    clear_wait(service, context, first.request_id)
+    messages, _ = runtime.prepare(prepared)
+    assert "PROGRESS-ONE" in str(messages) and "private-two" not in str(messages)
 
 
 def test_an_unpublished_stage_cannot_replace_a_committed_head(tmp_path):

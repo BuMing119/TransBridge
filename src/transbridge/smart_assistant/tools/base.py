@@ -123,6 +123,7 @@ def execute_with_guardrails(
             lambda current_args, context: execute_with_guardrails(
                 spec, current_args, context, middlewares, tool_name=tool_name
             ),
+            tool_schema=getattr(spec, "parameters", None),
         )
     guards = middlewares if middlewares is not None else _build_guard_chain()
     if guards is None:
@@ -161,7 +162,10 @@ def execute_with_guardrails(
     elif getattr(ctx, "assistant_effect_id", "") or getattr(ctx, "assistant_required", False):
         return ToolResult.fail("请求执行许可缺失", error_category="permission", error_code="TURN_LEASE_STALE")
     # 2. 执行
+    from transbridge.smart_assistant.tool_logging import executing
+
     try:
+        executing(resolved_tool_name, step["args"], getattr(handle, "effect_id", ""))
         raw_result = spec.execute(step.get("args", args), ctx)
     except Exception as error:
         if gate is not None and handle is not None:

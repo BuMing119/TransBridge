@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import replace
 from enum import StrEnum
+import logging
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, pyqtSignal
@@ -34,6 +35,8 @@ from .settings.center_layout import build_settings_center
 from .settings.draft import SettingsConfigDraft
 from .settings.sections import SettingsSection
 from .settings.theme_draft import ThemeOption, UiSettingsDraft, theme_options
+
+logger = logging.getLogger(__name__)
 
 
 class PersistFailureChoice(StrEnum):
@@ -67,6 +70,7 @@ class SettingsDialog(QDialog):
         text_encoding_defaults: TextEncodingDefaults | None = None,
         storage_blocker: Callable[[], str] | None = None,
         app_context: object | None = None,
+        section_warning: str = "",
     ) -> None:
         super().__init__(parent)
         configure_dialog(self)
@@ -90,6 +94,7 @@ class SettingsDialog(QDialog):
         )
         self._disposed = False
         self._last_notice = ""
+        self._preview_error = False
         self._theme_options = theme_options(() if registry is None else registry.themes, self._theme_service.snapshot)
         self._state = self._initial_state()
         self.setWindowTitle(self._tr("通用设置"))
@@ -100,6 +105,8 @@ class SettingsDialog(QDialog):
         self._build_ui()
         self._sync_controls()
         self._refresh_preview()
+        if section_warning:
+            self._show_notice(section_warning, error=True)
         self._theme_service.theme_changed.connect(self._on_active_theme_changed)
 
     @property
@@ -149,7 +156,6 @@ class SettingsDialog(QDialog):
         preference = self._state.draft_preference
         candidate = self._preview_candidate(preference)
         if not self._state.matches_preview(candidate):
-            self._show_notice(self._tr("所选主题当前不可用，请选择其他主题。"), error=True)
             return False
 
         for page in self._settings_pages.values():
@@ -162,13 +168,14 @@ class SettingsDialog(QDialog):
             return False
 
         previous_active = self._active_preference()
-        results_page = self._settings_pages[SettingsSection.TASK_RESULTS]
+        results_page = self._settings_pages.get(SettingsSection.TASK_RESULTS)
         save_results = getattr(results_page, "save", None)
         if callable(save_results):
             try:
                 save_results()
-            except Exception as exc:
-                self._show_notice(f"无法保存冲突处理设置：{exc}。请重试。", error=True)
+            except Exception:
+                logger.exception("Could not save result conflict preferences")
+                self._show_notice(self._tr("无法保存冲突处理设置。请检查存储空间和写入权限后重试。"), error=True)
                 return False
         if not self._save_text_encodings():
             return False
@@ -176,19 +183,13 @@ class SettingsDialog(QDialog):
             return False
         result = self._theme_service.set_preference(preference, persist=True)
         if result.status is ThemeApplyStatus.FAILED:
-            message = _safe_apply_message(result, self._gettext)
-            if self._config_draft.has_llm or self._config_draft.has_paratranz:
-                message = self._tr("服务设置已保存，但主题无法应用；当前主题保持不变。")
-            self._show_notice(message, error=True)
+            self._theme_failure(self._tr("无法应用所选主题。"), services_saved=True)
             return False
         if result.status is ThemeApplyStatus.FALLBACK and (
             result.snapshot is None or result.snapshot.theme_id != preference.theme_id
         ):
             self._compensate_fallback(previous_active)
-            message = self._tr("所选主题已不可用，当前设置保持不变。")
-            if self._config_draft.has_llm or self._config_draft.has_paratranz:
-                message = self._tr("服务设置已保存，但所选主题已不可用；当前主题保持不变。")
-            self._show_notice(message, error=True)
+            self._theme_failure(self._tr("所选主题当前不可用，请选择其他主题。"), services_saved=True)
             return False
 
         if result.persisted:
@@ -205,7 +206,7 @@ class SettingsDialog(QDialog):
 
         restored = self._theme_service.set_preference(self._state.persisted_preference, persist=False)
         if restored.status is ThemeApplyStatus.FAILED:
-            self._show_notice(self._tr("无法恢复已保存主题；当前会话继续使用刚才的主题。"), error=True)
+            self._theme_failure(self._tr("无法恢复已保存的主题。"))
             return False
         self._state = replace(
             self._state,
@@ -219,8 +220,9 @@ class SettingsDialog(QDialog):
     def _save_text_encodings(self) -> bool:
         try:
             self._settings_pages[SettingsSection.TEXT_ENCODING].save()
-        except (OSError, RuntimeError, ValueError) as exc:
-            self._show_notice(f"无法保存默认文本编码：{exc}。请重试。", error=True)
+        except (OSError, RuntimeError, ValueError):
+            logger.exception("Could not save text encoding defaults")
+            self._show_notice(self._tr("无法保存默认文本编码。请检查编码设置和写入权限。"), error=True)
             return False
         return True
 
@@ -231,8 +233,9 @@ class SettingsDialog(QDialog):
             return True
         try:
             save()
-        except (OSError, RuntimeError, TypeError, ValueError) as exc:
-            self._show_notice(f"无法保存翻译词典设置：{exc}。请重试。", error=True)
+        except (OSError, RuntimeError, TypeError, ValueError):
+            logger.exception("Could not save dictionary preferences")
+            self._show_notice(self._tr("无法保存翻译词典设置。请检查写入权限后重试。"), error=True)
             return False
         return True
 
@@ -257,7 +260,7 @@ class SettingsDialog(QDialog):
             self._last_notice = self._tr("无法读取已保存设置；当前会话主题仍可正常使用。")
         draft = UiSettingsDraft.initial(persisted, active, self._theme_options)
         if draft.dirty and not self._last_notice:
-            self._last_notice = self._tr("已保存的主题当前不可用，正在使用安全回退主题。")
+            self._theme_failure(self._tr("已保存的主题当前不可用。"))
         return draft
 
     def _build_ui(self) -> None:
@@ -285,12 +288,16 @@ class SettingsDialog(QDialog):
 
     def _refresh_preview(self) -> None:
         snapshot = self._preview_candidate(self._state.draft_preference)
-        if snapshot is None:
-            return
         self._state = replace(self._state, preview_snapshot=snapshot)
+        if snapshot is None:
+            snapshot = self._theme_service.snapshot()
+            suffix = self._tr("（当前主题）")
+        else:
+            if self._preview_error:
+                self._show_notice("")
+            suffix = self._tr("（系统）") if self._state.draft_preference.mode is ThemeMode.SYSTEM else ""
         self._preview.show_snapshot(snapshot)
         mode_text = self._tr("深色") if snapshot.effective_scheme.value == "dark" else self._tr("浅色")
-        suffix = self._tr("（系统）") if self._state.draft_preference.mode is ThemeMode.SYSTEM else ""
         self._effective_scheme.setText(f"{mode_text}{suffix}")
         update_accessible_state(self._effective_scheme, f"{mode_text}{suffix}")
 
@@ -298,25 +305,35 @@ class SettingsDialog(QDialog):
         try:
             snapshot = self._theme_service.preview(preference)
         except Exception:
-            self._show_notice(self._tr("无法生成所选主题的预览。"), error=True)
+            logger.exception("Could not preview selected theme")
+            self._theme_failure(self._tr("无法生成所选主题的预览。"))
+            self._preview_error = True
             return None
         if snapshot.theme_id != preference.theme_id:
-            self._show_notice(self._tr("所选主题当前不可用，预览已使用安全回退主题。"), error=True)
+            logger.warning("Theme preview fell back from %s to %s", preference.theme_id, snapshot.theme_id)
+            self._theme_failure(self._tr("所选主题当前不可用，请选择其他主题。"))
+            self._preview_error = True
+            return None
         return snapshot
+
+    def _theme_failure(self, reason: str, *, services_saved: bool = False) -> None:
+        current = self._theme_service.snapshot()
+        name = next((item.display_name for item in self._theme_options if item.theme_id == current.theme_id), "")
+        scheme = self._tr("深色") if current.effective_scheme.value == "dark" else self._tr("浅色")
+        status = self._tr("当前使用{name}（{scheme}）。").format(name=name or self._tr("默认主题"), scheme=scheme)
+        if services_saved and (self._config_draft.has_llm or self._config_draft.has_paratranz):
+            reason = self._tr("服务设置已保存。") + reason
+        self._show_notice(reason + status, error=True)
 
     def _on_mode_changed(self, _index: int) -> None:
         mode = self._mode_combo.currentData()
         if isinstance(mode, ThemeMode):
-            self._state = self._state.select(ThemePreference(mode, self._state.draft_preference.theme_id))
-            self._refresh_preview()
-            self._sync_controls()
+            self.set_draft(ThemePreference(mode, self._state.draft_preference.theme_id))
 
     def _on_theme_changed(self, _index: int) -> None:
         theme_id = self._theme_combo.currentData()
         if isinstance(theme_id, str) and theme_id:
-            self._state = self._state.select(ThemePreference(self._state.draft_preference.mode, theme_id))
-            self._refresh_preview()
-            self._sync_controls()
+            self.set_draft(ThemePreference(self._state.draft_preference.mode, theme_id))
 
     def _on_active_theme_changed(self, _revision: int, _snapshot: ThemeSnapshot) -> None:
         if self._disposed:
@@ -337,7 +354,7 @@ class SettingsDialog(QDialog):
             try:
                 self._preferences.save_theme_preference(persisted.mode, persisted.theme_id)
             except Exception:
-                pass
+                logger.exception("Could not restore persisted theme preference after fallback")
 
     def _ask_persist_failure(self, _result: ThemeApplyResult) -> PersistFailureChoice:
         box = QMessageBox(self)
@@ -352,6 +369,7 @@ class SettingsDialog(QDialog):
         )
 
     def _show_notice(self, message: str, *, error: bool = False) -> None:
+        self._preview_error = False
         self._last_notice = message
         if hasattr(self, "_feedback"):
             self._feedback.setText(message)
@@ -385,16 +403,6 @@ class SettingsDialog(QDialog):
             previous = combo.blockSignals(True)
             combo.setCurrentIndex(index)
             combo.blockSignals(previous)
-
-
-def _safe_apply_message(result: ThemeApplyResult, gettext: Callable[[str], str] | None = None) -> str:
-    translate = gettext or (lambda value: value)
-    diagnostics = set(result.diagnostics)
-    if "theme_service_closed" in diagnostics or "theme_service_not_started" in diagnostics:
-        return translate("主题服务当前不可用，请重新打开设置后重试。")
-    if "theme_wrong_thread" in diagnostics:
-        return translate("主题只能从主窗口应用，请稍后重试。")
-    return translate("无法应用所选主题；当前主题保持不变。")
 
 
 __all__ = [

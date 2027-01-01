@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 import json
 import logging
 from threading import Lock
@@ -20,6 +21,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
 )
 
+from transbridge.application.assistant_feedback import failure_text
+from transbridge.application.security import SecretRedactor, diagnostic_exception_text
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 from transbridge.ui.foundation.components.review import style_readonly_field, style_review_list
 
@@ -27,16 +30,12 @@ logger = logging.getLogger(__name__)
 
 _OPERATIONS = {
     "input.accepted": "已接收用户输入",
-    "input.routed": "已记录输入归属",
-    "input.updated": "输入处理状态已更新",
-    "routing.prepared": "正在处理请求归属",
-    "routing.applied": "已处理请求归属",
-    "routing.rejected": "请求归属未通过校验",
-    "routing.failed": "请求归属处理失败，等待重试",
-    "routing.cancelled": "已取消处理请求归属",
-    "routing.needs_clarification": "请求归属等待澄清",
-    "routing.paused": "已暂停处理请求归属",
-    "routing.resumed": "已继续处理请求归属",
+    "routing.rejected": "未能接收这条消息，请调整内容后重新发送",
+    "routing.failed": "消息处理失败",
+    "routing.cancelled": "已停止处理消息",
+    "routing.needs_clarification": "请说明要处理哪项任务",
+    "routing.paused": "已暂停处理消息",
+    "routing.resumed": "已继续处理消息",
     "request.created": "已创建请求",
     "request.pause": "已暂停推进",
     "request.resume": "已继续请求",
@@ -44,23 +43,27 @@ _OPERATIONS = {
     "request.cancel": "已请求取消",
     "request.wait": "请求进入等待",
     "request.unblock": "已解除请求等待",
-    "turn.selected": "已选择下一轮处理请求",
-    "turn.failed": "本轮处理失败，已暂停推进",
+    "turn.failed": "处理失败，已暂停",
     "request.reconciled": "用户已核对执行结果",
     "task.pause": "用户已暂停后台任务",
     "task.resume": "用户已恢复后台任务",
-    "task.cancel": "用户已发送后台任务取消信号",
-    "agent.pause": "已请求暂停调查",
-    "agent.resume": "已请求继续调查",
-    "agent.cancel": "已请求停止调查",
+    "task.cancel": "已请求停止后台任务",
+    "agent.pause": "已请求暂停检查",
+    "agent.resume": "已请求继续检查",
+    "agent.cancel": "已请求停止检查",
     "answer.committed": "回答已保存",
     "task.result": "已记录后台任务结果",
-    "recovery.checked": "已核对恢复状态",
     "session.deletion": "已处理会话删除状态",
     "confirmation.changed": "确认状态已更新",
-    "request.updated": "请求状态已更新",
 }
-_ORIGINS = {"user": "用户操作", "model": "模型提案", "runtime": "运行过程", "recovery": "恢复检查"}
+_ORIGINS = {"user": "用户操作", "model": "助手", "runtime": "处理过程", "recovery": "恢复检查"}
+_OUTCOMES = {
+    "completed": "已结束",
+    "failed": "失败",
+    "partial": "部分完成",
+    "cancelled": "已停止",
+    "interrupted": "已中断",
+}
 _STATES = {
     "open": "待完成",
     "stopping": "取消中",
@@ -109,13 +112,41 @@ def _state_labels(value):
     return list(dict.fromkeys(labels))
 
 
+def _terminal_title(event):
+    checks = event.get("checks", ())
+    if not checks:
+        before = event.get("before", {}).get("dispatches", {})
+        after = event.get("after", {})
+        checks = [
+            row
+            for key, row in after.get("dispatches", {}).items()
+            if row.get("status") != before.get(key, {}).get("status")
+        ] or [after]
+    return "\n".join(
+        f"{row.get('goal') or '检查'}{_OUTCOMES[row['status']]}" for row in checks if row.get("status") in _OUTCOMES
+    )
+
+
 def format_event(event):
-    title = _OPERATIONS.get(event.get("operation"), "已记录生命周期变化")
+    operation = event.get("operation")
     origin = _ORIGINS.get(event.get("origin"), "状态记录")
+    try:
+        timestamp = datetime.fromisoformat(event.get("timestamp", "")).strftime("%Y-%m-%d %H:%M:%S")
+    except (ValueError, TypeError):
+        timestamp = ""
+    prefix = f"{timestamp} · {origin}\n" if timestamp else f"{origin}\n"
+    if operation == "agent.terminal":
+        title = _terminal_title(event)
+        return prefix + title if title else ""
+    title = _OPERATIONS.get(operation)
+    if not title:
+        return ""
+    if operation in {"turn.failed", "routing.failed"}:
+        return prefix + failure_text(event.get("details", {}).get("failure"), fallback=title)
     before = "、".join(_state_labels(event.get("before", {})))
     after = "、".join(_state_labels(event.get("after", {})))
     change = f"\n{before or '未记录状态'} → {after or '未记录状态'}" if before or after else ""
-    return f"{event.get('timestamp', '')} · {origin}\n{title}{change}"
+    return prefix + title + change
 
 
 class _TimelineReader(QObject):
@@ -170,7 +201,8 @@ class RequestTimelineView(QDialog):
         layout.addWidget(self.status)
         self.events = QListWidget()
         style_review_list(self.events)
-        self.events.setAccessibleName("已保存的生命周期事件")
+        self.events.setAccessibleName("操作记录")
+        self.events.setWordWrap(True)
         self.events.currentRowChanged.connect(self._select)
         layout.addWidget(self.events)
         self.diagnostics = QPushButton("显示所选事件诊断详情")
@@ -217,17 +249,20 @@ class RequestTimelineView(QDialog):
             events = page["events"]
             sequence = page["next_sequence"]
             has_more = page["has_more"]
-        except Exception:
-            logger.exception("Unable to read the saved request timeline")
+        except Exception as exc:
+            logger.warning("Unable to read the saved request timeline: %s", diagnostic_exception_text(exc))
             self.status.setText("无法读取已保存的过程，请重试。已保存的请求状态未改变。")
             self.more.setText("重试读取")
             self.more.setEnabled(True)
             return
-        self._events.extend(events)
         for event in events:
             label = format_event(event)
+            if not label:
+                continue
+            self._events.append(event)
             item = QListWidgetItem(label, self.events)
             item.setToolTip(label)
+            item.setData(Qt.ItemDataRole.AccessibleTextRole, label)
         self._sequence = sequence
         self.more.setText("加载更多" if has_more else "刷新后续记录")
         self.more.setEnabled(True)
@@ -239,9 +274,10 @@ class RequestTimelineView(QDialog):
 
     def _select(self, row):
         self.diagnostics.setEnabled(0 <= row < len(self._events))
-        self.details.setPlainText(
-            json.dumps(self._events[row], ensure_ascii=False, indent=2) if 0 <= row < len(self._events) else ""
-        )
+        event = self._events[row] if 0 <= row < len(self._events) else None
+        if event:
+            event = SecretRedactor(redact_paths=True).redact({k: v for k, v in event.items() if k != "checks"})
+        self.details.setPlainText(json.dumps(event, ensure_ascii=False, indent=2) if event else "")
 
     def _shutdown(self):
         self._closed = True

@@ -98,7 +98,7 @@ def test_bootstrap_accepts_input_and_gui_save_preserves_request_state(tmp_path):
         requests.accept_input(context, "too late", selection={})
 
 
-def test_actual_task_center_buttons_persist_request_waits_and_refuse_paused_request_resume(tmp_path):
+def test_actual_task_center_buttons_persist_request_waits_and_refuse_paused_request_resume(tmp_path, caplog):
     import os
 
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -128,7 +128,8 @@ def test_actual_task_center_buttons_persist_request_waits_and_refuse_paused_requ
         panel.resume_requested.emit(job.run_id, runtime.tasks.get(job, owner).revision)
         app.processEvents()
         assert runtime.tasks.get(job, owner).state == JobState.PAUSED
-        assert "REQUEST_PAUSED" in panel._reason.text()
+        assert f"run={job.run_id} action=resume code=REQUEST_PAUSED" in caplog.text
+        assert panel._reason.text() == "所属请求仍在等待，请先在助手中处理。"
         panel.cancel_requested.emit(job.run_id, runtime.tasks.get(job, owner).revision)
         assert runtime.tasks.get(job, owner).state == JobState.CANCELLING
         runtime.tasks.finish_cancelled(job, owner)

@@ -58,10 +58,23 @@ def test_detached_cancel_notifies_once_without_changing_new_round_context(harnes
     h.binding._on_terminal(status(), False, "用户取消", None)
     h.binding._on_terminal(status(), False, "重复事件", None)
     assert len(h.messages) == len(h.completions) == len(h.saved) == 1
-    assert h.messages[0].startswith("[CANCELLED]")
+    assert h.messages == ["后台任务已取消。"]
     assert h.completions[0][1]["status"] == "cancelled"
     assert h.observations == []
     assert h.saved[0] == tuple(h.completions)
+
+
+@pytest.mark.parametrize("terminal", ["completed", "failed"])
+def test_terminal_feedback_omits_internal_identifiers_and_errors_without_losing_counts(harness, terminal):
+    h = harness
+    h.model.awaited = True
+    h.model.status = status(state=terminal)
+    h.binding._on_terminal(h.model.status, terminal == "completed", "HTTP_ERROR: detail", {"success_count": 3})
+    (message,) = h.messages
+    assert h.observations == [("start_translation", message)]
+    assert not any(token in message for token in ("[OK]", "[FAIL]", "HTTP_ERROR", "task-1", "run-1"))
+    assert ("成功 3" if terminal == "completed" else "任务中心") in message
+    assert h.completions[0][0] == "task-1" and h.completions[0][2] == "run-1"
 
 
 def test_actively_awaited_completion_adds_observation_before_resume(harness):

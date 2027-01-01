@@ -11,6 +11,7 @@ from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import QLabel, QPushButton, QScrollArea, QTextEdit, QVBoxLayout, QWidget
 
 from transbridge.application.assistant_requests.attachments import display_user_content, encode_user_content
+from transbridge.application.security import diagnostic_exception_text
 from transbridge.smart_assistant.conversation_manager import ConversationManager
 
 from .chat_composition import initialize_message_area, initialize_runtime
@@ -29,6 +30,7 @@ from .submission_binding import SubmissionBinding
 from .task_binding import TaskBinding
 from .theme_support import SmartAssistantTheme
 from .tool_card import BatchToolCard, ToolCard
+from .upload_binding import AttachmentNotice
 
 logger = logging.getLogger(__name__)
 
@@ -182,6 +184,8 @@ class ChatWidget(QWidget):
             assert self._main_layout is not None
             assert self._input_view is not None
             self._input_view.build_editor(self._main_layout, self)
+            if self._request_binding is not None:
+                self._input_view.add_model_selector(self._request_binding.models)
             self._input = self._input_view.input
             self.setFocusProxy(self._input)
             self._send_btn = self._input_view.send_button
@@ -343,9 +347,11 @@ class ChatWidget(QWidget):
         封装了完整发送流程：添加用户气泡 → 写入对话历史 → 触发 LLM 轮次。
         与 _on_send() 不同，此方法直接接受文本参数，不依赖 _input 控件状态。
         """
-        availability = self._navigation.get("refresh_service_availability") or self._navigation.get(
-            "service_availability"
-        )
+        availability = self._navigation.get("service_availability")
+        if self._request_binding is None:
+            availability = self._navigation.get("refresh_service_availability") or availability
+        elif self._request_binding.models.has_selection:
+            availability = None
         if availability is not None:
             state = availability()
             if not state.ready:
@@ -353,8 +359,12 @@ class ChatWidget(QWidget):
                 return False
         try:
             attachments = self._upload_binding.snapshot()
+        except AttachmentNotice as notice:
+            self.add_system_message(str(notice))
+            return False
         except ValueError as error:
-            self.add_system_message(str(error))
+            logger.warning("Cannot prepare attachment snapshot: %s", diagnostic_exception_text(error))
+            self.add_system_message("参考文件尚未准备好，请核对附件后重新发送。")
             return False
         if self._request_binding is not None:
             return self._request_binding.submit(text, attachments=attachments, skill_context=skill_context)
@@ -418,17 +428,11 @@ class ChatWidget(QWidget):
             return None
         return self._confirmation_view.add_batch_tool_card(steps)
 
-    def _offer_retry_button(self) -> None:
-        """创建重试按钮并添加到消息区。"""
-        if self._retry_btn is not None:
-            if self._message_list is not None:
-                self._message_list.remove(self._retry_btn)
-        retry_btn = QPushButton("重试")
-        retry_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        retry_btn.clicked.connect(lambda: invoke_when_ready(self, "重试", self._orchestrator.retry))
+    def offer_retry(self, message: str, action=None) -> None:
+        """Attach the single-use action to its own notice."""
         if self._message_list is not None:
-            self._message_list.add_widget(retry_btn)
-        self._retry_btn = retry_btn
+            retry = action or self._orchestrator.retry
+            self._retry_btn = self._message_list.add_retry(message, retry)
 
     # ── ReAct 模式 ───────────────────────────────────────────
 
@@ -552,6 +556,7 @@ class ChatWidget(QWidget):
         self._session_binding.load(data)
         if self._request_binding is not None:
             self._request_binding.load(data)
+            self._request_binding.models.load(data)
 
     def load_history(self, messages: list[dict]) -> None:
         """渲染历史消息列表为 MessageBubble。若 UI 尚未就绪则延迟重试。"""

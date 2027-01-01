@@ -11,6 +11,7 @@ import tempfile
 
 import pytest
 
+from transbridge.persistence.v2 import SESSION_SCHEMA_VERSION, SessionId
 from transbridge.smart_assistant.conversation_manager import ConversationManager
 from transbridge.smart_assistant.session_manager import SessionManager
 
@@ -40,11 +41,12 @@ class TestSessionManagerCRUD:
 
     def test_create_session_persists_file(self, mgr, tmp_dir):
         sid = mgr.create_session("持久化测试")
-        path = Path(tmp_dir) / "sessions" / f"{sid}.json"
+        path = Path(tmp_dir) / "standalone-assistant" / "sessions" / f"{SessionId(sid).encoded}.json"
         assert path.exists()
         data = json.loads(path.read_text(encoding="utf-8"))
-        assert data["name"] == "持久化测试"
-        assert data["messages"] == []
+        assert data["schema_version"] == SESSION_SCHEMA_VERSION
+        assert data["data"]["name"] == "持久化测试"
+        assert data["data"]["messages"] == data["data"]["history"] == []
 
     def test_list_sessions_sorted_by_active(self, mgr):
         import time
@@ -71,17 +73,17 @@ class TestSessionManagerCRUD:
         assert data["name"] == "完整测试"
         assert data["project_name"] == "TestProject"
         assert len(data["messages"]) == 2
-        assert data["recovery"] == "degraded"
-        assert data["persistence_format"] == "legacy-messages-only"
-        assert "backend_history_unavailable" in data["degradation_reasons"]
+        assert data["recovery"] == "complete"
+        assert data["backend_history"] == data["messages"]
+        assert data["project_id"] is None
 
-    def test_get_session_updates_last_active(self, mgr):
+    def test_get_session_does_not_change_last_active(self, mgr):
         sid = mgr.create_session("活跃测试")
         old_meta = mgr.list_sessions()[0]
         old_active = old_meta["last_active_at"]
         mgr.get_session(sid)
         new_meta = mgr.list_sessions()[0]
-        assert new_meta["last_active_at"] >= old_active
+        assert new_meta["last_active_at"] == old_active
 
     def test_get_session_nonexistent(self, mgr):
         assert mgr.get_session("nonexistent") is None
@@ -94,7 +96,7 @@ class TestSessionManagerCRUD:
 
     def test_delete_session_removes_file(self, mgr, tmp_dir):
         sid = mgr.create_session("文件删除测试")
-        path = Path(tmp_dir) / "sessions" / f"{sid}.json"
+        path = Path(tmp_dir) / "standalone-assistant" / "sessions" / f"{SessionId(sid).encoded}.json"
         assert path.exists()
         mgr.delete_session(sid)
         assert not path.exists()
@@ -158,44 +160,28 @@ class TestSessionManagerPersistence:
         data = mgr2.get_session(sid)
         assert len(data["messages"]) == 1
 
-    def test_corrupted_json_skipped(self, tmp_dir):
-        # 手动写入损坏文件
-        sessions_dir = Path(tmp_dir) / "sessions"
-        sessions_dir.mkdir(parents=True, exist_ok=True)
-        (sessions_dir / "bad.json").write_text("not valid json{{{", encoding="utf-8")
-        # 正常文件
-        good_data = {
-            "session_id": "good123",
-            "name": "正常会话",
-            "created_at": "2026-01-01T00:00:00",
-            "last_active_at": "2026-01-01T00:00:00",
-            "project_name": "",
-            "message_count": 0,
-            "messages": [],
-        }
-        (sessions_dir / "good123.json").write_text(json.dumps(good_data, ensure_ascii=False), encoding="utf-8")
+    def test_unpublished_message_files_are_ignored_and_preserved(self, tmp_dir):
+        sessions = Path(tmp_dir) / "sessions"
+        sessions.mkdir()
+        original = b'{"session_id":"previous","messages":[{"role":"user","content":"private"}]}'
+        previous = sessions / "previous.json"
+        previous.write_bytes(original)
+        manager = SessionManager(tmp_dir)
+        assert manager.count() == 0
+        assert manager.get_session("previous") is None
+        assert not manager.delete_session("previous")
+        assert not manager.save_session("previous", [])
+        assert not manager.rename_session("previous", "changed")
+        assert previous.read_bytes() == original
 
-        mgr = SessionManager(tmp_dir)
-        # 损坏文件被跳过，正常文件被加载
-        assert mgr.count() == 1
-        assert mgr.list_sessions()[0]["session_id"] == "good123"
-
-    def test_missing_session_id_uses_filename(self, tmp_dir):
-        sessions_dir = Path(tmp_dir) / "sessions"
-        sessions_dir.mkdir(parents=True, exist_ok=True)
-        data = {
-            "name": "无ID会话",
-            "created_at": "",
-            "last_active_at": "",
-            "project_name": "",
-            "message_count": 0,
-            "messages": [],
-        }
-        (sessions_dir / "fallback.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-
-        mgr = SessionManager(tmp_dir)
-        assert mgr.count() == 1
-        assert mgr.list_sessions()[0]["session_id"] == "fallback"
+    def test_damaged_record_does_not_hide_healthy_sessions(self, tmp_dir):
+        manager = SessionManager(tmp_dir)
+        damaged = manager.create_session("Damaged")
+        good = manager.create_session("Good")
+        path = Path(tmp_dir) / "standalone-assistant" / "sessions" / f"{SessionId(damaged).encoded}.json"
+        path.write_bytes(b"{broken")
+        assert [row["session_id"] for row in SessionManager(tmp_dir).list_sessions()] == [good]
+        assert path.read_bytes() == b"{broken"
 
 
 class TestConversationManagerSerialization:

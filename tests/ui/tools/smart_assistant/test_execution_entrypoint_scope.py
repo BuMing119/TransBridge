@@ -11,7 +11,9 @@ from tests.ui.tools.smart_assistant.test_confirmation_lifecycle import _view
 from tests.ui.tools.smart_assistant.test_request_undo_binding import _run, _setup
 from transbridge.application.assistant_requests.models import RequestError
 from transbridge.application.contracts import RequestContext
+from transbridge.ui.tools.smart_assistant.request_binding import RequestBinding
 from transbridge.ui.tools.smart_assistant.request_confirmation_binding import RequestConfirmationBinding
+from transbridge.ui.tools.smart_assistant.request_failure import FailedTurn
 from transbridge.ui.tools.smart_assistant.request_management_binding import RequestManagementBinding
 from transbridge.ui.tools.smart_assistant.routing_recovery_binding import RoutingRecoveryBinding
 
@@ -64,7 +66,8 @@ def _management(*, ready=False):
         refresh=Mock(),
     )
     management = RequestManagementBinding(binding)
-    management._failed_turn = (context, request.request_id)
+    binding._turn_generation = 3
+    management.capture_failed_turn(FailedTurn(context, request.request_id, "turn", 3, request.revision))
     management.sync_inputs = Mock()
     binding.management = management
     return SimpleNamespace(binding=binding, access=access, request=request, jobs=jobs, management=management)
@@ -98,10 +101,12 @@ def test_recovery_intents_wait_without_capturing_the_wrong_selection(monkeypatch
     case.binding.interrupt.assert_not_called()
     case.binding.service.state.assert_not_called()
 
+    target = case.management._failed_turn
     case.access.ready = True
     case.access.continuations[0]()
     if entry == "retry_failed_turn":
-        case.binding.control.assert_called_once_with("request", "resume")
+        case.binding.service.state.assert_not_called()
+        case.binding.control.assert_called_once_with("request", "resume", retry=target)
     elif entry == "reassign":
         assert case.binding.service.reassign.call_args.kwargs["selection"] == {"project_id": "b"}
     else:
@@ -138,7 +143,28 @@ def test_retry_failed_turn_requests_workspace_switch_even_when_view_is_inactive(
     case.binding.control.assert_not_called()
     case.binding._active = True
     case.access.continuations[0]()
-    case.binding.control.assert_called_once_with("request", "resume")
+    case.binding.control.assert_called_once_with("request", "resume", retry=failed_turn)
+
+
+@pytest.mark.parametrize("change", ["new_pause", "terminal", "outcome_unknown"])
+def test_queued_retry_never_resumes_newer_or_unconfirmed_work(change):
+    case = _management(ready=True)
+    binding = case.binding
+    binding.session_loading = SimpleNamespace(preview=False)
+    binding.control = RequestBinding.control.__get__(binding)
+    case.management.retry_failed_turn()
+    binding.service.state.assert_not_called()
+    if change == "new_pause":
+        case.request.revision += 1
+    elif change == "terminal":
+        case.request.terminal = True
+    else:
+        case.request.effects = [SimpleNamespace(status="outcome_unknown")]
+    with pytest.raises(RequestError) as error:
+        case.jobs[0][0]()
+    assert error.value.code == ("OUTCOME_UNKNOWN" if change == "outcome_unknown" else "REQUEST_STATE_CHANGED")
+    binding.service.command.assert_not_called()
+    binding.service.transact.assert_not_called()
 
 
 def test_reassign_does_not_capture_selection_after_workspace_changes_in_dialog(monkeypatch):

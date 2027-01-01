@@ -65,9 +65,8 @@ def test_confirmed_label_scan_and_commit(composed, current_project_factory, monk
             assert release.wait(4), "Qt could not process its heartbeat during label filtering"
         return key(entry)
 
-    def confirm(*_):
+    def show_card(*_):
         confirmations.append(get_ident())
-        return outcome != "deny"
 
     def save(*args, **kwargs):
         writes.append(get_ident())
@@ -81,7 +80,7 @@ def test_confirmed_label_scan_and_commit(composed, current_project_factory, monk
         app,
         Mock(),
         request_context_provider=lambda: context,
-        on_confirm_permission=confirm,
+        on_confirm_permission=lambda *_: pytest.fail("labels were already confirmed"),
         on_tool_result=lambda _, result: delivered.append(result),
     )
     handler._middlewares = [PermissionGuard()]
@@ -90,7 +89,9 @@ def test_confirmed_label_scan_and_commit(composed, current_project_factory, monk
     binding = ReactExecutionBinding(
         parent=parent, handler=handler, controller=lambda: controller, system_message=Mock()
     )
-    controller = SessionController(tool_handler=handler, on_execute_react_async=binding.execute)
+    controller = SessionController(
+        tool_handler=handler, on_execute_react_async=binding.execute, on_present_tool_card=show_card
+    )
     timer = QTimer(parent)
 
     def heartbeat():
@@ -115,11 +116,12 @@ def test_confirmed_label_scan_and_commit(composed, current_project_factory, monk
     try:
         controller.restore_confirmation({"mode": "react", "steps": [step]})
         timer.start(2)
-        assert controller.handle_user_confirmed([step], confirmation_id=controller.pending_confirmation_id)
         assert confirmations == [main]
         if outcome == "deny":
+            controller.handle_user_cancelled(confirmation_id=controller.pending_confirmation_id)
             assert not gate.current_request().effects and not scans and not writes
             return
+        assert controller.handle_user_confirmed([step], confirmation_id=controller.pending_confirmation_id)
 
         def receipt():
             return next((e.receipt for e in gate.current_request().effects if e.receipt.startswith("{")), None)

@@ -9,7 +9,7 @@ from dataclasses import fields, replace
 import json
 from typing import Any
 
-from .models import Evidence, ItemStatus, RequestError, UserRequest, digest
+from .models import Evidence, ItemStatus, RequestError, UserRequest, digest, same_account
 from .recovery import recover_request
 from .reducer import RequestEvent, reduce_request, require_open
 from .routing import RoutingBatch, RoutingResult, RoutingSource, apply_proposal, parse_proposal
@@ -50,6 +50,7 @@ def successor_request(request: UserRequest, source_message_id: str, new_id: str)
         work_round_id=source_message_id,
         related_to=request.request_id,
         evidence=(provenance,),
+        model_binding=request.model_binding,
     )
 
 
@@ -92,7 +93,11 @@ def clarify_directive(
         "expected_revision": target.revision,
     }
     proposal = parse_proposal({"protocol_version": 1, "directives": [corrected]})
-    isolated = RoutingBatch(batch.batch_id, batch.session_id, (source,))
+    creates_work = directive["action"] in ("FOLLOW_UP", "REPLACE")
+    if creates_work and not same_account(target.model_binding, batch.model_binding):
+        raise RequestError("REQUEST_SCOPE_MISMATCH", "所选模型无权读取这个任务，请重新指定检查范围。")
+    binding = batch.model_binding if creates_work else target.model_binding
+    isolated = RoutingBatch(batch.batch_id, batch.session_id, (source,), model_binding=binding)
     result = apply_proposal(tuple(requests), isolated, proposal)
     replacement = result.batch.receipts[0]
     audit = {
@@ -136,6 +141,7 @@ def reassign_unexecuted_item(
     if (
         source.session_id != target.session_id
         or source.scope != target.scope
+        or not same_account(source.model_binding, target.model_binding)
         or source.constraints != target.constraints
     ):
         raise RequestError("REQUEST_SCOPE_MISMATCH", "item correction cannot change execution scope or constraints")
@@ -195,6 +201,10 @@ def recover_session_requests(
                     close_agent_messages(restored, dispatch, dispatch.status)
         recovered.append({**record, **updated.to_dict()})
     restored["requests"] = recovered
+    if restored.get("agent_controls"):
+        from .agent_routing import mark_unconfirmed_controls
+
+        mark_unconfirmed_controls(restored)
     if restored.get("agent_usage"):
         from .agent_usage import recover_agent_usage
 
@@ -262,7 +272,8 @@ def apply_management_command(
             else "needs_clarification",
         )
         by_id = {request.request_id: request for request in result.requests}
-        request_ids = (payload["target_request_id"],)
+        resolved = next(r for r in result.batch.receipts if r.local_id == payload["local_id"])
+        request_ids = (resolved.request_id or payload["target_request_id"],)
     elif kind == "restart":
         old = target(payload["request_id"])
         from uuid import NAMESPACE_URL, uuid5
@@ -295,12 +306,14 @@ def apply_management_command(
     state["requests"] = [request.to_dict() for request in by_id.values()]
     commands[source.message_id] = {"kind": kind, "digest": command_digest, "request_ids": list(request_ids)}
     ingress = state.setdefault("ingress", [])
+    binding = by_id[request_ids[0]].model_binding
     ingress.append({
         "message_id": source.message_id,
         "text": source.text,
         "sequence": len(ingress) + 1,
         "context": deepcopy(context_data),
         "selection": deepcopy(input_selection),
+        "model_binding": binding.to_dict() if binding else None,
         "digest": command_digest,
         "status": "applied",
         "batch_id": batch_id,

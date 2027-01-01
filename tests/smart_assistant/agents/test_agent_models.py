@@ -3,11 +3,14 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
+from dataclasses import replace
 from threading import Event
 
 import pytest
 
 from tests.application.assistant_requests.test_agent_delegation import setup
+from tests.config.preset_support import investigation_presets
+from transbridge.application.assistant_agents.model_choice import ModelMenu
 from transbridge.application.assistant_agents.models import AgentTask
 from transbridge.application.assistant_agents.options import AgentOptionError
 from transbridge.application.assistant_agents.scope import AgentScope
@@ -17,14 +20,104 @@ from transbridge.application.translation.ai_request_budget import AiRequestBudge
 from transbridge.bootstrap.adapters import SystemClock, UuidGenerator
 from transbridge.config.llm import LLMConfig
 from transbridge.infra.limited_llm_client import LimitedLLMClient
-from transbridge.smart_assistant.agents import AgentModels, AgentTemplates
+from transbridge.smart_assistant.agents import AgentModels
 from transbridge.smart_assistant.agents.agent_options import resolve_options
 from transbridge.smart_assistant.agents.agent_runtime import AgentRuntime
+from transbridge.smart_assistant.agents.service_budget import account_budget
 from transbridge.smart_assistant.context_budget import ContextBudget
 
 from .test_agent_loop import Script, call, make_entry, respond
 
 pytest_plugins = ["tests.application.assistant_requests.test_request_repository"]
+
+
+def test_desktop_model_keys_and_explicit_names_must_match_each_task(tmp_path):
+    store = investigation_presets(tmp_path)
+    choices = store.catalog(for_subtasks=True).choices
+    fast, proof = choices
+    menu = ModelMenu.create(choices, proof)
+    first, second = menu.public()["investigation_services"]
+    source = "术语交给快速，语气用精校"
+    assert menu.select(first["key"], source=source, goal="检查术语") == fast
+    assert menu.select(second["key"], source=source, goal="检查人物语气") == proof
+    assert menu.select("", source="检查台词", goal="台词") == proof
+    assert menu.select("", source="用快速检查术语", goal="术语") == fast
+    assert menu.select(first["key"], source="尽量节省用量", goal="术语") == fast
+    assert menu.select(first["key"], source="由你选择合适的模型，尽量节省用量", goal="术语") == fast
+    assert menu.select(second["key"], source="用精校重查", goal="术语", previous_id=fast.preset_id) == proof
+    with pytest.raises(AgentOptionError):
+        menu.select(second["key"], source="重查", goal="术语", previous_id=fast.preset_id)
+    with pytest.raises(AgentOptionError):
+        menu.select(first["key"], source=source, goal="检查语气")
+    with pytest.raises(AgentOptionError):
+        menu.select(first["key"], source=source, goal="检查台词")
+    with pytest.raises(AgentOptionError):
+        menu.select(second["key"], source="术语用私人", goal="术语")
+    for text in ("术语不要用快速", "术语用快速专业版", "术语由私人检查", "术语让私人检查", "术语不用快速"):
+        with pytest.raises(AgentOptionError):
+            menu.select(first["key"], source=text, goal="术语")
+    with pytest.raises(AgentOptionError):
+        menu.select(first["key"], source="术语用快速、语气用精校", goal="语气")
+    with pytest.raises(AgentOptionError):
+        menu.select(first["key"], source="术语检查模型：私人", goal="术语", known_names=("私人",))
+    assert menu.select(second["key"], source="术语用私人、语气用精校", goal="语气") == proof
+    with pytest.raises(AgentOptionError):
+        menu.select(fast.preset_id, source=source, goal="术语")
+    with pytest.raises(AgentOptionError):
+        ModelMenu.create(choices, proof).select(first["key"], source=source, goal="术语")
+    private = store.catalog().choices[-1]
+    with pytest.raises(AgentOptionError):
+        ModelMenu.create(choices, private).select("", source="检查台词", goal="台词")
+    assert ModelMenu.create((fast,), private).select("", source="检查台词", goal="台词") == fast
+
+
+@pytest.mark.parametrize("change", ["delete", "key", "address", "model", "disable", "revoke"])
+def test_service_revalidation_ignores_rename_and_unrelated_edits_but_stops_stale_sends(tmp_path, change):
+    store = investigation_presets(tmp_path)
+    fast, proof = store.catalog(for_subtasks=True).choices
+    models = AgentModels({}, client_factory=lambda config: config)
+    outbound = AiRequestBudget(2)
+    current = models.resolve_preset(store, fast, outbound=outbound)
+    other = models.resolve_preset(store, proof, outbound=outbound)
+    original = store.load().get(fast.preset_id)
+    renamed = store.save(replace(original, name="新名称"), expected_revision=store.load().revision)
+    with current.outbound.acquire():
+        assert current.client_factory().model == original.model
+    if change == "delete":
+        store.delete(fast.preset_id, expected_revision=store.load().revision)
+    else:
+        updates = {
+            "key": {},
+            "address": {"base_url": "https://new.test/v1"},
+            "model": {"model": "new-model"},
+            "disable": {"enabled": False},
+            "revoke": {"allow_subtasks": False},
+        }[change]
+        store.save(
+            replace(renamed, **updates),
+            api_key="new-key" if change in {"key", "address"} else "",
+            expected_revision=store.load().revision,
+        )
+    with pytest.raises(AgentOptionError):
+        current.outbound.acquire()
+    with pytest.raises(AgentOptionError):
+        current.client_factory()
+    assert outbound.snapshot().in_flight == 0
+    other.require_current()
+
+
+def test_presets_share_live_account_limit_across_windows_and_main_agent(tmp_path):
+    store = investigation_presets(tmp_path, shared=True)
+    fast, proof = store.catalog(for_subtasks=True).choices
+    first = AgentModels({}).resolve_preset(store, fast, outbound=AiRequestBudget(2))
+    sibling = AgentModels({}).resolve_preset(store, proof, outbound=AiRequestBudget(2))
+    main = account_budget(None, proof.account_id, 1, lambda: None)
+    with main.acquire(), pytest.raises(TimeoutError):
+        first.outbound.acquire(timeout=0)
+    with first.outbound.acquire(), pytest.raises(TimeoutError):
+        sibling.outbound.acquire(timeout=0)
+    with sibling.outbound.acquire():
+        assert sibling.outbound.snapshot().in_flight == 1
 
 
 def configured(model="configured", *, revision=4, window=16384, cap=1):
@@ -35,7 +128,7 @@ def configured(model="configured", *, revision=4, window=16384, cap=1):
     return cfg
 
 
-def test_model_binding_recomputes_window_and_creates_independent_clients(tmp_path):
+def test_model_binding_recomputes_window_and_creates_independent_clients():
     cfg = configured()
     services = {"review": cfg, "other": configured("other", window=8192)}
     calls = []
@@ -46,8 +139,6 @@ def test_model_binding_recomputes_window_and_creates_independent_clients(tmp_pat
 
     models = AgentModels(services, client_factory=make_client)
     outbound = AiRequestBudget(3)
-    (tmp_path / "proof.toml").write_text('[task]\nservice_id="review"', encoding="utf-8")
-    templates = AgentTemplates(tmp_path)
     tools = ("read_entries",)
 
     def options(**kwargs):
@@ -55,7 +146,6 @@ def test_model_binding_recomputes_window_and_creates_independent_clients(tmp_pat
             AgentTask("read", ("answer",), tools, **kwargs),
             parent=tools,
             available=tools,
-            templates=templates,
             models=models,
             window=ContextBudget(context_window=4096),
             client_factory=lambda: pytest.fail("unexpected fallback"),
@@ -63,8 +153,8 @@ def test_model_binding_recomputes_window_and_creates_independent_clients(tmp_pat
         )
 
     assert models.catalog() == ("other", "review")
-    first = options(template="proof")
-    second = options(template="proof")
+    first = options(service_id="review")
+    second = options(service_id="review")
     other = options(service_id="other")
     assert not calls
     assert first.task.service_id == "review" and first.config_revision == 4
@@ -83,7 +173,7 @@ def test_model_binding_recomputes_window_and_creates_independent_clients(tmp_pat
     with pytest.raises(AgentOptionError):
         first.client_factory()
     other.require_current()
-    assert options(template="proof").config_revision == 5
+    assert options(service_id="review").config_revision == 5
     models.reload({})
     with pytest.raises(AgentOptionError):
         options(service_id="review")
@@ -162,38 +252,13 @@ def test_reloading_service_does_not_reset_live_capacity_or_admit_a_stale_client(
     assert len(script.sent) == 1 and total.snapshot().in_flight == 0
 
 
-def test_template_service_restriction_change_revokes_old_selection(tmp_path):
-    models = AgentModels({"a": configured(), "b": configured("other")})
-    template = tmp_path / "review.toml"
-    template.write_text('[task]\nservice_id="a"', encoding="utf-8")
-    templates = AgentTemplates(tmp_path)
-    tools = ("read_entries",)
-    options = resolve_options(
-        AgentTask("read", ("answer",), tools, template="review"),
-        parent=tools,
-        available=tools,
-        templates=templates,
-        models=models,
-        window=ContextBudget(),
-        client_factory=lambda: pytest.fail("unexpected fallback"),
-        outbound=AiRequestBudget(1),
-    )
-    template.write_text('[task]\nservice_id="b"', encoding="utf-8")
-    templates.reload()
-    with pytest.raises(AgentOptionError, match="服务已变化"):
-        options.require_current()
-
-
 @pytest.mark.parametrize("second_service", ["review", "missing", "tiny"])
-def test_template_batch_freezes_config_without_spending_when_one_model_is_invalid(composed, tmp_path, second_service):
+def test_batch_freezes_config_without_spending_when_one_model_is_invalid(composed, second_service):
     service, context, admission, parent = setup(composed)
     grants = {"query_scoped_entries", "read_entries"}
     for spec in parent["tool_calls"][0]["arguments"]["tasks"]:
-        spec.update(template="proof", service_id="review", tools=sorted(grants))
+        spec.update(service_id="review", tools=sorted(grants))
     parent["tool_calls"][0]["arguments"]["tasks"][1]["service_id"] = second_service
-    (tmp_path / "proof.toml").write_text(
-        '[meta]\nversion="1.1"\n[tools]\nallowed=["read_entries","query_scoped_entries"]', encoding="utf-8"
-    )
     row = make_entry(original="A", translation="甲")
     scope = AgentScope(
         source_id="source", version="v1", keys=(row.identity,), read_batch=lambda keys: [row], current=lambda: True
@@ -215,7 +280,6 @@ def test_template_batch_freezes_config_without_spending_when_one_model_is_invali
         client_factory=lambda: pytest.fail("unexpected fallback"),
         window=ContextBudget(context_window=1),
         outbound=AiRequestBudget(2),
-        templates=AgentTemplates(tmp_path),
         models=AgentModels(
             {"review": configured("fake"), "tiny": configured("other", window=1)}, client_factory=factory
         ),
@@ -248,9 +312,4 @@ def test_template_batch_freezes_config_without_spending_when_one_model_is_invali
     for dispatch in request.dispatches:
         assert dispatch.status == "completed"
         grant = dispatch.delegation
-        assert (grant.template, grant.template_version, grant.service_id, grant.config_revision) == (
-            "proof",
-            "1.1",
-            "review",
-            4,
-        )
+        assert (grant.service_id, grant.config_revision) == ("review", 4)

@@ -13,7 +13,7 @@ from transbridge.application.contracts import JobRef
 from transbridge.application.tasks.models import JobState, OwnerRef
 from transbridge.persistence.v2.ids import ProjectId, SessionId, SessionRef, VariantId, VariantRef
 from transbridge.persistence.v2.models import SchemaEnvelope, SessionDto
-from transbridge.persistence.v2.schema_versions import session_write_version
+from transbridge.persistence.v2.schema_versions import SESSION_SCHEMA_VERSION
 
 
 class RecoveryStatus(StrEnum):
@@ -284,38 +284,25 @@ class SessionSnapshot:
             "assistant_state": self.assistant_data(),
             "transcript_manifest": self.transcript_data(),
         }
-        version = session_write_version(data["assistant_state"])
-        return SessionDto(SchemaEnvelope(version, self.ref.kind, self.ref.identity.value, self.revision, data))
+        return SessionDto(
+            SchemaEnvelope(SESSION_SCHEMA_VERSION, self.ref.kind, self.ref.identity.value, self.revision, data)
+        )
 
     @classmethod
     def from_dto(cls, dto: SessionDto, ref: SessionRef | None = None) -> SessionSnapshot:
         envelope = dto.envelope
+        if envelope.schema_version != SESSION_SCHEMA_VERSION:
+            raise ValueError("Unsupported Session schema version")
         resolved_ref = ref or SessionRef(SessionId(envelope.identity))
         if resolved_ref.identity.value != envelope.identity:
             raise ValueError("Session DTO identity does not match its reference")
         data = envelope.data
         reasons = set(str(value) for value in data.get("degradation_reasons", ()))
-        legacy = data.get("legacy") or {}
-        if isinstance(legacy, dict) and legacy.get("recovery") == "degraded-history-unavailable":
-            reasons.add("backend_history_unavailable")
         project_id = None if data.get("project_id") is None else ProjectId(str(data["project_id"]))
         variant_id = None if data.get("variant_id") is None else VariantId(str(data["variant_id"]))
-        owner_data = data.get("owner")
-        if isinstance(owner_data, dict):
-            owner = _owner_from_dict(owner_data)
-        else:
-            owner = OwnerRef(
-                owner_id=f"session:{resolved_ref.identity.value}",
-                entrypoint="legacy-session",
-                project_id=None if project_id is None else project_id.value,
-                variant_id=None if variant_id is None else variant_id.value,
-                session_id=resolved_ref.identity.value,
-            )
-            reasons.add("owner_scope_missing")
-        history = data.get("history")
-        if "history" not in data or not isinstance(history, list):
-            history = []
-            reasons.add("backend_history_missing")
+        if not isinstance(data.get("owner"), dict):
+            raise ValueError("Session owner is missing or invalid")
+        owner = _owner_from_dict(data["owner"])
         controller_data = data.get("controller")
         if isinstance(controller_data, dict):
             try:
@@ -333,7 +320,7 @@ class SessionSnapshot:
             str(data["name"]),
             owner,
             tuple(data.get("messages", ())),
-            tuple(history),
+            tuple(data["history"]),
             None if data.get("backend_summary") is None else str(data["backend_summary"]),
             controller,
             project_id,
@@ -341,9 +328,9 @@ class SessionSnapshot:
             approvals,
             jobs,
             envelope.revision,
-            str(data.get("created_at") or data.get("legacy", {}).get("created_at") or "unknown"),
-            str(data.get("last_active_at") or data.get("legacy", {}).get("last_active_at") or "unknown"),
-            RecoveryStatus.DEGRADED if reasons else RecoveryStatus.COMPLETE,
+            data["created_at"],
+            data["last_active_at"],
+            RecoveryStatus.DEGRADED if reasons else RecoveryStatus(data.get("recovery", "complete")),
             tuple(reasons),
             data.get("assistant_state"),
             data.get("transcript_manifest"),

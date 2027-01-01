@@ -9,11 +9,16 @@ from PyQt6.QtCore import QObject, Qt, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import QFileDialog
 
 from transbridge.application.assistant_requests.attachments import MAX_ATTACHMENT_CHARACTERS, MAX_ATTACHMENTS
+from transbridge.application.security import diagnostic_exception_text
 from transbridge.smart_assistant.file_parser import FileParser
 
 from .attachment_dialog import AttachmentDialog
 
 logger = logging.getLogger(__name__)
+
+
+class AttachmentNotice(ValueError):
+    """A message written for the composer, separate from a parser's own exceptions."""
 
 
 class UploadBinding(QObject):
@@ -117,15 +122,15 @@ class UploadBinding(QObject):
     def _parse(self, path):
         parser = FileParser.get_parser(path)
         if parser is None:
-            raise ValueError("不支持的文件格式")
+            raise AttachmentNotice("不支持的文件格式，请选择其他格式的文件。")
         size = path.stat().st_size
         if size > self._max_bytes:
-            raise ValueError(f"文件过大 ({size / 1048576:.1f} MB)，上限 {self._max_bytes / 1048576:.0f} MB")
+            raise AttachmentNotice(f"文件过大 ({size / 1048576:.1f} MB)，上限 {self._max_bytes / 1048576:.0f} MB")
         document = parser.parse(path)
         if not document.raw_text.strip():
-            raise ValueError("未提取到可读取的文本；扫描图片需先转换为文字")
+            raise AttachmentNotice("未提取到可读取的文本，请先将扫描图片转换为文字。")
         if len(document.raw_text) > MAX_ATTACHMENT_CHARACTERS:
-            raise ValueError(f"提取文本超过 {MAX_ATTACHMENT_CHARACTERS:,} 字，未添加且未截断，请拆分文件")
+            raise AttachmentNotice(f"提取文本超过 {MAX_ATTACHMENT_CHARACTERS:,} 字，未添加且未截断，请拆分文件")
         return document
 
     def _deliver(self, future, path, generation):
@@ -144,17 +149,18 @@ class UploadBinding(QObject):
             document = future.result()
             count = sum(len(value.raw_text) for value in self.documents.values()) + len(document.raw_text)
             if count > MAX_ATTACHMENT_CHARACTERS:
-                raise ValueError(f"附件文本合计超过 {MAX_ATTACHMENT_CHARACTERS:,} 字，未添加此文件，请拆分发送")
+                raise AttachmentNotice(f"附件文本合计超过 {MAX_ATTACHMENT_CHARACTERS:,} 字，未添加此文件，请拆分发送")
             name, index = path.name, 2
             while name in self.documents:
                 name = f"{path.stem} ({index}){path.suffix}"
                 index += 1
             self.documents[name] = document
             self._used = True
+        except AttachmentNotice as notice:
+            self._notify(f"无法添加参考文件 {path.name}。{notice}")
         except Exception as error:
-            logger.warning("Attachment parsing failed for %s", path.name, exc_info=True)
-            message = str(error).replace(str(path), path.name)
-            self._notify(f"无法添加参考文件 {path.name}：{message}")
+            logger.warning("Attachment parsing failed: %s", diagnostic_exception_text(error))
+            self._notify(f"无法读取参考文件 {path.name}，请检查文件格式和读取权限后重试。")
         self._refresh()
 
     def remove(self, name):
@@ -171,7 +177,7 @@ class UploadBinding(QObject):
 
     def snapshot(self):
         if self.busy:
-            raise ValueError("参考文件仍在提取文本，请等待完成后发送，或清空附件后重试。")
+            raise AttachmentNotice("参考文件仍在提取文本，请等待完成后发送，或清空附件后重试。")
         if not self._used:
             return None
         return tuple(

@@ -27,12 +27,13 @@ def test_tool_result_returns_to_original_card_only(success):
     step = {"tool": "same_tool", "tool_call_id": "call-1", "args": {"entry_id": "a"}}
     card = view.add_tool_card(step)
     card._exec_btn.click()
-    result = ToolResult(success, "已修改" if success else "目标词条不存在")
+    result = ToolResult(success, "RuntimeError: run-internal", data={"updated_count": 2} if success else {})
     view.complete_tool(deepcopy(step), result)
     assert card._exec_btn.text() == "执行中..."
     view.complete_tool(step, result)
     assert card._exec_btn.text() == ("已完成" if success else "执行失败")
-    assert result.message in card._result_label.text()
+    assert ("已更新 2 条" if success else "操作未完成") in card._result_label.text()
+    assert result.message not in card._result_label.toolTip() + card.accessibleDescription()
     view.close()
     parent.close()
 
@@ -49,9 +50,9 @@ def test_late_result_cannot_update_a_new_card_with_the_same_call_id():
     view.complete_tool(first, ToolResult.ok("old result"))
     assert old._exec_btn.text() == "结果待核对"
     assert current._exec_btn.text() == "执行中..."
-    view.complete_tool(second, ToolResult.ok("new result"))
+    view.complete_tool(second, ToolResult.ok("new result", data={"updated_count": 3}))
     assert current._exec_btn.text() == "已完成"
-    assert "new result" in current._result_label.text()
+    assert "已更新 3 条" in current._result_label.text()
     view.close()
     parent.close()
 
@@ -84,8 +85,8 @@ def test_batch_results_remain_separate_for_repeated_tools():
     assert card._exec_btn.text() == "执行中..."
     view.complete_tool(steps[0], ToolResult.ok("a 已更新"))
     assert card._exec_btn.text() == "存在失败"
-    assert "a 已更新" in card._labels[1].text()
-    assert "b 不存在" in card._labels[2].text()
+    assert "操作已完成" in card._labels[1].text()
+    assert "操作未完成" in card._labels[2].text()
     assert "2/2" in card._result_label.text()
     view.close()
     parent.close()
@@ -114,7 +115,7 @@ def test_background_tool_uses_original_invocation_identity(monkeypatch):
     try:
         card._exec_btn.click()
         _until(lambda: card._exec_btn.text() == "已完成")
-        assert "读取完成" in card._result_label.text()
+        assert "操作已完成" in card._result_label.text()
     finally:
         binding.close()
         view.close()
@@ -136,7 +137,7 @@ def test_background_worker_error_is_visible_on_original_card(monkeypatch):
     try:
         card._exec_btn.click()
         _until(lambda: "未收到操作结果" in card._result_label.text())
-        assert "connection closed" in card._result_label.toolTip()
+        assert "connection closed" not in card._result_label.toolTip()
         assert card._exec_btn.text() != "执行中..."
     finally:
         binding.close()
@@ -152,7 +153,9 @@ def test_partial_or_reordered_results_retain_exact_invocation_identity(monkeypat
 
     def execute(steps, *_):
         return tuple(
-            DetachedToolResult(deepcopy(steps[index]), ToolResult.ok(f"result-{index}"), source_step=steps[index])
+            DetachedToolResult(
+                deepcopy(steps[index]), ToolResult.ok(data={"updated_count": index}), source_step=steps[index]
+            )
             for index in returned_indices
         )
 
@@ -163,12 +166,12 @@ def test_partial_or_reordered_results_retain_exact_invocation_identity(monkeypat
     try:
         card._exec_btn.click()
         _until(lambda: len(card._results) == 2)
-        assert "result-1" in card._labels[2].text()
+        assert "已更新 1 条" in card._labels[2].text()
         if 0 in returned_indices:
-            assert "result-0" in card._labels[1].text()
+            assert "已更新 0 条" in card._labels[1].text()
             assert card._exec_btn.text() == "已完成"
         else:
-            assert "未收到此操作的结果" in card._labels[1].text()
+            assert "未收到操作结果" in card._labels[1].text()
             assert card._exec_btn.text() == "请核对结果"
     finally:
         binding.close()
@@ -244,7 +247,7 @@ def test_plan_completion_updates_card_through_engine_binding(monkeypatch, outcom
         card._exec_btn.click()
         engine.on_step_started.call_args.args[0](1, "read")
         _APP.processEvents()
-        assert "执行中" in card._step_items[1].text()
+        assert "正在执行" in card._step_items[1].text()
         if outcome == "failure":
             runtime.start.call_args.kwargs["failed"](RuntimeError("cannot read project"))
         else:
@@ -254,8 +257,9 @@ def test_plan_completion_updates_card_through_engine_binding(monkeypatch, outcom
             runtime.start.call_args.kwargs["finished"]([] if outcome == "missing" else [result])
         _APP.processEvents()
         assert card._exec_btn.text() != "执行中..."
-        expected = {"success": "完成", "failure": "cannot read project", "cancelled": "已取消", "missing": "结果不完整"}
+        expected = {"success": "完成", "failure": "查看操作记录", "cancelled": "已取消", "missing": "结果不完整"}
         assert expected[outcome] in card._progress_label.text()
+        assert "cannot read project" not in card.accessibleDescription()
         assert not card._cancel_btn.isEnabled()
     finally:
         view.close()
@@ -273,4 +277,5 @@ def test_durable_request_completion_updates_its_confirmation_card(environment):
     card._exec_btn.click()
     _until(lambda: _requests(environment)[0].terminal)
     assert card._exec_btn.text() == "已完成"
-    assert "Offline statistics" in card._result_label.text()
+    assert "操作已完成" in card._result_label.text()
+    assert any("Offline statistics" in str(message) for message in chat._conversation.get_transcript())

@@ -42,9 +42,7 @@ def initialize_runtime(facade) -> None:
         ctx=facade._ctx,
         conversation_manager=facade._conversation,
         request_context_provider=facade._session_runtime.request_context,
-        edit_review_for=lambda step: facade._confirmation_view.edit_review_for(
-            step, required=not facade._controller.auto_mode
-        ),
+        edit_review_for=lambda step: facade._confirmation_view.edit_review_for(step),
         on_system_message=facade.add_system_message,
         on_plan_card=facade.add_plan_card,
         on_tool_card=facade.add_tool_card,
@@ -92,7 +90,7 @@ def initialize_runtime(facade) -> None:
         on_remove_widget=lambda widget: (
             facade._message_list.remove(widget) if facade._message_list is not None else None
         ),
-        on_retry_offer=lambda message: facade._offer_retry_button(),
+        on_retry_offer=facade.offer_retry,
         on_response_parsed=lambda parsed: (
             facade._conversation_binding.handle_response(parsed) if facade._conversation_binding is not None else None
         ),
@@ -103,6 +101,7 @@ def initialize_runtime(facade) -> None:
         handler=facade._tool_handler,
         controller=lambda: facade._controller,
         system_message=facade.add_system_message,
+        pause_execution=lambda message, presenter: _execution_failed(facade, message, presenter),
     )
     facade._controller = SessionController(
         orchestrator=facade._orchestrator,
@@ -119,6 +118,7 @@ def initialize_runtime(facade) -> None:
             facade._message_list.hide_thinking() if facade._message_list is not None else None
         ),
         on_execute_react_async=facade._react_execution.execute,
+        on_execute_plan=lambda steps: facade._plan_execution.start(steps, facade._confirmation_view),
     )
     facade._controller.auto_mode = facade._auto_mode
 
@@ -175,9 +175,7 @@ def initialize_message_area(facade) -> None:
         on_lifecycle_changed=lambda: (
             facade._session_binding.auto_save() if facade._session_binding is not None else None
         ),
-        on_execution_failed=lambda message: (
-            facade._request_binding.fail(message) if facade._request_binding is not None else None
-        ),
+        pause_execution=lambda message, presenter: _execution_failed(facade, message, presenter),
         on_tool_result=lambda step, result: facade._source_input_binding.present(step, result),
     )
     facade._confirmation_actions = ConfirmationActions(
@@ -253,6 +251,7 @@ def initialize_message_area(facade) -> None:
         task_binding=lambda: facade._task_binding,
         session_binding=lambda: facade._session_binding,
         system_message=facade.add_system_message,
+        response_failed=lambda message: _execution_failed(facade, message, facade.add_system_message),
         observability_visible=lambda: (
             facade._input_actions.observability_visible if facade._input_actions is not None else False
         ),
@@ -297,6 +296,13 @@ def initialize_message_area(facade) -> None:
 __all__ = ["initialize_message_area", "initialize_runtime"]
 
 
+def _execution_failed(facade, message, presenter):
+    if facade._request_binding is not None:
+        facade._request_binding.fail(message, presenter=presenter)
+    else:
+        presenter(message)
+
+
 def _task_started(facade, task_id: str, run_id: str) -> None:
     facade._controller.handle_task_started(task_id, run_id)
     if facade._task_binding is not None:
@@ -307,8 +313,10 @@ def _task_started(facade, task_id: str, run_id: str) -> None:
 
 
 def _tool_result(facade, step, result):
+    delivered = False
     if facade._confirmation_view is not None:
-        facade._confirmation_view.complete_tool(step, result)
+        delivered = facade._confirmation_view.complete_tool(step, result)
     repair = getattr(facade, "_source_input_binding", None)
     if repair is not None:
         repair.present(step, result)
+    return delivered

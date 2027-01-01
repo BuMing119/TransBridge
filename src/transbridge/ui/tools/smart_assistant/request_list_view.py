@@ -8,7 +8,7 @@ from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, 
 from transbridge.ui.foundation.components.review import style_review_list
 from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
 
-from .agent_progress_view import investigation_count
+from .check_progress import check_summary, has_suggestions
 from .request_progress_view import request_status
 from .submission_scope import SubmissionScopeView
 from .task_presentation import task_summary
@@ -28,7 +28,6 @@ class RequestListView(QWidget):
     undo_round = pyqtSignal()
     locate = pyqtSignal(object)
     review = pyqtSignal(str, bool)
-    investigations = pyqtSignal(str)
 
     def __init__(self, parent=None, *, theme=None):
         super().__init__(parent)
@@ -36,6 +35,7 @@ class RequestListView(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         self._tasks = ()
         self.context_waits = {}
+        self.check_states = {}
         title = QLabel("当前会话的任务")
         layout.addWidget(title)
         self.items = QListWidget()
@@ -63,9 +63,6 @@ class RequestListView(QWidget):
         self.locate_button.clicked.connect(self._locate)
         actions.addWidget(self.locate_button)
         self._work_widgets.append(self.locate_button)
-        self.agent_button = QPushButton("调查进度与依据")
-        self.agent_button.clicked.connect(self._show_investigations)
-        actions.addWidget(self.agent_button)
         layout.addLayout(actions)
         history = QHBoxLayout()
         self.result_button = QPushButton("查看结果")
@@ -148,9 +145,8 @@ class RequestListView(QWidget):
         dependency_failures = sum(
             any(reason.startswith("dependency_failed:") for reason in task.waiting_reasons) for task in request.items
         )
-        text = f"{request.goal}\n{task_summary(request, self._tasks)}"
-        if count := investigation_count(request):
-            text += f" · {count} 项调查"
+        summary = check_summary(request, self.check_states) or task_summary(request, self._tasks)
+        text = f"{request.goal}\n{summary}"
         if dependency_failures:
             text += f" · {dependency_failures}项未执行：前置事项失败"
         if request.request_id in self.context_waits:
@@ -172,13 +168,11 @@ class RequestListView(QWidget):
             bool(request and request.status in {"failed", "cancelled"} and not request.unsettled)
         )
         self.controls["retry_context"].setVisible(bool(opened and request.request_id in self.context_waits))
-        self.result_button.setVisible(request is not None and request.status not in {"open", "stopping"})
-        self.agent_button.setVisible(bool(request and investigation_count(request)))
-
-    def _show_investigations(self):
-        request = self._selected()
-        if request and investigation_count(request):
-            self.investigations.emit(request.request_id)
+        suggestions = request is not None and has_suggestions(request)
+        self.result_button.setText("查看修改建议" if suggestions else "查看结果")
+        self.result_button.setVisible(
+            suggestions or (request is not None and request.status not in {"open", "stopping"})
+        )
 
     def _locate(self):
         request = self._selected()

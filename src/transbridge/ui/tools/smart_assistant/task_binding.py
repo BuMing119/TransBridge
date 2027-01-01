@@ -8,6 +8,8 @@ from PyQt6.QtCore import QObject, Qt, QTimer, pyqtSignal
 
 from transbridge.smart_assistant.tools.task_control import task_scope_matches
 
+from .task_presentation import task_name
+
 logger = logging.getLogger(__name__)
 
 
@@ -196,6 +198,7 @@ class TaskBinding:
         if already_notified and (not awaited or identity in self._settled_terminals):
             return
         self._seen_terminals.add(identity)
+        name = task_name(status)
         if success:
             result = data or {}
             succ = result.get("success_count", 0)
@@ -211,23 +214,20 @@ class TaskBinding:
                 parts.append(f"失败 {fail}")
             if skip:
                 parts.append(f"跳过 {skip}")
-            detail = ", ".join(parts)
-            text = f"任务 {task_id} 完成: {detail}" if detail else f"任务 {task_id} 完成"
-            prefix = "[OK]"
+            detail = "，".join(parts)
+            text = f"{name}已结束。{detail}。" if detail else f"{name}已结束。"
         elif terminal == "cancelled":
             safe_message = self._sanitize_error(message)
-            text = f"任务 {task_id} 已取消" + (f": {safe_message}" if safe_message else "")
+            text = f"{name}已取消。"
             result = {"status": "cancelled", "cancelled": True, "message": safe_message}
-            prefix = "[CANCELLED]"
         else:
             safe_error = self._sanitize_error(message)
-            text = f"任务 {task_id} 失败: {safe_error}"
+            text = f"{name}未能完成，请在任务中心查看结果。"
             result = {"status": "failed", "error": safe_error}
-            prefix = "[FAIL]"
         if awaited:
             self._conversation.add_observation("start_translation", text)
         if not already_notified:
-            self._system_message(f"{prefix} {text}")
+            self._system_message(text)
         if accepted:
             controller.handle_task_completed(task_id, result, run_id)
             self._settled_terminals.add(identity)

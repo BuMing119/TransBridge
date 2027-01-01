@@ -13,10 +13,12 @@ from tests.smart_assistant.agents.test_agent_loop import Script, call
 from tests.smart_assistant.agents.test_scoped_queries import _context
 from tests.ui.tools.smart_assistant.test_request_lifecycle_panel import _requests, _until, environment as panel_fixture
 from transbridge.application.assistant_agents.capabilities import QUERY_NAMES
+from transbridge.application.local_logs import configure_logs, read_events, shutdown_logs
 from transbridge.application.tasks import TaskRuntime
 from transbridge.application.translation.ai_request_budget import AiRequestBudget
 from transbridge.bootstrap.adapters import SystemClock, UuidGenerator
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
+from transbridge.filesystem_paths import extended_path
 from transbridge.smart_assistant.agents.agent_runtime import AgentRuntime
 from transbridge.smart_assistant.context_budget import ContextBudget
 from transbridge.smart_assistant.request_protocol import COVERAGE_TOOL, ROUTING_TOOL
@@ -27,8 +29,18 @@ from transbridge.smart_assistant.skills.skill_registry import SkillRegistry
 environment = panel_fixture
 
 
+@pytest.fixture
+def local_details(tmp_path):
+    root = tmp_path / "log"
+    configure_logs(root)
+    try:
+        yield extended_path(root, force=True)
+    finally:
+        shutdown_logs()
+
+
 @pytest.mark.parametrize("jobs", [1, 2])
-def test_foreground_wakes_after_read_only_jobs_and_cites_their_results(environment, monkeypatch, jobs):
+def test_foreground_wakes_after_read_only_jobs_and_cites_their_results(environment, monkeypatch, jobs, local_details):
     service = environment.service
     row = make_entry("Topic:00000001|0~DIAL:FULL", "Sword", "甲", context="DIAL:FULL")
     collection = TranslationEntryCollection([row])
@@ -138,6 +150,15 @@ def test_foreground_wakes_after_read_only_jobs_and_cites_their_results(environme
     usage = list(service.state(environment.binding.context)["agent_usage"].values())
     assert len(usage) == (8 if jobs == 2 else 5)
     assert all(row["retry_of"] is None and row["source"] == "estimated" for row in usage)
+    shutdown_logs()
+    (detail,) = (local_details / "assistant").rglob("events.jsonl")
+    events = list(read_events(detail.parent))
+    child_results = [row for row in events if row["kind"] == "agent_result"]
+    assert len(child_results) == jobs
+    assert {row["agent_run_id"] for row in child_results} == {row["run_id"] for row in usage}
+    assert {row["request_id"] for row in child_results} == {request.request_id}
+    assert any(row["kind"] == "conversation" and row["phase"] == "reply" for row in events)
+    assert events[-1]["kind"] == "request_finished" and events[-1]["status"] == "completed"
     print({
         "jobs": jobs,
         "peak_main_input_estimate": max(sizes),

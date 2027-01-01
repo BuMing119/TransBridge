@@ -55,9 +55,9 @@ class ExecutionModeButton(QPushButton):
         self.confirm_action.setChecked(not automatic)
         self.automatic_action.setChecked(automatic)
         explanation = (
-            "常规单步操作可直接执行；执行计划、高权限和标记需确认的操作仍需确认。"
+            "常规操作直接执行。修改译文、外部写入和管理操作仍需确认。"
             if automatic
-            else "执行工具操作前先展示确认；停止当前任务等控制操作会直接生效。"
+            else "查询和已授权的检查直接执行。其他操作会先请你确认。"
         )
         self.setToolTip(f"{label}：{explanation}")
         self.setAccessibleDescription(f"当前模式：{label}。{explanation}")

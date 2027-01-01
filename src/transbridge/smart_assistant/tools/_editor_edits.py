@@ -25,6 +25,12 @@ class PreparedEntryEdits:
     missing: tuple[str, ...]
 
 
+class _EditConflict(ValueError):
+    def __init__(self, changed):
+        super().__init__("目标词条已被其他操作修改，请重新载入后核对。")
+        self.changed = changed
+
+
 def translation_rows(args):
     additional = args.get("additional_edits", [])
     if (
@@ -94,17 +100,21 @@ def _commit_edits(tool, ctx, prepared, warnings, *, agent=None):
         if agent is not None:
             if not getattr(ctx, "assistant_effect_id", "") or getattr(ctx, "assistant_gate", None) is None:
                 raise ValueError("调查建议没有有效的请求执行许可。")
-            agent.validate(ctx.assistant_gate, ctx, prepared.edits)
         expected = target.expected()
         current = current_workbench_source(ctx, app.collection)
         projection = app.entry_projection(edit.before.entry_key for edit in prepared.edits)
-        for edit in prepared.edits:
+        changed = set()
+        for index, edit in enumerate(prepared.edits):
             key = edit.before.entry_key
             if target.collection is None or target.collection.get(key) is None:
                 raise ValueError("词条不在捕获的来源或选区内。")
             entry = None if current is None else current.get(key)
             if not projection.matches(edit.before, entry):
-                raise ValueError("目标词条已被其他操作修改，请重新载入后核对。")
+                changed.add(index)
+        if changed:
+            raise _EditConflict(changed)
+        if agent is not None:
+            agent.validate(ctx.assistant_gate, ctx, prepared.edits)
         states = changed_entry_states(prepared.edits)
         if not states:
             return
@@ -142,16 +152,23 @@ def execute_entry_edit(tool, args, ctx, collection):
                 raise ValueError("调查建议没有有效的请求确认卡。")
         _commit_edits(tool, ctx, prepared, warnings, agent=agent)
     except (RuntimeError, TypeError, ValueError, OSError) as exc:
+        code = "EDIT_REVIEW_STALE" if isinstance(exc, _EditConflict) else None
         if agent is not None:
-            failed = [
-                {"entry_id": row["entry_id"], "reason": "未取得提交凭据"} for row in translation_rows(review.args)
-            ]
-            return ToolResult.fail(technical_error(exc), failed_items=failed)
-        return ToolResult.fail(technical_error(exc))
+            failed = []
+            for index, row in enumerate(translation_rows(review.args)):
+                item = {"entry_id": row["entry_id"], "reason": "请核对操作记录。"}
+                if isinstance(exc, _EditConflict):
+                    if index in exc.changed:
+                        item.update(status="changed", reason="词条已改动，请重新核对。")
+                    else:
+                        item.update(status="skipped", reason="同批其他词条已改动，未提交。")
+                failed.append(item)
+            return ToolResult.fail(technical_error(exc), failed_items=failed, error_code=code)
+        return ToolResult.fail(technical_error(exc), error_code=code)
     if tool == "edit_translation":
         if len(prepared.edits) > 1:
             return ToolResult.ok(
-                f"已一次提交 {len(prepared.edits)} 条调查建议",
+                f"已提交 {len(prepared.edits)} 条修改建议",
                 data={
                     "updated_count": len(prepared.edits),
                     "committed": [

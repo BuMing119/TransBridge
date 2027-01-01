@@ -24,39 +24,28 @@ class RequestManagementBinding:
         self._operations = set()
         self._restart_commands = {}
 
-    def capture_failed_turn(self):
-        binding = self.binding
-        if binding.admission is not None:
-            self._failed_turn = (binding.context, binding.admission.request_id)
+    def capture_failed_turn(self, target):
+        self._failed_turn = target
+        return lambda: self.retry_failed_turn(target)
 
-    def retry_failed_turn(self):
+    def retry_failed_turn(self, expected=None):
         binding = self.binding
         target = self._failed_turn
-        if target is None or binding._closed or binding.context != target[0] or binding.admission is not None:
+        if target is None or binding._closed or binding.context != target.context or binding.admission is not None:
             return
-        if not ensure_execution(binding.facade, "重试请求", self.retry_failed_turn):
+        if expected is not None and target != expected:
+            return
+        if target.generation != binding._turn_generation:
+            return
+        if not ensure_execution(binding.facade, "重试请求", lambda: self.retry_failed_turn(target)):
             return
         if not binding._active:
             return
         self._failed_turn = None
-        request_id = target[1]
-        if not request_id:
+        if not target.request_id:
             self.retry_inputs()
             return
-        try:
-            request = next(
-                (
-                    r
-                    for r in binding.service.requests(binding.service.state(binding.context))
-                    if r.request_id == request_id
-                ),
-                None,
-            )
-            # A stale retry button must never create a successor for a completed request.
-            if request is not None and not request.terminal and request.pause_reasons:
-                binding.control(request_id, "resume")
-        except Exception as exc:
-            binding.fail(str(exc))
+        binding.control(target.request_id, "resume", retry=target)
 
     def show_timeline(self, request_id):
         from transbridge.application.assistant_requests.journal import read_events
@@ -273,7 +262,7 @@ class RequestManagementBinding:
             )
             self.sync_inputs()
         except Exception as exc:
-            binding.fail(str(exc))
+            binding.fail(exc)
 
     def _require_scope(self, context):
         binding = self.binding

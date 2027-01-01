@@ -5,15 +5,13 @@ from collections.abc import Callable, Mapping
 from copy import deepcopy
 import json
 import logging
-import re
 from typing import Any
 
 from transbridge.application.security import (
-    SecretRedactor,
-    SecretValue,
     diagnostic_exception_text,
     project_business_data,
 )
+from transbridge.application.security.tool_arguments import is_credential, project_arguments, schema_property
 from transbridge.smart_assistant.tools.base import ToolResult
 
 logger = logging.getLogger(__name__)
@@ -52,26 +50,10 @@ class RetryHandler:
         self._llm = llm_client
         self._llm_client_provider = llm_client_provider
 
-    @classmethod
-    def _sanitize_args(cls, args, schema=None):
-        """Project declared inputs, hiding only explicitly identified credentials."""
-        if cls._is_credential(args, schema):
-            return SecretRedactor.REDACTED
-        if isinstance(args, dict):
-            projected = {}
-            for key, value in args.items():
-                allowed, child_schema = cls._schema_property(schema, str(key))
-                if allowed:
-                    projected[key] = cls._sanitize_args(value, child_schema)
-            return projected
-        if isinstance(args, (list, tuple)):
-            item_schema = schema.get("items") if isinstance(schema, Mapping) else None
-            return [cls._sanitize_args(value, item_schema) for value in args]
-        return project_business_data(args)
-
     @staticmethod
-    def _is_credential(value, schema) -> bool:
-        return isinstance(value, SecretValue) or (isinstance(schema, Mapping) and schema.get("writeOnly") is True)
+    def _sanitize_args(args, schema=None):
+        """Project declared inputs, hiding only explicitly identified credentials."""
+        return project_arguments(args, schema, declared_only=True)
 
     def should_retry(
         self,
@@ -166,17 +148,17 @@ class RetryHandler:
     @classmethod
     def _restore_sensitive_values(cls, original: Any, adjusted: Any, schema: Any = None) -> Any:
         """Preserve only schema-authorized credentials and reject model-created secrets."""
-        if cls._is_credential(original, schema):
+        if is_credential(original, schema):
             return deepcopy(original)
         if isinstance(adjusted, dict):
             baseline = original if isinstance(original, dict) else {}
             restored = {}
             for key in baseline.keys() | adjusted.keys():
-                allowed, child_schema = cls._schema_property(schema, str(key))
+                allowed, child_schema = schema_property(schema, str(key))
                 if not allowed:
                     continue
                 value = baseline.get(key)
-                if cls._is_credential(value, child_schema):
+                if is_credential(value, child_schema):
                     if key in baseline:
                         restored[key] = deepcopy(value)
                 elif key in adjusted:
@@ -190,24 +172,6 @@ class RetryHandler:
                 for i, value in enumerate(adjusted)
             ]
         return deepcopy(adjusted)
-
-    @staticmethod
-    def _schema_property(schema: Any, key: str) -> tuple[bool, Any]:
-        """Return whether a property is allowed and the schema governing its value."""
-        if not isinstance(schema, Mapping):
-            return True, None
-        properties = schema.get("properties")
-        if isinstance(properties, Mapping) and key in properties:
-            return True, properties[key]
-        pattern_properties = schema.get("patternProperties")
-        if isinstance(pattern_properties, Mapping):
-            for pattern, child_schema in pattern_properties.items():
-                if re.search(str(pattern), key):
-                    return True, child_schema
-        additional = schema.get("additionalProperties", True)
-        if additional is False:
-            return False, None
-        return True, additional if isinstance(additional, Mapping) else None
 
     def _resolve_client(self):
         if self._llm_client_provider is None:

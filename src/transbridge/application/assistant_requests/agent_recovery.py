@@ -31,9 +31,8 @@ def _binding(dispatch):
         "item_ids": list(dispatch.execution.item_ids),
         "tools": list(grant.tools),
         "skills": list(grant.skills),
-        "template": grant.template,
-        "template_version": grant.template_version,
         "service_id": grant.service_id,
+        "model_display_name": grant.model_display_name,
         "config_revision": grant.config_revision,
         "goal": grant.goal,
         "output": grant.output,
@@ -62,6 +61,7 @@ def _settle(state, request, dispatch, sequence, *, data=None, ref=None):
             "coverage": data["coverage"],
             "count": len(data["findings"]),
             "gaps": [gap[:200] for gap in data["gaps"][:3]],
+            "failure": data.get("failure", ""),
         }
     terminal = replace(dispatch, status=status, last_sequence=sequence, delegation=grant)
     updated = converge(replace(request, dispatches=tuple(terminal if d == dispatch else d for d in request.dispatches)))
@@ -79,6 +79,7 @@ def _terminal_data(request, dispatch, snapshot, result):
             snapshot.state.value,
             gaps=result.gaps if result else ("调查中断",),
             coverage=result.coverage if result else None,
+            failure=result.failure if result else "",
         )
     return {
         "kind": "assistant_agent_result",
@@ -124,9 +125,8 @@ def stage_agent_result(service, context, run, snapshot, result):
             or dispatch.execution.item_ids != run.task.item_ids
             or dispatch.delegation.goal != run.task.goal
             or dispatch.delegation.skills != run.task.skills
-            or dispatch.delegation.template != run.task.template
-            or dispatch.delegation.template_version != run.template_version
             or dispatch.delegation.service_id != run.task.service_id
+            or dispatch.delegation.model_display_name != run.model_display_name
             or dispatch.delegation.config_revision != run.config_revision
             or dispatch.delegation.output != run.task.output
             or frozenset(dispatch.delegation.tools) != run.capabilities

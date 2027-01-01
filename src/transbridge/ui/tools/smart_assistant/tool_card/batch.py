@@ -22,7 +22,7 @@ class BatchToolCard(QWidget):
         self.setObjectName("BatchToolCard")
         self.setProperty("tbSurface", "card")
         self.setStyleSheet(CARD_STRUCTURE_STYLE)
-        self.setAccessibleName(f"批量工具确认，共 {len(steps)} 步")
+        self.setAccessibleName(f"批量操作确认，共 {len(steps)} 步")
         self.setAccessibleDescription("等待选择全部执行或跳过")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 10, 14, 10)
@@ -50,8 +50,8 @@ class BatchToolCard(QWidget):
         for button in (self._exec_btn, self._skip_btn):
             button.setStyleSheet(BUTTON_STRUCTURE_STYLE)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._exec_btn.setAccessibleName("全部执行工具")
-        self._skip_btn.setAccessibleName("跳过全部工具")
+        self._exec_btn.setAccessibleName("执行全部操作")
+        self._skip_btn.setAccessibleName("跳过全部操作")
         self._exec_btn.clicked.connect(self._on_execute)
         self._skip_btn.clicked.connect(self._on_ignore)
         row.addStretch()
@@ -84,16 +84,7 @@ class BatchToolCard(QWidget):
     def set_step_result(self, index: int, success: bool, message: str, *, status: str = "") -> None:
         self._results[index] = success
         self._result_statuses[index] = status
-        icon = (
-            "[CANCELLED]"
-            if status == "cancelled"
-            else "[?]"
-            if status == "unknown"
-            else "[OK]"
-            if success
-            else "[FAIL]"
-        )
-        self._labels[index + 1].setText(f"{icon} {operation_name(self._steps[index])}：{message}")
+        self._labels[index + 1].setText(f"{operation_name(self._steps[index])}  {message}")
         total = len(self._steps)
         count = len(self._results)
         text = f"已返回 {count}/{total} 步结果，{sum(self._results.values())} 步成功"
@@ -102,7 +93,7 @@ class BatchToolCard(QWidget):
         if count == total:
             statuses = self._result_statuses.values()
             text = "已完成" if all(self._results.values()) else "存在失败"
-            if "cancelled" in statuses or "unknown" in statuses:
+            if "cancelled" in statuses or "unknown" in statuses or "partial" in statuses:
                 text = "请核对结果"
             elif "started" in statuses:
                 text = "已启动任务" if all(self._results.values()) else "存在失败"
@@ -128,7 +119,7 @@ class BatchToolCard(QWidget):
         self._exec_btn.setEnabled(False)
         self._skip_btn.setEnabled(False)
         self._exec_btn.setText("执行中...")
-        self.setAccessibleDescription("批量工具执行中")
+        self.setAccessibleDescription("正在批量执行")
 
     def restore_pending(self) -> None:
         """Keep a current proposal usable when switching its project was cancelled."""
@@ -146,6 +137,6 @@ class BatchToolCard(QWidget):
         self._pending = False
         self._exec_btn.setEnabled(False)
         self._skip_btn.setEnabled(False)
-        self.setAccessibleDescription("批量工具已跳过")
+        self.setAccessibleDescription("已全部跳过")
         self._exec_btn.setText("已跳过")
         self.all_ignored.emit(self._steps)

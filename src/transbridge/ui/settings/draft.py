@@ -86,6 +86,11 @@ class SettingsConfigDraft:
                 return "ParaTranz 请求超时必须在 5 到 300 秒之间。"
         return None
 
+    def presets_saved(self, previous: int, committed: int) -> None:
+        """Only advance past our own preset transaction, never past another window's changes."""
+        if self.llm_revision == previous:
+            self.llm_revision = committed
+
     def save(self) -> SettingsSaveResult:
         validation = self.validate()
         if validation:

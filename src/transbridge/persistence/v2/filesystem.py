@@ -10,6 +10,7 @@ import hashlib
 import os
 from pathlib import Path
 from threading import Lock, RLock
+from time import sleep
 from typing import Protocol, runtime_checkable
 from weakref import WeakValueDictionary
 
@@ -257,6 +258,20 @@ class RepositoryPaths:
         return self.guard(os.path.join(self.root, *parts))
 
 
+def _publish_durable(filesystem: PersistenceFilesystemPort, ref: EntityRef, stage: str, destination: str) -> None:
+    # A Windows handle outside the session lock can briefly deny replacement.
+    # Keep the write lease and retry just the verified move, never the command.
+    delays = (0.005, 0.010, 0.020) if os.name == "nt" and ref.kind is EntityKind.SESSION else ()
+    for attempt in range(len(delays) + 1):
+        try:
+            filesystem.replace_durable(stage, destination)
+            return
+        except PermissionError as exc:
+            if attempt == len(delays) or getattr(exc, "winerror", None) not in {5, 32}:
+                raise
+            sleep(delays[attempt])
+
+
 def staging_replace(
     filesystem: PersistenceFilesystemPort,
     paths: RepositoryPaths,
@@ -279,7 +294,7 @@ def staging_replace(
             raise AtomicWriteError("staging verification failed")
         with session_record_io(ref, destination):
             if durable:
-                filesystem.replace_durable(stage, destination)
+                _publish_durable(filesystem, ref, stage, destination)
             else:
                 filesystem.replace(stage, destination)
     except Exception as exc:

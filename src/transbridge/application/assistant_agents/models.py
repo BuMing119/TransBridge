@@ -14,7 +14,6 @@ class AgentTask:
     skills: tuple[str, ...] = ()
     material_refs: tuple[str, ...] = ()
     output: str = ""
-    template: str = ""
     service_id: str = ""
 
 
@@ -27,8 +26,8 @@ class AgentRun:
     task: AgentTask
     capabilities: frozenset[str]
     skills: tuple[SkillSnapshot, ...] = ()
-    template_version: str = ""
     config_revision: int = 0
+    model_display_name: str = ""
 
 
 @dataclass(frozen=True)
@@ -37,3 +36,4 @@ class AgentResult:
     findings: tuple[dict, ...] = ()
     gaps: tuple[str, ...] = ()
     coverage: dict | None = None
+    failure: str = ""

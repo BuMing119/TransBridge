@@ -6,6 +6,7 @@ from PyQt6.QtWidgets import QHBoxLayout, QLabel, QListWidget, QListWidgetItem, Q
 
 from transbridge.smart_assistant.execution_engine import StepResult
 
+from .operation_feedback import operation_feedback
 from .operation_preview import OperationPreview, operation_name, operation_summary
 from .theme_support import BUTTON_STRUCTURE_STYLE, CARD_STRUCTURE_STYLE, SmartAssistantTheme
 
@@ -29,7 +30,7 @@ class PlanCard(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 10, 14, 10)
         layout.setSpacing(6)
-        self._title = QLabel(f"[Plan] 执行计划（共 {total} 步）")
+        self._title = QLabel(f"执行计划（共 {total} 步）")
         layout.addWidget(self._title)
         self._step_list = QListWidget()
         self._step_list.setAccessibleName("计划步骤")
@@ -37,11 +38,7 @@ class PlanCard(QWidget):
         self._step_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         self._step_items: dict[int, QListWidgetItem] = {}
         for step in steps:
-            dependencies = step.get("depends_on", [])
-            dependency_text = f"  (依赖步骤: {dependencies})" if dependencies else ""
-            item = QListWidgetItem(
-                f"步骤 {step['id']}: {operation_name(step)}{dependency_text}\n{operation_summary(step)}"
-            )
+            item = QListWidgetItem(f"{operation_name(step)}\n{operation_summary(step)}")
             item.setToolTip(item.text())
             self._step_items[step["id"]] = item
             self._step_list.addItem(item)
@@ -131,14 +128,14 @@ class PlanCard(QWidget):
     def on_step_started(self, step_id: int, tool_name: str) -> None:
         item = self._step_items.get(step_id)
         if item is not None:
-            item.setText(f"[..] 步骤 {step_id}: {operation_name({'tool': tool_name})} - 执行中...")
+            item.setText(f"{operation_name({'tool': tool_name})} 正在执行")
+            item.setToolTip(item.text())
 
     def on_step_finished(self, result: StepResult) -> None:
         item = self._step_items.get(result.step_id)
         if item is not None:
-            cancelled = isinstance(result.data, dict) and result.data.get("status") == "cancelled"
-            icon = "[CANCELLED]" if cancelled else "[OK]" if result.success else "[FAIL]"
-            item.setText(f"{icon} 步骤 {result.step_id}: {operation_name({'tool': result.tool})} - {result.message}")
+            _, message = operation_feedback(result)
+            item.setText(f"{operation_name({'tool': result.tool})}  {message}")
             item.setToolTip(item.text())
 
     def on_progress(self, completed: int, total: int) -> None:

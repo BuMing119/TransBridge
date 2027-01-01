@@ -1,8 +1,9 @@
+from dataclasses import replace
 import json
 
 import pytest
 
-from transbridge.application.assistant_requests.models import RequestError
+from transbridge.application.assistant_requests.models import ModelBinding, RequestError, UserRequest
 from transbridge.application.assistant_requests.routing import (
     RoutingBatch,
     RoutingSource,
@@ -131,3 +132,50 @@ def test_scope_and_revision_mismatch_do_not_cancel_target():
     )
     assert second.requests == first.requests
     assert "REQUEST_SCOPE_MISMATCH" in second.batch.receipts[0].diagnostic
+
+
+def test_supplement_and_new_question_use_their_own_models():
+    first = ModelBinding("preset-a", 1, "快速", "service")
+    second = ModelBinding("preset-b", 2, "精校", "service")
+    old_batch = RoutingBatch("old", "session", (RoutingSource("m", "回答问题"),), model_binding=first)
+    original = apply_proposal((), old_batch, proposal(directive("create"))).requests[0]
+    batch = RoutingBatch("next", "session", (RoutingSource("m2", "继续，解释新问题"),), model_binding=second)
+    actions = proposal(
+        directive(
+            "resume",
+            action="RESUME",
+            message_id="m2",
+            span=[0, 2],
+            target_id=original.request_id,
+            expected_revision=1,
+        ),
+        directive("new", message_id="m2", span=[3, 8]),
+    )
+    updated, new = apply_proposal((original,), batch, actions).requests
+    assert updated.model_binding == first and updated.source_message_ids == ("m", "m2")
+    assert new.model_binding == second and new.source_message_ids == ("m2",)
+    assert UserRequest.from_dict(json.loads(json.dumps(new.to_dict()))) == new
+
+    unrelated = replace(batch, model_binding=replace(second, account_id="another-service"))
+    result = apply_proposal((original,), unrelated, actions)
+    assert result.requests[0] == original
+    assert result.requests[1].model_binding == unrelated.model_binding
+    assert [receipt.status for receipt in result.batch.receipts] == ["needs_clarification", "applied"]
+
+
+def test_model_cannot_supply_a_binding_or_create_a_hidden_parent_link():
+    with pytest.raises(RequestError, match="REQUEST_PROTOCOL_INVALID"):
+        proposal(directive("fake", model_binding={"account_id": "untrusted"}))
+    batch = RoutingBatch("id", "session", (RoutingSource("m", "回答问题"),))
+    result = apply_proposal((), batch, proposal(directive("fake", target_id="hidden-parent")))
+    assert not result.requests
+    assert result.batch.receipts[0].status == "needs_replan"
+
+
+@pytest.mark.parametrize("change", [{"account_id": ""}, {"revision": True}, {"revision": -1}, {"api_key": "test"}])
+def test_corrupt_saved_model_binding_stops_routing(change):
+    binding = ModelBinding("preset", 1, "快速", "service")
+    data = RoutingBatch("id", "session", (RoutingSource("m", "回答问题"),), model_binding=binding).to_dict()
+    data["model_binding"].update(change)
+    with pytest.raises(RequestError, match="REQUEST_PROTOCOL_INVALID"):
+        RoutingBatch.from_dict(data)

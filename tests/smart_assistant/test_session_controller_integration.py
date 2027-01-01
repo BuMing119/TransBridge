@@ -7,7 +7,10 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+from tests.smart_assistant.test_session_controller import controller_tools
 from transbridge.smart_assistant.session_controller import SessionController
+
+__all__ = ["controller_tools"]
 
 # ── 模拟 Orchestrator 响应解析的简化版 ──
 
@@ -23,7 +26,6 @@ class TestFullConversationFlow:
         """创建模拟 ChatWidget 注入回调后的 Controller。"""
         orch = MagicMock()
         handler = MagicMock()
-        handler._needs_confirm = lambda s: s.get("tool") in ("write_to_file", "start_translation")
 
         state_log = []
         sys_msgs = []
@@ -61,7 +63,7 @@ class TestFullConversationFlow:
     # ── 场景 2: 单工具 React 流程 ─────────────────────────────
 
     def test_single_tool_react_flow(self):
-        """用户请求 → LLM 返回单工具 → 用户确认 → 执行 → 继续。"""
+        """查询无需用户确认，直接执行并继续。"""
         controller, state_log, _, _, tool_cards, _ = self._create_wired_controller()
 
         # Step 1: 用户输入
@@ -71,15 +73,7 @@ class TestFullConversationFlow:
         # Step 2: LLM 返回单工具调用
         step = {"id": 1, "tool": "get_statistics", "args": {}}
         controller.handle_llm_response(_fake_parsed_response(mode="react", steps=[step], thought="检查当前翻译进度"))
-        assert controller.state == SessionController.State.AWAITING_CONFIRM
-        assert len(tool_cards) == 1
-
-        # Step 3: 用户点击执行
-        controller.handle_user_confirmed([step], "react")
-        assert controller.state == SessionController.State.EXECUTING
-
-        # Step 4: 工具执行完成，ReAct 继续
-        controller.handle_execution_complete([])
+        assert not tool_cards
         assert controller.state == SessionController.State.THINKING
         assert controller.react_depth == 1
 
@@ -122,7 +116,7 @@ class TestFullConversationFlow:
         controller.handle_user_message("查看状态和统计")
         steps = [
             {"id": 1, "tool": "get_app_state", "args": {}},
-            {"id": 2, "tool": "get_statistics", "args": {}},
+            {"id": 2, "tool": "select_entries", "args": {}},
         ]
         controller.handle_llm_response(_fake_parsed_response(mode="react", steps=steps, thought="先看全局状态再看统计"))
 
@@ -147,8 +141,6 @@ class TestFullConversationFlow:
         assert controller.react_depth == 0
         step = {"id": 1, "tool": "get_statistics", "args": {}}
         controller.handle_llm_response(_fake_parsed_response(mode="react", steps=[step], thought="先看看有多少待翻译"))
-        controller.handle_user_confirmed([step], "react")
-        controller.handle_execution_complete([])
         # 自动进入 Round 2
         assert controller.state == SessionController.State.THINKING
         assert controller.react_depth == 1
@@ -175,12 +167,8 @@ class TestFullConversationFlow:
         for i in range(SessionController._MAX_REACT_DEPTH + 2):
             if controller.state == SessionController.State.THINKING:
                 controller.handle_llm_response(_fake_parsed_response(mode="react", steps=[step], thought=f"round {i}"))
-                controller.handle_user_confirmed([step], "react")
-            elif controller.state == SessionController.State.AWAITING_CONFIRM:
-                controller.handle_user_confirmed([step], "react")
             elif controller.state == SessionController.State.IDLE:
                 break  # 已终止
-            controller.handle_execution_complete([])
 
         # 达到上限后应终止到 IDLE
         assert controller.state == SessionController.State.IDLE, (
@@ -268,7 +256,7 @@ class TestCallbackWiringEquivalence:
 
         controller.on_state_changed = lambda old, new, ctx: seq.append(new.value)
 
-        step = {"id": 1, "tool": "get_statistics", "args": {}}
+        step = {"id": 1, "tool": "select_entries", "args": {}}
 
         # Round 1
         controller.handle_user_message("hi")

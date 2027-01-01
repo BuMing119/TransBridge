@@ -93,3 +93,21 @@ def test_new_configuration_preserves_summary_but_rebuilds_provider_history():
     assert next_epoch.summaries == first.summaries
     assert next_epoch.epoch_id != first.epoch_id
     assert [i.item_id for i in next_epoch.items if i.kind == "history"] == ["u1", "u2"]
+
+
+def test_reopened_summaries_require_the_same_source_ownership_and_keep_only_latest_rules(tmp_path):
+    store = AssistantContextStore(AssistantTranscriptStore(str(tmp_path)))
+    first = append_context(history(2), request(), {}, config_digest="same")
+    segment = CompactionSummary("summary", "Answer from original transcript", ("u0",), ("u1",))
+    first = replace(first, summaries=(segment,), items=tuple(i for i in first.items if i.item_id != "u0"))
+    saved = store.stage(first)
+    restored = store.read("s", "r", (), saved.head).epoch
+    revised = replace(request(), revision=2)
+    records = history(3) + [{"role": "system", "message_id": "new", "content": "Current fixed rule"}]
+    changed = append_context(records, revised, {}, config_digest="same", previous=restored)
+    assert changed.messages[0]["content"] == "Current fixed rule"
+    assert "Rules" not in str(changed.messages)
+    assert changed.summaries == (segment,)
+    assert dict(changed.source_digests).items() >= dict(first.source_digests).items()
+    with pytest.raises(PreparationWait, match="CONTEXT_SOURCE_CHANGED"):
+        append_context(records, revised, {}, config_digest="same", previous=restored, owners={"u0": "another-request"})

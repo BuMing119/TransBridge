@@ -67,17 +67,16 @@ def test_confirmed_upload_returns_file_receipt_to_admitted_request(setup, bound,
     if outcome == "uncertain":
         monkeypatch.setattr(remote, "translate", uncertain)
 
-    def confirm(*_):
+    def show_card(*_):
         confirmations.append(get_ident())
         if outcome == "switch":
             ctx.app_context.resolve_paratranz_target().account_user_id += 1
-        return outcome != "deny"
 
     handler = ToolExecutionHandler(
         ctx.app_context,
         Mock(),
         request_context_provider=lambda: context,
-        on_confirm_permission=confirm,
+        on_confirm_permission=lambda *_: pytest.fail("the upload was already confirmed"),
         on_tool_result=lambda original, result: delivered.append((original, result, get_ident())),
     )
     handler._middlewares = [PermissionGuard()]
@@ -86,7 +85,12 @@ def test_confirmed_upload_returns_file_receipt_to_admitted_request(setup, bound,
     binding = ReactExecutionBinding(
         parent=parent, handler=handler, controller=lambda: controller, system_message=Mock()
     )
-    controller = SessionController(tool_handler=handler, on_execute_react_async=binding.execute)
+    controller = SessionController(
+        tool_handler=handler,
+        on_execute_react_async=binding.execute,
+        on_present_tool_card=show_card,
+        on_present_batch_tool_card=show_card,
+    )
     timer = QTimer(parent)
 
     def while_uploading():
@@ -109,12 +113,12 @@ def test_confirmed_upload_returns_file_receipt_to_admitted_request(setup, bound,
         controller.restore_confirmation({"mode": "react", "steps": steps})
         assert not remote.reads and not remote.writes
         timer.start(2)
-        assert controller.handle_user_confirmed(steps, confirmation_id=controller.pending_confirmation_id)
-        _until(lambda: confirmations == [main_thread])
+        assert confirmations == [main_thread]
         if outcome == "deny":
-            assert delivered[0][1].error_code == "CONFIRMATION_DENIED"
+            controller.handle_user_cancelled(confirmation_id=controller.pending_confirmation_id)
             assert not remote.reads and not remote.writes and not gate.current_request().effects
             return
+        assert controller.handle_user_confirmed(steps, confirmation_id=controller.pending_confirmation_id)
         _until(lambda: any(effect.receipt for effect in gate.current_request().effects))
         record = json.loads(gate.current_request().effects[0].receipt)
         assert record["tool"] == "upload_entries"
@@ -141,6 +145,9 @@ def test_confirmed_upload_returns_file_receipt_to_admitted_request(setup, bound,
                 assert all(file["exists"] for file in delivered[-1][1].data["files"])
             if outcome == "uncertain":
                 assert result["partial"] and all(file["status"] == "uncertain" for file in files)
+                assert upload.error_code == "OUTCOME_UNKNOWN"
+                assert gate.current_request().effects[0].status == "outcome_unknown"
+                assert controller.state == controller.State.IDLE
             if outcome == "revoke":
                 assert result["partial"] and len(remote.writes) == 1
         assert files[0]["source_applied"]

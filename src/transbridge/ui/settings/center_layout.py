@@ -37,7 +37,6 @@ from .connection_checks import (
 )
 from .dictionary_page import DictionarySettingsPage
 from .embedding_page import EmbeddingSettingsPage
-from .page_common import unavailable_page
 from .paratranz_page import ParaTranzSettingsPage
 from .sections import SECTION_LABELS, SettingsSection
 from .storage_page import StorageSettingsPage
@@ -67,21 +66,9 @@ def build_settings_center(dialog: object, initial_section: SettingsSection) -> N
     appearance = _appearance_page(dialog)
     _add_page(dialog, SettingsSection.APPEARANCE, appearance)
     config = dialog._config_draft.llm
-    if config is None:
-
-        def disabled() -> QWidget:
-            return unavailable_page(dialog._tr("此设置入口尚未接入服务配置。"), dialog)
-
-        for section in (
-            SettingsSection.AI_SERVICE,
-            SettingsSection.EMBEDDING,
-            SettingsSection.AI_DEFAULTS,
-            SettingsSection.TERMINOLOGY,
-            SettingsSection.ADVANCED,
-        ):
-            _add_page(dialog, section, disabled())
-    else:
+    if config is not None:
         ai_page = AiServicePage(config, secret_read_only=dialog._config_draft.llm_secret_read_only, parent=dialog)
+        ai_page.presets_saved.connect(dialog._config_draft.presets_saved)
         _add_page(
             dialog,
             SettingsSection.AI_SERVICE,
@@ -134,9 +121,7 @@ def build_settings_center(dialog: object, initial_section: SettingsSection) -> N
         )
 
     paratranz = dialog._config_draft.paratranz
-    if paratranz is None:
-        page = unavailable_page(dialog._tr("此设置入口尚未接入 ParaTranz 配置。"), dialog)
-    else:
+    if paratranz is not None:
         source = dialog._paratranz_config
         read_only = getattr(source, "_secret_source", "") == "environment"
         page = ParaTranzSettingsPage(
@@ -153,28 +138,20 @@ def build_settings_center(dialog: object, initial_section: SettingsSection) -> N
             "验证 ParaTranz 连接",
             (page.token_edit, page.base_url_edit, page.timeout_spin, page.disconnect_check),
         )
-    _insert_page(dialog, SettingsSection.PARATRANZ, page)
-    dictionary_page = (
-        DictionarySettingsPage(dialog._app_context, dialog)
-        if dialog._app_context is not None
-        else unavailable_page("此设置入口尚未接入翻译词典配置。", dialog)
-    )
-    _insert_page(dialog, SettingsSection.DICTIONARY, dictionary_page)
-    if hasattr(dictionary_page, "changed"):
+        _add_page(dialog, SettingsSection.PARATRANZ, page)
+    if dialog._app_context is not None:
+        dictionary_page = DictionarySettingsPage(dialog._app_context, dialog)
+        _add_page(dialog, SettingsSection.DICTIONARY, dictionary_page)
         dictionary_page.changed.connect(dialog._sync_controls)
     results_repository = dialog._task_result_preferences
-    results_page = (
-        TaskResultsSettingsPage(results_repository, dialog)
-        if results_repository is not None
-        else unavailable_page("此设置入口尚未接入结果处理配置。", dialog)
-    )
-    _insert_page(dialog, SettingsSection.TASK_RESULTS, results_page)
+    if results_repository is not None:
+        _add_page(dialog, SettingsSection.TASK_RESULTS, TaskResultsSettingsPage(results_repository, dialog))
     encoding_page = TextEncodingSettingsPage(dialog._text_encoding_defaults, dialog)
-    _insert_page(dialog, SettingsSection.TEXT_ENCODING, encoding_page)
+    _add_page(dialog, SettingsSection.TEXT_ENCODING, encoding_page)
     encoding_page.changed.connect(dialog._sync_controls)
     storage = StorageSettingsPage(dialog._storage_blocker, dialog)
     storage.confirmed.connect(dialog._accept_storage_change)
-    _insert_page(dialog, SettingsSection.STORAGE, storage)
+    _add_page(dialog, SettingsSection.STORAGE, storage)
 
     body.addWidget(dialog._section_list)
     body.addWidget(dialog._stack, 1)
@@ -206,7 +183,7 @@ def build_settings_center(dialog: object, initial_section: SettingsSection) -> N
     ComponentStyle.apply_state(dialog._apply_button, SemanticState.PRIMARY)
     dialog._apply_button.setDefault(True)
     root.addWidget(dialog._buttons)
-    dialog.select_section(initial_section)
+    dialog.select_section(initial_section if initial_section in dialog._settings_pages else SettingsSection.APPEARANCE)
     dialog._section_list.currentRowChanged.connect(lambda _row: _sync_default_action(dialog))
     dialog._section_list.currentRowChanged.connect(lambda _row: dialog._sync_controls())
     _sync_default_action(dialog)
@@ -288,6 +265,7 @@ def _appearance_page(dialog: object) -> QWidget:
         dialog.service_settings_requested.emit()
 
     dialog._api_button.clicked.connect(open_services)
+    dialog._api_button.setVisible(dialog._config_draft.has_llm)
     layout.addWidget(dialog._api_button)
     layout.addStretch(1)
     scroll.setWidget(content)
@@ -295,16 +273,7 @@ def _appearance_page(dialog: object) -> QWidget:
 
 
 def _add_page(dialog: object, section: SettingsSection, page: QWidget) -> None:
-    label = dict(SECTION_LABELS)[section]
-    item = QListWidgetItem(dialog._tr(label))
-    item.setData(Qt.ItemDataRole.UserRole, section.value)
-    dialog._section_list.addItem(item)
-    dialog._stack.addWidget(_scroll_page(page, dialog))
-    dialog._settings_pages[section] = page
-
-
-def _insert_page(dialog: object, section: SettingsSection, page: QWidget) -> None:
-    target = next(index for index, (value, _label) in enumerate(SECTION_LABELS) if value is section)
+    target = [key for key, _ in SECTION_LABELS if key in dialog._settings_pages or key is section].index(section)
     label = dict(SECTION_LABELS)[section]
     item = QListWidgetItem(dialog._tr(label))
     item.setData(Qt.ItemDataRole.UserRole, section.value)

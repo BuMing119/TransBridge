@@ -20,7 +20,7 @@ from transbridge.ui.windows_taskbar import clear_window_app_user_model_id, set_w
 from .chat_widget import ChatWidget
 from .panel_header import AssistantPanelHeader
 from .panel_layout import AssistantColumns
-from .panel_sessions import PanelSessions
+from .panel_sessions import PanelSessions, session_failure_message
 from .session_list_widget import SessionListWidget
 from .session_workspace import SessionWorkspace
 from .task_monitor import TaskMonitorWidget
@@ -87,7 +87,10 @@ class SmartAssistantPanel(QDockWidget):
             self._header.settings_requested.connect(open_settings)
             self._header.set_settings_clickable(True)
         self._window_presentation = AssistantWindowPresentation(
-            self, self._header, self._configured_service_availability
+            self,
+            self._header,
+            self._configured_service_availability,
+            defer=getattr(session_commands, "assistant_requests", None) is not None,
         )
         self._init_skills()
         self._init_session_manager()
@@ -174,6 +177,8 @@ class SmartAssistantPanel(QDockWidget):
                 ),
                 "model_configured": lambda: self._header.model_configured,
                 "service_availability": lambda: self._header.service_availability,
+                "show_model_status": self._header.set_service_availability,
+                "read_model_status": self._configured_service_availability,
                 "refresh_service_availability": self._window_presentation.refresh,
                 "on_composer_ready": self._apply_initial_focus,
             },
@@ -384,14 +389,18 @@ class SmartAssistantPanel(QDockWidget):
 
     def _show_session_result(self, result, title: str) -> bool:
         if result.is_success:
+            pending = next((item for item in result.diagnostics if item.code == "SESSION_LOG_DELETE_PENDING"), None)
+            if pending is not None:
+                QMessageBox.warning(self, "会话日志尚未清理", pending.message)
             catalog_codes = {"SESSION_CATALOG_BUSY", "SESSION_CATALOG_UPDATE_FAILED"}
             warning = next((item for item in result.diagnostics if item.code in catalog_codes), None)
             if warning is not None and warning != self._catalog_warning:
                 self._chat.add_system_message(warning.message)
             self._catalog_warning = warning
             return True
-        message = "\n".join(f"{item.code}: {item.message}" for item in result.diagnostics) or "操作失败，请重试。"
-        QMessageBox.warning(self, title, message)
+        codes = tuple(item.code for item in result.diagnostics)
+        logger.warning("%s (%s)", title, codes)
+        QMessageBox.warning(self, title, session_failure_message(codes))
         return False
 
     def _on_session_projection(self, snapshot) -> None:

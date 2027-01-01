@@ -4,10 +4,43 @@ from PyQt6.QtWidgets import QLabel, QPushButton, QWidget
 import pytest
 
 from tests.smart_assistant.tools.test_source_input_prerequisites import saved_context as saved_context_fixture
+from transbridge.application.assistant_requests.models import RequestError
 from transbridge.ui.coordinators.source_input_coordinator import SourceInputCoordinator
 from transbridge.ui.tools.smart_assistant.source_input_binding import AssistantSourceInputBinding
 
 saved_context = saved_context_fixture
+
+
+def test_source_repair_keeps_the_action_and_shows_only_a_user_facing_reason(saved_context, monkeypatch):
+    facade = QWidget()
+    facade.context = saved_context
+    facade.request_activity = SimpleNamespace(
+        context="current",
+        active=True,
+        closed=False,
+        admission=None,
+        background=SimpleNamespace(
+            submit=lambda _work, _received, *, failed: failed(
+                RequestError("SOURCE_INPUT_REPAIR_BUSY", "private detail")
+            )
+        ),
+    )
+    chat = SimpleNamespace(controller=SimpleNamespace(handle_round_interrupted=lambda: None))
+    cards = []
+    binding = AssistantSourceInputBinding(facade, chat=chat, add_widget=cards.append)
+    monkeypatch.setattr(
+        "transbridge.ui.tools.smart_assistant.source_input_binding.ensure_execution", lambda *_args: True
+    )
+    intent = {"kind": "source_input", "request_id": "r", "project_id": "project", "variant_id": "variant"}
+    try:
+        binding.present({}, SimpleNamespace(success=False, data={"source_input_repair": intent}))
+        button = cards[0].findChild(QPushButton)
+        button.click()
+        text = cards[0].findChild(QLabel).text()
+        assert "稍后再补充输入" in text and button.isEnabled()
+        assert "SOURCE_INPUT_REPAIR_BUSY" not in text and "private detail" not in text
+    finally:
+        facade.close()
 
 
 def test_template_list_choice_reproposes_only_confirmed_ready_sources(saved_context, monkeypatch):

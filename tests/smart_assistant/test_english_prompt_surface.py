@@ -4,8 +4,9 @@ import json
 from pathlib import Path
 import re
 
+from transbridge.application.assistant_agents.models import AgentRun, AgentTask
 from transbridge.config.paths import get_data_resource_dir
-from transbridge.smart_assistant.agents.agent_registry import AgentRegistry
+from transbridge.smart_assistant.agents.agent_prompt import instructions_for
 from transbridge.smart_assistant.context_builder import ContextBuilder
 from transbridge.smart_assistant.native_tools import build_native_tool_definitions
 from transbridge.smart_assistant.prompts import build_system_prompt
@@ -46,15 +47,12 @@ def test_built_system_prompt_and_static_context_are_english() -> None:
     assert "run_postprocess" not in prompt
 
 
-def test_builtin_translation_skill_uses_tools_available_to_its_agent() -> None:
+def test_builtin_translation_skill_uses_registered_tools() -> None:
     register_all()
     skills = {s.name: s for s in SkillLoader.load_all(Path(get_data_resource_dir("skills")))}
-    for agent in AgentRegistry.list_all():
-        for name in agent.skills:
-            skill = skills[name]
-            assert set(skill.required_tools) <= set(skill.allowed_tools) <= set(agent.tools)
-            assert all(ToolRegistry.get(tool) is not None for tool in skill.allowed_tools)
     translation = skills["translate_with_terms"]
+    assert set(translation.required_tools) <= set(translation.allowed_tools)
+    assert all(ToolRegistry.get(tool) is not None for tool in translation.allowed_tools)
     assert "start_translation" in translation.required_tools
     assert "start_translation" in translation.prompt_template
     for obsolete in ("lookup_terms", "translate_entries", "check_quality"):
@@ -73,13 +71,11 @@ def test_native_tool_descriptions_and_parameter_descriptions_are_english() -> No
 
 
 def test_builtin_agent_instructions_are_english() -> None:
-    register_all()
-
-    for agent in AgentRegistry.list_all():
-        _assert_english(agent.role)
-        _assert_english(agent.system_prompt)
-        assert "run_postprocess" not in agent.system_prompt
-        assert all(tool.split(":")[-1] != "run_postprocess" for tool in agent.tools)
+    task = AgentTask("review", ("answer",), ("read_entries",))
+    run = AgentRun("request", 1, "dispatch", "run", task, frozenset(task.tools))
+    for message in instructions_for(run):
+        _assert_english(message["content"])
+        assert "run_postprocess" not in message["content"]
 
 
 def test_reflexion_prompt_is_english() -> None:

@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Offline desktop defaults, model changes and local customizations."""
+"""Offline desktop defaults and model changes."""
 
 from threading import Event
 
@@ -8,6 +8,7 @@ import pytest
 from tests.application.assistant_requests.test_agent_delegation import setup
 from transbridge.application.assistant_agents.models import AgentTask
 from transbridge.application.assistant_agents.options import AgentOptionError
+from transbridge.application.assistant_agents.proposal import parse_tasks
 from transbridge.application.assistant_agents.scope import AgentScope
 from transbridge.application.assistant_requests.agent_delegation import admit_delegation
 from transbridge.application.assistant_requests.agent_resume import Continuation
@@ -23,8 +24,8 @@ from .test_agent_models import configured
 pytest_plugins = ["tests.application.assistant_requests.test_request_repository"]
 
 
-def _runtime(directory=None, *, factory=lambda config: config, service=None, scope=None):
-    resources = desktop_agent_resources(directory=directory, client_factory=factory)
+def _runtime(*, factory=lambda config: config, service=None, scope=None):
+    resources = desktop_agent_resources(client_factory=factory)
     assert resources.pop("projects_enabled") is True
     return AgentRuntime(
         service,
@@ -42,17 +43,13 @@ def _options(runtime, **kwargs):
         parent=tools,
         available=tools,
         models=runtime.models,
-        templates=runtime.templates,
         outbound=runtime.outbound,
         client_factory=runtime.client_factory,
         window=runtime.window,
     )
 
 
-def test_default_startup_needs_no_io_and_missing_config_cannot_launch(tmp_path, monkeypatch):
-    from transbridge.smart_assistant.agents import desktop
-
-    monkeypatch.setattr(desktop, "get_data_dir", lambda: pytest.fail("startup storage access"))
+def test_missing_config_cannot_launch_and_reloading_revokes_stale_clients():
     runtime = _runtime()
     assert (
         runtime.desktop
@@ -64,10 +61,8 @@ def test_default_startup_needs_no_io_and_missing_config_cannot_launch(tmp_path, 
     assert not update_desktop_agents(runtime, None)
     with pytest.raises(AgentOptionError):
         _options(runtime)
-    monkeypatch.setattr(desktop, "get_data_dir", lambda: tmp_path)
     config = configured()
     assert update_desktop_agents(runtime, config)
-    assert not (tmp_path / "assistant").exists()
     current = _options(runtime)
     assert current.task.service_id == "default"
     assert current.window.context_window == config.assistant_context_window
@@ -83,22 +78,12 @@ def test_default_startup_needs_no_io_and_missing_config_cannot_launch(tmp_path, 
         current.require_current()
 
 
-def test_runtime_reload_respects_live_capacity_across_models_and_config_changes(tmp_path):
-    runtime = _runtime(tmp_path)
-    templates = tmp_path / "templates"
-    templates.mkdir()
-    template = templates / "proof.toml"
-    template.write_text('[task]\nservice_id="review"', encoding="utf-8")
-    models = tmp_path / "models.toml"
-    models.write_text('[models]\nreview = "vendor/fast"', encoding="utf-8")
+def test_runtime_reload_respects_live_capacity_across_model_changes():
+    runtime = _runtime()
     config = configured(cap=1)
     assert update_desktop_agents(runtime, config)
-    assert runtime.models.catalog() == ("default", "review")
-    assert "vendor" not in repr(runtime.templates.catalog())
     main = _options(runtime)
-    other = _options(runtime, template="proof")
-    assert other.client_factory().model == "vendor/fast"
-    assert other.window.context_window != main.window.context_window
+    other = _options(runtime)
     with main.outbound.acquire():
         with pytest.raises(TimeoutError):
             other.outbound.acquire(timeout=0)
@@ -109,45 +94,26 @@ def test_runtime_reload_respects_live_capacity_across_models_and_config_changes(
         with pytest.raises(TimeoutError):
             _options(runtime).outbound.acquire(timeout=0)
     assert _options(runtime).client_factory().model == "current"
-    models.write_text('[models]\nreview = "new"', encoding="utf-8")
-    assert update_desktop_agents(runtime, config)
-    with pytest.raises(AgentOptionError):
-        other.require_current()
-    fresh = _options(runtime, template="proof")
-    assert fresh.client_factory().model == "new"
-    template.unlink()
-    assert update_desktop_agents(runtime, config)
-    with pytest.raises(AgentOptionError):
-        fresh.require_current()
 
 
-@pytest.mark.parametrize(
-    "data",
-    [
-        'api_key = "private"',
-        '[models]\ndefault = "redirect"',
-        '[models]\nx = "https://private/"',
-        '[models]\nquick = "test-key"',
-        '[models]\ntest-key = "model"',
-        '[models]\nquick = {base_url = "private"}',
-        "[models",
-    ],
-)
-def test_invalid_local_files_never_replace_main_or_leak_data(tmp_path, caplog, data):
-    runtime = _runtime(tmp_path)
-    (tmp_path / "models.toml").write_text(data, encoding="utf-8")
-    (tmp_path / "templates").mkdir()
-    (tmp_path / "templates" / "bad.toml").write_text('api_key = "private"', encoding="utf-8")
+@pytest.mark.parametrize("unsupported", ["template", "agent", "role"])
+def test_role_overrides_are_rejected_even_with_model_selection(unsupported):
+    task = {"goal": "review", "item_ids": ["answer"], "tools": ["read_entries"], unsupported: "editor"}
+    with pytest.raises(ValueError):
+        parse_tasks({"tasks": [task]}, models=True)
+
+
+@pytest.mark.parametrize("identifier", ["../review", "https://private.invalid", "sk-invalidsecret"])
+def test_model_identifiers_are_validated_without_replacing_the_active_service(identifier):
+    runtime = _runtime()
     assert update_desktop_agents(runtime, configured())
-    assert runtime.models.catalog() == ("default",)
-    assert not runtime.templates.catalog()
+    with pytest.raises(AgentOptionError) as error:
+        runtime.models.reload({identifier: configured()})
+    assert identifier not in str(error.value)
     assert _options(runtime).client_factory().model == "configured"
-    with pytest.raises(AgentOptionError):
-        _options(runtime, service_id="quick")
-    assert "private" not in caplog.text and "test-key" not in caplog.text
 
 
-def test_default_and_selected_model_use_real_dispatch_and_parent_charges(composed, tmp_path):
+def test_default_model_uses_independent_dispatches_and_parent_charges(composed):
     service, context, admission, parent = setup(composed)
     row = make_entry(original="A", translation="甲")
     scope = AgentScope(
@@ -159,14 +125,12 @@ def test_default_and_selected_model_use_real_dispatch_and_parent_charges(compose
         calls.append(config.model)
         return Script(respond)
 
-    runtime = _runtime(tmp_path, factory=factory, service=service, scope=scope)
+    runtime = _runtime(factory=factory, service=service, scope=scope)
     service.agent_runtime = runtime
-    (tmp_path / "models.toml").write_text('[models]\nreview = "other"', encoding="utf-8")
     assert update_desktop_agents(runtime, configured("fake"))
     tasks = parent["tool_calls"][0]["arguments"]["tasks"]
     for spec in tasks:
         spec["tools"] = ["read_entries", "query_scoped_entries"]
-    tasks[1]["service_id"] = "review"
     done = Event()
 
     def changed(session_id):
@@ -179,14 +143,13 @@ def test_default_and_selected_model_use_real_dispatch_and_parent_charges(compose
     assert not receipt["is_error"]
     assert done.wait(8)
     state = service.state(context)
-    assert sorted(calls) == ["fake", "other"]
-    assert {u["service_id"] for u in state["agent_usage"].values()} == {"default", "review"}
+    assert calls == ["fake", "fake"]
+    assert {u["service_id"] for u in state["agent_usage"].values()} == {"default"}
     assert all(u["config_revision"] == 4 for u in state["agent_usage"].values())
     assert all(d.status == "completed" for d in service.requests(state)[0].dispatches)
     assert "test-key" not in repr(state)
 
-    # Changing a model in the local catalog does not increment the INI revision.
-    # A new attempt still has to match the original wire model.
+    # A new attempt still has to match the original wire model, even at the same revision.
     (request,) = service.requests(state)
     dispatch = request.dispatches[1]
     grant = dispatch.delegation
@@ -198,8 +161,7 @@ def test_default_and_selected_model_use_real_dispatch_and_parent_charges(compose
         output=grant.output,
         service_id=grant.service_id,
     )
-    (tmp_path / "models.toml").write_text('[models]\nreview = "new-model"', encoding="utf-8")
-    assert update_desktop_agents(runtime, configured("fake"))
+    assert update_desktop_agents(runtime, configured("new-model"))
     continuation = Continuation(dispatch.run_id, "continue", grant, task, {})
     with pytest.raises(AgentOptionError, match="调查模型已变化"):
         runtime.for_request(context, admission).validate_batch(request, (task,), continuation=continuation)

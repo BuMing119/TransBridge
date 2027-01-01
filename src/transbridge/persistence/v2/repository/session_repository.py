@@ -50,7 +50,7 @@ class SessionRepository(JsonRepository[SessionRef, SessionDto]):
             ) from exc
 
     def load(self, ref: SessionRef) -> LoadResult:
-        # Loading old data publishes migrations, so it uses the same write lease.
+        # A corrupt record may require publishing a quarantine copy.
         with self.write_transaction(ref):
             loaded = super().load(ref)
             if isinstance(loaded, LoadedRecord):
@@ -64,12 +64,14 @@ class SessionRepository(JsonRepository[SessionRef, SessionDto]):
 
     def save(self, ref: SessionRef, value: SessionDto) -> LoadedRecord:
         with self.write_transaction(ref):
-            self._validate_attachments(ref, value, publishing=True)
             return super().save(ref, value)
 
     def delete(self, ref: SessionRef) -> None:
         with self.write_transaction(ref):
             super().delete(ref)
+
+    def _validate_record_links(self, ref: SessionRef, value: SessionDto) -> None:
+        self._validate_attachments(ref, value, publishing=True)
 
     def _validate_attachments(self, ref: SessionRef, value: SessionDto, *, publishing: bool = False) -> None:
         from transbridge.application.assistant_requests.transcript import TranscriptManifest
@@ -82,9 +84,7 @@ class SessionRepository(JsonRepository[SessionRef, SessionDto]):
             store.validate(ref.identity.value, manifest)
             state = data.get("assistant_state", {})
             # A preview must verify the owner before hydrating request details.
-            # Check archive compatibility here only on the authorized write path.
-            if publishing and isinstance(state, dict):
-                validated_request_material(ref.identity.value, value.envelope.schema_version, state, manifest, store)
+            validated_request_material(ref.identity.value, state, manifest, store if publishing else None)
         except (KeyError, TypeError, ValueError, OSError, PersistenceV2Error) as exc:
             raise SchemaValidationError(
                 "SESSION_ATTACHMENTS_INVALID",

@@ -8,6 +8,10 @@ import time
 class LimitReached(RuntimeError):
     """Stop without repeating the last operation."""
 
+    def __init__(self, message="", *, code=""):
+        super().__init__(message)
+        self.code = code
+
 
 @dataclass(frozen=True)
 class AgentLimits:
@@ -29,7 +33,7 @@ class AgentBudget:
 
     def check_time(self):
         if self._clock() >= self._deadline:
-            raise LimitReached("调查已超时")
+            raise LimitReached("调查已超时", code="AGENT_TIMEOUT")
 
     def begin_round(self):
         self.check_time()

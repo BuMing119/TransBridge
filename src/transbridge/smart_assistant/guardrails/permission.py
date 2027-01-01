@@ -1,12 +1,13 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-import logging
-
+from transbridge.application.assistant_requests.models import RequestError
+from transbridge.application.assistant_requests.operation_confirmation import (
+    OperationConfirmation,
+    operation_confirmation,
+)
 from transbridge.application.tools.contracts import ToolInvocation
 
 from ..tool_registry import ToolRegistry
 from .base import GuardMiddleware, GuardResult
-
-logger = logging.getLogger(__name__)
 
 
 class PermissionGuard(GuardMiddleware):
@@ -14,38 +15,24 @@ class PermissionGuard(GuardMiddleware):
         self, enable_admin_confirm: bool = True, write_require_confirm: bool = False, *, registry=ToolRegistry
     ):
         self._registry = registry
-        self._enable_admin_confirm = enable_admin_confirm
+        # Retain the constructor keyword for callers. Administrative decisions are mandatory.
         self._write_require_confirm = write_require_confirm
 
-    def before_execute(self, step, ctx) -> GuardResult:
+    def confirmation(self, step):
         tool_name = step.get("tool", "")
-        spec = self._registry.get(tool_name)
-        if spec is None:
-            logger.warning("PermissionGuard: 未知工具 %s", tool_name)
-            return GuardResult(False, f"未知工具: {tool_name}")
+        return operation_confirmation(
+            tool_name, step.get("args", {}), self._registry.get(tool_name), confirm_writes=self._write_require_confirm
+        )
 
-        perm = getattr(spec, "permission", "read")
-        if tool_name == "stop_task":
-            args = step.get("args", {})
-            if args.get("all_tasks", False):
-                return self._confirm_or_request(step, ctx, "write")
-            if args.get("action", "stop") == "stop":
-                # Narrow cancellation is itself the user's stop command. Scope and
-                # ambiguous target checks are enforced by the task control tool.
-                return GuardResult(True)
-        if perm == "read":
-            return GuardResult(True)
-        # M8: PermissionGuard 在 execute_with_guardrails 中仅返回状态文本
-        # 上级调用方通过 GuardResult.requires_confirmation 字段判断
-        # 是否需要弹窗确认，不再依赖 reason 中的 magic string。
-        if perm == "write":
-            if self._write_require_confirm or getattr(spec, "require_confirmation", False):
-                return self._confirm_or_request(step, ctx, "write")
-            return GuardResult(True)
-        if perm == "admin":
-            if self._enable_admin_confirm:
-                return self._confirm_or_request(step, ctx, "admin")
-            return GuardResult(True)
+    def before_execute(self, step, ctx) -> GuardResult:
+        try:
+            policy = self.confirmation(step)
+        except RequestError as error:
+            return GuardResult(False, str(error), code=error.code)
+        if policy is OperationConfirmation.ADMIN:
+            return self._confirm_or_request(step, ctx, "admin")
+        if policy is OperationConfirmation.REQUIRED:
+            return self._confirm_or_request(step, ctx, "write")
         return GuardResult(True)
 
     @staticmethod

@@ -134,6 +134,7 @@ def resolve_routing_input(service, context, batch_id, local_id, *, action, comma
             "sequence": len(ingress) + 1,
             "context": deepcopy(original["context"]),
             "selection": deepcopy(original.get("selection", {})),
+            "model_binding": batch.model_binding.to_dict() if batch.model_binding else None,
             "digest": command_digest,
             "status": "pending" if action == "replan" else "applied",
             "batch_id": "",

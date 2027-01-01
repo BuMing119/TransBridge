@@ -6,7 +6,7 @@ from transbridge.application.assistant_agents.capabilities import SkillSnapshot,
 from ..skills.skill_registry import SkillRegistry
 
 
-def resolve_skills(task, *, parent, available, template=None, registry=SkillRegistry):
+def resolve_skills(task, *, parent, available, registry=SkillRegistry):
     snapshots = []
     for name in task.skills:
         skill = registry.get(name)
@@ -21,6 +21,5 @@ def resolve_skills(task, *, parent, available, template=None, registry=SkillRegi
         parent=parent,
         available=available,
         skills=snapshots,
-        template=template,
     )
     return tuple(snapshots), capabilities

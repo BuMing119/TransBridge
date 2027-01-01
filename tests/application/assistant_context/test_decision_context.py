@@ -156,7 +156,7 @@ def test_sequence_survives_configuration_rebuild_and_artifact_reopen(tmp_path):
     assert max(state_material(i)[0] for i in final.items if i.kind == "state") == 4
 
 
-def test_legacy_state_is_explicitly_superseded_without_rewriting_prefix():
+def test_unversioned_decision_state_is_rejected():
     original = request()
     payload = {"goal": "old"}
     legacy = FrozenContextItem(
@@ -171,12 +171,8 @@ def test_legacy_state_is_explicitly_superseded_without_rewriting_prefix():
     )
     first = append_context(history(), original, payload, config_digest="c")
     first = replace(first, items=(legacy,) + tuple(i for i in first.items if i.kind != "state"))
-    after = append_context(history(), original, payload, config_digest="c", previous=first)
-    assert after.messages[: len(first.messages)] == first.messages
-    material = json.loads(after.messages[-1]["content"])
-    assert material["state_seq"] == 1
-    assert "unversioned" in material["authority"]
-    assert material["decision_context"] == payload
+    with pytest.raises(PreparationWait, match="CONTEXT_STATE_INVALID"):
+        append_context(history(), original, payload, config_digest="c", previous=first)
 
 
 def test_corrupt_or_duplicate_sequences_fail_visibly_instead_of_rebuilding():

@@ -113,6 +113,7 @@ class RequestConfirmationBinding:
         binding.admission = selected.admission
         try:
             binding._set_gate()
+            binding.gate.validate_proposal(saved["parsed"]["steps"])
             parsed = renew_confirmation(saved["parsed"], binding.facade._conversation)
             binding.facade._controller.restore_confirmation(parsed)
             self.capture(parsed, expected_confirmation=saved)
@@ -168,18 +169,20 @@ class RequestConfirmationBinding:
                 if accepted:
                     binding._set_gate()
                     binding.gate.approved_edits = ApprovedEdits.from_card(confirmation_id, saved["parsed"]["steps"])
-                    if saved["parsed"].get("mode") != "plan":
+                    if saved["parsed"].get("mode") == "plan":
+                        binding.gate.validate_proposal(saved["parsed"]["steps"])
+                    else:
                         binding.gate.prepare_steps(saved["parsed"]["steps"])
                 else:
                     QTimer.singleShot(0, lambda: self._finish_ignored(selected_admission))
                 return True
-            except Exception as exc:
+            except Exception:
                 if selected_admission is not None:
                     binding.service.scheduler.release(selected_admission)
                     if binding.admission == selected_admission:
                         binding.release(interrupt=False)
                 logger.exception("Request confirmation was not accepted")
-                binding.facade.add_system_message(f"确认未生效，请重新查看请求：{exc}")
+                binding.facade.add_system_message("确认未生效，请重新查看待办事项。")
                 return False
 
         validate.defer = lambda callback: self._defer(original, callback)

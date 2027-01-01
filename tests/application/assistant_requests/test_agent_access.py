@@ -56,9 +56,7 @@ def admitted(composed):
     request = UserRequest("r", context.session_id, "Goal", (RequestItem("i", "Check"),), dispatches=(child, ordinary))
     service.transact(
         context,
-        lambda state: state.update(
-            delegation_format=1, requests=[request.to_dict()], agent_results={"run": {"coverage": data["coverage"]}}
-        ),
+        lambda state: state.update(requests=[request.to_dict()], agent_results={"run": {"coverage": data["coverage"]}}),
         artifact_refs=(ref,),
     )
     service.agent_runtime = SimpleNamespace(authorized=lambda _ctx, _req, d: d.delegation.scope_ref == "fixed-scope")

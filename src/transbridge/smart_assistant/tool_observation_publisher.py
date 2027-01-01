@@ -8,13 +8,12 @@ from .tools.base import ToolResult
 
 
 class ToolObservationPublisher:
-    def __init__(self, conversation, on_system_message, on_tool_result):
+    def __init__(self, conversation, on_tool_result):
         self._conversation = conversation
-        self._on_system_message = on_system_message
         self._on_tool_result = on_tool_result
         self._structured_observations = []
 
-    def publish(self, step: dict, result, *, result_step: dict | None = None) -> None:
+    def publish(self, step: dict, result, *, result_step: dict | None = None) -> bool:
         tool_name = step.get("tool", "?")
         # Normalize to ToolResult
         if isinstance(result, ToolResult):
@@ -30,13 +29,9 @@ class ToolObservationPublisher:
 
         observation = tr.to_structured_observation(tool_name)
         safe_message = str(observation.result.get("message", ""))
-        self._on_tool_result(
+        delivered = self._on_tool_result(
             step if result_step is None else result_step,
             replace(tr, message=safe_message),
-        )
-        # UI display (simple status line) uses the same typed business projection.
-        self._on_system_message(
-            f"[{'OK' if tr.success else 'FAIL'}] {tool_name}: {safe_message or ('完成' if tr.success else '失败')}"
         )
         # LLM display and authoritative structured result remain separate.
         self._structured_observations.append(observation)
@@ -58,6 +53,7 @@ class ToolObservationPublisher:
 
         if tr.success and tool_name == "get_tool_help":
             self._load_requested_tool_namespaces(step.get("args", {}))
+        return bool(delivered)
 
     def get_structured_observations(self) -> tuple:
         """Return complete business results, independent from LLM display text."""

@@ -11,7 +11,6 @@ from transbridge.application.projects.source_registry import migrate_legacy_sour
 
 from .ids import EntityKind, EntityRef, OpaqueId
 from .models import SCHEMA_VERSION, MigrationDraft, SchemaValidationError
-from .schema_versions import supported_versions
 
 _V2_SCHEMA_VERSION = 2
 _V3_SCHEMA_VERSION = 3
@@ -25,7 +24,7 @@ def migrate_v1(document: dict[str, Any], ref: EntityRef) -> MigrationDraft:
         return _migrate_project(source, ref)
     if ref.kind is EntityKind.VARIANT:
         return _migrate_variant(source, ref)
-    return _migrate_session(source, ref)
+    raise SchemaValidationError("UNSUPPORTED_MIGRATION_PATH", "Session records cannot be migrated.")
 
 
 def migrate_v2_to_v3(document: dict[str, Any], ref: EntityRef) -> MigrationDraft:
@@ -58,7 +57,7 @@ def migrate_v2_to_v3(document: dict[str, Any], ref: EntityRef) -> MigrationDraft
 
 
 def migrate_v3_to_v4(document: dict[str, Any], ref: EntityRef) -> MigrationDraft:
-    """Add request storage without inferring goals or resurrecting legacy work."""
+    """Advance the Project and Variant envelope without changing its content."""
 
     source = deepcopy(document)
     if source.get("schema_version") != _V3_SCHEMA_VERSION:
@@ -67,30 +66,8 @@ def migrate_v3_to_v4(document: dict[str, Any], ref: EntityRef) -> MigrationDraft
     data = source.get("data")
     if not isinstance(data, dict):
         raise SchemaValidationError("INVALID_V3_DATA", "V3 persistence data must be an object.")
-    defaults: tuple[str, ...] = ()
-    if ref.kind is EntityKind.SESSION:
-        # Retain each existing source independently; visible and backend projections
-        # are not proven duplicates. IDs remain stable across repeated migration.
-        legacy_messages = []
-        for projection in ("messages", "history"):
-            values = data.get(projection, [])
-            if not isinstance(values, list) or not all(isinstance(item, dict) for item in values):
-                raise SchemaValidationError("INVALID_V3_HISTORY", "Legacy Session history must contain objects.")
-            for index, value in enumerate(values):
-                identity = f"{ref.identity.value}:{projection}:{index}"
-                legacy_messages.append({
-                    "message_id": "legacy-" + hashlib.sha256(identity.encode()).hexdigest()[:32],
-                    "sequence": len(legacy_messages) + 1,
-                    "origin": "legacy",
-                    "request_id": None,
-                    "projection": projection,
-                    "message": deepcopy(value),
-                })
-        data["assistant_state"] = {"requests": [], "legacy_unassigned": legacy_messages}
-        data["transcript_manifest"] = {"segments": [], "last_sequence": 0, "input_watermark": 0}
-        defaults = ("requests=[]", "legacy_history=unassigned", "transcript_manifest=empty")
     source["schema_version"] = 4
-    return MigrationDraft(source, defaults=defaults)
+    return MigrationDraft(source)
 
 
 def migrate_to_current(document: dict[str, Any], ref: EntityRef) -> MigrationDraft:
@@ -130,7 +107,7 @@ def migrate_to_current(document: dict[str, Any], ref: EntityRef) -> MigrationDra
         defaults.extend(draft.defaults)
         conflicts.extend(draft.conflicts)
         version = SCHEMA_VERSION
-    if version not in supported_versions(ref.kind):
+    if version != SCHEMA_VERSION or ref.kind is EntityKind.SESSION:
         raise SchemaValidationError("UNSUPPORTED_MIGRATION_PATH", "No migration path exists for this schema version.")
     return MigrationDraft(
         source,
@@ -292,68 +269,6 @@ def _migrate_variant(source: dict[str, Any], ref: EntityRef) -> MigrationDraft:
     )
 
 
-def _migrate_session(source: dict[str, Any], ref: EntityRef) -> MigrationDraft:
-    _check_legacy_identity(source, ref, ("id", "session_id"))
-    name = _required_text(source, "name")
-    messages = source.get("messages")
-    if not isinstance(messages, list) or not all(isinstance(message, dict) for message in messages):
-        raise SchemaValidationError("INVALID_V1_MESSAGES", "V1 Session messages must be an array of objects.")
-
-    project_id = source.get("project_id")
-    variant_id = source.get("variant_id")
-    for key, value in (("project_id", project_id), ("variant_id", variant_id)):
-        if value is not None:
-            if not isinstance(value, str):
-                raise SchemaValidationError(f"INVALID_V1_{key.upper()}", f"V1 {key} must be a string or null.")
-            try:
-                OpaqueId(value)
-            except ValueError as exc:
-                raise SchemaValidationError(f"INVALID_V1_{key.upper()}", str(exc)) from exc
-    if variant_id is not None and project_id is None:
-        raise SchemaValidationError(
-            "BROKEN_V1_SESSION_REFERENCE",
-            "V1 variant_id requires project_id.",
-        )
-
-    known = {
-        "schema_version",
-        "id",
-        "session_id",
-        "name",
-        "created_at",
-        "last_active_at",
-        "project_name",
-        "project_id",
-        "variant_id",
-        "messages",
-        "message_count",
-        "revision",
-    }
-    data = {
-        "name": name,
-        "messages": deepcopy(messages),
-        "project_id": project_id,
-        "variant_id": variant_id,
-        "history": [],
-        "legacy": {
-            "created_at": source.get("created_at"),
-            "last_active_at": source.get("last_active_at"),
-            "project_name": source.get("project_name"),
-            "recovery": "degraded-history-unavailable",
-        },
-    }
-    defaults = ["history=[]", "recovery=degraded-history-unavailable"]
-    if "session_id" not in source and "id" not in source:
-        defaults.append("session_id=trusted-ref")
-    if "revision" not in source:
-        defaults.append("revision=0")
-    return MigrationDraft(
-        _document(ref, source, data),
-        defaults=tuple(defaults),
-        dropped_fields=tuple(sorted(set(source) - known)),
-    )
-
-
 def _document(ref: EntityRef, source: dict[str, Any], data: dict[str, Any]) -> dict[str, Any]:
     revision = source.get("revision", 0)
     if isinstance(revision, bool) or not isinstance(revision, int) or revision < 0:
@@ -384,6 +299,8 @@ def _check_legacy_identity(source: dict[str, Any], ref: EntityRef, fields: tuple
 
 
 def _check_v2_identity(source: dict[str, Any], ref: EntityRef) -> None:
+    if ref.kind is EntityKind.SESSION:
+        raise SchemaValidationError("UNSUPPORTED_MIGRATION_PATH", "Session records cannot be migrated.")
     if source.get("entity_type") != ref.kind.value:
         raise SchemaValidationError("V2_ENTITY_TYPE_MISMATCH", "V2 entity type does not match the requested reference.")
     if source.get("id") != ref.identity.value:

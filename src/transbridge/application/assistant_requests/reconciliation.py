@@ -248,6 +248,7 @@ class RequestReconciliationCoordinator:
                     "sequence": len(ingress) + 1,
                     "context": context.to_dict(),
                     "selection": {},
+                    "model_binding": request.model_binding.to_dict() if request.model_binding else None,
                     "status": "applied",
                     "batch_id": "",
                     "digest": digest({"text": text, "request_id": request_id, "record_id": record_id}),

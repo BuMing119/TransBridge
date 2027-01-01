@@ -97,7 +97,8 @@ def test_plan_start_failure_reaches_original_feedback_and_releases_round(setup, 
         assert binding.engine is None
         assert len(feedback) == len(failures) == 1
         assert feedback[0][0] == "set_failure"
-        assert "TURN_LEASE_STALE" in failures[0] if stage == "lease" else stage in failures[0]
+        assert stage not in failures[0] and "TURN_LEASE_STALE" not in failures[0]
+        assert "查看操作记录" in failures[0]
         assert model_starts == []
         engine.execute.assert_not_called()
         with pytest.raises(RequestError, match="TURN_LEASE_STALE"):
@@ -179,6 +180,6 @@ def test_failed_history_or_resource_cleanup_does_not_keep_the_round_active():
     binding._on_execution_failed(engine, binding._generation, OSError("actual execution failure"))
     assert controller.state.value == "idle" and binding.engine is None
     assert len(failures) == len(feedback) == 1
-    assert "actual execution failure" in failures[0]
+    assert failures == ["计划执行失败，请先查看操作记录。"]
     engine._executor.shutdown.assert_called_once_with(wait=False)
     binding.close()

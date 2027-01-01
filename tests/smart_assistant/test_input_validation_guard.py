@@ -7,11 +7,36 @@ import pytest
 
 from tests.conftest import MockAppContext, make_test_collection
 from transbridge.application.contracts import RequestContext
+from transbridge.application.security.hitl import ConfirmationAuthority
+from transbridge.application.tools.contracts import ToolInvocation
 from transbridge.smart_assistant.guardrails.input_validator import InputValidationGuard
 from transbridge.smart_assistant.tool_registry import ToolRegistry
 from transbridge.smart_assistant.tools import tool_editor  # noqa: F401 - register the real editor tools
 from transbridge.smart_assistant.tools.base import ExecutionContext, execute_with_guardrails
 from transbridge.smart_assistant.tools.tool_editor import EditorController
+
+
+def _approved_edit_context(app, args):
+    authority = ConfirmationAuthority()
+    invocation = ToolInvocation("edit_translation", args, "editor")
+    return ExecutionContext(
+        app_context=app,
+        owner_id=invocation.owner_id,
+        confirmation_authority=authority,
+        confirmation_token=authority.issue(owner_id=invocation.owner_id, request_hash=invocation.request_hash),
+    )
+
+
+def test_translation_without_approval_cannot_change_the_project(current_project_factory):
+    project = current_project_factory(make_test_collection(1))
+    before = project.aggregate.snapshot()
+    result = execute_with_guardrails(
+        ToolRegistry.get("edit_translation"),
+        {"entry_id": "entry_000", "new_translation": "unapproved"},
+        ExecutionContext(app_context=project.context),
+    )
+    assert result.error_code == "CONFIRMATION_REQUIRED"
+    assert project.aggregate.snapshot() == before
 
 
 @pytest.mark.parametrize(
@@ -29,12 +54,10 @@ from transbridge.smart_assistant.tools.tool_editor import EditorController
 def test_plain_translation_text_reaches_the_real_editor_unchanged(text, current_project_factory):
     collection = make_test_collection(1)
     project = current_project_factory(collection)
-    context = ExecutionContext(app_context=project.context)
+    args = {"entry_id": "entry_000", "new_translation": text}
 
     result = execute_with_guardrails(
-        ToolRegistry.get("edit_translation"),
-        {"entry_id": "entry_000", "new_translation": text},
-        context,
+        ToolRegistry.get("edit_translation"), args, _approved_edit_context(project.context, args)
     )
 
     assert result.success
@@ -82,10 +105,9 @@ def test_translation_schema_still_rejects_a_non_string_before_editing():
     entry = collection.get("entry_000")
     original = entry.translation
 
+    args = {"entry_id": "entry_000", "new_translation": 42}
     result = execute_with_guardrails(
-        ToolRegistry.get("edit_translation"),
-        {"entry_id": "entry_000", "new_translation": 42},
-        ExecutionContext(app_context=MockAppContext(collection)),
+        ToolRegistry.get("edit_translation"), args, _approved_edit_context(MockAppContext(collection), args)
     )
 
     assert not result.success

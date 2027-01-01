@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from transbridge.application.assistant_requests.models import RequestError
+from transbridge.application.io.identity import EntryKey, SourceNamespace
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 from transbridge.smart_assistant.request_scope import apply_captured_scope
@@ -42,7 +43,9 @@ def test_assistant_query_ids_support_exact_edit_stage_and_selection(current_proj
         assert controller.select_entries({"entry_ids": [first_id]}, context).success
         assert preview.selected_row_entry_ids() == (first_id,)
         assert context.selected_ids == {first_id}
-        assert not controller.select_entries({"entry_ids": ["same"]}, context).success
+        ambiguous = controller.select_entries({"entry_ids": ["same"]}, context)
+        assert not ambiguous.success and "完整 EntryKey" in ambiguous.message
+        assert preview.selected_row_entry_ids() == (first_id,)
     finally:
         preview.close()
     before = project.aggregate.snapshot()
@@ -50,6 +53,29 @@ def test_assistant_query_ids_support_exact_edit_stage_and_selection(current_proj
     assert not result.success and "完整 EntryKey" in result.message
     assert project.aggregate.snapshot() is before
     assert (first.id, first.key) == ("same", "same")
+
+
+@pytest.mark.parametrize("action", ["select", "deselect"])
+def test_ambiguous_local_key_across_sources_rejects_the_whole_selection(current_project_factory, action):
+    from transbridge.ui.workbench.step2 import Step2PreviewWidget
+
+    entries = [
+        TranslationEntry(name, "same", name, "", 0, "", entry_key=EntryKey(SourceNamespace(name), "same"))
+        for name in ("left", "right")
+    ]
+    context = current_project_factory(entries).context
+    preview = Step2PreviewWidget(context)
+    try:
+        preview.refresh(context.collection)
+        select = EditorController().select_entries
+        left, right = (entry.identity.serialize() for entry in entries)
+        assert select({"entry_ids": [right]}, context).success
+        exact = left if action == "select" else right
+        result = select({"entry_ids": [exact, "same"], "action": action}, context)
+        assert not result.success and "完整 EntryKey" in result.message
+        assert [entry.identity for entry in context.selected_entries] == [entries[1].identity]
+    finally:
+        preview.close()
 
 
 def test_selection_provider_detaches_when_qt_destroys_the_table(current_project_factory):
@@ -97,8 +123,9 @@ def test_selection_uses_distinct_keys_when_display_ids_repeat(current_project_fa
         assert [entry.key for entry in tasks[0].translate_entries] == ["a"]
         _stage_action(preview, preview._table.row_for_identity(entries[0].identity), "已检查").trigger()
         assert [context.collection.get(entry.identity).stage for entry in entries] == [3, 0]
-        with pytest.warns(RuntimeWarning, match="ambiguous"):
-            assert not select({"entry_ids": ["shared"]}, context).success
+        ambiguous = select({"entry_ids": ["shared"]}, context)
+        assert not ambiguous.success and "完整 EntryKey" in ambiguous.message
+        assert context.selected_ids == {"a"}
         result = select({"entry_ids": [entries[1].identity.serialize()]}, context)
         assert result.data["selected_count"] == 2 and set(result.data["selected_ids"]) == {"a", "b"}
         assert context.selected_ids == {"a", "b"}

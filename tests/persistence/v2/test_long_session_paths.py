@@ -9,7 +9,7 @@ from transbridge.application.assistant_requests.transcript import TranscriptMani
 from transbridge.filesystem_paths import extended_path
 from transbridge.persistence.assistant_transcript_store import AssistantTranscriptStore
 from transbridge.persistence.v2 import (
-    SCHEMA_VERSION,
+    SESSION_SCHEMA_VERSION,
     OsPersistenceFilesystem,
     PathBoundaryError,
     SchemaEnvelope,
@@ -26,8 +26,19 @@ def test_session_save_rebuild_catalog_and_reopen_from_both_path_forms(tmp_path, 
     root = deep_directory(tmp_path, minimum_length)
     filesystem = OsPersistenceFilesystem()
     ref = SessionRef(SessionId("identity-1"))
-    data = {"name": "长路径会话", "messages": [], "project_id": None, "variant_id": None}
-    dto = SessionDto(SchemaEnvelope(SCHEMA_VERSION, ref.kind, ref.identity.value, 1, data))
+    data = {
+        "owner": {"owner_id": "owner", "entrypoint": "gui", "session_id": ref.identity.value},
+        "created_at": "now",
+        "last_active_at": "now",
+        "history": [],
+        "assistant_state": {},
+        "transcript_manifest": {},
+        "name": "长路径会话",
+        "messages": [],
+        "project_id": None,
+        "variant_id": None,
+    }
+    dto = SessionDto(SchemaEnvelope(SESSION_SCHEMA_VERSION, ref.kind, ref.identity.value, 1, data))
     repository = SessionRepository(str(root), filesystem)
     repository.save(ref, dto)
 

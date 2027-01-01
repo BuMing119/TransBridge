@@ -7,6 +7,7 @@ from dataclasses import replace
 from transbridge.application.assistant_requests.conversation_visibility import visible_history
 from transbridge.application.assistant_requests.routing_recovery import unresolved_directives
 
+from .check_progress import saved_checks
 from .desktop_investigations import capture_project, restore_projects
 from .session_execution_access import execution_allowed
 from .submission_scope import saved_scopes
@@ -26,6 +27,7 @@ class RequestSessionLoading:
         preview = bool(values.get("_preview"))
         self._preview_state = deepcopy(values.get("assistant_state") or {}) if preview else None
         binding.inputs.invalidate()
+        binding.view.check_states = {}
         binding.view.display(())
         binding.interrupt()
         old_context = binding.context
@@ -72,7 +74,9 @@ class RequestSessionLoading:
             recover_control_calls(binding.service, context)
             if not current_scope():
                 return None
-            binding.service.save_history(context, history)
+            # A fresh conversation has no history or ownership records to reconcile.
+            if history or state:
+                binding.service.save_history(context, history)
             snapshot = binding.service.lifecycle.read_session(SessionRef(SessionId(context.session_id)), context)
             return visible_history(snapshot.backend_messages(), snapshot.assistant_data())
 
@@ -96,6 +100,7 @@ class RequestSessionLoading:
         unresolved = tuple(unresolved_directives(state))
         binding.view.set_scopes(scopes, message_scopes)
         binding.view.context_waits = state.get("context_waits", {})
+        binding.view.check_states = saved_checks(requests, state)
         binding.view.display(requests)
         binding.view.set_pending(
             len(unresolved),

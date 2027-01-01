@@ -13,9 +13,10 @@ from transbridge.smart_assistant.context_budget import ContextBudgetExceeded
 class IsolatedSummaryClient:
     """Lazily own a summary-only provider; cancellation never closes the business client."""
 
-    def __init__(self, config, fallback_client):
+    def __init__(self, config, fallback_client, *, factory=None):
         self._config = config
         self._fallback = fallback_client
+        self._factory = factory
         self._owned_client = None
         self._lock = Lock()
         self._cancelled = Event()
@@ -41,7 +42,7 @@ class IsolatedSummaryClient:
 
                 config = deepcopy(self._config)
                 config.llm_max_retries = 0
-                self._owned_client = create_llm_client(config)
+                self._owned_client = (self._factory or create_llm_client)(config)
             client = self._owned_client or self._fallback
         self._check_cancelled()
 

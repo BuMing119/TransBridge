@@ -67,7 +67,7 @@ def test_release_completed_before_callback_registration_is_current(environment, 
 
     assert binding.admission is None
     assert binding._user_stopped is receipt_failure
-    assert messages == (["ADMISSION_PERSIST_FAILED: immediate receipt failure"] if receipt_failure else [])
+    assert messages == (["操作记录未能保存，请核对后继续。"] if receipt_failure else [])
     assert wakeups == ([] if receipt_failure else [None])
 
 
@@ -124,7 +124,7 @@ def test_delayed_release_cleans_original_waiters_without_touching_replacement(
         assert callbacks == (["old confirmation"] if replacement == "current" and not receipt_failure else [])
         current_failed = replacement == "current" and receipt_failure
         assert binding._user_stopped is current_failed
-        assert messages == (["ADMISSION_PERSIST_FAILED: delayed receipt failure"] if current_failed else [])
+        assert messages == (["操作记录未能保存，请核对后继续。"] if current_failed else [])
         if next_admission is not None:
             assert binding.admission == next_admission
             service.scheduler.validate(next_admission)

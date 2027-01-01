@@ -3,38 +3,22 @@
 
 from collections.abc import Callable, Iterable
 from contextlib import contextmanager
-from dataclasses import dataclass
-import logging
 from threading import RLock
-from uuid import uuid4
 
 from transbridge.application.assistant_agents.projects import ProjectGrant, ProjectRequest
 from transbridge.application.assistant_agents.scope import AgentScope
 from transbridge.application.contracts import DomainError, RequestContext
 from transbridge.application.tasks import JobState, OwnerRef, TaskRuntime, TransitionError
 
-from .agent_access import require_agent_access
-from .agent_results import agent_index, verified_material
 from .models import RequestError, RequestStatus
 from .service import RequestService
 from .task_controls import is_agent_job, request_task_control
-
-logger = logging.getLogger(__name__)
-
-
-@dataclass(frozen=True)
-class _Approval:
-    source: ProjectGrant
-    target: ProjectGrant
-    run_id: str
-    version: int
-    index: int
 
 
 class AgentProjects:
     """Bind each investigation to an independently authorized reader and terminology snapshot.
 
-    Readers and directional approvals only exist in this application instance.
+    Reader grants only exist in this application instance.
     Reopening a session requires the host to reestablish its authority from trusted resources.
     """
 
@@ -47,28 +31,6 @@ class AgentProjects:
         self._withdrawn: set[ProjectRequest] = set()
         self._blocked_projects: set[str] = set()
         self._closed = False
-        self._approvals: dict[str, _Approval] = {}
-        self._listeners = set()
-
-    def subscribe(self, callback: Callable[[], None]) -> Callable[[], None]:
-        """Receive project grant changes. No project data crosses the event boundary."""
-        with self._lock:
-            self._listeners.add(callback)
-
-        def unsubscribe():
-            with self._lock:
-                self._listeners.discard(callback)
-
-        return unsubscribe
-
-    def _notify(self):
-        with self._lock:
-            listeners = tuple(self._listeners)
-        for callback in listeners:
-            try:
-                callback()
-            except Exception:
-                logger.exception("工程调查授权变化通知失败")
 
     def _request(self, context, request_id):
         try:
@@ -104,7 +66,6 @@ class AgentProjects:
                 context, request, state.get("ingress", ()), workbench, terminology=terminology, plugin_id=plugin_id
             )
             self._register(ProjectGrant(key, scope, tools, current))
-        self._notify()
 
     def _register(self, grant):
         key = grant.key
@@ -159,7 +120,6 @@ class AgentProjects:
             terminology, tools = resolve_tools()
             scope = self._capture(context, request, (source,), workbench, terminology=terminology, plugin_id=None)
             self._register(ProjectGrant(key, scope, tools, current))
-        self._notify()
         return True
 
     def _grant(self, context, request) -> ProjectGrant:
@@ -204,23 +164,12 @@ class AgentProjects:
                 grant.revoke()
                 if withdrawn:
                     self._withdrawn.add(grant.key)
-            self._approvals = {
-                token: ref
-                for token, ref in self._approvals.items()
-                if ref.source not in removed and ref.target not in removed
-            }
         return removed
 
     def _withdraw(self, context, matches, *, withdrawn=False):
-        grants = []
-        try:
-            with self._service.serialized(context):
-                grants = self._remove(matches, withdrawn=withdrawn)
-                for grant in grants:
-                    self._stop(grant.key)
-        finally:
-            if grants:
-                self._notify()
+        with self._service.serialized(context):
+            for grant in self._remove(matches, withdrawn=withdrawn):
+                self._stop(grant.key)
 
     def revoke(self, context: RequestContext, request_id: str) -> None:
         """Revoke all revisions of one request without touching a sibling investigation."""
@@ -271,133 +220,5 @@ class AgentProjects:
         """AppRuntime shuts down jobs before releasing the process-local capabilities."""
         with self._lock:
             self._closed = True
-        if self._remove(lambda key: True):
-            self._notify()
-        with self._lock:
-            self._listeners.clear()
+            self._remove(lambda key: True)
             self._withdrawn.clear()
-
-    def result_candidates(self, target: RequestContext, target_request_id: str) -> tuple[dict, ...]:
-        """User-only chooser. Return indexes for authorized projects without reading finding bodies."""
-        with self._service.serialized(target):
-            destination = self._grant(target, self._request(target, target_request_id)[0])
-            with self._lock:
-                sources = tuple(self._bindings.items())
-            candidates = []
-            for key, grant in sources:
-                if key.owner_id != target.owner_id or key.project_id == target.project_id:
-                    continue
-                context = key.context()
-                try:
-                    request, state = self._request(context, key.request_id)
-                    if self._grant(context, request) is not grant:
-                        continue
-                    for row in agent_index(request, state):
-                        if row["status"] not in {"completed", "partial"}:
-                            continue
-                        require_agent_access(self._service, context, key.request_id, row["run_id"], state=state)
-                        candidates.extend(
-                            {
-                                "context": context,
-                                "request_id": key.request_id,
-                                "run_id": row["run_id"],
-                                "version": row["version"],
-                                "index": index,
-                                "goal": row["goal"],
-                            }
-                            for index in range(row.get("count", 0))
-                        )
-                except (PermissionError, ValueError) as exc:
-                    logger.info("跳过已失效的工程调查授权 (%s)", type(exc).__name__)
-            destination.scope.require_current()
-            return tuple(candidates)
-
-    def _source_finding(self, approval: _Approval):
-        source = approval.source.key
-        context = source.context()
-        request, _ = self._request(context, source.request_id)
-        if self._grant(context, request) is not approval.source:
-            raise PermissionError("原工程调查授权已变化")
-        material = verified_material(self._service, context, source.request_id, approval.run_id, approval.version)
-        if material.get("status") not in {"completed", "partial"} or not 0 <= approval.index < len(
-            material["findings"]
-        ):
-            raise ValueError("指定的调查发现不存在")
-        return material["findings"][approval.index]
-
-    def authorize_result(
-        self,
-        source: RequestContext,
-        source_request_id: str,
-        *,
-        run_id: str,
-        version: int,
-        index: int,
-        target: RequestContext,
-        target_request_id: str,
-    ) -> str:
-        """Explicit user approval for a single verified finding, in one direction only."""
-        if (
-            source.owner_id != target.owner_id
-            or source.project_id == target.project_id
-            or not isinstance(run_id, str)
-            or not run_id
-            or type(index) is not int
-            or type(version) is not int
-        ):
-            raise PermissionError("跨工程汇总需要同一用户明确指定两个工程及一项有效发现")
-        with self._service.serialized(target):
-            origin = self._grant(source, self._request(source, source_request_id)[0])
-            destination = self._grant(target, self._request(target, target_request_id)[0])
-            approval = _Approval(origin, destination, run_id, version, index)
-            self._source_finding(approval)
-            token = uuid4().hex
-            origin.scope.require_current()
-            destination.scope.require_current()
-            with self._lock:
-                if (
-                    self._bindings.get(origin.key) is not origin
-                    or self._bindings.get(destination.key) is not destination
-                ):
-                    raise PermissionError("工程汇总授权已失效")
-                self._approvals[token] = approval
-            return token
-
-    def revoke_result(self, source: RequestContext, token: str) -> None:
-        with self._lock:
-            approval = self._approvals.get(token)
-            if not approval or not approval.source.key.matches(source):
-                raise PermissionError("没有此项跨工程授权")
-            del self._approvals[token]
-
-    def summary_material(self, context: RequestContext, request_id: str, tokens: Iterable[str]) -> tuple[dict, ...]:
-        """Resolve only approved findings for a user-facing summary. No transferable permissions."""
-        tokens = tuple(tokens)
-        if not tokens or any(not isinstance(t, str) for t in tokens) or len(set(tokens)) != len(tokens):
-            raise ValueError("汇总需要逐项授权的有效引用")
-        with self._service.serialized(context):
-            target = self._grant(context, self._request(context, request_id)[0])
-            with self._lock:
-                approvals = [self._approvals.get(token) for token in tokens]
-            items = []
-            for approval in approvals:
-                if approval is None or approval.target is not target:
-                    raise PermissionError("未获准在该工程请求中汇总指定材料")
-                source = approval.source.key
-                finding = self._source_finding(approval)
-                items.append({
-                    "project_id": source.project_id,
-                    "variant_id": source.variant_id,
-                    "run_id": approval.run_id,
-                    "version": approval.version,
-                    "index": approval.index,
-                    "finding": finding,
-                    "material_only": True,
-                })
-            target.scope.require_current()
-            for approval in approvals:
-                approval.source.scope.require_current()
-            with self._lock:
-                if any(self._approvals.get(token) is not a for token, a in zip(tokens, approvals)):
-                    raise PermissionError("汇总授权已撤销")
-            return tuple(items)

@@ -13,12 +13,21 @@ from transbridge.application.assistant_requests.result_review import RecordedCha
 from transbridge.application.contracts import RequestContext
 from transbridge.smart_assistant.operation_preview import build_operation_previews
 from transbridge.ui.tools.smart_assistant.change_preview_view import ChangeReviewView
+from transbridge.ui.tools.smart_assistant.operation_preview import operation_name, operation_summary
 from transbridge.ui.tools.smart_assistant.result_review import RequestResultReviewBinding, RequestReviewDialog
 from transbridge.ui.tools.smart_assistant.tool_card import ToolCard
 
 
 def _review(**kwargs):
     return RequestReview("r", "统一术语", (("project_id", "p"), ("variant_id", "v")), **kwargs)
+
+
+def test_summary_hides_technical_identifiers_but_preserves_user_translation():
+    for field in ("task_id", "project_id", "scope"):
+        step = {"tool": "internal_name", "args": {field: "internal_value", "new_translation": "用户原文 None"}}
+        assert operation_name(step) == "操作"
+        assert "internal_value" not in operation_summary(step)
+        assert "用户原文 None" in operation_summary(step)
 
 
 def test_full_preview_is_readable_and_json_is_secondary():

@@ -1,6 +1,7 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Exercise the actual desktop composition without changing embedded or headless callers."""
 
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -33,7 +34,7 @@ def test_desktop_defaults_share_tasks_and_withdraw_project_before_delete(tmp_pat
         assert agents.desktop and agents.enabled and agents.edits_enabled
         assert agents.resume_enabled and agents.messaging_enabled
         assert agents.tasks is runtime.tasks and agents.projects is use_cases.resolve("assistant_agent_projects")
-        assert agents.models.catalog() == () and not agents.templates.catalog()
+        assert agents.models.catalog() == () and not hasattr(agents, "templates")
         assert not (tmp_path / "data" / "assistant" / "agents").exists()
         context = RequestContext("gui", run_id="delete")
         created = use_cases.resolve("gui_project_commands").create_project(
@@ -46,6 +47,34 @@ def test_desktop_defaults_share_tasks_and_withdraw_project_before_delete(tmp_pat
         result = use_cases.resolve("project_management").delete(identity, context, expected_name="临时工程")
         assert result.is_success, result.diagnostics
         close.assert_called_once_with(identity)
+    finally:
+        runtime.close()
+
+
+def test_configured_desktop_never_reads_retired_agent_directory(tmp_path, monkeypatch):
+    from transbridge.config.llm import LLMConfig
+    from transbridge.smart_assistant.agents.desktop import update_desktop_agents
+
+    retired = tmp_path / "data" / "assistant" / "agents"
+    (retired / "templates").mkdir(parents=True)
+    (retired / "templates" / "tone.toml").write_text('[task]\nservice_id="review"', encoding="utf-8")
+    (retired / "models.toml").write_text('[models]\nreview="obsolete"', encoding="utf-8")
+
+    def checked(operation):
+        def guarded(path, *args, **kwargs):
+            if path.is_relative_to(retired):
+                pytest.fail(f"Unexpected access to retired agent configuration: {path}")
+            return operation(path, *args, **kwargs)
+
+        return guarded
+
+    for name in ("open", "iterdir", "stat"):
+        monkeypatch.setattr(Path, name, checked(getattr(Path, name)))
+    runtime = _build(tmp_path)
+    try:
+        agents = runtime.use_cases.resolve("gui_session_commands").assistant_requests.agent_runtime
+        assert update_desktop_agents(agents, LLMConfig(model="configured", api_key="fixture-only"))
+        assert agents.models.catalog() == ("default",)
     finally:
         runtime.close()
 

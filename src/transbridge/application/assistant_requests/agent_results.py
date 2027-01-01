@@ -6,6 +6,7 @@ import json
 from transbridge.application.assistant_agents.findings import validate_suggestion
 from transbridge.application.assistant_agents.models import AgentResult, AgentRun
 from transbridge.application.assistant_agents.ports import InvestigationReader
+from transbridge.application.assistant_feedback import Failure
 
 from .agent_recovery import read_material, recover_agent_results, stage_agent_result
 from .journal import EventCause
@@ -50,7 +51,9 @@ def verify_findings(run: AgentRun, reader: InvestigationReader, arguments: dict)
         findings.append(finding)
     coverage = reader.coverage()
     if not findings:
-        return AgentResult("failed", gaps=tuple(gaps or ["没有可核验的发现"]), coverage=coverage)
+        return AgentResult(
+            "failed", gaps=tuple(gaps or ["没有可核验的发现"]), coverage=coverage, failure=Failure.UNVERIFIED
+        )
     if not coverage["total"] or coverage["complete"] < coverage["total"]:
         gaps.append(coverage["reason"] or "选区未完整读取")
     return AgentResult("partial" if gaps else "completed", tuple(findings), tuple(gaps), coverage)
@@ -65,11 +68,7 @@ def agent_index(request, state):
             "status": d.status,
             "item_ids": list(d.execution.item_ids),
             "version": d.last_sequence,
-            **{
-                key: value
-                for key in ("resumed_from", "template", "template_version", "service_id", "config_revision")
-                if (value := getattr(d.delegation, key))
-            },
+            **{key: value for key in ("resumed_from", "model_display_name") if (value := getattr(d.delegation, key))},
             **{k: v for k, v in results.get(d.run_id, {}).items() if k in {"coverage", "count", "gaps"}},
         }
         for d in request.dispatches
@@ -114,11 +113,39 @@ def verified_material(service, context, request_id, run_id, version):
     return data
 
 
+def _edit_page(service, context, request, run_id, version):
+    """Never expose another request's raw findings, additional evidence or out-of-scope rows."""
+    from .agent_edit_sources import edit_key
+    from .agent_findings import read_agent_findings
+
+    if type(version) is not int or (run_id, version) not in request.agent_edit_sources:
+        raise RequestError("REQUEST_SCOPE_MISMATCH", "建议不属于当前修改范围。")
+    report = read_agent_findings(service, context, request.request_id)
+    if not report.executable:
+        raise RequestError("REQUEST_STATE_CHANGED", "当前建议不可用，请核对选区、权限和译文。")
+    return [
+        {
+            "entry_id": edit_key(row.entry_key),
+            "new_translation": row.suggestion,
+            "index": ref["index"],
+        }
+        for row in report.suggestions
+        if row.execution_eligible and (not row.conflict or any(r in report.selected_refs for r in row.refs))
+        for ref in row.refs
+        if ref["run_id"] == run_id
+    ]
+
+
 def read_agent_result(service, context, request_id, *, run_id, version, offset, limit):
     if type(offset) is not int or type(limit) is not int or offset < 0 or not 1 <= limit <= 8000:
         raise RequestError("REQUEST_PROTOCOL_INVALID", "调查分页参数无效")
-    material = verified_material(service, context, request_id, run_id, version)
-    text = json.dumps(material["findings"], ensure_ascii=False, sort_keys=True)
+    state = service.state(context)
+    request = next((r for r in service.requests(state) if r.request_id == request_id), None)
+    if request and request.agent_edit_sources:
+        findings = _edit_page(service, context, request, run_id, version)
+    else:
+        findings = verified_material(service, context, request_id, run_id, version)["findings"]
+    text = json.dumps(findings, ensure_ascii=False, sort_keys=True)
     if offset > len(text):
         raise RequestError("REQUEST_PROTOCOL_INVALID", "调查分页位置越界")
     end = min(offset + limit, len(text))

@@ -8,8 +8,10 @@ from threading import Event
 from PyQt6.QtCore import QTimer
 
 from transbridge.application.assistant_agents.capabilities import AGENT_STARTS
+from transbridge.application.assistant_feedback import classify_failure, failure_text
 from transbridge.application.assistant_requests.control_operations import run_control_call
 from transbridge.application.assistant_requests.routing_results import ROUTING_TOOL, run_routing_call
+from transbridge.smart_assistant.turn_logging import for_binding
 
 from .message_bubble import MessageBubble
 
@@ -41,10 +43,11 @@ class RequestControlBinding:
         parent = binding.facade._conversation.reserve_control_call(identity, admission.turn_id, batch_id=batch_id)
         history = binding.facade._conversation.get_transcript() if batch_id else None
         self.pending[identity] = operation
+        trace = for_binding(binding)
 
         def work():
             if parsed["control"] == ROUTING_TOOL:
-                return run_routing_call(
+                receipt = run_routing_call(
                     binding.service,
                     context,
                     admission,
@@ -54,6 +57,9 @@ class RequestControlBinding:
                     cancelled=operation.cancelled.is_set,
                     history=history,
                 )
+                if receipt.get("is_error"):
+                    trace.conversation([receipt], phase="routing_error")
+                return receipt
             return run_control_call(
                 binding.service,
                 context,
@@ -85,13 +91,19 @@ class RequestControlBinding:
             if operation.cancelled.is_set() or binding.admission != admission or not binding._active:
                 return
             if receipt.get("is_error"):
-                binding.fail(f"请求控制未接纳：{receipt['content']}")
+                fallback = (
+                    "未能开始检查，请核对选区。"
+                    if parsed["control"] in AGENT_STARTS
+                    else "未能完成这项操作，请查看操作记录。"
+                )
+                binding.fail(failure_text(receipt.get("failure"), fallback=fallback))
                 return
             if parsed["control"] in {"report_answer_coverage", ROUTING_TOOL, *AGENT_STARTS}:
                 if parsed["control"] == ROUTING_TOOL:
                     batch = json.loads(receipt["content"])
-                    if any(row["status"] == "undelivered" for row in batch.get("investigation_messages", ())):
-                        binding.facade.add_system_message("有补充材料未送达，请核对调查状态和授权。")
+                    for row in batch.get("investigation_messages", ()):
+                        if row["status"] == "undelivered":
+                            binding.facade.add_system_message(f"“{row['goal']}”没有收到补充内容，结果未包含这段语境。")
                     binding.priority.replace(
                         result["request_id"] for result in batch.get("receipts", ()) if result["status"] == "applied"
                     )
@@ -106,8 +118,9 @@ class RequestControlBinding:
                 QTimer.singleShot(0, resume)
 
         def failed(exc):
+            trace.event("control_failed", tool=parsed["control"], tool_call_id=identity, error=type(exc).__name__)
             self.pending.pop(identity, None)
-            if binding.context == context:
-                binding.fail(f"控制结果未能保存：{exc}")
+            if binding.context == context and binding.admission == admission and not operation.cancelled.is_set():
+                binding.fail(failure_text(classify_failure(exc), fallback="操作结果未能保存，请先核对操作记录。"))
 
         binding.background.submit(work, received, failed=failed)

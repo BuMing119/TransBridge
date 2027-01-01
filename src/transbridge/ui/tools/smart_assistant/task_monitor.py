@@ -22,9 +22,12 @@ from PyQt6.QtWidgets import (
 from transbridge.ui.foundation.components import ElidedLabel, reserve_text_width
 from transbridge.ui.foundation.tabler_icons import tabler_icon
 
+from .task_presentation import task_name
 from .theme_support import BUTTON_STRUCTURE_STYLE, CARD_STRUCTURE_STYLE, SmartAssistantTheme
 
 _STATUS_LABELS = {
+    "queued": "等待中",
+    "cancelling": "正在取消",
     "running": "运行中",
     "completed": "已完成",
     "failed": "失败",
@@ -63,11 +66,11 @@ class _TaskCard(QFrame):
         info_layout = QVBoxLayout()
         info_layout.setSpacing(2)
         top_row = QHBoxLayout()
-        name = str(task_data.get("metadata", {}).get("type", task_data.get("metadata", {}).get("name", "后台任务")))
+        name = task_name(task_data)
         self._name_label = ElidedLabel(name)
         self._name_label.setToolTip(name)
         self._name_label.setAccessibleDescription(name)
-        self._status_label = QLabel(_STATUS_LABELS.get(self._status, self._status))
+        self._status_label = QLabel(_STATUS_LABELS.get(self._status, "状态待核对"))
         top_row.addWidget(self._name_label, 1)
         top_row.addWidget(self._status_label)
         info_layout.addLayout(top_row)
@@ -82,9 +85,11 @@ class _TaskCard(QFrame):
             self._progress_bar.setValue(min(current, total))
         else:
             self._progress_bar.setRange(0, 0)
-        self._progress_bar.setVisible(self._status in ("running", "paused"))
-        detail = self._build_detail(progress)
+        active = self._status in ("running", "paused")
+        self._progress_bar.setVisible(active)
+        detail = "" if active and total > 0 else self._build_detail(progress)
         self._detail_label = ElidedLabel(detail)
+        self._detail_label.setVisible(bool(detail))
         self._detail_label.setToolTip(detail)
         self._detail_label.setAccessibleDescription(detail)
         created = task_data.get("created_at", 0)
@@ -107,7 +112,7 @@ class _TaskCard(QFrame):
         }.get(self._status, ())
         for text, action, state in actions:
             button = QPushButton(text)
-            button.setAccessibleName(f"{text}任务 {name}")
+            button.setAccessibleName(f"{text} {name}")
             button.setProperty("tbActionState", state)
             button.setStyleSheet(BUTTON_STRUCTURE_STYLE)
             reserve_text_width(button, ("暂停", "恢复", "取消", "清除"))
@@ -127,7 +132,7 @@ class _TaskCard(QFrame):
         theme.apply_domain(self._progress_bar, "task", "running")
         for button, state in self._action_buttons:
             theme.apply_semantic(button, state, background=True)
-        label = _STATUS_LABELS.get(self._status, self._status)
+        label = self._status_label.text()
         theme.mark_status(self, f"{self._name_label.full_text}：{label}", self._status)
 
     def _emit_action(self, action: str) -> None:
@@ -140,9 +145,8 @@ class _TaskCard(QFrame):
         current, total = progress.get("current", 0), progress.get("total", 0)
         if current and total:
             return f"{current}/{total}"
-        for key in ("entry_count", "message", "phase"):
-            if key in progress:
-                return str(progress[key])
+        if isinstance(count := progress.get("entry_count"), int):
+            return f"{count} 条"
         return ""
 
     @staticmethod

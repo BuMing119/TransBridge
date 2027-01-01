@@ -32,9 +32,6 @@ def register_all() -> None:
     显式导入各工具模块，触发各自的 _register_*_tools() 调用。
     应用启动时调用一次即可。
     """
-    # Agent capabilities are authoritative only after every namespace is known.
-    from transbridge.smart_assistant.agents.agent_registry import AgentRegistry
-
     from . import (  # noqa: F401
         tool_archive,
         tool_default,
@@ -47,9 +44,6 @@ def register_all() -> None:
         tool_translator,
         tool_writer,
     )
-
-    AgentRegistry.init_presets()
-    AgentRegistry.finalize()
 
 
 __all__ = [

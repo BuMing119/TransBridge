@@ -14,7 +14,8 @@ from transbridge.application.contracts import RequestContext
 from transbridge.persistence.v2.ids import SessionId, SessionRef
 
 from .journal import EventCause
-from .models import RequestError, UserRequest
+from .local_history import RequestLogs
+from .models import ModelBinding, RequestError, UserRequest
 from .reducer import RequestEvent, reduce_request
 from .transactions import commit_request_change
 
@@ -28,6 +29,7 @@ class RequestService:
         self.lifecycle = lifecycle
         self.transcript_store = transcript_store
         self.scheduler = RequestScheduler()
+        self.local_history = RequestLogs()
         self._lock = RLock()
         self._listeners: list[Callable[[str], None]] = []
         self._closed = False
@@ -62,7 +64,7 @@ class RequestService:
         with self._lock:
             if self._closed:
                 raise RequestError("REQUEST_SERVICE_CLOSED", "the application is closing")
-            return commit_request_change(
+            committed = commit_request_change(
                 self.lifecycle,
                 context,
                 change,
@@ -73,6 +75,8 @@ class RequestService:
                 transcript_store=self.transcript_store,
                 artifact_refs=artifact_refs,
             )
+            self.local_history.committed(context, committed, append_messages, cause)
+            return committed
 
     def state(self, context: RequestContext) -> dict:
         if not context.session_id:
@@ -99,6 +103,7 @@ class RequestService:
         command_id: str | None = None,
         attachments=None,
         skill_context=None,
+        model_binding: ModelBinding | None = None,
     ) -> dict:
         from .input_acceptance import accept_input
 
@@ -110,6 +115,7 @@ class RequestService:
             command_id=command_id,
             attachments=attachments,
             skill_context=skill_context,
+            model_binding=model_binding,
         )
 
     def input_content(self, context: RequestContext, message_id: str) -> str:
@@ -315,7 +321,7 @@ class RequestService:
         return by_id[ids[0]], by_id[ids[1]]
 
     def prepare_batch(self, context: RequestContext):
-        from .routing import RoutingBatch, RoutingSource
+        from .routing_batches import take_batch
 
         batch_result = []
         current = self.state(context)
@@ -328,36 +334,10 @@ class RequestService:
 
         def apply(state):
             batch_result.clear()
-            batches = state.setdefault("batches", [])
-            existing = next((b for b in batches if b.get("status") == "routing"), None)
-            if existing:
-                batch_result.append(RoutingBatch.from_dict(existing["batch"]))
-                return
-            inputs = [i for i in state.get("ingress", ()) if i["status"] == "pending"]
-            if not inputs:
-                return
-            sources = tuple(
-                RoutingSource(
-                    i["message_id"],
-                    i["text"],
-                    tuple(
-                        sorted(
-                            (k, str(v))
-                            for k, v in i["context"].items()
-                            if k in {"owner_id", "session_id", "project_id", "variant_id"} and v is not None
-                        )
-                    ),
-                )
-                for i in inputs
-            )
-            batch = RoutingBatch(uuid4().hex, context.session_id, sources)
-            batches.append({"batch": batch.to_dict(), "status": "routing"})
-            for item in inputs:
-                item.update(status="routing", batch_id=batch.batch_id)
-            batch_result.append(batch)
+            batch_result.append(take_batch(state, context))
 
         self.transact(context, apply)
-        return batch_result[0] if batch_result else None
+        return batch_result[0]
 
     def update_request(
         self,
@@ -378,6 +358,8 @@ class RequestService:
                     replacement = update(request)
                     if replacement.request_id != request_id or replacement.session_id != context.session_id:
                         raise RequestError("REQUEST_SCOPE_MISMATCH", "request ownership cannot change")
+                    if replacement.model_binding != request.model_binding:
+                        raise RequestError("REQUEST_SCOPE_MISMATCH", "已接纳的任务不能更换模型。")
                     requests[index] = replacement
                     updated.append(replacement)
                     break
@@ -426,4 +408,5 @@ class RequestService:
             if events is not None:
                 events.close()
             self.scheduler.close()
+            self.local_history.close()
             self._listeners.clear()

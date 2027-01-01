@@ -16,6 +16,8 @@ from transbridge.application.assistant_requests.agent_usage import (
     require_active_run,
 )
 from transbridge.application.assistant_requests.models import RequestError, digest
+from transbridge.application.local_logs import current_group
+from transbridge.application.security.diagnostic_logging import protect_client_credentials
 from transbridge.application.tasks import JobState
 from transbridge.infra.limited_llm_client import LimitedLLMClient
 
@@ -57,7 +59,6 @@ class AgentRuntime:
         window=None,
         limits=AgentLimits(),
         enabled=False,
-        templates=None,
         models=None,
         messaging_enabled=False,
         resume_enabled=False,
@@ -76,7 +77,6 @@ class AgentRuntime:
         self.outbound = outbound
         self.limits = limits
         self.enabled = enabled
-        self.templates = desktop_catalog.templates if self.desktop else templates
         self.models = desktop_catalog.models if self.desktop else models
         self.messaging_enabled = messaging_enabled
         self.resume_enabled = resume_enabled
@@ -106,7 +106,7 @@ class AgentRuntime:
         )
 
     def for_request(self, context, admission):
-        return _Batch(self, context) if self.enabled else None
+        return _Batch(self, context, admission.turn_id) if self.enabled else None
 
     def finish(self, context, run, snapshot, result):
         self._save(context, run, snapshot, result, retry=True)
@@ -139,12 +139,12 @@ class AgentRuntime:
 
 
 class _Batch:
-    def __init__(self, runtime, context):
+    def __init__(self, runtime, context, turn_id):
+        self.turn_id = turn_id
         self.runtime = runtime
         self.context = context
         self.jobs = AgentTaskRuntime(runtime.tasks, context)
         self.prepared = {}
-        self.templates_enabled = runtime.templates is not None
         self.models_enabled = runtime.models is not None
 
     def validate_batch(self, request, tasks, *, continuation=None):
@@ -154,7 +154,7 @@ class _Batch:
         self.scope_ref = _scope_ref(self.scope)
         self.resume_material = continuation.material if continuation else None
         if not self.scope.keys:
-            raise ValueError("调查需要已确认的非空选区")
+            raise RequestError("SELECTION_REQUIRED", "请先选择要检查的词条。")
         grants = runtime.grants_for(self.context, request)
         available = ScopedQueries(
             self.scope,
@@ -168,11 +168,18 @@ class _Batch:
         for task in tasks:
             if task.material_refs:
                 raise ValueError("选区调查不允许追加未授权材料")
+            bound, selection = task, None
+            if runtime.desktop:
+                bound, selection = runtime.desktop_catalog.bind(
+                    self.turn_id, request, state, task, continuation=continuation, outbound=runtime.outbound
+                )
+            elif continuation and continuation.service_id:
+                raise AgentOptionError("当前检查不支持更换模型。")
             options = resolve_options(
-                task,
+                bound,
+                selection=selection,
                 parent=grants,
                 available=available,
-                templates=runtime.templates,
                 models=runtime.models,
                 window=runtime.window,
                 client_factory=runtime.client_factory,
@@ -182,15 +189,16 @@ class _Batch:
                 continuation.check_options(
                     scope_ref=self.scope_ref,
                     task=options.task,
-                    template_version=options.template_version,
                     config_revision=options.config_revision,
                 )
-                # The local alias file can change without touching the parent
-                # configuration revision. Never resume on a different model.
-                if options.model_name and any(
-                    row["model"] != options.model_name
-                    for row in state.get("agent_usage", {}).values()
-                    if row["run_id"] == continuation.run_id and row["status"] != "unsent"
+                if (
+                    options.model_name
+                    and not continuation.service_id
+                    and any(
+                        row["model"] != options.model_name
+                        for row in state.get("agent_usage", {}).values()
+                        if row["run_id"] == continuation.run_id and row["status"] != "unsent"
+                    )
                 ):
                     raise AgentOptionError("调查模型已变化，请重新发起调查。")
             preview = AgentRun(
@@ -201,8 +209,8 @@ class _Batch:
                 options.task,
                 options.capabilities,
                 options.skills,
-                options.template_version,
                 options.config_revision,
+                options.display_name,
             )
             tools = [*(available[name] for name in sorted(options.capabilities)), FINISH_DEFINITION]
             instructions = material_instructions(instructions_for(preview), resume_material=self.resume_material)
@@ -248,6 +256,19 @@ class _Reservation:
             self.job.cancel()
 
     def _work(self, token):
+        trace = self.runtime.service.local_history.delegation(self.context, self.run)
+        with trace.bind():
+            result = self._investigate(token)
+            trace.event(
+                "agent_result",
+                status=result.status,
+                findings=result.findings,
+                gaps=result.gaps,
+                coverage=result.coverage,
+            )
+            return result
+
+    def _investigate(self, token):
         runtime = self.runtime
         service = runtime.service
         run = self.run
@@ -280,6 +301,7 @@ class _Reservation:
 
         def client_factory():
             client = self.options.client_factory()
+            protect_client_credentials(client, current_group().protect_credentials)
             if isinstance(client, LimitedLLMClient):
                 raise ValueError("调查需要独立的未包装模型客户端")
             limited = LimitedLLMClient(client, self.options.outbound, lane_key=run.run_id, pause_event=self.job.running)

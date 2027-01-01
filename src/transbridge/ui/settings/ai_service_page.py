@@ -5,7 +5,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from PyQt6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QLabel, QLineEdit, QPushButton, QSpinBox
+from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QLabel, QLineEdit, QPushButton
 
 from transbridge.config.llm import DEFAULT_MAX_CONCURRENT, MAX_CONCURRENT
 from transbridge.config.translation_preferences import apply_service_preferences
@@ -18,16 +19,22 @@ from transbridge.infra.llm_request_config import (
 )
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle
 
-from .page_common import SettingsPage, apply_if_present, password_editor
+from .page_common import SettingsPage, apply_if_present, password_editor, spin_box
 
 
 class AiServicePage(SettingsPage):
+    presets_saved = pyqtSignal(object, object)
+
     def __init__(self, config: object, *, secret_read_only: bool = False, parent=None) -> None:
         super().__init__(parent)
         self._config = config
         form = QFormLayout(self)
         form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
-        note = QLabel("供所有 AI 任务共用。", self)
+        self.presets_button = QPushButton("管理助手模型预设…", self)
+        ComponentStyle.apply_static(self.presets_button, ComponentKind.BUTTON)
+        self.presets_button.clicked.connect(self._open_presets)
+        form.addRow(self.presets_button)
+        note = QLabel("以下设置用于批量翻译和校对。未创建预设时，智能助手也使用此模型。", self)
         note.setWordWrap(True)
         form.addRow(note)
 
@@ -54,25 +61,27 @@ class AiServicePage(SettingsPage):
         self._refresh_endpoint_placeholder()
         form.addRow("Base URL", self.base_url_edit)
 
-        self.concurrent_spin = _spin(
+        self.concurrent_spin = spin_box(
             1,
             MAX_CONCURRENT,
             int(getattr(config, "max_concurrent", DEFAULT_MAX_CONCURRENT) or DEFAULT_MAX_CONCURRENT),
             self,
         )
         form.addRow("默认最大并发", self.concurrent_spin)
-        self.retries_spin = _spin(0, 20, int(getattr(config, "llm_max_retries", 2) or 0), self)
+        self.retries_spin = spin_box(0, 20, int(getattr(config, "llm_max_retries", 2) or 0), self)
         form.addRow("失败重试次数", self.retries_spin)
-        self.input_tokens_spin = _spin(1, 1_000_000, int(getattr(config, "max_tokens_per_batch", 2000) or 2000), self)
+        self.input_tokens_spin = spin_box(
+            1, 1_000_000, int(getattr(config, "max_tokens_per_batch", 2000) or 2000), self
+        )
         form.addRow("每请求业务内容 Token 上限", self.input_tokens_spin)
-        self.output_tokens_spin = _spin(0, 1_000_000, int(getattr(config, "max_output_tokens", 0) or 0), self)
+        self.output_tokens_spin = spin_box(0, 1_000_000, int(getattr(config, "max_output_tokens", 0) or 0), self)
         self.output_tokens_spin.setSpecialValueText("自动")
         self.output_tokens_spin.setToolTip(
             f"自动模式下，Anthropic 翻译使用 {TRANSLATION_OUTPUT_TOKENS:,} Token，"
             f"助手预留 {ASSISTANT_OUTPUT_TOKENS:,} Token。OpenAI 兼容翻译使用服务端默认值。"
         )
         form.addRow("默认输出 Token 上限", self.output_tokens_spin)
-        self.context_window_spin = _spin(0, 4_000_000, int(getattr(config, "assistant_context_window", 0)), self)
+        self.context_window_spin = spin_box(0, 4_000_000, int(getattr(config, "assistant_context_window", 0)), self)
         self.context_window_spin.setSpecialValueText("自动匹配模型容量")
         self.context_window_spin.setToolTip("0 为自动；正数按服务商实际窗口设置。切换模型时保留手动值。")
         form.addRow("助手模型上下文窗口", self.context_window_spin)
@@ -111,6 +120,14 @@ class AiServicePage(SettingsPage):
         self.test_status = QLabel("", self)
         self.test_status.setWordWrap(True)
         form.addRow("连接结果", self.test_status)
+
+    def _open_presets(self) -> None:
+        from .model_preset_dialog import ModelPresetDialog
+
+        dialog = ModelPresetDialog(self._config.model_preset_store(), self)
+        dialog.saved.connect(self.presets_saved)
+        dialog.finished.connect(dialog.deleteLater)
+        dialog.open()
 
     def _refresh_endpoint_placeholder(self) -> None:
         anthropic = self.provider_combo.currentData() == "anthropic"
@@ -170,14 +187,6 @@ class AiServicePage(SettingsPage):
         apply_if_present(cfg, "assistant_context_window", self.context_window_spin.value())
         apply_if_present(cfg, "assistant_auto_compaction", self.auto_compaction_check.isChecked())
         apply_if_present(cfg, "assistant_prompt_cache", self.prompt_cache_check.isChecked())
-
-
-def _spin(minimum: int, maximum: int, value: int, parent) -> QSpinBox:
-    widget = QSpinBox(parent)
-    ComponentStyle.apply_static(widget, ComponentKind.INPUT)
-    widget.setRange(minimum, maximum)
-    widget.setValue(max(minimum, min(maximum, value)))
-    return widget
 
 
 __all__ = ["AiServicePage"]

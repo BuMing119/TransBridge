@@ -4,14 +4,14 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
-import logging
 from uuid import uuid4
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
 from transbridge.application.assistant_agents.capabilities import AGENT_CONTROLS, DELEGATE, READ_AGENT
 from transbridge.application.assistant_requests.models import RequestError
-from transbridge.application.assistant_requests.turns import accept_turn, record_turn_failure
+from transbridge.application.assistant_requests.turns import accept_turn
+from transbridge.config.model_presets import ModelPresetStore
 from transbridge.smart_assistant.native_tools import build_native_tool_definitions
 from transbridge.smart_assistant.request_protocol import (
     COVERAGE_TOOL,
@@ -21,11 +21,13 @@ from transbridge.smart_assistant.request_protocol import (
     STATE_RETRIEVAL_TOOL,
 )
 
+from .main_model_selector import MainModelSelector
 from .request_answer_binding import RequestAnswerBinding
 from .request_background import RequestBackground
 from .request_confirmation_binding import RequestConfirmationBinding
 from .request_context_preparation import RequestContextPreparation
 from .request_control_binding import RequestControlBinding
+from .request_failure import pause_failed_turn
 from .request_input_binding import RequestInputBinding
 from .request_list_view import RequestListView
 from .request_management_binding import RequestManagementBinding
@@ -34,8 +36,6 @@ from .request_session_loading import RequestSessionLoading
 from .request_undo_binding import RequestUndoBinding
 from .session_execution_access import ensure_execution, execution_allowed
 from .submission_scope import capture_selection
-
-logger = logging.getLogger(__name__)
 
 
 class RequestBinding(QObject):
@@ -66,6 +66,7 @@ class RequestBinding(QObject):
         self.priority = RequestPriority()
         self._turn_generation = 0
         self._queue = ThreadPoolExecutor(max_workers=1, thread_name_prefix="assistant-input")
+        self.models = MainModelSelector(self, ModelPresetStore())
         self.inputs = RequestInputBinding(self)
         self.background = RequestBackground(self)
         self.control_results = RequestControlBinding(self)
@@ -184,7 +185,6 @@ class RequestBinding(QObject):
         max_tokens,
         *,
         context_window=None,
-        prepared_summary=None,
         defer_assembly=False,
         workspace_snapshot=None,
     ):
@@ -198,9 +198,12 @@ class RequestBinding(QObject):
         self.service.scheduler.validate(self.admission)
         state = self.service.state(self.context)
         if self.stage == "execution":
+            from transbridge.application.assistant_requests.model_scope import scoped_history, scoped_state
             from transbridge.application.assistant_requests.scheduler import ready_item_ids
 
             current = next(r for r in self.service.requests(state) if r.request_id == self.admission.request_id)
+            history = scoped_history(state, history, current.model_binding)
+            state = scoped_state(state, current.model_binding)
             if current.terminal:
                 self.release()
                 self.wake()
@@ -248,7 +251,13 @@ class RequestBinding(QObject):
             messages = routing_messages(
                 self.batch,
                 self.service.requests(state),
+                state=state,
                 history=history,
+                model_catalog=(
+                    agents.desktop_catalog.public_catalog(self.batch.batch_id, self.batch.model_binding)
+                    if getattr(agents, "desktop", False)
+                    else None
+                ),
                 resume_enabled=bool(agents and agents.enabled and getattr(agents, "resume_enabled", False)),
                 messaging_enabled=bool(agents and agents.enabled and getattr(agents, "messaging_enabled", False)),
             )
@@ -279,7 +288,6 @@ class RequestBinding(QObject):
             request_state=constraints,
             requests=self.service.requests(state),
             message_owners={**state.get("result_owners", {}), **state.get("message_owners", {})},
-            prepared_summary=prepared_summary,
         )
         return prepared if defer_assembly else prepared.assemble()
 
@@ -313,12 +321,14 @@ class RequestBinding(QObject):
                 raise RequestError("ANSWER_INCOMPLETE", "回答未附完成声明，请点击继续重试。")
             self.service.scheduler.validate(self.admission)
             self.service.save_history(self.context, conversation.get_transcript(), request_id=self.admission.request_id)
-            if parsed.get("mode") != "plan":
+            if parsed.get("mode") == "plan":
+                self.gate.validate_proposal(parsed["steps"])
+            else:
                 self.gate.prepare_steps(parsed["steps"])
             return False
         except Exception as exc:
-            self.chat.conversation.close_pending_tool_calls(f"请求控制未接纳：{exc}")
-            self.fail(str(exc))
+            self.chat.conversation.close_pending_tool_calls("操作未完成，请先核对操作记录。")
+            self.fail(exc)
             return True
 
     def after_business_response(self, parsed):
@@ -327,10 +337,12 @@ class RequestBinding(QObject):
     def confirmation_validator(self, *, accepted=True):
         return self.confirmations.validator(accepted=accepted)
 
-    def control(self, request_id, command):
+    def control(self, request_id, command, *, retry=None):
         requires_scope = command not in {"pause", "cancel"}
         if requires_scope:
-            if not ensure_execution(self.facade, "继续处理任务", lambda: self.control(request_id, command)):
+            if not ensure_execution(
+                self.facade, "继续处理任务", lambda: self.control(request_id, command, retry=retry)
+            ):
                 return
             if self.session_loading.preview:
                 return
@@ -345,11 +357,13 @@ class RequestBinding(QObject):
         def apply():
             if requires_scope and (self.context != context or not execution_allowed(self.facade)):
                 raise RequestError("SESSION_CONTEXT_SCOPE_MISMATCH", "工程已切换，请回到此对话对应的工程后重试。")
-            if command == "resume":
+            if command == "resume" and retry is None:
                 from transbridge.application.assistant_context.admission import clear_wait
 
                 clear_wait(self.service, context, request_id)
             request = next(r for r in self.service.requests(self.service.state(context)) if r.request_id == request_id)
+            if retry is not None:
+                retry.validate(request)
             if command not in {"reconcile", "reassign", "restart"} and not (command == "resume" and request.terminal):
                 updated = self.service.command(context, request_id, command, request.revision)
                 if command in {"pause", "resume"}:
@@ -414,7 +428,7 @@ class RequestBinding(QObject):
                 # Release succeeded even if step receipts could not be saved. Drop
                 # queued confirmation authority without dispatching its UI waiters.
                 self.chat.invalidate_pending()
-                self.fail(str(error))
+                self.fail(error)
 
             def released(_result):
                 if current():
@@ -442,24 +456,8 @@ class RequestBinding(QObject):
         self.chat.invalidate_pending()
         self.chat.abort_execution()
 
-    def fail(self, message):
-        logger.warning("Assistant request stopped: %s", message)
-        self.management.capture_failed_turn()
-        context, admission, batch = self.context, self.admission, self.batch
-        history = self.chat.conversation.get_transcript()
-        self._user_stopped = True
-        self.release()
-        if admission is not None:
-
-            def save_failure():
-                record_turn_failure(self.service, context, admission, batch=batch, history=history)
-
-            self.background.submit(
-                save_failure,
-                context=context,
-                failed=lambda exc: self.facade.add_system_message(f"请求中断状态未能保存：{exc}"),
-            )
-        self.facade.add_system_message(str(message))
+    def fail(self, message, *, retry=False, reason=None, presenter=None):
+        pause_failed_turn(self, message, retry=retry, reason=reason, presenter=presenter)
 
     def close(self):
         if self._closed:

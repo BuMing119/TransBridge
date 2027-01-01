@@ -3,9 +3,22 @@
 import json
 
 from tests.ui.tools.smart_assistant.test_request_control_binding import complete_work, make_binding
+from transbridge.ui.tools.smart_assistant.message_history_view import MessageHistory
 from transbridge.ui.tools.smart_assistant.request_history_binding import retrieve_history
 
 pytest_plugins = ["tests.application.assistant_requests.test_request_repository"]
+
+
+def test_reopen_hides_receipts_without_filtering_identical_literals_in_user_text():
+    literal = 'None {"run_id":"run-hidden","error":"RuntimeError"} sk-fake'
+    messages = [
+        {"role": "user", "message_id": "input", "content": literal},
+        {"role": "assistant", "message_id": "query", "content": literal, "tool_calls": [{"name": "read_agent_result"}]},
+        {"role": "tool", "message_id": "result", "content": literal, "display_summary": literal},
+        {"role": "assistant", "message_id": "answer", "content": literal},
+    ]
+    history = MessageHistory(provider=lambda: messages)
+    assert history.snapshot() == [messages[0], messages[-1]]
 
 
 def test_history_adapter_returns_original_material_and_resumes(composed, monkeypatch):

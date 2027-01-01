@@ -113,7 +113,7 @@ class TranscriptMessage:
             request_revision=value.get("request_revision"),
             tool_call_id=value.get("tool_call_id"),
             tool_calls=tuple(value.get("tool_calls", ())),
-            origin=str(value.get("origin", "legacy")),
+            origin=str(value["origin"]),
             metadata=value.get("metadata", {}),
         )
 

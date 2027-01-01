@@ -32,10 +32,12 @@ from .models import (
     SchemaEnvelope,
     SchemaValidationError,
     SessionDto,
+    UnsupportedSchemaResult,
     VariantDto,
 )
 from .repository import ProjectRepository, SessionRepository, VariantRepository
 from .schema import schema_for
+from .schema_versions import SESSION_SCHEMA_VERSION
 from .variant import (
     FingerprintConflict,
     FingerprintMigrationPlan,
@@ -74,12 +76,14 @@ __all__ = [
     "ReadOnlyWriteRefused",
     "RepositoryPaths",
     "SCHEMA_VERSION",
+    "SESSION_SCHEMA_VERSION",
     "SchemaEnvelope",
     "SchemaValidationError",
     "SessionDto",
     "SessionId",
     "SessionRef",
     "SessionRepository",
+    "UnsupportedSchemaResult",
     "VariantDto",
     "SourceBaseline",
     "SourceFingerprint",

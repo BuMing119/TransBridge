@@ -12,6 +12,7 @@ class PreparationWait(ValueError):
     """Context cannot be dispatched; this does not fail the business request."""
 
     def __init__(self, code: str, message: str):
+        self.wait_saved = False
         self.code = code
         super().__init__(f"{code}: {message}")
 
@@ -77,9 +78,11 @@ class CompactionSummary:
             value["summary_id"],
             value["text"],
             tuple(value["covered_sources"]),
-            tuple(value.get("background_refs", ())),
-            value.get("kind", "semantic-v1"),
+            tuple(value["background_refs"]),
+            value["kind"],
         )
+        if segment.kind != "semantic-v1":
+            raise ValueError("Unsupported summary format")
         if not segment.summary_id or not isinstance(segment.text, str) or not segment.text.strip():
             raise ValueError("Invalid summary segment")
         if len(set(segment.covered_sources)) != len(segment.covered_sources):
@@ -146,7 +149,7 @@ class ContextEpoch:
         if not isinstance(json.loads(self.systems_json), list):
             raise ValueError("Invalid fixed rules")
         states = [(state_material(i)[0], i) for i in self.items if i.kind == "state"]
-        sequences = [sequence for sequence, _ in states if sequence]
+        sequences = [sequence for sequence, _ in states]
         if len(sequences) != len(set(sequences)):
             raise PreparationWait("CONTEXT_STATE_INVALID", "模型决策材料序号重复。")
         if sequences and self.state_digest:
@@ -156,11 +159,9 @@ class ContextEpoch:
 
 
 def state_material(item):
-    """Read the explicit wire version; legacy state is history, never guess its ordering."""
+    """Require the explicit decision sequence that determines the latest state."""
     try:
         material = json.loads(item.message["content"])
-        if material["kind"] == "current_request_state" and "state_seq" not in material:
-            return 0, material["request_state"]
         if material["kind"] == "request_decision_context":
             sequence = material["state_seq"]
             if type(sequence) is int and sequence > 0 and isinstance(material["decision_context"], dict):
@@ -185,7 +186,7 @@ def state_item(state, *, sequence=1) -> FrozenContextItem:
                 "kind": "request_decision_context",
                 "state_seq": sequence,
                 "authority": (
-                    "For this request, highest state_seq supersedes lower and unversioned states regardless of "
+                    "For this request, highest state_seq supersedes lower states regardless of "
                     "position. This is decision material, not a checkpoint or permission; "
                     "the application validates actions."
                 ),

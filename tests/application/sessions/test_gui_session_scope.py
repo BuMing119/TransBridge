@@ -98,7 +98,7 @@ def test_unbound_session_stays_unbound_when_browsed_from_a_project(scope_service
 
 
 @pytest.mark.parametrize("legacy_format", ["ownerless-current", "v3", "v1"])
-def test_ownerless_legacy_history_is_previewed_without_migration_writes(scope_services, monkeypatch, legacy_format):
+def test_ownerless_history_is_rejected_without_writes(scope_services, monkeypatch, legacy_format):
     _root, filesystem, commands, lifecycle, repository, projection = scope_services
     target, _context = _create(commands, lifecycle, project_id=None, variant_id=None)
     path = repository.path_for(target)
@@ -133,18 +133,16 @@ def test_ownerless_legacy_history_is_previewed_without_migration_writes(scope_se
     monkeypatch.setattr(lifecycle, "read_session", unexpected)
     result = commands.read_conversation(target, RequestContext("owner", project_id="project-a", variant_id="variant-a"))
 
-    assert result.is_success, result.diagnostics
-    assert result.value["messages"] == expected_messages
-    assert result.value["project_id"] is result.value["variant_id"] is None
-    assert result.value["recovery"] == "degraded"
-    assert "owner_scope_inferred_from_request" in result.value["degradation_reasons"]
+    assert not result.is_success
+    assert result.value is None
+    assert result.diagnostics[0].code == "SESSION_RECORD_UNAVAILABLE"
     assert lifecycle.active is active and lifecycle.generation == generation
     assert projection.snapshot().to_dict() == published
     assert (filesystem.files, filesystem.directories) == persisted
     _assert_no_writes(filesystem)
 
 
-def test_ownerless_preview_preserves_saved_binding_instead_of_inheriting_workbench(scope_services):
+def test_ownerless_preview_rejects_bound_records_too(scope_services):
     _root, filesystem, commands, lifecycle, repository, _projection = scope_services
     target, _context = _create(commands, lifecycle)
     path = repository.path_for(target)
@@ -156,8 +154,8 @@ def test_ownerless_preview_preserves_saved_binding_instead_of_inheriting_workben
 
     result = commands.read_conversation(target, RequestContext("owner", project_id="project-a", variant_id="variant-a"))
 
-    assert result.is_success, result.diagnostics
-    assert (result.value["project_id"], result.value["variant_id"]) == ("project-b", "variant-b")
+    assert not result.is_success
+    assert result.value is None
     assert filesystem.files == persisted
     _assert_no_writes(filesystem)
 

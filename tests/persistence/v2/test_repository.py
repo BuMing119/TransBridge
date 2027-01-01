@@ -14,6 +14,7 @@ from transbridge.application.contracts import DomainError, ErrorCategory
 from transbridge.application.projects.models import LifecycleProjectUpdate
 from transbridge.persistence.v2 import (
     SCHEMA_VERSION,
+    SESSION_SCHEMA_VERSION,
     FutureSchemaResult,
     LoadedRecord,
     ProjectDto,
@@ -28,6 +29,7 @@ from transbridge.persistence.v2 import (
     SessionId,
     SessionRef,
     SessionRepository,
+    UnsupportedSchemaResult,
     VariantDto,
     VariantId,
     VariantRef,
@@ -104,12 +106,24 @@ def _session_dto() -> SessionDto:
     ref = SessionRef(SessionId("session-1"))
     return SessionDto(
         SchemaEnvelope(
-            SCHEMA_VERSION,
+            SESSION_SCHEMA_VERSION,
             ref.kind,
             ref.identity.value,
             1,
             {
                 "name": "Session",
+                "owner": {
+                    "owner_id": "owner",
+                    "entrypoint": "gui",
+                    "session_id": ref.identity.value,
+                    "project_id": "project-1",
+                    "variant_id": "main",
+                },
+                "created_at": "now",
+                "last_active_at": "now",
+                "history": [],
+                "assistant_state": {},
+                "transcript_manifest": {},
                 "messages": [],
                 "project_id": "project-1",
                 "variant_id": "main",
@@ -322,7 +336,6 @@ def test_variant_conditional_save_rejects_matching_revision_with_wrong_digest() 
             VariantRef(VariantId("main"), ProjectId("project-1")),
             "variant-v1.json",
         ),
-        (SessionRepository, SessionRef(SessionId("session-1")), "session-v1.json"),
     ),
 )
 def test_v1_migration_is_verified_deterministic_and_idempotent(repository, ref, fixture) -> None:
@@ -417,7 +430,7 @@ def test_unknown_future_schema_is_read_only_and_not_rewritten() -> None:
         {"session_id": "other", "name": "forged", "messages": []},
     ),
 )
-def test_invalid_or_forged_v1_is_quarantined_without_changing_source(document: dict[str, Any]) -> None:
+def test_invalid_or_forged_v1_session_is_never_imported_or_modified(document: dict[str, Any]) -> None:
     filesystem = MemoryFilesystem()
     ref = SessionRef(SessionId("session-1"))
     repo = SessionRepository(ROOT, filesystem)
@@ -427,11 +440,8 @@ def test_invalid_or_forged_v1_is_quarantined_without_changing_source(document: d
 
     result = repo.load(ref)
 
-    assert isinstance(result, QuarantineResult)
-    assert filesystem.read_bytes(path) == raw
-    assert filesystem.read_bytes(result.quarantine.path) == raw
-    assert os.path.commonpath((ROOT, result.quarantine.path)) == ROOT
-    assert result.quarantine.source_retained is True
+    assert isinstance(result, UnsupportedSchemaResult)
+    assert filesystem.files == {path: raw}
 
 
 def test_v2_internal_id_and_reference_mismatch_is_quarantined() -> None:

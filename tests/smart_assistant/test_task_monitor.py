@@ -130,10 +130,11 @@ class TestTaskCard:
 
     def test_running_card_labels(self, qapp):
         """运行中任务卡片：名称、状态标签正确。"""
-        card = _TaskCard("t1", _make_task("t1", "running", 30, 100, meta_type="翻译"))
+        card = _TaskCard("t1", _make_task("t1", "running", 30, 100, meta_type="translation"))
         card.show()
         assert card._name_label.text() == "翻译"
         assert card._status_label.text() == "运行中"
+        assert card._progress_bar.text() == "30/100" and not card._detail_label.isVisible()
 
     def test_running_card_has_buttons(self, qapp):
         """运行中任务有暂停和取消按钮。"""
@@ -143,6 +144,16 @@ class TestTaskCard:
         btn_texts = [b.text() for b in btns]
         assert "暂停" in btn_texts
         assert "取消" in btn_texts
+
+    def test_write_feedback_preserves_file_name_and_excludes_internal_state(self, qapp):
+        task = _make_task("t1", "cancelling", meta_type="write")
+        task["metadata"]["display_name"] = "写回 BOOK_123.esp"
+        task["progress"].update(message="HTTP_ERROR", phase="submit_write")
+        card = _TaskCard("t1", task)
+        assert card._name_label.toolTip() == "写回 BOOK_123.esp"
+        assert card.accessibleDescription() == "写回 BOOK_123.esp：正在取消"
+        assert "HTTP_ERROR" not in card._detail_label.toolTip()
+        assert "submit_write" not in card._detail_label.accessibleDescription()
 
     def test_action_uses_explicit_callback_without_parent_lookup(self, qapp):
         actions = []

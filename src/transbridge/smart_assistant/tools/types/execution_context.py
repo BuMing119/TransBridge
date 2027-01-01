@@ -57,6 +57,7 @@ class ExecutionContext:
     assistant_effect_id: str = ""
     assistant_required: bool = False
     assistant_step_managed: bool = False
+    card_approval: Any = None
     _target_collection: Any = field(default=None, init=False, repr=False)
     _target_version_identity: tuple[str, str] | None = field(default=None, init=False, repr=False)
     _target_project_revision: int | None = field(default=None, init=False, repr=False)

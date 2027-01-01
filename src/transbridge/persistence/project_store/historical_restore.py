@@ -12,6 +12,7 @@ from transbridge.application.contracts import OperationResult
 from transbridge.application.io.identity import EntryRevision
 from transbridge.application.projects.models import LifecycleSnapshot
 from transbridge.application.projects.provisioning import translation_registry
+from transbridge.application.projects.snapshots import SnapshotAdvice, SnapshotPrerequisite
 from transbridge.application.projects.source_content import authoritative_baseline_sources, source_content_identity
 from transbridge.application.projects.source_input_publication import publish_source_baselines
 from transbridge.application.projects.source_registry import SourceRegistrySnapshot
@@ -50,11 +51,11 @@ def _restore_registry(captured: dict, historical: VariantSnapshot) -> dict:
     # Legacy readers infer pairs from a shared namespace. Persisting a fold needs the recorded relation.
     folded = {item.from_source_id for item in registry.relations if item.folded_into_baseline}
     if {item.source_id for item in registry.sources} - {item["source_id"] for item in baselines} != folded:
-        raise ValueError("快照中的来源登记与配对关系不一致，无法安全切换来源。")
+        raise SnapshotPrerequisite(SnapshotAdvice.MISMATCHED_RELATIONS)
     registered = {source_content_identity(item): item.get("fingerprint") for item in baselines}
     expected = {item.namespace.value: item.sha256 for item in historical.source_fingerprints}
     if len(baselines) != len(expected) or registered != expected:
-        raise ValueError("快照中的来源登记不完整或与来源修订不一致，无法安全切换来源。")
+        raise SnapshotPrerequisite(SnapshotAdvice.INCOMPLETE_REGISTRY)
     return settings
 
 
@@ -89,7 +90,7 @@ class HistoricalSourceRestore:
 
     def restore(self, identity: str, active, historical: VariantSnapshot, context) -> OperationResult:
         if active.dirty:
-            raise ValueError("请先保存当前修改，再恢复包含旧来源修订的快照。")
+            raise SnapshotPrerequisite(SnapshotAdvice.SAVE_CHANGES)
         ref = active.project_ref
         path = self.projects.store_for(ref.identity).path
         with project_connection(path) as connection:

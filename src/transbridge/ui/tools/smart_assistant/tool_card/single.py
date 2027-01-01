@@ -25,7 +25,7 @@ class ToolCard(QWidget):
         self.setProperty("tbSurface", "card")
         self.setStyleSheet(CARD_STRUCTURE_STYLE)
         tool_name = operation_name(step)
-        self.setAccessibleName(f"工具确认：{tool_name}")
+        self.setAccessibleName(f"操作确认：{tool_name}")
         self.setAccessibleDescription("等待选择执行或忽略")
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 10, 14, 10)
@@ -44,9 +44,9 @@ class ToolCard(QWidget):
         layout.addWidget(self._preview)
         row = QHBoxLayout()
         self._exec_btn = QPushButton("执行")
-        self._exec_btn.setAccessibleName(f"执行工具 {tool_name}")
+        self._exec_btn.setAccessibleName(f"执行 {tool_name}")
         self._ignore_btn = QPushButton("忽略")
-        self._ignore_btn.setAccessibleName(f"忽略工具 {tool_name}")
+        self._ignore_btn.setAccessibleName(f"忽略 {tool_name}")
         for button in (self._exec_btn, self._ignore_btn):
             button.setStyleSheet(BUTTON_STRUCTURE_STYLE)
             button.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -84,27 +84,23 @@ class ToolCard(QWidget):
     def set_result(self, success: bool, message: str, *, status: str = "") -> None:
         self._pending = False
         state = "muted" if status in {"cancelled", "unknown"} else "success" if success else "error"
-        icon = (
-            "[CANCELLED]"
-            if status == "cancelled"
-            else "[?]"
-            if status == "unknown"
-            else "[OK]"
-            if success
-            else "[FAIL]"
-        )
-        result_text = f"{icon} {message}"
-        self._result_label.set_full_text(result_text)
-        self._result_label.setToolTip(result_text)
-        self._result_label.setAccessibleDescription(result_text)
+        self._result_label.set_full_text(message)
+        self._result_label.setToolTip(message)
+        self._result_label.setAccessibleDescription(message)
         self._result_label.setVisible(True)
         self._exec_btn.setEnabled(False)
         self._ignore_btn.setEnabled(False)
-        labels = {"cancelled": "已取消", "started": "已启动任务", "unknown": "结果待核对"}
+        labels = {
+            "cancelled": "已取消",
+            "started": "已启动任务",
+            "unknown": "结果待核对",
+            "partial": "部分完成",
+            "declined": "已跳过",
+        }
         self._exec_btn.setText(labels.get(status, "已完成" if success else "执行失败"))
         self._theme.mark_status(self._result_label, message, state)
         self._theme.apply_semantic(self._result_label, state)
-        self.setAccessibleDescription(f"工具执行{message}")
+        self.setAccessibleDescription(message)
 
     def interrupt(self) -> None:
         self._exec_btn.setText("结果待核对")
@@ -133,7 +129,7 @@ class ToolCard(QWidget):
         self._exec_btn.setEnabled(False)
         self._ignore_btn.setEnabled(False)
         self._exec_btn.setText("执行中...")
-        self.setAccessibleDescription("工具执行中")
+        self.setAccessibleDescription("正在执行")
 
     def restore_pending(self) -> None:
         """Keep a current proposal usable when switching its project was cancelled."""
@@ -151,6 +147,6 @@ class ToolCard(QWidget):
         self._pending = False
         self._exec_btn.setEnabled(False)
         self._ignore_btn.setEnabled(False)
-        self.setAccessibleDescription("工具已忽略")
+        self.setAccessibleDescription("已忽略")
         self._exec_btn.setText("已忽略")
         self.ignored.emit(self._step)

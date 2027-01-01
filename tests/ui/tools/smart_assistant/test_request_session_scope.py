@@ -66,7 +66,7 @@ def _binding(*, ready=True):
         refresh=Mock(),
     )
     binding.session_loading = RequestSessionLoading(binding)
-    binding.control = lambda request_id, command: RequestBinding.control(binding, request_id, command)
+    binding.control = RequestBinding.control.__get__(binding)
     return binding, access
 
 
@@ -187,6 +187,58 @@ def test_queued_control_rechecks_workspace_before_mutation():
         binding.background.calls[0][0]()
 
     assert binding.service.mock_calls == []
+
+
+@pytest.mark.parametrize(
+    ("history", "state", "should_save"),
+    [
+        ([], {}, False),
+        ([{"role": "user", "content": "previous message"}], {}, True),
+        ([], {"recorded_ids": ["previous"]}, True),
+    ],
+)
+def test_restore_skips_only_empty_history_with_no_recovered_state(monkeypatch, history, state, should_save):
+    binding, _access = _binding()
+    recover = Mock()
+    monkeypatch.setattr("transbridge.application.assistant_requests.control_operations.recover_control_calls", recover)
+    conversation = binding.facade._conversation
+    conversation.get_transcript.return_value = history
+    service = binding.service
+    service.ensure_recovered.return_value = state
+    # A writer may have published a record since the view captured its history.
+    saved = [{"message_id": "new", "role": "user", "content": "new message"}]
+    snapshot = service.lifecycle.read_session.return_value
+    snapshot.backend_messages.return_value = saved
+    snapshot.assistant_data.return_value = {}
+
+    binding.session_loading.load({"session_id": "session-b"})
+    work, received, _options = binding.background.calls[0]
+    received(work())
+
+    service.scheduler.activate.assert_called_once_with("session-b", binding.view_id)
+    service.ensure_recovered.assert_called_once_with(binding.context)
+    recover.assert_called_once_with(service, binding.context)
+    if should_save:
+        service.save_history.assert_called_once_with(binding.context, history)
+    else:
+        service.save_history.assert_not_called()
+    conversation.merge_saved_records.assert_called_once_with(saved)
+    binding.refresh.assert_called_once_with()
+
+
+def test_restore_propagates_history_save_failure_to_background_handler(monkeypatch):
+    binding, _access = _binding()
+    monkeypatch.setattr("transbridge.application.assistant_requests.control_operations.recover_control_calls", Mock())
+    binding.facade._conversation.get_transcript.return_value = [{"role": "user", "content": "pending"}]
+    binding.service.ensure_recovered.return_value = {}
+    binding.service.save_history.side_effect = OSError("history storage unavailable")
+
+    binding.session_loading.load({"session_id": "session-b"})
+    work, _received, _options = binding.background.calls[0]
+    with pytest.raises(OSError, match="history storage unavailable"):
+        work()
+    binding.service.lifecycle.read_session.assert_not_called()
+    binding.facade._conversation.merge_saved_records.assert_not_called()
 
 
 @pytest.mark.parametrize("stale", ["workspace", "input_generation"])

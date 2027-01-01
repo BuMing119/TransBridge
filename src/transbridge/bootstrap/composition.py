@@ -174,7 +174,7 @@ def build_runtime(
     if runtime_settings.get("entrypoint") == "gui" and "assistant_agent_resources" not in runtime_use_cases.names():
         from transbridge.smart_assistant.agents.desktop import desktop_agent_resources
 
-        defaults = desktop_agent_resources(directory=Path(persistence_root) / "assistant" / "agents")
+        defaults = desktop_agent_resources()
         if runtime_settings.get("assistant_agents_enabled", True) is not True:
             defaults["enabled"] = False
         runtime_use_cases.register("assistant_agent_resources", defaults)
