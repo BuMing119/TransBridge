@@ -1308,6 +1308,10 @@ ChatWidget 保留职责：UI 渲染（bubble/card/thinking indicator/system mess
 
 **关联需求**: FR15.6（过滤规则）、FR15.7（GUI 面板）、FR16.3（FilterRules 通用能力）
 
+#### FR15.10 在智能助手和 Codex 中更新安装包
+
+两种对话都可分析新旧安装包、复用旧译和词典、按需补译、审校插件及安装界面、重试失败条目并继续构建。只分析不调用翻译模型。生成本地成品后可连同审校统计预览 Nexus 发布，只有另行确认才提交。见 [FR36.10](requirements/workbench-python-api.md) 和 [FR37.10](requirements/nexus-mods-integration.md)。
+
 **关联需求**: FR1（插件解析）、FR2.5（Stage 状态）、FR4（文件写回）、FR5.2（术语库，互补）、FR5.4（LLM 客户端）、FR3.3（ParaTranz 下载）
 **对应方案**: `plans/fomod-translation/plan.md`
 
@@ -2055,12 +2059,22 @@ S01～S19 已实施并完成联合复验（2026-12-11）。以规则归属、状
 
 ### FR36：用 Codex 和 Python 操作当前翻译工作台
 
-2027-01-01 需求草稿，Windows 开发版已接入，默认关闭，桌面与发行验收待完成。从智能助手打开当前工程的 Codex 工作区，外部 Python 脚本可读取启动时选中的词条，在授权范围内分析，并在原窗口筛选、选中和定位。用户审核修改建议、核对保存结果，撤销时可保留后续人工修改，确认恢复其余词条。详见 [FR36 需求与验收](requirements/workbench-python-api.md)、[ADR-060 提议](adr/060-workbench-python-api.md) 和[实施计划](../plans/workbench-python-api/plan.md)。
+2027-01-01 需求草稿，Windows 智能助手已接入，桌面与发行验收待完成。点击「在 Codex 中打开」直接打开当前工程的工作区，由用户发送消息。Codex 可读取当前文件的全部词条、查阅术语和相关对话、操作工作台，按对话要求展示差异、直接修改或撤销。修改遇到冲突时整批拒绝，撤销保留后续人工修改。脚本可查询和执行归档、FOMOD 和 Nexus 任务，查看结果或请求取消。详见 [FR36 需求与验收](requirements/workbench-python-api.md)、[ADR-060 提议](adr/060-workbench-python-api.md) 和[实施计划](../plans/workbench-python-api/plan.md)。
+
+## Nexus Mods 接入需求（产品范围已确认）
+
+<a id="fr37"></a>
+
+### FR37　Nexus Mods 原版跟踪与汉化发布
+
+2027-01-01 已实现 S01～S28 并通过离线回归，覆盖成品发布与恢复、工程打包、批量检查、源文件迁移和 FOMOD 审校结果预览。原版适配与汉化发布分别核实。智能助手和 Codex 支持分别发起联网检查、下载、维护关联、迁移、打包和发布。发布前先在对话中核对并确认本次预览。真实联调和公开发行待验。详见 [FR37 需求与验收](requirements/nexus-mods-integration.md)、[ADR-061 提议](adr/061-nexus-mods-integration.md) 和[开发计划](../plans/nexus-mods-integration/plan.md)。
 
 ## 6. 需求变更历史
 
 | 日期 | 变更内容 | 来源 |
 |------|---------|------|
+| 2027-01-01 | 明确智能助手与 Codex 共同支持 FOMOD 增量翻译、审校和 Nexus 原版更新、打包及确认发布的范围。 | 用户要求两个对话入口都能调用 |
+| 2027-01-01 | 新增 [FR37](#fr37)，明确工程关联、汉化打包发布、原版更新跟踪和增量汉化的验收范围。 | [Nexus Mods 接入需求](requirements/nexus-mods-integration.md) |
 | 2027-01-01 | 新增 [FR36](#fr36) 需求草稿，明确启动选区与当前选区、工作台控制、审核写入和部分撤销的验收条件。 | [工作台 Python API 需求与验收](requirements/workbench-python-api.md) |
 | 2027-01-01 | 暂时取消 [FR31 自动长期记忆](#fr31-assistant-memory)，保留原方案供参考。 | 用户确认 |
 | 2027-01-01 | FR8.6 取消自动保存间隔设置和编辑后自动保存开关，保留现有自动保存与手动保存行为。 | 用户确认 |

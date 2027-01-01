@@ -1,6 +1,6 @@
 # FOMOD 增量汉化与成品审校
 
-**状态**　草稿，尚未实施（0/12）。功能标识 `fomod-incremental-translation`。本计划提出产品行为变更，尚未修改需求、ADR 或程序。
+**状态**　草稿。S01～S11 已接入并完成离线回归，S12 已完成大包基准，真实安装联验待执行。功能标识 `fomod-incremental-translation`。[实施与验证记录](../../docs/changelogs/fomod-incremental-translation/story-01-to-12/2027-01-01-001-incremental-translation.md)。
 
 **依据**　[FR4.1、FR15、FR23、FR26.9、FR28.1、FR32](../../docs/requirements.md) · [FR35 桌面交互](../../docs/requirements/desktop-interaction-and-logging.md) · [ADR-014 当前决策](../../docs/adr/014-fomod-translation-memory.md) · [ADR-015 归档](../../docs/adr/015-generic-file-entry-tools.md) · [ADR-017 写回](../../docs/adr/017-translation-io-kernel-v2.md) · [ADR-019 任务](../../docs/adr/019-unified-task-runtime.md) · [ADR-054 独立任务存储](../../docs/adr/054-project-storage-and-independent-tasks.md)。
 
@@ -11,11 +11,12 @@
 - 只提供新版原包即可使用。支持追加旧版汉化包、同版本旧原包或已有的本地双语成果。用户只处理变化、歧义和失败项。无须创建工程。
 - 一般更新选择文件后一次启动。可选仅分析、打包前审校、仅插件或仅安装界面。保留目标语言、AI 开关、过滤规则、ZIP/7z 输出和覆盖授权。
 - 输出始终以新版为模板。原始安装包、本地插件和当前工作台均不被修改。不向用户开放匹配权重、并发度等内部参数。
+- 桌面智能助手和 Codex 可调用同一流水线进行三包分析、分页审校、指定译文、定向补翻、失败重试与构建。会话内审校、归档及 Nexus 成品交接见 [FR36 S13～S16](../workbench-python-api/plan.md)。
 - 本期不做完整安装器模拟、脚本反编译翻译、新工程格式、跨包任务队列、任意断点恢复或新的 CLI/MCP 接口。保留既有归档安全预算及读写格式矩阵。
 
-## 当前调用链与差距
+## 实施前基线
 
-下文生产路径相对 `src/transbridge/`，测试路径相对 `tests/`。标为“新增”的文件是拟议落点。
+下文生产路径相对 `src/transbridge/`，测试路径相对 `tests/`。以下五项描述改造前的行为，用于对照回归。
 
 1. 桌面 `ui/tools/fomod/fomod_panel.py` 经 `begin_fomod`、`ui/operations/production.py` 和 `application/fomod/runtime.py` 进入 TaskRuntime。兼容入口 `fomod/pipeline.py::FomodPipeline.run` 和正式入口都装配 `fomod/stages/assembly.py` 的九阶段及插件、XML 适配器。只改备用面板或早期 `fomod/fomod_xml.py` 无法修复正式路径。
 2. `stages/migration_plan.py` 仅按相对路径列出配对。翻译端再次扫描，旧中文插件的正文被解析为 original，通用 `migrator/key_migrator.py` 要求有效 translation，且整文件指纹不同会标记 stale。插件内有冲突时提前返回，AI 有失败计数时抛错。
@@ -49,7 +50,9 @@
 | 危险归档、根目录歧义、新版必要输入不可解析、写回失真、来源失配或取消 | 不发布。歧义根需选择后重查，不能自动选第一个。发布前失败保留旧目标 |
 | 成品已提交但发布清单未完成 | 保留现有 PARTIAL 和真实归档位置，独立显示翻译覆盖度，不自动重发 |
 
-## Story 顺序
+## Story 顺序与验收目标
+
+下列验收场景是计划目标。已实际执行的测试以实施记录为准。
 
 | 批次 | Story | 交付结果 |
 |---|---|---|
@@ -84,15 +87,15 @@
 
 ### S05　全包收集与一次仲裁（P0，依赖 S01～S04）
 
-- **落点**　改 `application/fomod/{pipeline,runtime,translation,candidate_planner}.py`、`fomod/stages/{migration_plan,translation,xml}.py`、`fomod/pipeline.py`、`ui/operations/production.py`。新增 `application/fomod/review.py` 持有本次候选和决定，新增 `ui/tools/fomod/review_dialog.py` 负责批量选择，避免面板持有业务状态。
+- **落点**　改 `application/fomod/{pipeline,runtime,translation}.py`、`fomod/stages/{migration_plan,translation,xml}.py`、`fomod/pipeline.py`、`ui/operations/production.py`。新增 `application/fomod/review.py` 持有本次候选和决定，新增 `ui/tools/fomod/review_dialog.py` 负责批量选择，避免面板持有业务状态。
 - **实施**　迁移阶段准备全包记录与 XML 候选，翻译和 XML 阶段分别收集结果。将现有循环内写回移至全包决定完成后、过滤前的独立应用步骤。遇到可仲裁项继续收集，硬错误仍停止。每项带来源、原因、字段身份和修订。区分配对、采用译文、转补翻、保留新版原文。批量操作只覆盖当前明确选中的同类条目。
 - **任务边界**　沿用九阶段正式执行。仅分析或需要审校时结束准备工作，返回独立成果，不把缺少归档的准备结果传给发布成功映射。审校是成果状态，不占用等待用户的工作线程，不新增全局任务终态。确认后以新运行复核输入、决定和输出授权，重建必要暂存，复用有效结果。无交互调用返回可定位的未决诊断，不默认接受。无冲突直接完成。
 - **交接与清理**　S05 先由本次应用会话按 Owner 和 Run ID 持有不可变候选，审校命令统一更新决定与修订。准备结果在进入过滤前返回，区分已分析、需审校与已发布。保存必要文本和引用后清理本次任务创建的暂存区。直到 S11 有持久成果前，仅承诺会话内可继续。测试取消、关闭和旧运行迟到时，不能清除其他任务或调用方提供的工作根目录。
-- **验收与测试**　新增 `application/fomod/test_review_flow.py`、`ui/tools/test_fomod_review.py`，扩展 `test_fomod_tm_provenance.py`。首尾插件和 XML 的冲突一次列齐。取消或遗留冲突不发布，明确放弃后保留原文。旧决定不能应用到已变来源，重复确认不重复提交，清理临时区后仍能查看候选。
+- **验收与测试**　新增 `application/fomod/test_incremental_translation.py`、`ui/tools/test_fomod_review.py`，扩展 `test_fomod_tm_provenance.py`。首尾插件和 XML 的冲突一次列齐。取消或遗留冲突不发布，明确放弃后保留原文。旧决定不能应用到已变来源，重复确认不重复提交，清理临时区后仍能查看候选。
 
 ### S06　找回插件旧译并逐条判断变化（P0，依赖 S05）
 
-- **落点**　新增 `fomod/plugin_migration.py` 区分三种插件的文本角色，改 `fomod/pipeline.py`、`application/fomod/{candidate_planner,translation}.py`。复用 `fomod/plugin_publishing.py`、`translation_memory/library_tm_adapter.py` 和通用迁移结果类型，不改变其他入口的匹配策略。
+- **落点**　新增 `fomod/plugin_migration.py` 区分三种插件的文本角色，改 `fomod/pipeline.py`、`application/fomod/translation.py`、`fomod/plugin_decisions.py`。复用 `fomod/plugin_publishing.py`、`translation_memory/library_tm_adapter.py` 和通用迁移结果类型，不改变其他入口的匹配策略。
 - **实施**　按各来源语言、编码读取 inline 和本地化 Strings。把旧汉化插件读出的正文作为历史译文，旧原文只取配对原包或可信双语记录。按新版完整 EntryKey 建候选并保存历史定位、原文依据和采用方式。不能伪造相同指纹、捏造旧原文或把旧包所有条目直接标成已翻译。原译相同的 ESM/ESP 字段须区分未翻和明确保留。新增、变化、无依据分别按决策表分流。
 - **验收与测试**　扩展 `application/fomod/test_workflow_closure_audit.py`、`application/fomod/test_plugin_publishing.py`、`test_fomod_sqlite_dictionary.py`。双包、空词典、AI 关闭，两个插件各有 Iron Sword 与旧“铁剑”，先列 2 条候选，批量采用后解包读回均为“铁剑”，未译 0。三包 5000 条合格历史译文中仅 3 条原文变化，应自动继承 4997 条，3 条进入复核。覆盖重复定位、ESL 标志、主文件变化、伴随文件缺失与编码，保留通用 stale 测试。
 
@@ -104,15 +107,15 @@
 
 ### S08　保留成功译文并单独重试（P0，依赖 S06、S07）
 
-- **落点**　改 `fomod/plugin_ai_candidates.py`、`fomod/pipeline.py`、`fomod/xml_candidates.py`、`application/fomod/review.py`、`ui/tools/fomod/review_dialog.py`。复用 `ai_translator/translator/auto_translator.py` 的插件翻译能力。新增 `application/fomod/retry.py`，将失败范围与再次计费的调用隔离。
+- **落点**　改 `fomod/plugin_decisions.py`、`fomod/pipeline.py`、`fomod/xml_candidates.py`、`application/fomod/review.py`、`ui/tools/fomod/review_dialog.py`。复用 `ai_translator/translator/auto_translator.py` 的插件翻译能力。由 `ReviewSession` 限制重试范围，`fomod/translation_failure.py` 区分单次失败与服务不可用。
 - **实施**　按目标身份读回成功草稿，不因 failed_count 丢弃整批。区分超时、服务不可用、响应漏项等可恢复情况与取消、输入失配、程序异常。可恢复错误形成逐项诊断，整项服务失效停止继续请求该服务。仅重试仍失败且未人工修改的目标，生成新运行并关联原成果。重试修改的是候选，重新出包另走覆盖检查。关闭 AI 时两条路径均零调用。
-- **验收与测试**　新增 `application/fomod/test_translation_retry.py`，扩展 `application/fomod/test_workflow_closure_audit.py`、`test_fomod_typed_pipeline.py`。模拟第 99 个插件、XML 中间一条失败，先前成功译文保留，失败项写新版原文并可定位。重复重试、人工改写后重试不覆盖有效结果。取消不重试、不发布，程序异常不降级成漏翻。
+- **验收与测试**　新增 `application/fomod/test_incremental_translation.py`、`application/fomod/test_xml_context_translation.py`，扩展 `application/fomod/test_workflow_closure_audit.py`、`test_fomod_typed_pipeline.py`。模拟第 99 个插件、XML 中间一条失败，先前成功译文保留，失败项写新版原文并可定位。重复重试、人工改写后重试不覆盖有效结果。取消不重试、不发布，程序异常不降级成漏翻。
 
 ### S09　按上下文批译并减少重复请求（P1，依赖 S08）
 
-- **落点**　新增 `fomod/xml_translation.py` 封装分组请求与响应校验，改 `fomod/xml_candidates.py`、`fomod/plugin_ai_candidates.py`。复用现有语言配置、术语来源和模型客户端，避免向 XML 解析器加入网络职责。
+- **落点**　新增 `fomod/xml_translation.py` 封装分组请求与响应校验，改 `fomod/xml_candidates.py`、`fomod/plugin_decisions.py`。复用现有语言配置、术语来源和模型客户端，避免向 XML 解析器加入网络职责。
 - **实施**　按步骤、选项组和模型容量分批，给出组名、邻项、字段角色、关联文件名、旧译参考和适用术语。仅发送必要文本，返回字段 ID 和译文。逐项校验缺失、重复、越界 ID、占位符、标记、文件名及换行。相同游戏、语言、原文、记录类型、字段、上下文及术语作用域才可共用本轮 AI 请求，每条分别验收和追溯。跨插件词典纯文本规则不变。
-- **验收与测试**　新增 `application/fomod/test_context_translation.py`，用假客户端核对请求数和落点。护甲和光照组的 Light 独立请求，同上下文重复项合并。模型乱序返回时译文仍对应正确字段，部分坏结果只重试相应字段，模型不能更改 XML 结构。目标语言切换不串用，取消后不再发下一批。
+- **验收与测试**　新增 `application/fomod/test_xml_context_translation.py`，用假客户端核对请求数和落点。护甲和光照组的 Light 独立请求，同上下文重复项合并。模型乱序返回时译文仍对应正确字段，部分坏结果只重试相应字段，模型不能更改 XML 结构。目标语言切换不串用，取消后不再发下一批。
 
 ### S10　仅分析、可编辑预览与输出范围（P1，依赖 S08）
 
@@ -123,8 +126,8 @@
 
 ### S11　任务中心回看与下次更新复用（P1，依赖 S08）
 
-- **落点**　新增 `application/fomod/history.py` 定义必要双语证据与查询范围，新增 `persistence/task_store/fomod_results.py` 适配 FOMOD 独有的 XML 字段定位和插件配对。接入 `persistence/task_store/__init__.py`、`application/tasks/actions/task_center.py`、`ui/shell/task_center/controller.py`、`ui/tools/fomod/review_dialog.py`。复用 `translation_memory/library.py` 的个人库写入操作。
-- **实施**　按 Owner 与 Run ID 保存有版本的必要成果，含游戏、语言方向、来源版本、记录或 XML 字段身份、原文、译文、确认状态和来源链。不保存整包、模型凭据或临时目录依赖。任务中心按实际可用成果提供查看、重试、打开输出目录。用户选定历史成果后按 S06、S07 规则对齐。明确选择“存入个人词典”才写入符合阶段 1/3/5、原译非空且有可信依据的插件记录。未核实的推定旧译即使批量采用也不能自动升级为可信历史。
+- **落点**　新增 `application/fomod/history.py` 定义必要双语证据与查询范围，新增 `persistence/task_store/fomod_results.py` 适配 FOMOD 独有的 XML 字段定位和插件配对。接入 `persistence/task_store/__init__.py`、`ui/shell/task_navigation.py`、`ui/tools/fomod/{history_picker,history_view,review_dialog}.py`、`fomod/personal_dictionary.py`。复用 `translation_memory/library.py` 的个人库写入操作。
+- **实施**　按 Owner 与 Run ID 保存有版本的必要成果，含游戏、语言方向、来源版本、记录或 XML 字段身份、原文、译文、确认状态和来源链。不保存整包、模型凭据或临时目录依赖。任务中心提供只读回看和打开输出目录。本次运行在审校窗口重试，重启后需在新任务中选择历史成果和新版包。用户选定历史成果后按 S06、S07 规则对齐。明确选择“存入个人词典”才写入符合阶段 1/3/5、原译非空且有可信依据的插件记录。未核实的推定旧译即使批量采用也不能自动升级为可信历史。
 - **验收与测试**　新增 `persistence/task_store/test_fomod_results.py`，扩展 `ui/test_task_center.py`、`test_fomod_sqlite_dictionary.py`。无活动工程重启可读，删除旧归档后仍能用已确认双语记录判断新变化。缺新版源只能查看不能重发。错语言、同名异包、未确认条目不自动套用。保存失败保留内存成果和已发布归档，删除任务不删除用户文件或词典。
 
 ### S12　大包处理与发布联验（P2，依赖 S09～S11）
@@ -149,7 +152,7 @@
 
 ## 兼容、风险与回退
 
-- **行为变化**　FR15.5 的“同名复用”改按可验证的选项身份和字段判断。FR15.4 的原文变化继续列入复核。已知变化的 AI 新译需确认或明确保留原文。FR4.1 未解决冲突继续阻止发布。新增的旧原包、批量采用、局部失败出包及输出预设为本草稿提议。
+- **行为变化**　FR15.5 的“同名复用”改按可验证的选项身份和字段判断。FR15.4 的原文变化继续列入复核。已知变化的 AI 新译需确认或明确保留原文。FR4.1 未解决冲突继续阻止发布。旧原包、批量采用、局部失败出包及输出预设已接入，需求与 ADR 尚未修订。
 - **兼容方向**　旧参数和旧结果字段保留，新增字段给出缺省值。发布清单 v1 继续可读，三方运行需要的新字段采用明确版本并测试往返，不能将缺失历史信息当作完全匹配。独立成果优先复用任务目录和既有清理周期，不升级项目或词典库。模型调用与入库分开授权。
 - **回退**　配对不可靠就降为待确认，禁止恢复按 XML 位置继承。上下文批译失败可退回单项补翻。历史存储不可用时保留本次成果和手动选包。性能优化可退回全量读取。任何回退都走新版快照、暂存、验证与原子发布。
 - **假设与待定项**　假设用户提供的旧原包和旧译包属于同一版本，发现版本或结构矛盾时不自动配对。暂定无历史依据的同键旧译统一批量确认，普通未译允许出包。批量采用是否需要预设为自动、历史成果是否需要独立于任务保留期长期保存，待真实更新样包体验后再决定。本期不增加相应设置。

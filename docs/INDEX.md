@@ -20,7 +20,9 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 
 ## 需求文档
 
-- [FR36 用 Codex 和 Python 操作当前翻译工作台](requirements/workbench-python-api.md)（2027-01-01）。需求草稿，Windows 开发版已接入，默认关闭。[验收进度](../plans/workbench-python-api/plan.md)包括独立脚本、实时读取、视图操作、审核与部分撤销。
+- [FR37 Nexus Mods 原版跟踪与汉化发布](requirements/nexus-mods-integration.md)（2027-01-01）。[五阶段开发计划](../plans/nexus-mods-integration/plan.md)的 S01～S28 已实现并离线验证，含[FOMOD 审校与发布](changelogs/nexus-mods-integration/story-28/2027-01-01-001-fomod-review.md)。真实联调和发行待验。
+
+- [FR36 用 Codex 和 Python 操作当前翻译工作台](requirements/workbench-python-api.md)（2027-01-01）。需求草稿，Windows 智能助手提供「在 Codex 中打开」。[验收进度](../plans/workbench-python-api/plan.md)包括整份文件读取、视图操作、直接写入与撤销。
 
 - [FR35 全软件交互简化与本地排障日志](requirements/desktop-interaction-and-logging.md)（2026-12-25）。跨页面提示、自动恢复、失败重试与本地业务全文。开发版已接入，S11 已离线复查，实机验收见[实施计划](../plans/desktop-interaction-and-logging/plan.md)。
 
@@ -35,7 +37,7 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 
 | 文档 | 说明 | 状态 |
 |------|------|------|
-| [requirements.md](requirements.md) | FR1～FR36 和非功能需求，含已退役范围及历次修订 | 综合整改 V2 的 37 个 Story 已通过综合 QA。[FR31](requirements.md#fr31-assistant-memory) 已暂时取消，发布待验项见[清单](MEMO.md) |
+| [requirements.md](requirements.md) | FR1～FR37 和非功能需求，含已退役范围及历次修订 | 综合整改 V2 的 37 个 Story 已通过综合 QA。[FR31](requirements.md#fr31-assistant-memory) 已暂时取消，发布待验项见[清单](MEMO.md) |
 | [FR32：项目存储重做与任务历史独立](requirements/project-storage-redesign.md) | 翻译内容存储、任务独立、禁止保存来源插件、保存路径引用并按需校验、新项目格式拒绝旧格式；相关现行条目已同步修订 | 需求已确认；[架构](adr/054-project-storage-and-independent-tasks.md)已采用，[本地实现与验证](changelogs/project-storage-redesign/story-01-to-10/2026-11-09-001-translation-project-store.md)完成，限制见记录；[工作台完整滚动及当前来源驻留](changelogs/project-storage-redesign/story-04/2026-11-09-002-resident-workbench-source.md)通过；[S11 路径修订](changelogs/project-storage-redesign/story-11-source-references/2026-11-13-001-persist-and-resolve-source-paths.md)完成 |
 
 2026-10-01 补齐：[FR19.14 更新源文件与全部翻译版本迁移](requirements.md#fr19-source-update)、[FR22.9～FR22.11 八位上下文序号与远端刷新](requirements.md#fr22-context-order)，并修正 FR8 的来源恢复与持久化边界。实现及本地验证已有记录；真实 ParaTranz 写入、网页排序和用户桌面验收不在完成声明内。
@@ -94,6 +96,7 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 | [ADR-038](adr/038-rebuildable-history-search-projection.md) | 历史翻译与术语搜索的可重建投影；词典来源为 SQLite 库 | 📝 提议（2026-09-06） |
 | [ADR-044](adr/044-source-file-update.md) | 源文件更新、全部翻译版本迁移与可恢复事务 | 📝 提议（2026-10-01） |
 | [ADR-060](adr/060-workbench-python-api.md) | 运行中工作台的 Python API、Codex 接入与[实施计划](../plans/workbench-python-api/plan.md) | 📝 提议（2027-01-01） |
+| [ADR-061](adr/061-nexus-mods-integration.md) | Nexus Mods 工程关联、发布与版本跟踪，见 [FR37](requirements/nexus-mods-integration.md) | 📝 提议（2027-01-01） |
 
 > 详细架构文档见 [dev/ARCHITECTURE.md](dev/ARCHITECTURE.md)（模块依赖、数据流、全局状态管理、设计决策）。
 

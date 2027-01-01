@@ -6,7 +6,7 @@
 
 ## 待开发
 
-目前没有已确认且尚未开发的新增功能。
+- [FR37 Nexus Mods 原版跟踪与汉化发布](requirements/nexus-mods-integration.md)已离线验证 S01～S28。按[五阶段计划](../plans/nexus-mods-integration/plan.md)核实真实账号、团队权限、上传与恢复，完成应用注册和安装版验收。
 
 <a id="fixes"></a>
 

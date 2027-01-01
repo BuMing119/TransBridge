@@ -1,5 +1,29 @@
 # 变更日志索引
 
+- 2027-01-01 [FR36 S01～S03、S12　工作台会话取消固定时限，Codex 预填消息跟随界面语言](workbench-python-api/story-01-to-12/2027-01-01-006-session-and-language.md)。
+
+- 2027-01-01 [FR36 S03、S12　Codex 项目和文件夹使用 TransBridge 前缀](workbench-python-api/story-01-to-12/2027-01-01-005-workspace-prefix.md)。
+
+- 2027-01-01 [FR36 S13～S16　智能助手和 Codex 共用 FOMOD 更新与 Nexus Mods 发布](workbench-python-api/story-13-to-16/2027-01-01-001-mod-tasks.md)。
+
+- 2027-01-01 [FR37 S28　FOMOD 审校结果接入 Nexus 发布中心](nexus-mods-integration/story-28/2027-01-01-001-fomod-review.md)。
+
+- 2027-01-01 [FOMOD 单窗口翻译与安装预览](fomod-incremental-translation/story-01-to-12/2027-01-01-002-desktop-ui.md)。
+
+- 2027-01-01 [FR37 Nexus Mods 桌面界面改版与离线验收](nexus-mods-integration/story-01-to-27/2027-01-01-002-desktop-ui.md)。
+
+- 2027-01-01 [FOMOD 增量汉化与成品审校（S01～S12）](fomod-incremental-translation/story-01-to-12/2027-01-01-001-incremental-translation.md)。
+
+- 2027-01-01 [FR37 Nexus Mods 桌面集成与离线验收（S01～S27）](nexus-mods-integration/story-01-to-27/2027-01-01-001-desktop-integration.md)。
+
+- 2027-01-01 [FR37 Nexus Mods 需求、架构与五阶段开发计划](nexus-mods-integration/planning/2027-01-01-001-nexus-planning.md)。
+
+- 2027-01-01 [FR36 用工程名显示 Codex 工作区](workbench-python-api/story-01-to-12/2027-01-01-004-project-names.md)。
+
+- 2027-01-01 [FR36 在 Codex 对话中决定何时修改和撤销](workbench-python-api/story-01-to-12/2027-01-01-003-direct-codex.md)。
+
+- 2027-01-01 [FR36 在 Windows 智能助手中直接显示 Codex 入口](workbench-python-api/story-01-to-12/2027-01-01-002-codex-entry.md)。
+
 - 2027-01-01 [FR36 工作台 Python SDK、Codex 入口与本机审核](workbench-python-api/story-01-to-12/2027-01-01-001-workbench-sdk.md)。
 
 - 2027-01-01 [补齐 FR36 工作台 Python API 需求与验收](workbench-python-api/planning/2027-01-01-002-requirements.md)。
