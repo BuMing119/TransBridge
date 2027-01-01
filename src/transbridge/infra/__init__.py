@@ -13,10 +13,10 @@ from .llm_structured_outputs import (
     LlmStructuredOutputUnsupportedError,
     attach_structured_output_directive,
 )
-from .vector_store import VectorStore
 
 if TYPE_CHECKING:
     from .markdown_renderer import MarkdownRenderer
+    from .vector_store import VectorStore
 
 
 def __getattr__(name: str):
@@ -24,6 +24,10 @@ def __getattr__(name: str):
         from .markdown_renderer import MarkdownRenderer
 
         return MarkdownRenderer
+    if name == "VectorStore":
+        from .vector_store import VectorStore
+
+        return VectorStore
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
