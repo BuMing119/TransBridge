@@ -11,6 +11,7 @@ from transbridge.application.io.contracts import FormatId
 from transbridge.application.io.identity import EntryKey, EntryRevision, ExternalEntryRef, Provenance, SourceNamespace
 from transbridge.application.io.mutation import EntrySnapshot
 from transbridge.application.io.sst_export import PLUGIN_SST_MASTERS
+from transbridge.application.projects.nexus_binding import NexusProjectBinding, binding_sources
 from transbridge.application.projects.remote_binding import ParaTranzProjectBinding
 from transbridge.application.projects.source_content import source_content_identity
 from transbridge.application.projects.source_fields import (
@@ -202,11 +203,21 @@ def _validate_settings(value, sources, *, allow_bindings=False):
                 raise ValueError("source registry diagnostic fields must be text")
             _path_free(value)
     if "remote_bindings" in settings:
-        binding = settings["remote_bindings"]
-        if not isinstance(binding, dict) or set(binding) != {"paratranz"} or not isinstance(binding["paratranz"], dict):
-            raise ValueError("project external binding type is unsupported")
-        if ParaTranzProjectBinding.from_mapping(binding["paratranz"]).to_dict() != binding["paratranz"]:
-            raise ValueError("external binding contains unapproved data")
+        _validate_bindings(settings)
+
+
+def _validate_bindings(settings):
+    bindings = settings["remote_bindings"]
+    if not isinstance(bindings, dict) or not bindings or bindings.keys() - {"paratranz", "nexus"}:
+        raise ValueError("project external binding type is unsupported")
+    if any(not isinstance(value, dict) for value in bindings.values()):
+        raise ValueError("project external binding must be an object")
+    if "paratranz" in bindings:
+        remote = bindings["paratranz"]
+        if ParaTranzProjectBinding.from_mapping(remote).to_dict() != remote:
+            raise ValueError("ParaTranz binding contains unapproved data")
+    if "nexus" in bindings:
+        NexusProjectBinding.from_mapping(bindings["nexus"], sources=binding_sources(settings))
 
 
 def _validate_variants(connection, project_id):

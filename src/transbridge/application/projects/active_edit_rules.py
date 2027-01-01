@@ -102,13 +102,16 @@ def changes_source_inputs(active: ActiveProject, project: ProjectDto, variant: V
 
 
 def project_update_receipt(active: ActiveProject, project: ProjectDto) -> dict:
+    from .nexus_binding import project_nexus_binding
     from .remote_binding import project_paratranz_binding
 
     binding = project_paratranz_binding(project)
+    nexus = project_nexus_binding(project)
     return {
         "project_id": active.project_ref.identity.value,
         "project_revision": project.envelope.revision,
         "paratranz_binding": None if binding is None else binding.to_dict(),
+        "nexus_binding": None if nexus is None else nexus.to_dict(),
     }
 
 
@@ -148,6 +151,12 @@ def validate_project_update(
         )
 
 
+def _apply_metadata_changes(data: dict, before: dict, after: dict) -> None:
+    for key in before.keys() - after.keys():
+        data.pop(key, None)
+    data.update((key, value) for key, value in after.items() if key not in before or before[key] != value)
+
+
 def prepare_project_update(
     active: ActiveProject, project: ProjectDto, loader: CandidateLoaderPort, context: RequestContext
 ) -> LifecycleProjectUpdate:
@@ -168,12 +177,16 @@ def prepare_project_update(
             "工程已在其他位置更改，请重新打开后重试。",
         )
 
-    before = active.project.envelope.data
-    after = project.envelope.data
+    before = active.project.envelope.data.copy()
+    after = project.envelope.data.copy()
     data = persisted.project.envelope.data.copy()
-    for key in before.keys() - after.keys():
-        data.pop(key, None)
-    data.update((key, value) for key, value in after.items() if key not in before or before[key] != value)
+    # A pending source removal may already have pruned the working Nexus mapping.
+    # Persist only the provider being edited until the source change itself is saved.
+    bindings = dict(data.pop("remote_bindings", {}))
+    _apply_metadata_changes(bindings, before.pop("remote_bindings", {}), after.pop("remote_bindings", {}))
+    if bindings:
+        data["remote_bindings"] = bindings
+    _apply_metadata_changes(data, before, after)
     saved = ProjectDto(replace(persisted.project.envelope, revision=expected + 1, data=data))
     return LifecycleProjectUpdate(saved, expected)
 

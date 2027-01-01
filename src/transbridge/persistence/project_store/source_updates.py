@@ -147,7 +147,10 @@ class ProjectSourceRevisionStore:
         ref = ProjectRef(ProjectId(project.envelope.identity))
         with project_connection(self.projects.store_for(ref.identity).path) as connection:
             current = read_project(connection, ref)
+            expected_bindings = project.envelope.data.get("remote_bindings")
             if current.envelope.revision != project.envelope.revision:
+                return None
+            if current.envelope.data.get("remote_bindings") != expected_bindings:
                 return None
             for index, variant in enumerate(variants):
                 backup = connection.execute(

@@ -48,11 +48,15 @@ class ProjectPackage:
         self.catalog = catalog
         self.lifecycle = lifecycle
 
-    def export_project(self, destination: str, context, *, include_snapshots: bool = True) -> str:
+    def export_project(
+        self, destination: str, context, *, include_snapshots: bool = True, include_nexus: bool = True
+    ) -> str:
         with package_transfer(destination, context, export=True) as group:
-            return self._export(destination, context, group, include_snapshots=include_snapshots)
+            return self._export(
+                destination, context, group, include_snapshots=include_snapshots, include_nexus=include_nexus
+            )
 
-    def _export(self, destination, context, group, *, include_snapshots):
+    def _export(self, destination, context, group, *, include_snapshots, include_nexus):
         active = self.lifecycle.active
         if active is None or active.variant is None or active.dirty:
             raise ValueError("请先保存当前项目再导出。")
@@ -64,6 +68,12 @@ class ProjectPackage:
             raise ValueError(lease.diagnostics[0].message)
         token = lease.value["token"]
         try:
+            if (
+                self.lifecycle.active is not active
+                or context.project_id not in (None, active.project_ref.identity.value)
+                or context.variant_id not in (None, active.formal_variant_ref.identity.value)
+            ):
+                raise ProjectStorageConflict("导出的工程或翻译版本已变化，请重新选择。")
             target.parent.mkdir(parents=True, exist_ok=True)
             with _staging(target.parent, ".transbridge-package-") as directory:
                 copy = directory / PROJECT_FILENAME
@@ -72,6 +82,7 @@ class ProjectPackage:
                     "source",
                     source=str(source),
                     include_snapshots=include_snapshots,
+                    include_nexus=include_nexus,
                     project_id=active.project_ref.identity.value,
                     variant_id=active.formal_variant_ref.identity.value,
                     project_revision=active.persisted_project_revision,
@@ -104,6 +115,8 @@ class ProjectPackage:
                             AND id NOT IN (SELECT source_id FROM snapshot_source)
                     """)
                     validate_archive_database(connection, summary.identity.value)
+                    if not include_nexus:
+                        _omit_nexus_binding(connection)
                 _compact(copy)
                 assets = export_profile_assets(copy, Path(self.projects.root), summary.identity.value)
                 members = [PROJECT_FILENAME]
@@ -264,6 +277,18 @@ class ProjectPackage:
             Path(self.projects.path_for(ProjectRef(summary.identity))).exists(),
             any(item.name.casefold() == summary.name.casefold() for item in entries),
         )
+
+
+def _omit_nexus_binding(connection: sqlite3.Connection) -> None:
+    """Keep the validated copy readable by clients that only accept ParaTranz."""
+    settings = archive_json(connection.execute("SELECT settings FROM project").fetchone()[0])
+    bindings = settings.get("remote_bindings", {})
+    if "nexus" not in bindings:
+        return
+    del bindings["nexus"]
+    if not bindings:
+        del settings["remote_bindings"]
+    connection.execute("UPDATE project SET settings = ?", (encode_json(settings),))
 
 
 def _reidentify_variants(connection: sqlite3.Connection, active_variant: str) -> str:

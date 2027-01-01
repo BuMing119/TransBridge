@@ -3,8 +3,12 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
+from urllib.parse import unquote
 
+from transbridge.application.nexus.contracts import NexusError
+from transbridge.application.nexus.privacy import validate_public_text
 from transbridge.application.projects.storage_contracts import validate_source_reference_path
 
 from .entry_codec import pack_text, unpack_text
@@ -48,9 +52,20 @@ def write_reference_path(connection: sqlite3.Connection, source_id: int, path: s
 
 
 def validate_references(connection: sqlite3.Connection) -> None:
+    """Portable references identify local files, never download or storage URLs."""
     if installed(connection):
         for (value,) in connection.execute("SELECT path FROM source_reference"):
             path = unpack_text(value)
             validate_source_reference_path(path)
             if not path or pack_text(path) != value:
                 raise ValueError("source reference is not canonical text")
+            # A URL can be nested in another URL or normalized by a path library.
+            # Do not mistake the Windows extended path prefix (\\?\) for a query.
+            reference = unquote(unquote(path)).replace("\\", "/").removeprefix("//?/")
+            if re.search(r"(?:https?|nxm):/", reference, re.IGNORECASE):
+                raise ValueError("source reference must not contain a download link")
+            if "?" in reference:
+                try:
+                    validate_public_text(reference.partition("?")[2])
+                except NexusError as exc:
+                    raise ValueError("source reference contains download authorization") from exc

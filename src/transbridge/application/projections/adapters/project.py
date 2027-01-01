@@ -13,6 +13,7 @@ from transbridge.application.projects import (
     project_paratranz_binding,
     variant_catalog,
 )
+from transbridge.application.projects.nexus_binding import project_nexus_binding
 
 from ..models import ProjectionSnapshot
 from ..project_entries import ProjectEntryProjection
@@ -31,6 +32,7 @@ def project_projection(
     values: dict[str, Any] = dict(summary)
     variants = variant_catalog(active.project)
     paratranz_binding = project_paratranz_binding(active.project)
+    nexus_binding = project_nexus_binding(active.project)
     values.update({
         "project_name": str(active.project.envelope.data.get("name", "")),
         "sources": [dict(value) for value in active.project.envelope.data.get("sources", ())],
@@ -46,6 +48,7 @@ def project_projection(
         ),
         "label_library": {} if variant is None else variant.label_library_data(),
         "paratranz_binding": None if paratranz_binding is None else paratranz_binding.to_dict(),
+        "nexus_binding": None if nexus_binding is None else nexus_binding.to_dict(),
     })
     aggregate_revision = active.project.envelope.revision
     persisted_revision = active.persisted_project_revision

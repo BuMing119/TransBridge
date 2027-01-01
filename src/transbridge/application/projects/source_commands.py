@@ -24,6 +24,7 @@ from transbridge.persistence.v2.models import ProjectDto, SchemaEnvelope
 from transbridge.persistence.v2.variant import VariantSnapshot
 
 from .lifecycle import ProjectLifecycleService
+from .nexus_binding import reconcile_nexus_sources
 from .prepared_source_results import with_initial_entry_states
 from .provisioning import (
     PreparedSourceHydration,
@@ -387,6 +388,7 @@ def _project_with_registry(project: ProjectDto, registry: SourceRegistrySnapshot
     envelope = project.envelope
     data = deepcopy(envelope.data)
     data.update(registry.to_project_data())
+    data = reconcile_nexus_sources(data)
     return ProjectDto(
         SchemaEnvelope(
             envelope.schema_version,

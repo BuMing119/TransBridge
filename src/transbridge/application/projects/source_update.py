@@ -16,6 +16,7 @@ from transbridge.config.text_encoding import TextEncodings
 from transbridge.persistence.v2.ids import ProjectId, ProjectRef
 from transbridge.persistence.v2.models import ProjectDto
 
+from .nexus_binding import NexusAdaptation, reconcile_nexus_sources
 from .provisioning import ProjectSourceRequest, translation_registry
 from .source_content import authoritative_baseline_sources, folded_plugin_pairs, source_content_identity
 from .source_encoding import TEXT_ENCODING_FORMATS, with_source_read_options
@@ -96,7 +97,9 @@ class ProjectSourceUpdateService:
         )
         return replace(result, value=preview)
 
-    def prepare_batch(self, project_path, replacements, context, *, cancelled=None):
+    def prepare_batch(
+        self, project_path, replacements, context, *, cancelled=None, nexus_adaptation: NexusAdaptation | None = None
+    ):
         try:
             check_source_update_cancelled(cancelled)
             ref = self._resolve(project_path, context)
@@ -137,15 +140,18 @@ class ProjectSourceUpdateService:
                 )
                 migrations.append(migration)
                 differences.append(difference)
+            project = _updated_project(
+                expected.project, registry, tuple(source.source_id for source, _ in selections), nexus_adaptation
+            )
             migrations = tuple(migrations)
             variants = tuple(migrate_variant(variant, migrations) for variant in expected.variants)
             token = secrets.token_hex(24)
-            preview = BatchSourceUpdatePreview(token, len(variants), tuple(differences))
+            preview = BatchSourceUpdatePreview(token, len(variants), tuple(differences), nexus_adaptation)
             candidate = PreparedSourcePublication(
                 context.owner_id,
                 generation,
                 expected,
-                _updated_project(expected.project, registry),
+                project,
                 variants,
                 tuple(inputs),
                 str(self._projects.path_for(ref)),
@@ -308,9 +314,10 @@ def _registry(project):
         return migrate_legacy_source_registry(project.envelope.identity, data.get("sources", ()))
 
 
-def _updated_project(project, registry):
+def _updated_project(project, registry, changed_source_ids, nexus_adaptation):
     data = deepcopy(project.envelope.data)
     data.update(translation_registry(registry).to_project_data())
+    data = reconcile_nexus_sources(data, nexus_adaptation, changed_source_ids=changed_source_ids)
     return ProjectDto(replace(project.envelope, revision=project.envelope.revision + 1, data=data))
 
 
