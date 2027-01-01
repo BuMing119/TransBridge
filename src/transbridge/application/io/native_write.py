@@ -32,7 +32,11 @@ def native_write_draft(
     pack_bsa,
     entry_projection=None,
     reference_path="",
+    source_id="",
 ):
+    if source_id:
+        metadata = {**dict(request.metadata), "source_id": source_id}
+        request = replace(request, metadata=tuple(sorted(metadata.items())))
     return HydratedWriteDraft(
         snapshot,
         output_format,

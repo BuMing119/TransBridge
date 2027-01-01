@@ -12,9 +12,26 @@ from transbridge.application.contracts import (
     OperationOutcome,
     OperationResult,
 )
+from transbridge.application.workbench_statistics import StatisticsSummary
 
 from ..export_log import record_publication
 from ..publish import PublishResult
+from .plan import HydratedWriteDraft
+
+
+def export_scope(draft: HydratedWriteDraft, projection_metadata: dict[str, str], entries) -> dict[str, object]:
+    """Keep provenance and coverage tied to the exact projection used by this export."""
+    stats = StatisticsSummary.from_entries(entries)
+    return {
+        "source_id": dict(draft.context.metadata).get("source_id", ""),
+        "project_id": draft.context.project_id or "",
+        "variant_id": draft.context.variant_id or "",
+        "variant_revision": draft.variant_revision,
+        "scheme_id": projection_metadata.get("terminology_profile_id", ""),
+        "scheme_revision": str(projection_metadata.get("terminology_profile_revision", "")),
+        "untranslated": stats.untranslated,
+        "review": stats.needs_review,
+    }
 
 
 def operation_result(result: PublishResult, run_id: str) -> OperationResult[dict[str, object]]:

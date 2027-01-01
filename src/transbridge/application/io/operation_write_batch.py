@@ -122,6 +122,8 @@ class HydratedWriteBatchWorkload:
             item["retryable"] = retryable
             item["artifact_refs"] = tuple(result.artifact_refs)
             payload = result.value if isinstance(result.value, dict) else {}
+            if result.is_success and "plugin" in payload:
+                item["plugin"] = payload["plugin"]
             backups.extend(payload.get("backup_paths", ()))
             if payload.get("backup_path"):
                 backups.append(payload["backup_path"])

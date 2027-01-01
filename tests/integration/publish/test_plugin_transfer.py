@@ -20,6 +20,7 @@ from transbridge.application.io.plugin_transfer import (
     PluginTransferWorkload,
 )
 from transbridge.application.io.publish import ConflictPolicy, ImmediateCommitGuard, OsPublishFilesystem
+from transbridge.application.mod_package import plugin_candidates
 
 
 def _draft(source, target, output, translations, *, stages=None, overwrite=False, language="english"):
@@ -104,6 +105,24 @@ def test_transfer_uses_target_identity_and_does_not_change_project_or_inputs(tmp
     assert result.value["transfer_report"]["writable_count"] == 2
     assert result.counts.succeeded == 2 and result.counts.failed == 0 and result.counts.skipped == 0
     assert result.artifact_refs == (str(output),)
+
+
+def test_transfer_can_be_packaged_without_claiming_the_original_project_is_published(tmp_path):
+    source, target, output = _case(tmp_path)
+    draft = _draft(source, target, output, {"First": "一"})
+    context = replace(draft.write.context, project_id="p", variant_id="v", metadata=(("source_id", "s"),))
+    projection = SimpleNamespace(
+        identity="scheme",
+        metadata=(("terminology_profile_id", "scheme"), ("terminology_profile_revision", "4")),
+        project_entries=lambda items: (items, ()),
+    )
+    draft = replace(draft, write=replace(draft.write, context=context, entry_projection=projection))
+    result = _run(PluginTransferPreflightService().preflight(draft))
+    (artifact,) = plugin_candidates(result)
+    assert artifact.artifacts == (str(output),)
+    assert (artifact.scheme_id, artifact.scheme_revision) == ("scheme", "4")
+    assert not (artifact.project_id or artifact.variant_id or artifact.source_id)
+    assert artifact.untranslated is artifact.review is None
 
 
 def test_changed_original_deleted_and_added_records_do_not_block_safe_transfer(tmp_path):
