@@ -46,6 +46,7 @@ def operation_confirmation(name, args, spec, *, confirm_writes=False) -> Operati
             return OperationConfirmation.DIRECT
     if (
         getattr(spec, "require_confirmation", False)
+        or any(key in args for key in getattr(spec, "input_paths", ()))
         or name in _REVIEWED_WRITES
         or (name in FILE_IMPORT_TOOLS and args.get("action") == "append")
     ):

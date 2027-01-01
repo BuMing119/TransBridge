@@ -69,6 +69,14 @@ class InputValidationGuard(GuardMiddleware):
             result = self._check_value(key, value)
             if not result.allowed:
                 return result
+        if getattr(spec, "input_paths", ()) or getattr(spec, "output_paths", ()):
+            from ..tools.mod_task_paths import authorize_task_paths
+
+            try:
+                authorize_task_paths(spec, args, ctx)
+            except RequestError as exc:
+                return GuardResult(False, str(exc), code=exc.code)
+            return GuardResult(True)
         # E1: 路径遍历检测
         if (
             step.get("tool") == "export_artifact"

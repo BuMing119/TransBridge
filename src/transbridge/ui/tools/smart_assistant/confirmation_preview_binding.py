@@ -8,8 +8,9 @@ from weakref import WeakKeyDictionary, ref
 
 from PyQt6 import sip
 
+from transbridge.application.mod_tasks.types import TaskError
 from transbridge.smart_assistant.entry_edit_review import EDIT_TOOLS
-from transbridge.smart_assistant.operation_preview import build_operation_previews
+from transbridge.smart_assistant.operation_preview import build_operation_previews, requires_desktop_preview
 
 logger = logging.getLogger(__name__)
 
@@ -22,12 +23,17 @@ class ConfirmationPreviewBinding:
         self._edit_reviews = WeakKeyDictionary()
 
     def load(self, card, steps):
-        if self.context_provider is None:
-            return
-        generation, weak_card = self.view.preview_generation, ref(card)
-        needs_review = any(step.get("tool") in EDIT_TOOLS for step in steps)
+        needs_review = any(requires_desktop_preview(step.get("tool")) for step in steps) or (
+            self.context_provider is not None and any(step.get("tool") in EDIT_TOOLS for step in steps)
+        )
         if needs_review:
             self._edit_reviews[card] = None
+        if self.context_provider is None:
+            if needs_review:
+                card._exec_btn.setEnabled(False)
+                card._preview.set_unavailable("请重新打开对话核对操作范围")
+            return
+        generation, weak_card = self.view.preview_generation, ref(card)
         card._preview.set_loading()
         card._exec_btn.setEnabled(False)
         try:
@@ -59,6 +65,8 @@ class ConfirmationPreviewBinding:
                         for step, preview in zip(steps, previews, strict=True)
                         if preview.edit_review is not None
                     )
+            except TaskError as exc:
+                current._preview.set_unavailable(exc.message)
             except Exception as exc:
                 from transbridge.application.security import diagnostic_exception_text
 

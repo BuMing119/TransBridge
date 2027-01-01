@@ -13,6 +13,15 @@ def operation_feedback(result) -> tuple[str, str]:
         return "cancelled", "操作已取消。"
     if data.get("status") == "declined" or code == "CONFIRMATION_DENIED":
         return "declined", "你已拒绝这项操作，未执行。"
+    if code == "NEXUS_RELEASE_UNVERIFIED":
+        return "unknown", "发布结果待核实，请先查阅发布记录，勿重新上传。"
+    if code == "TASK_SCOPE_CHANGED":
+        return "unknown", "操作已结束，请切回原工程或账号核实结果。"
+    if data.get("action") == "nexus.publish":
+        if code == "TASK_CANCELLED":
+            return "cancelled", "发布已取消。"
+        if getattr(result, "partial", False):
+            return "partial", "文件已发布，附加操作尚未完成，请勿重新上传。"
     if code == "OUTCOME_UNKNOWN" or data.get("status") == "outcome_unknown":
         return "unknown", WRITE_UNKNOWN
     if code == "RESULT_UNAVAILABLE":

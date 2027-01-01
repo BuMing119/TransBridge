@@ -210,6 +210,9 @@ class MainWindow(QMainWindow):
         # 自动保存 — 编辑操作触发防抖
         self._window_lifecycle.start()
         self._auto_saver = self._window_lifecycle.auto_saver
+        from .coordinators.mod_tasks import ModTasks
+
+        self._ctx.mod_tasks = ModTasks(self._ctx, self)
         self.workbench_bridge = None
         if os.name == "nt":
             from .coordinators.workbench_bridge import WorkbenchBridge
@@ -246,6 +249,7 @@ class MainWindow(QMainWindow):
         if self.workbench_bridge is not None:
             self.workbench_bridge.disconnect()
         if self._window_lifecycle.close_event(event):
+            self._ctx.mod_tasks.close()
             if self.workbench_bridge is not None:
                 self.workbench_bridge.close()
             project_saves = getattr(self, "_project_save_coordinator", None)

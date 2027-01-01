@@ -79,6 +79,8 @@ class WindowLifecycle:
         api_workers = get_api_worker_registry()
         api_workers.cancel_reads_for_close()
         # Issue cancellation immediately, including while legacy workers finish.
+        mod_tasks = getattr(self._host.context, "mod_tasks", None)
+        mods_ready = mod_tasks is None or mod_tasks.drain()
         runtime_ready = self._check_runtime_tasks()
         if not self._is_attempt(attempt):
             return
@@ -91,7 +93,7 @@ class WindowLifecycle:
                 return
             if not self._check_record_errors(ai_tasks):
                 return
-        if not runtime_ready:
+        if not runtime_ready or not mods_ready:
             self._host.workbench.show_step2_progress(0, "正在取消后台任务并清理未提交内容…")
             self._schedule(100, self.begin_background_close)
             return

@@ -87,6 +87,19 @@ def test_close_waits_for_ai_tasks_before_project_save_then_disposes(shutdown_hos
     assert lifecycle.close_event(QCloseEvent())
 
 
+def test_close_polls_mod_tasks_before_saving_and_disposing_the_project(shutdown_host):
+    host, _, lifecycle, scheduled, _ = shutdown_host
+    host.context.mod_tasks = Mock()
+    host.context.mod_tasks.drain.side_effect = [False, True]
+    assert not lifecycle.close_event(QCloseEvent())
+    host.save_current_project_async.assert_not_called()
+    host.context.close_projection.assert_not_called()
+    scheduled.pop()[1]()
+    host.save_current_project_async.assert_called_once()
+    host.save_current_project_async.call_args.kwargs["on_finished"](True)
+    host.context.close_projection.assert_called_once()
+
+
 def test_project_save_busy_reschedules_without_closing(shutdown_host):
     host, registry, lifecycle, scheduled, _ = shutdown_host
     host.save_current_project_async.side_effect = [False, True]
