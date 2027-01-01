@@ -38,6 +38,10 @@ class AutoSaveManager(QObject):
         self._failed_identity = None if succeeded else self._identity()
         self.trigger_debounce()
 
+    def save_failed(self) -> bool:
+        """Report a pause caused by a failed save for this Project and Variant."""
+        return self._failed_identity == self._identity()
+
     def start(self, interval_minutes: int = 5) -> None:
         self._stopped = False
         self._interval_timer.start(interval_minutes * 60_000)
@@ -51,14 +55,14 @@ class AutoSaveManager(QObject):
         if self._stopped:
             return
         context = self._host.context
-        if not context.dirty or self._failed_identity == self._identity():
+        if not context.dirty or self.save_failed():
             self._debounce_timer.stop()
             return
         self._failed_identity = None
         self._debounce_timer.start(self._debounce_ms)
 
     def _auto_save(self) -> None:
-        if self._stopped or self._failed_identity == self._identity():
+        if self._stopped or self.save_failed():
             return
         context = self._host.context
         if not context.dirty:
