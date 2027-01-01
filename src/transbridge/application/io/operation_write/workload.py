@@ -21,7 +21,7 @@ from ..publish import (
 from ..stage_policy import DEFAULT_STAGE_POLICY, StagePolicyPort
 from ..write_formats import write_artifact_paths
 from .plan import HydratedWritePreflight
-from .publication_result import failed, operation_result
+from .publication_result import export_scope, failed, operation_result
 from .write_input import translation_entries, write_digest
 
 
@@ -102,7 +102,7 @@ class HydratedWriteWorkload:
                 backup_policy=draft.backup_policy,
                 commit_guard=run_context.publish_commit_guard(),
             )
-            return _with_projection_metadata(result, self._preflight.projection_metadata)
+            return _with_export_metadata(result, self._preflight)
         target = PublishTarget(
             draft.target_path,
             conflict_policy=draft.conflict_policy,
@@ -117,18 +117,29 @@ class HydratedWriteWorkload:
             validator=FormatRoundTripValidator(adapter, self._filesystem),
             commit_guard=run_context.publish_commit_guard(),
         )
-        return _with_projection_metadata(
+        return _with_export_metadata(
             operation_result(result, run_context.ref.run_id),
-            self._preflight.projection_metadata,
+            self._preflight,
+            artifact_sha256=() if result.manifest is None else (result.manifest.artifact_sha256,),
         )
 
 
-def _with_projection_metadata(
+def _with_export_metadata(
     result: OperationResult[dict[str, object]],
-    metadata: tuple[tuple[str, str], ...],
+    checked: HydratedWritePreflight,
+    *,
+    artifact_sha256: tuple[str, ...] = (),
 ) -> OperationResult[dict[str, object]]:
-    if not metadata or result.value is None:
+    if result.value is None:
         return result
+    metadata = dict(checked.projection_metadata)
     value = dict(result.value)
-    value["terminology_profile"] = dict(metadata)
+    if metadata:
+        value["terminology_profile"] = metadata
+    draft = checked.draft
+    if result.is_success and draft.format_id is FormatId.PLUGIN_SSE:
+        value["plugin"] = {
+            "artifact_sha256": value.pop("artifact_sha256", artifact_sha256),
+            **export_scope(draft, metadata, checked.projected_entries or draft.entries),
+        }
     return replace(result, value=value)

@@ -26,6 +26,7 @@ from transbridge.application.io.plugin_bsa_output import (
 )
 from transbridge.application.io.plugin_publication_source import plugin_source_scope, retire_plugin_parsers
 from transbridge.application.io.plugin_write import localized_write_requests, plugin_artifact_paths
+from transbridge.filesystem_paths import extended_path
 
 from .filesystem import PublishFilesystemPort
 from .guards import PublishCommitGuard
@@ -76,7 +77,7 @@ class PluginBundlePublisher:
             prepare_output_directory(self._fs, paths[0])
             self._check_targets(expected, conflict_policy)
             parent = Path(paths[0]).parent
-            stage_dir = Path(mkdtemp(prefix=".transbridge-publish-", dir=parent))
+            stage_dir = Path(mkdtemp(prefix=".transbridge-publish-", dir=extended_path(parent, force=True)))
             staged = {path: str(stage_dir / Path(path).relative_to(parent)) for path in paths}
             staged_request = replace(request, target=SourceDescriptor(staged[paths[0]], Path(paths[0]).name))
             rendered = FormatAdapterRenderer(self._adapter).render(staged_request, staged[paths[0]])
@@ -101,6 +102,9 @@ class PluginBundlePublisher:
                 if rendered_paths != {Path(path) for path in staged.values()}:
                     raise _BundleFailure("WRITE_OUTPUT_SET_CHANGED", "格式写入器产生了预检之外的输出。")
                 self._validate(staged_request, staged)
+                # The destination may be overwritten by a later export before a
+                # package is selected. Keep evidence of the private staged files.
+                artifact_sha256 = tuple(self._fs.fingerprint(path).sha256 for path in staged.values())
                 rollback = self._copy_previous(stage_dir, expected)
                 backups = self._commit(
                     request, expected, staged, rollback, conflict_policy, backup_policy, commit_guard
@@ -121,6 +125,7 @@ class PluginBundlePublisher:
                                 for path in paths
                             ),
                             "backup_paths": tuple(backups),
+                            "artifact_sha256": artifact_sha256,
                         },
                         counts=OperationCounts(succeeded=len(paths)),
                         artifact_refs=paths,

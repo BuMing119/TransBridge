@@ -21,8 +21,10 @@ from transbridge.converter.dsd_metadata import DSD_NATIVE_FIELDS, dsd_has_replac
 from .contracts import FormatId, SourceDescriptor, WriteRequest
 from .dsd_projection import restore_json_dsd_locators, restore_plugin_dsd_locators
 from .export_log import export_event, observe_checks, run_export
+from .native_write import plugin_filename
 from .operation_write import HydratedWriteDraft, WritePreflightCheck, operation_result, translation_entries
 from .operation_write.batch_status import batch_status
+from .operation_write.publication_result import export_scope
 from .paratranz import ParatranzJsonAdapter
 from .publish import ConflictPolicy, FileFingerprint, OsPublishFilesystem, PublishCoordinator, PublishTarget
 from .publish.models import PublishResult, ValidationReport
@@ -198,6 +200,22 @@ class _DsdArtifact:
         )
 
 
+def _dsd_receipt(source: HydratedWriteDraft, request: WriteRequest, result: PublishResult) -> dict[str, object]:
+    """Keep the original plugin and committed bytes independent of the JSON filename."""
+    manifest = result.manifest
+    if result.outcome is not OperationOutcome.COMPLETED or not manifest or manifest.format_id is not FormatId.JSON_DSD:
+        return {}
+    snapshot = source.source_snapshot
+    projection = dict(source.entry_projection.metadata) if source.entry_projection is not None else {}
+    return {
+        "dsd": {
+            "plugin_name": plugin_filename(snapshot) if snapshot.format_id is FormatId.PLUGIN_SSE else "",
+            "artifact_sha256": manifest.artifact_sha256,
+            **export_scope(source, projection, request.entries),
+        }
+    }
+
+
 class JsonExportWorkload:
     supports_cancel = True
 
@@ -244,7 +262,12 @@ class JsonExportWorkload:
                     commit_guard=run_context.publish_commit_guard(),
                 )
             converted = operation_result(result, run_context.ref.run_id)
+            receipt = _dsd_receipt(source, request, result)
             if not self.checked.draft.is_batch:
+                if receipt:
+                    value = converted.value
+                    member = {**value["outcomes"][0], **receipt}
+                    return replace(converted, value={**value, "outcomes": (member,)})
                 return converted
             artifacts.extend(converted.artifact_refs)
             diagnostics.extend(converted.diagnostics)
@@ -261,6 +284,7 @@ class JsonExportWorkload:
                 "status": status,
                 "code": result.code,
                 "retryable": retryable,
+                **receipt,
             })
         counts = OperationCounts(succeeded=succeeded, failed=failed, cancelled=cancelled)
         outcome = (

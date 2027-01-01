@@ -45,6 +45,10 @@ class PluginTransferWorkload:
             return result
         value = dict(result.value or {})
         value["transfer_report"] = self._checked.report.to_dict()
+        if plugin := value.get("plugin"):
+            # The output uses a different template and may preserve unmatched records.
+            # Only the published bytes and naming scheme describe the whole artifact.
+            value["plugin"] = {key: plugin[key] for key in ("artifact_sha256", "scheme_id", "scheme_revision")}
         if result.outcome is OperationOutcome.COMPLETED:
             diagnostics = result.diagnostics
             if self._checked.report.issues:
