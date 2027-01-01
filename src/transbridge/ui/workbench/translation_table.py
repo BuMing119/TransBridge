@@ -16,6 +16,7 @@ from transbridge.ui.project_labels import entry_label_key
 from transbridge.ui.project_rows import ProjectRowsCollection
 
 from .resident_rows import ResidentTableRows
+from .row_selection import SelectionBookmark, logical_selection
 from .table_presenter import RenderSession
 from .translation_model import TranslationTableModel
 from .translation_table_columns import (
@@ -152,8 +153,10 @@ class TranslationTable(QTableView):
         self._columns.set_labels_visible(visible)
 
     def start_render(self, session, entry_labels, label_library, *, preserve_scroll=True) -> None:
-        selected, current, top, scroll = (
-            self._capture_view_state() if session.content_scope == self._session.content_scope else ((), None, None, 0)
+        bookmark = (
+            SelectionBookmark.capture(self)
+            if session.content_scope == self._session.content_scope
+            else SelectionBookmark()
         )
         self._selected_logical_ids.clear()
         self._closed = False
@@ -168,9 +171,7 @@ class TranslationTable(QTableView):
         reset = self._translation_model.install(session, order, entry_labels, label_library, source_keys=source_keys)
         if reset:
             self._identity_rows = {source_keys[source_row]: row for row, source_row in enumerate(order)}
-            self._restore_view_state(
-                selected, current, top if preserve_scroll else None, scroll if preserve_scroll else 0
-            )
+            bookmark.restore(self, preserve_scroll=preserve_scroll)
         total = len(session.entries)
         self._columns.sync_index_width(total, self.fontMetrics())
         self._on_progress(total, total)
@@ -182,7 +183,9 @@ class TranslationTable(QTableView):
         if model.logical_count != total or session.content_scope != self._session.content_scope:
             self._selected_logical_ids.clear()
         elif not isinstance(model.logical_rows, ResidentTableRows):
-            self._remember_logical_selection()
+            self._selected_logical_ids = logical_selection(
+                self._selected_logical_ids, model.logical_rows, self.selected_row_spans()
+            )
         editing_row = None
         if (
             self.state() == QAbstractItemView.State.EditingState
@@ -216,6 +219,19 @@ class TranslationTable(QTableView):
 
     def navigation_keys(self):
         return tuple(self._session.entries[index].identity for index in self._display_order)
+
+    @property
+    def key_order(self):
+        """Immutable source identities and display ranks for a non-paged table."""
+        return self._sorting.source_keys or (), self._display_order
+
+    @property
+    def sorting(self) -> tuple[int | None, bool]:
+        return self._sorting.state
+
+    def restore_sort(self, column: int | None, descending: bool) -> None:
+        """Restore the header when installing a saved query, without issuing another one."""
+        self._sorting.restore(column, descending)
 
     def replace_session(self, session: RenderSession) -> None:
         """Install replacement entries while retaining all existing Qt indexes."""
@@ -332,21 +348,13 @@ class TranslationTable(QTableView):
         if isinstance(rows, ResidentTableRows):
             return tuple(key for start, end in self.selected_row_spans() for key in rows.identities[start : end + 1])
         if self._translation_model.logical_count is not None:
-            self._remember_logical_selection()
-            return tuple(self._selected_logical_ids[row] for row in sorted(self._selected_logical_ids))
+            selected = logical_selection(self._selected_logical_ids, rows, self.selected_row_spans())
+            return tuple(selected[row] for row in sorted(selected))
         return tuple(
             entry_label_key(entry)
             for index in self.selectionModel().selectedRows(COL_KEY)
             if (entry := self.entry_at_row(index.row())) is not None and entry.id
         )
-
-    def _remember_logical_selection(self):
-        spans = self.selected_row_spans()
-        known = self._selected_logical_ids
-        known.update((row, entry_label_key(entry)) for row, entry in self._translation_model.logical_rows.items())
-        self._selected_logical_ids = {
-            row: key for row, key in known.items() if any(start <= row <= end for start, end in spans)
-        }
 
     def selected_row_spans(self):
         spans = []
@@ -374,30 +382,17 @@ class TranslationTable(QTableView):
         super().selectAll()
         self.scope_select_all_requested.emit()
 
-    def _capture_view_state(self):
-        selected = tuple(
-            entry.identity
-            for index in self.selectionModel().selectedRows(COL_KEY)
-            if (entry := self.entry_at_row(index.row())) is not None
-        )
-        current = self.entry_at_row(self.currentIndex().row())
-        scroll = self.verticalScrollBar().value()
-        top_row = self.rowAt(0)
-        if top_row < 0 and self.rowCount():
-            top_row = min(scroll, self.rowCount() - 1)
-        top = self.entry_at_row(top_row)
-        return (
-            selected,
-            None if current is None else current.identity,
-            None if top is None else top.identity,
-            scroll,
-        )
-
-    def select_rows(self, rows, *, select=True):
+    def select_rows(self, rows, *, select=True, replace=False):
         """Apply one selection change, including rows outside the viewport."""
         rows = sorted(set(rows))
+        flags = QItemSelectionModel.SelectionFlag
+        flag = flags.Select if select else flags.Deselect
+        if replace:
+            if not select or (rows and (rows[0] < 0 or rows[-1] >= self.rowCount())):
+                raise ValueError("替换选区需要有效的表格行。")
+            flag = flags.ClearAndSelect
+        selection = QItemSelection()
         if rows:
-            selection = QItemSelection()
             start = previous = rows[0]
             for row in rows[1:]:
                 if row != previous + 1:
@@ -405,18 +400,8 @@ class TranslationTable(QTableView):
                     start = row
                 previous = row
             selection.select(self.model().index(start, 0), self.model().index(previous, NUM_COLUMNS - 1))
-            flag = QItemSelectionModel.SelectionFlag.Select if select else QItemSelectionModel.SelectionFlag.Deselect
+        if rows or replace:
             self.selectionModel().select(selection, flag)
-
-    def _restore_view_state(self, selected, current, top, scroll):
-        self.select_rows(self._identity_rows[key] for key in selected if key in self._identity_rows)
-        self.restore_current_entry(current)
-        if top in self._identity_rows:
-            self.scrollTo(
-                self.model().index(self._identity_rows[top], COL_KEY), QAbstractItemView.ScrollHint.PositionAtTop
-            )
-        elif scroll:
-            self.verticalScrollBar().setValue(min(scroll, self.verticalScrollBar().maximum()))
 
 
 __all__ = [

@@ -17,6 +17,7 @@ from transbridge.application.dialogue.index import (
 )
 from transbridge.application.dialogue.loading import DialogueIndexLoader
 from transbridge.application.dialogue.record_fields import record_identity
+from transbridge.application.io.identity import EntryKey
 from transbridge.converter.translation_entry import STAGE_TRANSLATED
 from transbridge.ui.project_rows import ProjectRowsCollection
 from transbridge.ui.windowing import show_and_activate
@@ -423,6 +424,14 @@ class DialogueEditorController(QObject):
             self.view.browsing_mode == "dialogue" and self.view.context_panel.isEnabled(),
             scope="当前记录" if record_scope else None,
         )
+
+    def editing_keys(self) -> frozenset[EntryKey]:
+        """Include the active row even before an IME composition changes its text."""
+        active = content_scope(self.context)
+        keys = {key for scope, key in self._drafts if scope == active}
+        if self._current is not None and self._current.scope == active and self.dialog.isVisible():
+            keys.add(self._current.before.entry_key)
+        return frozenset(keys)
 
     def edit_text(self, text: str) -> None:
         if self._current is None:

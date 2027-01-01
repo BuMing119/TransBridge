@@ -89,7 +89,7 @@ class ProjectCoordinator:
         if ws is None:
             return
         # 保存筛选状态
-        ws.last_session["filter_state"] = self._host.workbench.preview.get_filter_state()
+        ws.last_session["filter_state"] = self._host.workbench.preview.get_filter_state(persistent=True)
 
     def _apply_saved_filter_state(self, filter_state: dict):
         """恢复持久化的筛选状态。"""

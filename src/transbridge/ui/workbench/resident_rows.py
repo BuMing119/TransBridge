@@ -6,36 +6,46 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass, replace
 
+from transbridge.application.io.identity import EntryKey
 from transbridge.ui.project_labels import entry_label_key
 
-from .filters_presenter import FiltersPresenter
+from .filters_presenter import FiltersPresenter, FilterState
 from .translation_table_sorting import ordered_source_rows
+
+
+@dataclass(frozen=True, slots=True, eq=False, repr=False)
+class ResultScope:
+    """Each published result set has its own identity, even with the same keys."""
+
+    keys: frozenset[EntryKey]
+    original_filter: FilterState
+    original_sort: tuple[int | None, bool]
+
+
+def _indexed_positions(keys):
+    positions = {key: row for row, key in enumerate(keys)}
+    if len(positions) == len(keys):
+        return positions, frozenset()
+    return positions, frozenset(key for key, count in Counter(keys).items() if count > 1)
 
 
 @dataclass(frozen=True, slots=True)
 class ResidentTableRows:
     entries: tuple
     identities: tuple
+    keys: tuple[EntryKey, ...]
     positions: dict
     key_positions: dict
     ambiguous_ids: frozenset
+    ambiguous_keys: frozenset[EntryKey]
 
     @classmethod
     def index(cls, entries):
         identities = tuple(entry_label_key(entry) for entry in entries)
-        positions = {key: row for row, key in enumerate(identities)}
-        duplicates = (
-            frozenset(key for key, count in Counter(identities).items() if count > 1)
-            if len(positions) != len(identities)
-            else frozenset()
-        )
-        return cls(
-            entries,
-            identities,
-            positions,
-            {entry.identity: row for row, entry in enumerate(entries)},
-            duplicates,
-        )
+        keys = tuple(entry.identity for entry in entries)
+        positions, duplicates = _indexed_positions(identities)
+        key_positions, ambiguous_keys = _indexed_positions(keys)
+        return cls(entries, identities, keys, positions, key_positions, duplicates, ambiguous_keys)
 
     def get(self, row):
         return self.entries[row] if 0 <= row < len(self.entries) else None
@@ -72,12 +82,19 @@ def load_resident_rows(rows, cancelled):
     return None
 
 
-def query_resident_rows(source, state, sort, cancelled):
+def query_resident_rows(source, state, sort, cancelled, *, scope: ResultScope | None = None):
     def entries():
-        for entry in source.entries:
+        if scope is None:
+            positions = range(len(source.entries))
+        else:
+            index = source.rows.key_positions
+            positions = sorted(
+                index[key] for key in scope.keys if key in index and key not in source.rows.ambiguous_keys
+            )
+        for row in positions:
             if cancelled.is_set():
                 return
-            yield entry
+            yield source.entries[row]
 
     filters = FiltersPresenter()
     filters.update(state)

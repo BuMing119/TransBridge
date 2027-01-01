@@ -518,6 +518,13 @@ class AppContext(QObject):
             snapshot = self._project_projection.snapshot()
         return EntryProjectionUpdate.from_snapshot(snapshot, keys=keys)
 
+    def editable_projection(self) -> ProjectionSnapshot | None:
+        """Pin the installed snapshot only when the working copy is ready for an edit."""
+        if self._project_projection is None or self._project_view.edit_rejection() is not None:
+            return None
+        snapshot = self._project_projection.snapshot()
+        return snapshot if snapshot is self._project_view.state.snapshot else None
+
     @property
     def project_open_generation(self) -> int:
         return self._project_view.generation

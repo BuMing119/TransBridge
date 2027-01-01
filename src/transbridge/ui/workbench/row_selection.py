@@ -1,7 +1,64 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Address the workbench's Qt row selection through stable entry identities."""
 
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from PyQt6.QtWidgets import QAbstractItemView
+
 from transbridge.application.io.identity import EntryKey
+from transbridge.ui.project_labels import entry_label_key
+
+from .translation_table_columns import COL_KEY
+
+
+@dataclass(frozen=True, slots=True)
+class SelectionBookmark:
+    """Keep row identities, not transient Qt indexes, across a table reset."""
+
+    selected: tuple[EntryKey, ...] = ()
+    current: EntryKey | None = None
+    top: EntryKey | None = None
+    scroll: int = 0
+
+    @classmethod
+    def capture(cls, table):
+        selected = tuple(
+            entry.identity
+            for index in table.selectionModel().selectedRows(COL_KEY)
+            if (entry := table.entry_at_row(index.row())) is not None
+        )
+        current = table.entry_at_row(table.currentIndex().row())
+        scroll = table.verticalScrollBar().value()
+        top_row = table.rowAt(0)
+        if top_row < 0 and table.rowCount():
+            top_row = min(scroll, table.rowCount() - 1)
+        top = table.entry_at_row(top_row)
+        return cls(
+            selected, None if current is None else current.identity, None if top is None else top.identity, scroll
+        )
+
+    def restore(self, table, *, preserve_scroll):
+        table.select_rows(row for key in self.selected if (row := table.row_for_identity(key)) >= 0)
+        table.restore_current_entry(self.current)
+        if not preserve_scroll:
+            return
+        row = table.row_for_identity(self.top)
+        if row >= 0:
+            table.scrollTo(table.model().index(row, COL_KEY), QAbstractItemView.ScrollHint.PositionAtTop)
+        elif self.scroll:
+            table.verticalScrollBar().setValue(min(self.scroll, table.verticalScrollBar().maximum()))
+
+
+def logical_selection(known, rows, spans):
+    """Retain known identities of selected rows as pages enter and leave the viewport."""
+    known = known | {row: entry_label_key(entry) for row, entry in rows.items()}
+    return {row: key for row, key in known.items() if any(start <= row <= end for start, end in spans)}
+
+
+class InvalidRowIdentity(ValueError):
+    """A complete, unique identity is required for a position-sensitive operation."""
 
 
 class WorkbenchRowSelection:
@@ -33,11 +90,33 @@ class WorkbenchRowSelection:
         paging = self._paging
         return paging.collection is None or paging.query_ready or not self._table.selected_row_spans()
 
-    def apply(self, entry_ids, action):
-        table = self._table
+    def _active_collection(self):
         collection = self._context.collection
         if collection is None or not self._is_current(collection):
             raise ValueError("活动来源已变化，请等待工作台载入后重新选择。")
+        return collection
+
+    def rows_for_keys(self, keys: tuple[EntryKey, ...]) -> tuple[int, ...]:
+        """Resolve the entire operation before changing selection, without legacy ID fallbacks."""
+        collection = self._active_collection()
+        paging, table = self._paging, self._table
+        if paging.collection is not None and (paging.collection is not collection or not paging.query_ready):
+            raise ValueError("请等待当前来源的筛选范围准备完成。")
+        ambiguous = paging.resident.rows.ambiguous_keys if paging.resident is not None else frozenset()
+        rows = []
+        for key in keys:
+            if not isinstance(key, EntryKey) or (ambiguous and key in ambiguous):
+                raise InvalidRowIdentity("请使用完整且唯一的词条身份。")
+            row = table.row_for_identity(key)
+            entry = table.entry_at_row(row) if row >= 0 else None
+            if entry is None or entry.identity != key:
+                raise LookupError("词条不在当前工作台筛选结果中。")
+            rows.append(row)
+        return tuple(rows)
+
+    def apply(self, entry_ids, action):
+        table = self._table
+        collection = self._active_collection()
         if action == "clear":
             table.clearSelection()
             return
