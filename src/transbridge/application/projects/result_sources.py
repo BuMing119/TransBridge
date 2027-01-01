@@ -11,8 +11,8 @@ from transbridge.application.translation.result_merge import source_locator_sign
 from .entry_source_text import available_source_baselines
 from .file_source_catalog import registered_file_sources
 from .installed_source_request import InstalledSourceRequest
-from .result_merge import _target_records
 from .source_content import source_content_identity
+from .variant_lookup import target_records
 
 _logger = logging.getLogger(__name__)
 
@@ -35,7 +35,7 @@ def read_result_source_texts(project, variant, keys, context, *, baselines, prep
     available = available_source_baselines(baselines, project, variant, context)
     result = {
         entry.entry_key: (entry.entry_key.original, None, None)
-        for entry in _target_records(variant.entries, keys).values()
+        for entry in target_records(variant.entries, keys).values()
         if not entry.tombstone and entry.entry_key.original is not None
     }
     for source, raw in registered_file_sources(project):

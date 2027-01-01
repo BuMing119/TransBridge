@@ -435,6 +435,7 @@ class GuiProjectCommandFacade:
         persist: bool = False,
         operation_id=None,
         application_outcomes=(),
+        dispatch_commit: Callable[[Callable[[], OperationResult]], OperationResult] | None = None,
     ) -> OperationResult[dict[str, Any]]:
         """Commit a complete set of projected translation/stage changes once."""
 
@@ -450,6 +451,7 @@ class GuiProjectCommandFacade:
             persist=persist,
             operation_id=operation_id,
             application_outcomes=application_outcomes,
+            dispatch_commit=dispatch_commit,
         )
 
     def merge_entry_states(

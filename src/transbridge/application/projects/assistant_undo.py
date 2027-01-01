@@ -9,8 +9,11 @@ copy to disk or persist the receipt. Those are the caller's responsibilities.
 from dataclasses import dataclass, replace
 
 from transbridge.application.contracts import DomainError, ErrorCategory, OperationResult
+from transbridge.persistence.v2.deferred_variant_rows import DeferredVariantRows
 from transbridge.persistence.v2.ids import ProjectId, VariantId, VariantRef
 from transbridge.persistence.v2.variant import SourceFingerprint, VariantChangeSet, VariantEntryState, VariantSnapshot
+
+from .variant_lookup import target_records
 
 
 def _unsupported(message):
@@ -93,8 +96,16 @@ class VariantUndoReceipt:
         return cls(*snapshots)
 
 
-def capture_variant_undo(before: VariantSnapshot, after: VariantSnapshot) -> VariantUndoReceipt:
-    """Capture only supported changed values from an attributed, committed command."""
+def capture_variant_undo(before: VariantSnapshot, after: VariantSnapshot, *, keys=None) -> VariantUndoReceipt:
+    """Use explicit identities only when the committed command owns an exact sparse delta."""
+    if keys is not None:
+        requested = frozenset(keys)
+        old = target_records(before.entries, requested)
+        new = target_records(after.entries, requested)
+        if old.keys() != requested or new.keys() != requested:
+            _unsupported("A committed entry is missing from the requested undo evidence.")
+        before = replace(before, entries=tuple(old.values()))
+        after = replace(after, entries=tuple(new.values()))
     _check_pair(before, after)
     next_entries = {entry.entry_key: entry for entry in after.entries}
     keys = {entry.entry_key for entry in before.entries if _mutable(entry) != _mutable(next_entries[entry.entry_key])}
@@ -127,8 +138,8 @@ def build_variant_inverse(current: VariantSnapshot, receipt: VariantUndoReceipt,
         _conflict("The current Variant predates the recorded command.")
     if (receipt.before.label_library or receipt.after.label_library) and current.revision != receipt.after.revision:
         _conflict("Label definitions have no per-key revisions; a later Variant commit prevents safe library undo.")
-    entries = {entry.entry_key: entry for entry in current.entries}
     before = {entry.entry_key: entry for entry in receipt.before.entries}
+    entries = target_records(current.entries, before)
     replacements = {}
     for after in receipt.after.entries:
         if entries.get(after.entry_key) != after:
@@ -152,12 +163,23 @@ def build_variant_inverse(current: VariantSnapshot, receipt: VariantUndoReceipt,
             library[key] = old_library[key]
         else:
             library.pop(key, None)
-    candidate = tuple(replacements.get(entry.entry_key, entry) for entry in current.entries)
+    sparse = ()
+    if isinstance(current.entries, DeferredVariantRows):
+        sparse = tuple(replacements.values())
+        candidate = current.entries.patched(sparse)
+    else:
+        candidate = tuple(replacements.get(entry.entry_key, entry) for entry in current.entries)
     removed_labels = after_library.keys() - old_library.keys()
-    if any(removed_labels.intersection(entry.labels) for entry in candidate):
+    if removed_labels and any(removed_labels.intersection(entry.labels) for entry in candidate):
         _conflict("Another entry still uses a label definition that the inverse would remove.")
     return VariantChangeSet(
-        current.ref, current.revision, current.source_fingerprints, candidate, tuple(library.items()), run_id
+        current.ref,
+        current.revision,
+        current.source_fingerprints,
+        candidate,
+        tuple(library.items()),
+        run_id,
+        sparse_entries=sparse,
     )
 
 

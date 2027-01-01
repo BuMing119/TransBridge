@@ -3,14 +3,11 @@
 
 from __future__ import annotations
 
-from bisect import bisect_left
-from operator import attrgetter
-
 from transbridge.application.contracts import DomainError, ErrorCategory, OperationResult
 from transbridge.application.translation.result_merge import ResultEntryState, merge_result_entries
-from transbridge.persistence.v2.deferred_variant_rows import DeferredVariantRows
 
 from .variant_commands import EntryStatePatch
+from .variant_lookup import target_records
 
 
 class ProjectResultMergeService:
@@ -52,7 +49,7 @@ class ProjectResultMergeService:
             project_revision = active.project.envelope.revision
             try:
                 texts = self._source_reader(active.project, snapshot, set(base), context) if base else {}
-                records = _target_records(snapshot.entries, base)
+                records = target_records(snapshot.entries, base)
                 current = {
                     entry.entry_key: ResultEntryState(
                         entry.entry_key,
@@ -152,25 +149,6 @@ class ProjectResultMergeService:
             except Exception as exc:
                 return OperationResult.from_exception(exc, run_id=context.run_id)
         return _failed("RESULT_MERGE_BUSY", "当前内容持续变化，成果已保留，请稍后重试合入。", context)
-
-
-def _target_records(entries, keys):
-    """Use the Snapshot's sorted-key invariant without rebuilding a full index.
-
-    Sparse batches use indexed lookup. A dense batch walks the tuple once so a
-    complete-source application does not regress to one binary search per row.
-    """
-    if isinstance(entries, DeferredVariantRows):
-        return {entry.entry_key: entry for entry in entries.get_many(keys)}
-    if len(keys) * max(1, len(entries).bit_length()) > len(entries):
-        return {entry.entry_key: entry for entry in entries if entry.entry_key in keys}
-    records = {}
-    entry_key = attrgetter("entry_key")
-    for key in keys:
-        index = bisect_left(entries, key, key=entry_key)
-        if index < len(entries) and (entry := entries[index]).entry_key == key:
-            records[key] = entry
-    return records
 
 
 def _failed(code, message, context):

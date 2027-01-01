@@ -131,7 +131,7 @@ class ProjectStore:
                 with project_connection(self.path) as connection:
                     if token != _read_token(connection, variant_id):
                         raise ProjectStorageConflict("project or Variant changed while reading its entry range")
-                    page, after = reads.read_cursor_page(
+                    page, after = reads.read_cursor_rows(
                         connection,
                         variant_id,
                         source_namespace,
@@ -139,7 +139,8 @@ class ProjectStore:
                         include_removed=include_removed,
                         reading_order=reading_order,
                     )
-                yield from page
+                # Decode only what the caller consumes, after releasing the SQLite connection.
+                yield from map(reads.decode_entry, page)
                 if len(page) < 1000:
                     break
 
