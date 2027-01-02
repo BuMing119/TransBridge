@@ -2,7 +2,11 @@
 
 [当前待办与验收清单](../docs/MEMO.md) · [需求正文](../docs/requirements.md) · [交付记录](../docs/changelogs/INDEX.md)
 
-## 智能助手首发（2026-12-25）
+## [内置智能助手退役](retire-smart-assistant/plan.md)（2027-01-02）
+
+迁移共享桌面动作，保留工作台 SDK 和独立模型推理。原助手计划归档。
+
+## 智能助手历史计划（2026-12-25）
 
 - [对话简化与共享模型预设](assistant-conversation-interaction/plan.md)的产品范围已确认。计划为草稿，S01～S08 已接入开发版，S09 离线场景已通过，真实模型与实机验收待完成。对应 [FR7.18](../docs/requirements.md#fr7-18)、[FR7.19](../docs/requirements.md#fr7-19) 和 [ADR-058 提议](../docs/adr/058-assistant-conversation-interaction.md)。
 - [动态委派](assistant-agent-delegation/plan.md)已在桌面开发版启用。首发已统一会话格式，移除跨工程汇总、临时分享及自定义角色。[S12 五项检查](../docs/test-reports/desktop-assistant-and-local-logs-2026-12-26.md)离线通过，待正式发布验收。
