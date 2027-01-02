@@ -27,9 +27,11 @@ from transbridge.ui.tools.ai_translator.workflow_logging_client import WorkflowL
 
 def _client(monkeypatch, store, respond):
     """Only substitute the model session, preserving the real provider's callback policy."""
-    monkeypatch.setattr(codex, "open_session", lambda **_: nullcontext(SimpleNamespace(effort="low")))
+    monkeypatch.setattr(
+        codex, "open_session", lambda **_: nullcontext(SimpleNamespace(model="synthetic", effort="low"))
+    )
     monkeypatch.setattr(codex, "_turn", lambda session, text, schema, callback: respond(callback, text))
-    return WorkflowLoggingLLMClient(LimitedLLMClient(codex.CodexClient("synthetic"), AiRequestBudget(2)), store)
+    return WorkflowLoggingLLMClient(LimitedLLMClient(codex.CodexClient(), AiRequestBudget(2)), store)
 
 
 def _request(content="test"):
@@ -199,11 +201,11 @@ def test_live_log_excludes_reasoning_and_unrelated_events_and_adds_only_missing_
         event("turn/completed", turn={"id": "turn", "status": "completed"}),
     ])
     rpc = SimpleNamespace(call=lambda *_: {"turn": {"id": "turn"}}, receive=lambda: next(events))
-    session = SimpleNamespace(rpc=rpc, thread_id="thread", effort="low")
+    session = SimpleNamespace(rpc=rpc, thread_id="thread", model="synthetic", effort=None)
     monkeypatch.setattr(codex, "open_session", lambda **_: nullcontext(session))
     store = WorkflowLogStore("plugin.esp", workflow="translation", log_dir=tmp_path)
     with closing(store):
-        client = WorkflowLoggingLLMClient(codex.CodexClient("synthetic"), store)
+        client = WorkflowLoggingLLMClient(codex.CodexClient(), store)
         assert client.chat(_request()) == "hello!"
     text = (tmp_path / "llm_call_001.log").read_text(encoding="utf-8")
     assert text.count("hello") == text.count("hello!") == 1 and "hidden" not in text

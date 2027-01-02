@@ -109,7 +109,6 @@ class LLMConfig:
     pp_arbitration_batch_size: int = 10
     action_rules: list[Any] = field(default_factory=default_action_rules)
     workflow_profiles: dict[str, dict[str, object]] = field(default_factory=dict)
-    workflow_codex_model: str = field(default="", kw_only=True)
     mixed_execution_order: str = "serial"
     mcp_enabled: bool = False
     mcp_transport: str = "stdio"
@@ -126,7 +125,6 @@ class LLMConfig:
     _environment: Mapping[str, str] | None = field(default=None, init=False, repr=False)
 
     _CONFIG_FIELDS: ClassVar[tuple[tuple[str, str, str], ...]] = (
-        ("workflow_codex_model", "workflow_codex_model", "str"),
         ("max_concurrent", "max_concurrent", "int"),
         ("llm_max_retries", "llm_max_retries", "int"),
         ("max_tokens_per_batch", "max_tokens_per_batch", "int"),
@@ -217,7 +215,10 @@ class LLMConfig:
         selected = set(names)
         if not selected or selected - values.keys():
             raise ValueError("只能局部保存翻译配置项。")
+        if self.provider == "codex":
+            raise ValueError("临时 Agent 任务不能写入 API 设置。")
         updates = {key: value for key, value in values.items() if key in selected}
+        updates["workflow_codex_model"] = None
         snapshot = self._repository.update_sections({"llm": updates}, expected_revision=self.config_revision)
         self.config_revision = snapshot.revision
 
@@ -229,6 +230,8 @@ class LLMConfig:
     ) -> None:
         """Save through the repository; plaintext credentials never reach the INI."""
 
+        if self.provider == "codex":
+            raise ValueError("临时 Agent 任务不能写入 API 设置。")
         repo = (
             repository
             or self._repository
@@ -251,6 +254,7 @@ class LLMConfig:
             "TRANSBRIDGE_MCP_AUTH_TOKEN",
         )
         llm: dict[str, Any | None] = {
+            "workflow_codex_model": None,  # Retire the old preference on an explicit save.
             "credential_ref": self.credential_ref.target_name,
             "embedding_credential_ref": self.embedding.credential_ref.target_name,
             "action_rules": self._serialize_action_rules(),
@@ -310,6 +314,8 @@ class LLMConfig:
         obj._credential_store = store
         obj._environment = environment
         obj.provider = snapshot.value("llm", "provider", obj.provider) or obj.provider
+        if obj.provider == "codex":
+            raise ValueError("Codex 只能用于单次任务，请检查 API 供应商设置。")
         default_base_url = "" if obj.provider == "anthropic" else obj.base_url
         obj.base_url = snapshot.value("llm", "base_url", default_base_url) or ""
         obj.model = snapshot.value("llm", "model", obj.model) or ""

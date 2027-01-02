@@ -159,13 +159,15 @@ def test_subscription_only_factory_and_turn_schema(server, monkeypatch):
     assert "private-env" not in peer.env.values()
     assert "private" not in repr((peer.command, peer.history))
     thread = peer.history["thread/start"]
-    assert thread["developerInstructions"] == "first\n\nsecond"
+    assert thread["developerInstructions"].startswith("first\n\nsecond\n")
+    assert "direct answer" in thread["developerInstructions"]
+    assert "model/list" not in peer.history
+    assert "model" not in thread and "config" not in thread
     assert thread["ephemeral"] and thread["isolatedDynamicTools"] and thread["dynamicTools"] == []
     assert thread["environments"] == [] and thread["approvalPolicy"] == "never" and thread["sandbox"] == "read-only"
     assert not thread["allowProviderModelFallback"] and thread["modelProvider"] == "openai"
     turn = peer.history["turn/start"]
-    assert turn["effort"] == thread["config"]["model_reasoning_effort"] == "low"
-    assert turn["serviceTierForTurn"] == "default"
+    assert {"model", "effort", "serviceTier", "serviceTierForTurn"}.isdisjoint(turn)
     assert turn["input"] == [{"type": "text", "text": "original"}]
     assert turn["outputSchema"] == TRANSLATION_OUTPUT_SCHEMA.schema
     server.answer = '{"wrong":[]}'
@@ -177,7 +179,7 @@ def test_subscription_only_factory_and_turn_schema(server, monkeypatch):
 def test_rejects_non_chatgpt_without_replaying_or_inference(server, account):
     server.account = account
     with pytest.raises(RuntimeError, match="ChatGPT"):
-        CodexClient("synthetic").chat(_input("private"))
+        CodexClient().chat(_input("private"))
     (peer,) = server.processes
     assert "private" not in repr(peer.history)
     assert "thread/start" not in peer.history
@@ -193,13 +195,14 @@ def test_rejects_non_chatgpt_without_replaying_or_inference(server, account):
         {"approvalPolicy": "on-request"},
         {"sandbox": {"type": "readOnly", "networkAccess": True}},
         {"modelProvider": "other"},
-        {"model": "other"},
+        {"model": ""},
+        {"model": None},
     ],
 )
 def test_requires_positive_confirmation_of_isolation(server, result):
     server.result = result
     with pytest.raises(RuntimeError):
-        CodexClient("synthetic").chat(_input("private"))
+        CodexClient().chat(_input("private"))
     assert all("turn/start" not in peer.history for peer in server.processes)
 
 
@@ -208,43 +211,48 @@ def test_requires_positive_confirmation_of_isolation(server, result):
     [
         ("initialize", CodexRpcError("cannot start")),
         ("initialize", TimeoutError()),
-        ("model/list", UnsupportedRpc("unknown method")),
         ("thread/start", UnsupportedRpc("unsupported params")),
     ],
 )
 def test_only_falls_back_to_another_cli_for_startup_or_protocol(server, method, error):
     server.first_error = (method, error)
-    with closing(CodexClient("synthetic")) as client:
+    with closing(CodexClient()) as client:
         assert client.chat(_input("hello")) == "hello"
     desktop, standalone = server.processes
     assert desktop.command[0] == "desktop" and "turn/start" not in desktop.history
     assert standalone.command[0] == "standalone" and "turn/start" in standalone.history
 
 
-@pytest.mark.parametrize("method", ["account/read", "model/list", "thread/start", "turn/start"])
+@pytest.mark.parametrize("method", ["account/read", "thread/start", "turn/start"])
 def test_no_fallback_on_service_error_or_after_turn_sent(server, method):
     server.first_error = (method, UnsupportedRpc("schema") if method == "turn/start" else CodexRpcError("failure"))
     with pytest.raises(CodexRpcError):
-        CodexClient("synthetic").chat(_input("hello"))
+        CodexClient().chat(_input("hello"))
     assert len(server.processes) == 1
 
 
-def test_missing_cli_or_unavailable_model_never_substituted(server, monkeypatch):
-    with pytest.raises(RuntimeError, match="选择"):
-        CodexClient("unlisted").chat(_input("hi"))
+def test_agent_can_select_a_model_outside_the_visible_catalog(server, monkeypatch):
+    server.result = {"model": "local-preference", "reasoningEffort": "medium"}
+    with session.open_session(cancelled=Event(), timeout=30) as actual:
+        assert (actual.model, actual.effort) == ("local-preference", "medium")
+    with closing(CodexClient()) as client:
+        assert client.chat(_input("hi")) == "hi"
     monkeypatch.setattr(session, "cli_candidates", tuple)
     with pytest.raises(RuntimeError, match="PATH"):
         list_models()
-    assert len(server.processes) == 1
+    assert len(server.processes) == 2
 
 
-def test_scope_and_effort_mapping(server):
-    client = CodexClient("synthetic")
+def test_reasoning_is_a_request_scoped_hint_only(server):
+    client = CodexClient()
     low = with_reasoning_intent(client, None, ReasoningIntent.PREFER_LOW)
     assert low.chat(_input("a")) == "a"
     assert client.chat(_input("b")) == "b"
     (peer,) = server.processes
-    assert [params["effort"] for method, params in peer.calls if method == "turn/start"] == ["low", "medium"]
+    starts = [params for method, params in peer.calls if method == "thread/start"]
+    assert "Prefer low reasoning" in starts[0]["developerInstructions"]
+    assert "Prefer low reasoning" not in starts[1]["developerInstructions"]
+    assert all("effort" not in params for _, params in peer.calls)
     client.close()
     direct = CodexModel("synthetic", False, ("none", "high"), "high")
     assert direct.effort_for(ReasoningIntent.PREFER_DIRECT) == direct.effort_for(ReasoningIntent.PREFER_LOW) == "none"
@@ -252,7 +260,7 @@ def test_scope_and_effort_mapping(server):
 
 
 def test_reuse_initializes_once_but_resets_each_text_context_and_checks_login(server):
-    with closing(CodexClient("synthetic")) as client:
+    with closing(CodexClient()) as client:
         first_task = Event()
         assert (
             client.with_cancel_event(first_task).chat([
@@ -282,7 +290,7 @@ def test_reuse_initializes_once_but_resets_each_text_context_and_checks_login(se
 
 
 def test_duplicate_thread_rejected_before_turn_and_next_call_starts_clean(server):
-    with closing(CodexClient("synthetic")) as client:
+    with closing(CodexClient()) as client:
         client.chat(_input("first"))
         (peer,) = server.processes
         server.result = {"thread": {"id": peer.thread_id, "ephemeral": True, "environments": []}}
@@ -296,7 +304,7 @@ def test_duplicate_thread_rejected_before_turn_and_next_call_starts_clean(server
 
 def test_unsubscribe_failure_keeps_valid_answer_without_replay(server):
     server.first_error = ("thread/unsubscribe", UnsupportedRpc("unsupported"))
-    with closing(CodexClient("synthetic")) as client:
+    with closing(CodexClient()) as client:
         assert client.chat(_input("one")) == "one"
         assert client.chat(_input("two")) == "two"
         assert len(server.processes) == 2 and all(peer.closed for peer in server.processes)
@@ -304,7 +312,7 @@ def test_unsubscribe_failure_keeps_valid_answer_without_replay(server):
 
 
 def test_warm_transport_failure_never_replays_turn(server):
-    with closing(CodexClient("synthetic")) as client:
+    with closing(CodexClient()) as client:
         assert client.chat(_input("cold")) == "cold"
         server.first_error = ("turn/start", TimeoutError("late response"))
         with pytest.raises(TimeoutError):
@@ -320,7 +328,7 @@ def test_idle_process_expiry_and_dead_server_before_checkout(server, monkeypatch
     from transbridge.infra.codex_app_server.pool import CodexProcessPool
 
     monkeypatch.setattr(provider, "CodexProcessPool", lambda: CodexProcessPool(idle_seconds=0.1))
-    with closing(CodexClient("synthetic")) as client:
+    with closing(CodexClient()) as client:
         assert client.chat(_input("first")) == "first"
         (peer,) = server.processes
         assert peer.exited.wait(3)
@@ -332,7 +340,7 @@ def test_idle_process_expiry_and_dead_server_before_checkout(server, monkeypatch
 
 def test_cancel_one_request_view_does_not_discard_peer_turn(server):
     task, release = Event(), Event()
-    with closing(CodexClient("synthetic")) as client, ThreadPoolExecutor(2) as workers:
+    with closing(CodexClient()) as client, ThreadPoolExecutor(2) as workers:
 
         def wait(cancelled):
             if cancelled.task is task:
@@ -358,7 +366,7 @@ def test_no_idle_timer_means_no_orphan_and_no_replay(server, monkeypatch):
         raise RuntimeError("thread unavailable")
 
     monkeypatch.setattr("transbridge.infra.codex_app_server.pool.Timer.start", unavailable)
-    with closing(CodexClient("synthetic")) as client:
+    with closing(CodexClient()) as client:
         assert client.chat(_input("keep result")) == "keep result"
         (peer,) = server.processes
         assert peer.closed and sum(m == "turn/start" for m, _ in peer.calls) == 1
@@ -374,7 +382,7 @@ def test_third_request_can_stop_while_the_two_connections_are_busy(server):
             release.wait(5)
 
     server.wait = wait
-    with closing(CodexClient("synthetic")) as client, ThreadPoolExecutor(3) as workers:
+    with closing(CodexClient()) as client, ThreadPoolExecutor(3) as workers:
         active = [workers.submit(client.chat, _input(text)) for text in ("first", "second")]
         try:
             busy.wait()
@@ -393,7 +401,7 @@ def test_third_request_can_stop_while_the_two_connections_are_busy(server):
 
 
 def test_concurrent_calls_are_isolated(server):
-    client = CodexClient("synthetic")
+    client = CodexClient()
     barrier = Barrier(2, timeout=3)
     server.wait = lambda _: barrier.wait()
     with ThreadPoolExecutor(2) as pool:
@@ -408,7 +416,7 @@ def test_concurrent_calls_are_isolated(server):
 def test_cancel_active_nonstreaming_call_interrupts_and_releases_budget(server, cancel):
     task, release = Event(), Event()
     server.wait = lambda _: release.wait(3)
-    base = CodexClient("synthetic")
+    base = CodexClient()
     client = LimitedLLMClient(
         base.with_reasoning_intent(ReasoningIntent.PREFER_DIRECT), AiRequestBudget(1), cancel_event=task
     )
@@ -434,12 +442,12 @@ def test_callback_failure_interrupts_turn_and_discards_result(server):
         raise ValueError("callback")
 
     with pytest.raises(ValueError, match="callback"):
-        CodexClient("synthetic").chat_stream(_input("hello"), 0, broken)
+        CodexClient().chat_stream(_input("hello"), 0, broken)
     assert server.processes[0].interrupted
 
 
 def test_text_only_with_local_output_cap(server):
-    client = CodexClient("synthetic")
+    client = CodexClient()
     for invalid in ([], _input(" "), _input([]), [{"role": "assistant", "content": "earlier"}]):
         with pytest.raises(ValueError):
             client.chat(invalid)
@@ -466,6 +474,6 @@ def test_preflight_retains_api_and_embedding_checks():
     assert not issues().blocking_issues
     assert issues().optional_issues[0].code == AiPreflightCode.MISSING_EMBEDDING_CONFIGURATION
     config.model = ""
-    (missing,) = issues().blocking_issues
-    assert missing.code == AiPreflightCode.MISSING_MODEL
-    assert missing.fix_intent == "settings.services"
+    assert not issues().blocking_issues
+    config.provider, config.api_key = "anthropic", "fixture"
+    assert issues().blocking_issues[0].code == AiPreflightCode.MISSING_MODEL

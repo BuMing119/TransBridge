@@ -74,8 +74,8 @@ def _call(desktop, action, **params):
 
 def test_config_reports_effective_provider_and_updates_only_requested_preferences(desktop, tmp_path):
     settings = _call(desktop, "config")
-    assert settings["provider"] == "codex" and settings["model"] == "local-model"
-    assert not settings["api_key_required"] and "private-" not in repr(settings)
+    assert settings["provider"] == "anthropic" and settings["model"] == "default"
+    assert settings["api_key_required"] and "private-" not in repr(settings)
     assert settings["paratranz"] == {"token_configured": True, "base_url_host": "example.test"}
     assert settings["saved_api"] == {
         "provider": "anthropic",
@@ -91,11 +91,23 @@ def test_config_reports_effective_provider_and_updates_only_requested_preference
     saved = _call(desktop, "config")
     assert saved["config_revision"] == settings["config_revision"] + 3
     assert saved["temperature"] == 0.4 and saved["local_csv_path"] == path and saved["term_priority"] == order
-    assert saved["provider"] == "codex" and saved["model"] == "local-model"
+    assert saved["provider"] == "anthropic" and saved["model"] == "api-model"
     api = desktop.repository.load()
     assert api.value("llm", "model") == "api-model"
     assert api.value("llm", "provider") == "anthropic" and api.value("llm", "base_url") == "https://example.test"
     assert "private-" not in repr(saved)
+
+
+def test_agent_argument_is_one_shot_and_cannot_configure_the_runtime(desktop):
+    before = _call(desktop, "config")
+    assert _call(desktop, "preview", agent="codex") == _call(desktop, "preview")
+    with pytest.raises(ValidationError):
+        _call(desktop, "set_config", agent="codex")
+    for params in ({"agent": None}, {"agent": "unknown"}, {"agent": "codex", "model": "forced"}):
+        with pytest.raises(ValidationError):
+            _call(desktop, "preview", **params)
+    assert _call(desktop, "config") == before
+    assert translation_config("translate", {}).provider == before["provider"]
 
 
 def test_invalid_or_retired_config_request_never_persists(desktop):
@@ -148,7 +160,7 @@ def test_endpoint_change_requires_consent_for_current_key_and_revision(desktop, 
     assert set(result["changed_fields"]) == {*_API, "temperature"}
     assert result["config_revision"] == revision + 1
     saved = _call(desktop, "config")
-    assert saved["provider"] == "codex" and saved["model"] == "local-model"
+    assert saved["provider"] == _API["provider"] and saved["model"] == _API["model"]
     assert saved["saved_api"] == {
         "provider": "openai_compatible",
         "base_url_host": "service.test",
@@ -156,10 +168,8 @@ def test_endpoint_change_requires_consent_for_current_key_and_revision(desktop, 
         "api_key_configured": True,
     }
     assert "private-" not in repr((result, saved, desktop.repository.load()))
-    assert translation_config("translate", {}).provider == "codex"
-
-    # Simulate the user selecting the saved API in TransBridge, then reopen settings.
-    desktop.repository.update_sections({"llm": {"workflow_codex_model": ""}})
+    assert translation_config("translate", {"agent": "codex"}).provider == "codex"
+    assert desktop.repository.load().value("llm", "workflow_codex_model") is None
     app = QApplication.instance() or QApplication([])
     assert app
     draft = SettingsConfigDraft(LLMConfig.load_from_file())
@@ -298,13 +308,15 @@ def test_saved_scope_and_one_shot_filters_distinguish_dialogue_translation_and_s
     assert _call(desktop, "preview") == {"matched": 1, "total": 4, "scope": saved}
     assert _call(desktop, "preview", scope="source")["matched"] == 2
     assert _call(desktop, "preview", mode="mixed", categories=["对话"])["matched"] == 2
-    options = dict(mode="polish", strategy="strict", intensity="heavy", categories=["对话"])
+    options = dict(agent="codex", mode="polish", strategy="strict", intensity="heavy", categories=["对话"])
     assert _call(desktop, "preview", **options)["matched"] == 1
     ctx = desktop.execution()
     args, rows = prepare_start(desktop, options, ctx)
     assert [entry.key for entry in translation_targets(args, ctx, rows, mode=args["mode"])] == ["line2"]
     config = translation_config(args["mode"], args)
     assert (config.pp_strategy, config.pp_polish_level, config.provider) == ("strict", "aggressive", "codex")
+    assert not config.model and not config.api_key and not config.base_url
+    assert translation_config("translate", {}).provider == "anthropic"
     assert desktop.app.translation_scope == saved
     with pytest.raises(TaskError):
         _call(desktop, "preview", strategy="strict")

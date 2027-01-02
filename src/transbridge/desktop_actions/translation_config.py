@@ -31,6 +31,10 @@ START_PROPERTIES = {
     **TARGET_PROPERTIES,
     **_FILTERS,
     "mode": {"enum": ["translate", "polish", "mixed"], "default": "translate"},
+    "agent": {
+        "enum": ["codex"],
+        "description": "Use the signed-in local Codex for this task only. Omit to use the saved API.",
+    },
     "profile": {"type": "string", "minLength": 1, "description": "Saved workflow name or ID for this mode."},
     "strategy": {"enum": ["proofread", "strict"], "description": "Polish mode only."},
     "intensity": {"enum": ["light", "medium", "heavy"], "description": "Polish mode only."},
@@ -39,13 +43,13 @@ _PATH = {"type": "string", "maxLength": 4096, "description": "Absolute local pat
 
 ACTIONS = {
     "translation.config": Action(
-        "Read the active text provider, saved API, config revision, business settings, glossary and saved scope. "
+        "Read the saved API, config revision, business settings, glossary and saved scope. "
         "saved_api.api_key_configured is null when credential storage cannot be checked.",
         {},
         write=False,
     ),
     "translation.set_config": Action(
-        "Change shared defaults without changing the selected Codex model. A model alone edits the saved API "
+        "Change shared defaults. A model alone edits the saved API "
         "model. Supply provider, base_url, model and confirmed=true together to set an endpoint. Changing a "
         "configured key's destination also requires config_revision and reuse_api_key=true. Never supply credentials.",
         {
@@ -107,7 +111,7 @@ def _filters(params, app):
 
 def prepare_start(run, params: dict, ctx) -> tuple[dict, object]:
     """Keep row handles out of model arguments and preserve an explicitly empty target."""
-    args = {name: params[name] for name in ("mode", "profile", "strategy", "intensity") if name in params}
+    args = {name: params[name] for name in ("mode", "profile", "strategy", "intensity", "agent") if name in params}
     mode = args.get("mode", "translate")
     if mode != "polish" and ("strategy" in args or "intensity" in args):
         raise TaskError("INVALID_ARGUMENT", "strategy 和 intensity 仅适用于 polish 模式。")
@@ -164,8 +168,7 @@ def execute(run, action: str, params: dict) -> Result:
         raise TaskError(result.error_code or "INVALID_ARGUMENT", result.message)
     data = result.data or {"unchanged": True}
     if action == "translation.config":
-        if data["provider"] != "codex":
-            data.update(data["saved_api"])
+        data.update(data["saved_api"])
         remote = data["paratranz"]
         remote["base_url_host"] = service_host(remote.pop("api_url"))
         data["scope"] = run.ui(lambda app: app.translation_scope)

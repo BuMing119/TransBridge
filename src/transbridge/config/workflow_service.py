@@ -19,26 +19,21 @@ def translation_concurrency(config: object) -> int:
     return limit
 
 
-def apply_codex_translation(config: LLMConfig, model: str) -> None:
-    """Pin this execution to Codex without handing it the API endpoint or key."""
+def apply_codex_translation(config: LLMConfig) -> None:
+    """Detach API settings before handing this task to the local agent."""
+    # Keep an old task's model only for its signed recovery identity.
+    if config.provider != "codex":
+        config.model = ""
     config.provider = "codex"
-    config.model = model
     config.api_key = config.base_url = ""
-    config.workflow_codex_model = ""
     config.max_concurrent = translation_concurrency(config)
 
 
-def workflow_config(config: LLMConfig, *, allow_incomplete: bool = False) -> LLMConfig:
-    """Resolve the provider after profile overlays. Drafts may defer a missing model to preflight."""
+def workflow_config(config: LLMConfig, *, agent: str | None = None) -> LLMConfig:
+    """Apply the one-shot selection after profile overlays, never to the saved API."""
     execution = config.copy_for_execution()
-    model = getattr(execution, "workflow_codex_model", "")
-    if execution.provider == "codex":
-        model = execution.model
-    elif model == "":
-        return execution
-    if not isinstance(model, str) or not model.strip() or not model.isprintable():
-        if not allow_incomplete:
-            raise ValueError("请在 AI 服务中选择有效的 Codex 模型。")
-        model = ""
-    apply_codex_translation(execution, model.strip())
+    if agent is not None and agent != "codex":
+        raise ValueError("不支持此临时 Agent。")
+    if agent == "codex" or execution.provider == "codex":
+        apply_codex_translation(execution)
     return execution

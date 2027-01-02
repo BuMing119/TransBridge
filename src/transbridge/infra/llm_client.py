@@ -27,7 +27,7 @@ def create_llm_client(config: LLMConfig) -> LLMClient:
     if config.provider == "codex":
         from transbridge.infra.codex_app_server import CodexClient
 
-        return CodexClient(model=config.model)
+        return CodexClient()
     max_retries = getattr(config, "llm_max_retries", DEFAULT_MAX_RETRIES)
     if config.provider == "anthropic":
         return AnthropicClient(

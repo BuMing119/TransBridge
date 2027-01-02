@@ -169,52 +169,5 @@ msgid "测试 AI 连接"
 msgstr ""
 
 #: ui/settings/ai_service_page.py
-msgid "刷新模型"
-msgstr ""
-
-#: ui/settings/ai_service_page.py
-#, python-brace-format
-msgid "Codex 使用 ChatGPT 额度，单个任务最多并发 {count} 个请求。"
-msgstr ""
-
-#: ui/settings/ai_service_page.py
 msgid "以下设置用于批量翻译和校对。"
-msgstr ""
-
-#: ui/settings/ai_service_page.py
-msgid "请在 AI 服务中选择可用的 Codex 模型后再应用。"
-msgstr ""
-
-#: ui/settings/codex_model_combo.py
-msgid "Codex 模型"
-msgstr ""
-
-#: ui/settings/codex_model_combo.py
-msgid "正在获取 Codex 模型…"
-msgstr ""
-
-#: ui/settings/codex_model_combo.py
-msgid "原模型不可用，请重新选择。"
-msgstr ""
-
-#: ui/settings/codex_model_combo.py
-msgid "可请求关闭思考（none）"
-msgstr ""
-
-#: ui/settings/codex_model_combo.py
-#, python-brace-format
-msgid "需要直接回答时使用最低可用档位（{effort}），仍会推理。"
-msgstr ""
-
-#: ui/settings/codex_model_combo.py
-#, python-brace-format
-msgid "无法确定最低档位，直接回答时沿用模型默认档位（{effort}）。"
-msgstr ""
-
-#: ui/settings/codex_model_combo.py
-msgid "指定输出上限时，本地检查通过后才交付译文。"
-msgstr ""
-
-#: ui/settings/codex_model_combo.py
-msgid "请更新 Codex，登录后刷新模型。"
 msgstr ""

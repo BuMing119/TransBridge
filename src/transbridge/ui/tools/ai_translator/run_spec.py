@@ -87,7 +87,7 @@ class FrozenExecutionConfig:
         if getattr(self._value, "provider", None) == "codex":
             from transbridge.config.llm import apply_codex_translation
 
-            apply_codex_translation(self._value, self._value.model)
+            apply_codex_translation(self._value)
 
     def copy(self) -> object:
         return _copy_execution_value(self._value)

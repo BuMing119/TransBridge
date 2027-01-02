@@ -14,7 +14,7 @@ from transbridge.infra.llm_client import create_llm_client
 
 
 @pytest.mark.parametrize("provider", ["openai_compatible", "anthropic"])
-def test_saved_workflow_model_never_replaces_the_api_service_or_embedding(tmp_path, provider):
+def test_temporary_codex_never_replaces_the_api_service_or_embedding(tmp_path, provider):
     repo = _repository(tmp_path)
     original = LLMConfig(
         provider=provider,
@@ -27,51 +27,49 @@ def test_saved_workflow_model_never_replaces_the_api_service_or_embedding(tmp_pa
     original.save_to_file(repository=repo)
     loaded = LLMConfig.load_from_file(repository=repo, environment={})
     assert workflow_config(loaded).model == "api-model"
-    loaded.workflow_codex_model = "chatgpt-model"
     loaded.save_to_file()
     selected = LLMConfig.load_from_file(repository=repo, environment={})
     assert (selected.provider, selected.model, selected.api_key) == (provider, "api-model", "fixture-main")
-    execution = workflow_config(selected)
-    assert (execution.provider, execution.model, execution.max_concurrent) == ("codex", "chatgpt-model", 2)
-    assert not execution.api_key and not execution.base_url and not execution.workflow_codex_model
+    execution = workflow_config(selected, agent="codex")
+    assert (execution.provider, execution.model, execution.max_concurrent) == ("codex", "", 2)
+    assert not execution.api_key and not execution.base_url
     assert execution.embedding.api_key == "fixture-embedding"
     assert isinstance(create_llm_client(execution), CodexClient)
     assert "fixture-" not in repo.path.read_text(encoding="utf-8")
-    selected.workflow_codex_model = ""
+    with pytest.raises(ValueError, match="临时 Agent"):
+        execution.save_to_file(repository=repo)
+    assert repo.load().value("llm", "workflow_codex_model") is None
     selected.save_to_file()
     reverted = workflow_config(LLMConfig.load_from_file(repository=repo, environment={}))
     assert (reverted.provider, reverted.model, reverted.max_concurrent) == (provider, "api-model", 50)
     assert reverted.base_url == original.base_url and reverted.api_key == original.api_key
-    assert execution.model == "chatgpt-model"
+    assert execution.model == ""
 
 
 def test_no_key_or_previous_model_is_needed_to_select_codex(tmp_path):
     repo = _repository(tmp_path)
-    LLMConfig(workflow_codex_model="codex-only", max_concurrent=1).save_to_file(repository=repo)
+    LLMConfig(max_concurrent=1).save_to_file(repository=repo)
     saved = LLMConfig.load_from_file(repository=repo, environment={"TRANSBRIDGE_LLM_API_KEY": "fixture-env"})
     assert saved.model == "" and saved.api_key == "fixture-env"
-    active = workflow_config(saved)
-    assert active.max_concurrent == 1 and active.model == "codex-only" and not active.api_key
+    active = workflow_config(saved, agent="codex")
+    assert active.max_concurrent == 1 and active.model == "" and not active.api_key
 
 
-def test_global_preference_does_not_change_legacy_task_identity_or_override_a_pinned_model():
-    current = LLMConfig(model="api-original", workflow_codex_model="new-choice")
-    legacy = {key: value for key, value in vars(current).items() if key != "workflow_codex_model"}
-    snapshot = execution_snapshot(current)
-    assert snapshot == execution_snapshot(legacy)
+def test_temporary_agent_recovery_keeps_no_model_or_endpoint():
+    saved = LLMConfig(model="api-original", api_key="fixture")
+    execution = workflow_config(saved, agent="codex")
+    snapshot = execution_snapshot(execution)
+    assert snapshot["provider"] == "codex" and not snapshot["model"]
     assert "workflow_codex_model" not in snapshot
-    assert execution_signature(current) == execution_signature(legacy)
-    pinned = LLMConfig(provider="codex", model="pinned", api_key="", base_url="")
-    restored = restore_execution_snapshot(current, execution_snapshot(pinned))
-    assert workflow_config(restored).model == "pinned"
-    assert execution_signature(restored) == execution_signature(pinned)
+    assert "fixture" not in repr(snapshot) and "api-original" not in repr(snapshot)
+    restored = workflow_config(restore_execution_snapshot(saved, snapshot))
+    assert not restored.api_key and not restored.base_url and not restored.model
+    assert execution_signature(restored) == execution_signature(execution)
 
 
-@pytest.mark.parametrize("model", ["  ", "\nnot-valid", None])
-def test_invalid_preference_never_uses_an_api_key(model):
-    saved = LLMConfig(model="api", api_key="fixture", workflow_codex_model=model)
-    with pytest.raises(ValueError, match="Codex"):
-        workflow_config(saved)
-    draft = workflow_config(saved, allow_incomplete=True)
-    assert draft.provider == "codex" and not draft.model and not draft.api_key and not draft.base_url
+@pytest.mark.parametrize("agent", ["", "other", "CODEX"])
+def test_unknown_agent_never_uses_an_api_key(agent):
+    saved = LLMConfig(model="api", api_key="fixture")
+    with pytest.raises(ValueError, match="Agent"):
+        workflow_config(saved, agent=agent)
     assert saved.model == "api" and saved.api_key == "fixture"

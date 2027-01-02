@@ -299,6 +299,19 @@ def test_update_does_not_swallow_storage_errors(tmp_path, monkeypatch):
 _application = None
 
 
+def test_continue_agent_task_uses_normal_continue_action(monkeypatch):
+    from PyQt6.QtWidgets import QMessageBox
+
+    from transbridge.ui.tools.ai_translator import task_recovery_binding as binding
+
+    actions = []
+    window = SimpleNamespace(on_start=lambda: actions.append("start"), close=lambda: actions.append("close"))
+    monkeypatch.setattr(QMessageBox, "question", lambda *a: pytest.fail("unexpected confirmation"))
+    monkeypatch.setattr(binding, "configure_recovery", lambda *a, **k: actions.append("configure"))
+    binding.open_recovery(window, {"execution_config": {"provider": "codex"}})
+    assert actions == ["configure", "start"]
+
+
 def test_configure_recovery_locks_scope_and_displays_original_task(tmp_path):
     from PyQt6.QtWidgets import QApplication, QCheckBox, QPushButton, QRadioButton, QVBoxLayout, QWidget
 
@@ -376,8 +389,8 @@ def test_temporary_configuration_restores_with_current_secrets_without_global_wr
 
 
 @pytest.mark.parametrize("restart", [False, True])
-@pytest.mark.parametrize("codex_model", ["", "saved-codex"])
-def test_real_window_recovery_hydration_and_deferred_refresh(tmp_path, monkeypatch, restart, codex_model):
+@pytest.mark.parametrize("use_codex", [False, True])
+def test_real_window_recovery_hydration_and_deferred_refresh(tmp_path, monkeypatch, restart, use_codex):
     from PyQt6.QtWidgets import QApplication
 
     from transbridge.application.translation.ai_execution_profile import AiExecutionProfile
@@ -411,7 +424,9 @@ def test_real_window_recovery_hydration_and_deferred_refresh(tmp_path, monkeypat
         original._view.controls.tokens_spin.setValue(1700)
         original._view.controls.output_tokens_spin.setValue(700)
         _application.processEvents()
-        config = original._config_presenter.build()
+        from transbridge.config.llm import workflow_config
+
+        config = workflow_config(original._config_presenter.build(), agent="codex" if use_codex else None)
         task = SourceTask("second", slot.label, None, slot.collection, (), tuple(slot.collection))
         request = SimpleNamespace(
             run_id="real-window",
@@ -422,7 +437,6 @@ def test_real_window_recovery_hydration_and_deferred_refresh(tmp_path, monkeypat
         session = SimpleNamespace(project_dir=tmp_path, version_identity=("project", "variant"), tasks=(task,))
         record = TaskRecoveryBinding(request, session).record
         original.close()
-        global_config.workflow_codex_model = codex_model
         reopened = AITranslatorWindow(context, workbench)
         configure_recovery(reopened, record, restart=restart)
         reopened.request_task_refresh()
@@ -431,12 +445,12 @@ def test_real_window_recovery_hydration_and_deferred_refresh(tmp_path, monkeypat
         _application.processEvents()
         actual = reopened._config_presenter.build()
         if restart:
-            assert actual.model == (codex_model or "global-model")
+            assert actual.model == "global-model"
         else:
             assert signature(actual) == record["config_digest"]
-            assert actual.model == "temporary-model"
+            assert actual.model == ("" if use_codex else "temporary-model")
             assert actual.max_output_tokens == 700 and actual.max_tokens_per_batch == 1700
-        if restart and codex_model:
+        if not restart and use_codex:
             assert actual.provider == "codex" and not actual.api_key
         else:
             assert actual.api_key == "current-key"

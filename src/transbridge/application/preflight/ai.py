@@ -93,11 +93,11 @@ def preflight_ai_run(
                 "settings.services",
             )
         )
-    if needs_llm and not str(getattr(config, "model", "")).strip():
+    if needs_llm and not codex and not str(getattr(config, "model", "")).strip():
         issues.append(
             AiPreflightIssue(
                 AiPreflightCode.MISSING_MODEL,
-                "请在统一设置中选择可用的 Codex 模型" if codex else "尚未配置模型",
+                "尚未配置模型",
                 "settings.services",
             )
         )

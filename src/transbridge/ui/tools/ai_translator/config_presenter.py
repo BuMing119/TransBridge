@@ -74,7 +74,7 @@ class ConfigPresenter:
         if self._continuing:
             return self._load_base()
         profile = self.profile_config()
-        return workflow_config(profile, allow_incomplete=True) if self._task_draft else profile
+        return workflow_config(profile) if self._task_draft else profile
 
     def profile_config(self) -> LLMConfig:
         """Capture the configured limits before applying a service-specific cap."""
@@ -91,17 +91,12 @@ class ConfigPresenter:
 
         if not self._task_draft:
             raise ValueError("任务恢复只能更新临时任务配置。")
-        # A current Codex preference must not strip the credentials needed to
-        # resume a previous API task. The snapshot owns the service choice.
         config = restore_execution_snapshot(self._load_base(), snapshot)
-        config.workflow_codex_model = ""
         if config.provider == "codex":
-            profile = AiExecutionProfile.from_config(mode, config)
-            local_checks = mode in {"polish", "mixed"} and profile.has_proofread_work and not profile.requires_llm
-            valid_model = isinstance(config.model, str) and config.model.isprintable() and bool(config.model.strip())
-            if not valid_model and not (local_checks and config.model == ""):
-                raise ValueError("Codex 任务的模型无效，请重新开始。")
-            apply_codex_translation(config, config.model)
+            # A historical name is part of the old recovery digest only. Never send it to Codex.
+            if not isinstance(config.model, str) or not config.model.isprintable():
+                raise ValueError("原 Codex 任务的恢复信息无效。")
+            apply_codex_translation(config)
         self._exit_custom()
         self._custom_mode = mode == "custom"
         if not self._custom_mode:
@@ -220,7 +215,7 @@ class ConfigPresenter:
         """Only update the provider fields, preserving edits to the current task."""
         if self._continuing or self._draft_config is None:
             return False
-        fields = ("provider", "model", "api_key", "base_url", "workflow_codex_model")
+        fields = ("provider", "model", "api_key", "base_url")
         if all(getattr(self._draft_config, field) == getattr(config, field) for field in fields):
             return False
         for field in fields:

@@ -175,11 +175,6 @@ class SettingsDialog(QDialog):
         if not self._state.matches_preview(candidate):
             return False
 
-        ai_page = self._settings_pages.get(SettingsSection.AI_SERVICE)
-        if ai_page is not None and (issue := ai_page.workflow_issue):
-            self.select_section(SettingsSection.AI_SERVICE)
-            self._show_notice(issue, error=True)
-            return False
         for page in self._settings_pages.values():
             apply_to_draft = getattr(page, "apply_to_draft", None)
             if callable(apply_to_draft):

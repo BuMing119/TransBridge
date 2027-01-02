@@ -6,7 +6,7 @@ from __future__ import annotations
 from urllib.parse import urlsplit
 
 from transbridge.application.translation.task_scope import TranslationScope
-from transbridge.config.llm import LLMConfig, workflow_config
+from transbridge.config.llm import LLMConfig
 from transbridge.config.repository import ConfigRepositoryError, validate_llm_endpoint_update
 from transbridge.config.translation_preferences import (
     apply_service_preferences,
@@ -61,10 +61,9 @@ class TranslationSettings:
         if args:
             return DesktopResult.fail("查询翻译配置无需参数")
         try:
-            saved = LLMConfig.load_from_file()
-            llm = workflow_config(saved)
+            llm = LLMConfig.load_from_file()
             host = urlsplit(llm.base_url).hostname if llm.base_url else None
-            api = describe_api(saved)
+            api = describe_api(llm)
             term_db_info = self._get_term_db_info(ctx)
             pt_cfg = getattr(ctx, "config", None) or ParatranzConfig.load_from_file()
             pt_config = {"token_configured": pt_cfg.credential_configured, "api_url": pt_cfg.base_url}
@@ -77,7 +76,7 @@ class TranslationSettings:
                 "provider": llm.provider,
                 "model": llm.model,
                 "api_key_configured": bool(llm.api_key),
-                "api_key_required": llm.provider != "codex",
+                "api_key_required": True,
                 "temperature": getattr(llm, "temperature", None),
                 "max_tokens": llm.max_output_tokens,
                 "target_lang": llm.target_lang,

@@ -22,7 +22,6 @@ from transbridge.bootstrap.terminology_model import prepare_terminology_model
 from transbridge.config.llm import LLMConfig, workflow_config
 from transbridge.fomod.ai_workflow import freeze_workflow, installer_client
 from transbridge.fomod.xml_translation import XmlTranslator
-from transbridge.infra.codex_app_server import list_models
 from transbridge.infra.llm_client import create_llm_client
 from transbridge.infra.llm_reasoning import ReasoningIntent, with_reasoning_intent
 from transbridge.infra.project_terminology_llm import ProjectTerminologyPrompt
@@ -39,9 +38,7 @@ pytestmark = [
 
 @pytest.fixture(scope="module")
 def settings():
-    models = list_models()
-    model = next((model for model in models if model.is_default), models[0])
-    return LLMConfig(workflow_codex_model=model.model, max_concurrent=1, max_tokens_per_batch=10_000)
+    return LLMConfig(provider="codex", max_concurrent=1, max_tokens_per_batch=10_000)
 
 
 @pytest.fixture(autouse=True)

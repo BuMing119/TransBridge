@@ -85,8 +85,6 @@ def _turn(session: CodexSession, text: str, schema, callback: Callable[[str], No
         "threadId": session.thread_id,
         "input": [{"type": "text", "text": text}],
         "environments": [],
-        "effort": session.effort,
-        "serviceTierForTurn": "default",
     }
     if schema is not None:
         params["outputSchema"] = schema.schema
@@ -106,9 +104,8 @@ def _turn(session: CodexSession, text: str, schema, callback: Callable[[str], No
         raise
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class CodexClient(LLMClient):
-    model: str
     timeout: float = 180
     _intent: ReasoningIntent = ReasoningIntent.INHERIT
     _task: EventState | None = field(default=None, repr=False)
@@ -138,15 +135,14 @@ class CodexClient(LLMClient):
 
     def _run(self, messages: list[dict], max_tokens: int, chunk_callback, intent: ReasoningIntent) -> str:
         cancelled = self._lifetime.capture(self._task)
-        if not self.model.strip() or type(max_tokens) is not int or max_tokens < 0:
-            raise ValueError("请指定 Codex 模型和有效的输出上限。")
+        if type(max_tokens) is not int or max_tokens < 0:
+            raise ValueError("请指定有效的输出上限。")
         clean, schema = extract_structured_output_directive(messages)
         instructions, text = _text_parts(clean)
         with (
             open_session(
                 cancelled=cancelled,
                 timeout=self.timeout,
-                model=self.model,
                 instructions=instructions,
                 intent=intent,
                 pool=self._lifetime.pool,
@@ -155,7 +151,7 @@ class CodexClient(LLMClient):
                 messages,
                 max_tokens,
                 chunk_callback if not max_tokens else None,
-                model=self.model,
+                model=session.model,
                 effort=session.effort,
             ) as on_chunk,
         ):
@@ -164,7 +160,7 @@ class CodexClient(LLMClient):
                 raise AiRequestCancelledError("Codex request cancelled")
             # The log can show verified text immediately. Do not feed a potentially
             # over-limit answer to the business parser's partial-recovery path.
-            if max_tokens and TiktokenContentTokenCounter(self.model).count(answer).tokens > max_tokens:
+            if max_tokens and TiktokenContentTokenCounter(session.model).count(answer).tokens > max_tokens:
                 raise LlmStructuredOutputTruncatedError("Codex 回复超过本地输出 Token 上限。")
             result = validate_structured_output(answer, schema) if schema is not None else answer
             if max_tokens:

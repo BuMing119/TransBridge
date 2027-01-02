@@ -11,7 +11,6 @@ import os
 from urllib.parse import urlsplit
 
 from transbridge.application.nexus.contracts import NexusError
-from transbridge.config.llm import workflow_config
 from transbridge.config.nexus import NexusConfig, VerifiedConnection
 from transbridge.config.translation_preferences import is_http_url, validate_llm_preferences
 
@@ -129,13 +128,7 @@ class SettingsConfigDraft:
         if self.nexus is not None and (error := self.nexus.validate()):
             return error
         if self.llm is not None:
-            # Only validate the active endpoint. Independent embedding and term
-            # preferences still need validation when a saved API is dormant.
-            try:
-                active = workflow_config(self.llm) if getattr(self.llm, "workflow_codex_model", "") else self.llm
-            except ValueError as exc:
-                return str(exc)
-            validation = validate_llm_preferences(active)
+            validation = validate_llm_preferences(self.llm)
             if validation:
                 return validation
         if self.paratranz is not None:
@@ -146,11 +139,6 @@ class SettingsConfigDraft:
         return None
 
     def save(self) -> SettingsSaveResult:
-        if getattr(self.llm, "workflow_codex_model", ""):
-            # A failed apply can leave an API draft in memory. Selecting
-            # Codex must never commit those hidden edits.
-            for name in ("provider", "base_url", "model", "api_key"):
-                setattr(self.llm, name, getattr(self._llm_source, name))
         validation = self.validate()
         if validation:
             return SettingsSaveResult(False, validation)

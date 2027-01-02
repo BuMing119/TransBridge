@@ -10,7 +10,6 @@ from transbridge.ai_translator.translator import AutoTranslator, TranslatorConfi
 from transbridge.application.translation import InMemoryTranslationCheckpointPort
 from transbridge.config.llm import LLMConfig
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
-from transbridge.infra.codex_app_server import list_models
 from transbridge.infra.codex_app_server.output import CodexOutput
 
 
@@ -18,12 +17,9 @@ from transbridge.infra.codex_app_server.output import CodexOutput
 @pytest.mark.llm
 @pytest.mark.skipif(os.getenv("TRANSBRIDGE_CODEX_SMOKE") != "1", reason="Uses local Codex ChatGPT allowance")
 def test_codex_translation_with_chatgpt_login(tmp_path, monkeypatch):
-    models = list_models()
-    model = next((model for model in models if model.is_default), models[0])
     monkeypatch.setattr(LLMConfig, "get_ai_translator_dir", staticmethod(lambda _stem: str(tmp_path)))
     config = LLMConfig(
         provider="codex",
-        model=model.model,
         base_url="",
         max_concurrent=1,
         term_priority=["dynamic"],
@@ -55,7 +51,4 @@ def test_codex_translation_with_chatgpt_login(tmp_path, monkeypatch):
     entry = next(iter(collection))
     assert entry.stage == 2 and "门" in entry.translation and "灯" in entry.translation
     assert entry.translation in "".join(chunks)
-    print(
-        f"Codex {model.model}, deltas={len(deltas)}, incremental callbacks={sum(deltas)}, "
-        f"translation={entry.translation}"
-    )
+    print(f"Codex, deltas={len(deltas)}, incremental callbacks={sum(deltas)}, translation={entry.translation}")

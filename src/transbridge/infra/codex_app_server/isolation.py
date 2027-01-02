@@ -95,17 +95,15 @@ def server_command(executable: str) -> list[str]:
     return command
 
 
-def thread_params(cwd: str, model: str, instructions: str, effort: str) -> dict:
+def thread_params(cwd: str, instructions: str) -> dict:
     return {
         "cwd": cwd,
-        "model": model,
         "modelProvider": "openai",
         "allowProviderModelFallback": False,
         "ephemeral": True,
         "environments": [],
         "isolatedDynamicTools": True,
         "dynamicTools": [],
-        "config": {"model_reasoning_effort": effort},
         "approvalPolicy": "never",
         "sandbox": "read-only",
         "baseInstructions": _BASE_INSTRUCTIONS,
@@ -117,7 +115,7 @@ class IncompatibleServer(CodexError):
     """A CLI that cannot guarantee text-only inference cannot handle a turn."""
 
 
-def verified_thread(result: dict, model: str) -> str:
+def verified_thread(result: dict) -> str:
     if result.get("isolatedDynamicTools") is not True:
         raise IncompatibleServer("请更新 Codex，当前 CLI 不支持无工具的独立临时线程。")
     thread = result.get("thread") or {}
@@ -135,7 +133,9 @@ def verified_thread(result: dict, model: str) -> str:
         or sandbox.get("type") != "readOnly"
         or sandbox.get("networkAccess", False) is not False
         or result.get("modelProvider") != "openai"
-        or result.get("model") != model
+        or not isinstance(result.get("model"), str)
+        or not result["model"].strip()
+        or not result["model"].isprintable()
     ):
         raise CodexError("Codex 未确认模型或临时只读环境隔离，请检查 CLI 版本和本机配置。")
     return thread["id"]

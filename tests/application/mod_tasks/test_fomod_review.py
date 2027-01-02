@@ -273,11 +273,10 @@ def test_shared_mod_task_uses_codex_workflow_without_api_credentials(tmp_path, u
     from transbridge.infra.codex_app_server import CodexClient
 
     def respond(self, messages, max_tokens, chunk_callback, intent):
-        assert self.model == "local-model"
         fields = json.loads(messages[-1]["content"])["fields"]
         return json.dumps({"results": [{"id": f["id"], "translation": "译" + f["original"]} for f in fields]})
 
-    monkeypatch.setattr(LLMConfig, "load_from_file", lambda: LLMConfig(workflow_codex_model="local-model"))
+    monkeypatch.setattr(LLMConfig, "load_from_file", lambda: LLMConfig(provider="codex"))
     monkeypatch.setattr(CodexClient, "_run", respond)
     target = tmp_path / "out.zip"
     run = _Run(tmp_path)

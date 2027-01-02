@@ -27,9 +27,9 @@ _LOG = logging.getLogger(__name__)
 @dataclass(frozen=True, slots=True)
 class CodexSession:
     rpc: CodexRpc
-    models: tuple[CodexModel, ...]
     thread_id: str
-    effort: str
+    model: str
+    effort: str | None
 
 
 def _read_models(rpc: CodexRpc) -> tuple[CodexModel, ...]:
@@ -67,21 +67,21 @@ def _read_models(rpc: CodexRpc) -> tuple[CodexModel, ...]:
     return tuple(models.values())
 
 
-def _prepare(rpc: CodexRpc, cwd: str, model: str | None, instructions: str, intent: ReasoningIntent) -> CodexSession:
+def _prepare(rpc: CodexRpc, cwd: str, instructions: str, intent: ReasoningIntent) -> CodexSession:
     account = rpc.call("account/read", {"refreshToken": False}).get("account")
     if not isinstance(account, dict) or account.get("type") != "chatgpt":
         raise CodexError("请先在 Codex 使用 ChatGPT 登录。此服务不使用 API Key。")
-    models = _read_models(rpc)
-    if model is None:
-        selected = next((m for m in models if m.is_default), models[0])
-    else:
-        selected = next((m for m in models if m.model == model), None)
-        if selected is None:
-            raise CodexError("所选模型已不在 Codex 模型列表，请重新选择。")
-    effort = selected.effort_for(intent)
-    result = rpc.call("thread/start", thread_params(cwd, selected.model, instructions, effort))
-    thread_id = verified_thread(result, selected.model)
-    return CodexSession(rpc, models, thread_id, effort)
+    # Describe the work, leaving both model and effort to the user's Codex runtime.
+    hint = {
+        ReasoningIntent.PREFER_DIRECT: "Prefer a fast, direct answer with minimal or no reasoning when suitable.",
+        ReasoningIntent.PREFER_LOW: "Prefer low reasoning effort when suitable.",
+    }.get(intent)
+    if hint:
+        instructions = f"{instructions}\n\n{hint}".strip()
+    result = rpc.call("thread/start", thread_params(cwd, instructions))
+    thread_id = verified_thread(result)
+    effort = result.get("reasoningEffort")
+    return CodexSession(rpc, thread_id, result["model"], effort if isinstance(effort, str) else None)
 
 
 def _connect(process: ServerProcess, executable: str, *, timeout: float, cancelled: EventState) -> CodexRpc:
@@ -106,7 +106,6 @@ def _connect(process: ServerProcess, executable: str, *, timeout: float, cancell
 def _start(
     process: ServerProcess,
     cwd: str,
-    model: str | None,
     instructions: str,
     intent: ReasoningIntent,
     *,
@@ -114,13 +113,13 @@ def _start(
     cancelled: EventState,
 ) -> CodexSession:
     if process.rpc is not None:
-        return _prepare(process.rpc, cwd, model, instructions, intent)
+        return _prepare(process.rpc, cwd, instructions, intent)
 
     candidates = cli_candidates()
     for index, executable in enumerate(candidates):
         try:
             rpc = _connect(process, executable, timeout=timeout, cancelled=cancelled)
-            return _prepare(rpc, cwd, model, instructions, intent)
+            return _prepare(rpc, cwd, instructions, intent)
         except (IncompatibleServer, CodexRpcError, TimeoutError) as exc:
             # Fallback is confined to startup. Never replay a turn or retry a service error.
             incompatible = isinstance(exc, (IncompatibleServer, UnsupportedRpc))
@@ -148,7 +147,6 @@ def open_session(
     *,
     cancelled: EventState,
     timeout: float,
-    model: str | None = None,
     instructions: str = "",
     intent: ReasoningIntent = ReasoningIntent.INHERIT,
     pool: CodexProcessPool | None = None,
@@ -156,7 +154,7 @@ def open_session(
     """Borrow one connection but always start a new isolated thread and working directory."""
     lease = closing(ServerProcess()) if pool is None else pool.borrow(timeout=timeout, cancelled=cancelled)
     with lease as process, TemporaryDirectory(prefix="tb-codex-input-") as cwd:
-        session = _start(process, cwd, model, instructions, intent, timeout=timeout, cancelled=cancelled)
+        session = _start(process, cwd, instructions, intent, timeout=timeout, cancelled=cancelled)
         if session.thread_id in process.thread_ids:
             raise CodexError("Codex 返回了已使用的线程，已停止本次请求。")
         process.thread_ids.add(session.thread_id)
@@ -168,4 +166,4 @@ def open_session(
 def list_models(*, cancelled: Event | None = None) -> tuple[CodexModel, ...]:
     """Verify the same isolation as a real request, without starting inference."""
     with open_session(cancelled=cancelled or Event(), timeout=30) as session:
-        return session.models
+        return _read_models(session.rpc)

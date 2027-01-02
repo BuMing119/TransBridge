@@ -83,11 +83,15 @@ def build_single_task_view(
 
 
 def refresh_service_summary(view: object, config: object) -> None:
-    provider = {"anthropic": "Anthropic", "codex": "Codex (ChatGPT)"}.get(config.provider, "OpenAI 兼容")
-    model = config.model.strip()
-    ready = bool(model and (config.provider == "codex" or config.api_key.strip()))
-    state = "已配置" if ready else "未配置完整"
-    text = f"AI 服务：{provider} · {model or '未配置模型'} · {state}"
+    if config.provider == "codex":
+        text = "本次任务 · Codex 自行选择模型 · 使用 ChatGPT 额度"
+        ready = True
+    else:
+        provider = "Anthropic" if config.provider == "anthropic" else "OpenAI 兼容"
+        model = config.model.strip()
+        ready = bool(model and config.api_key.strip())
+        state = "已配置" if ready else "未配置完整"
+        text = f"AI 服务：{provider} · {model or '未配置模型'} · {state}"
     label = view.controls.service_summary_label
     label.set_full_text(text)
     label.setToolTip(text)

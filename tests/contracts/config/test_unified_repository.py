@@ -333,11 +333,11 @@ def test_retired_settings_are_ignored_and_preserved_on_save(tmp_path: Path) -> N
     config = LLMConfig.load_from_file(repository=repository, credential_store=store, environment={})
     assert not hasattr(config, "assistant_context_window")
     assert not hasattr(config, "guardrails_max_input_size")
-    config.workflow_codex_model = "saved-model"
+    assert not hasattr(config, "workflow_codex_model")
     config.save_to_file()
 
     snapshot = repository.load()
-    assert snapshot.value("llm", "workflow_codex_model") == "saved-model"
+    assert snapshot.value("llm", "workflow_codex_model") is None
     for section, values in legacy.items():
         for key, value in values.items():
             assert snapshot.value(section, key) == value
@@ -361,4 +361,11 @@ def test_gui_and_execution_config_share_revision_after_endpoint_change(tmp_path:
     execution = workflow_config(gui_config)
     assert gui_config.config_revision == execution.config_revision == expected.revision
     assert gui_config.model == "m1"
-    assert (execution.provider, execution.model, execution.base_url) == ("codex", "saved-model", "")
+    assert (execution.provider, execution.model, execution.base_url) == (
+        "openai_compatible",
+        "m1",
+        "https://example.test/v1",
+    )
+    assert repository.load().value("llm", "workflow_codex_model") == "saved-model"
+    gui_config.save_to_file()
+    assert repository.load().value("llm", "workflow_codex_model") is None

@@ -29,11 +29,9 @@ def installer(tmp_path, monkeypatch):
         archive.writestr("fomod/ModuleConfig.xml", "<config><moduleName>Options</moduleName></config>")
         archive.writestr("fomod/info.xml", "<fomod><Name>Armor</Name><Description>Open %s</Description></fomod>")
     config = LLMConfig(
-        provider="anthropic",
-        model="api-model",
+        provider="codex",
         base_url="https://api.example.invalid/v1",
         api_key="private",
-        workflow_codex_model="local-model",
         target_lang="ja_JP",
         term_priority=["dynamic"],
         enable_semantic_match=False,
@@ -43,16 +41,16 @@ def installer(tmp_path, monkeypatch):
     create = llm_client.create_llm_client
 
     def factory(settings):
-        assert settings.provider == "codex" and settings.model == "local-model"
+        assert settings.provider == "codex" and not settings.model
         assert not settings.api_key and not settings.base_url
         assert settings.target_lang == "zh_CN" and settings.max_concurrent == 2
         return create(settings)
 
     @contextmanager
     def open_session(**params):
-        assert params["intent"] == ReasoningIntent.PREFER_DIRECT and params["model"] == "local-model"
+        assert params["intent"] == ReasoningIntent.PREFER_DIRECT and "model" not in params
         assert "private" not in params["instructions"]
-        yield SimpleNamespace(effort="low", **params)
+        yield SimpleNamespace(model="agent-choice", effort=None, **params)
 
     monkeypatch.setattr(llm_client, "create_llm_client", factory)
     monkeypatch.setattr(client, "open_session", open_session)
@@ -80,8 +78,8 @@ def _reply(session, text, schema, callback):
 def test_archive_uses_one_frozen_workflow_for_plugin_and_xml(tmp_path, installer, monkeypatch):
     config, source, output = installer
     pipeline = FomodPipeline(llm_config=config, dictionary_base_dir=tmp_path / "tm")
-    assert config.api_key == "private" and config.model == "api-model" and config.max_concurrent == 100
-    config.workflow_codex_model = ""
+    assert config.api_key == "private" and not config.model and config.max_concurrent == 100
+    config.provider, config.model = "anthropic", "api-model"
     monkeypatch.setattr(client, "_turn", _reply)
     report = pipeline.run(source, output, target_lang="zh_CN").review
     assert report.status == "published" and [row.source for row in report.rows] == ["ai"] * 4
@@ -173,7 +171,7 @@ def test_installer_does_not_accept_ambiguous_result_envelopes(installer, monkeyp
 
 def test_api_selection_preserves_credentials_and_legacy_array_contract(installer, monkeypatch):
     config, source, output = installer
-    config.workflow_codex_model = ""
+    config.provider, config.model = "anthropic", "api-model"
     calls = []
 
     class Api:

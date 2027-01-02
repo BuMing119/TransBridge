@@ -1,10 +1,10 @@
-"""The original task summary follows the saved provider and keeps a continuation pinned."""
+"""Desktop drafts only use saved APIs. Historical Codex tasks retain their own execution context."""
 
 from __future__ import annotations
 
 from types import SimpleNamespace
 
-from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QWidget
+from PyQt6.QtWidgets import QApplication, QCheckBox, QComboBox, QDialog, QWidget
 import pytest
 
 from tests.ui.fixtures.theme import snapshot as _snapshot
@@ -14,7 +14,7 @@ from transbridge.application.translation.ai_execution_profile import ensure_work
 from transbridge.application.translation.custom_workflow_profile import CustomWorkflowProfile
 from transbridge.application.translation.task_config_snapshot import execution_signature, execution_snapshot
 from transbridge.config.ai_workflow_profiles import AiWorkflowProfileRepository
-from transbridge.config.llm import LLMConfig
+from transbridge.config.llm import LLMConfig, workflow_config
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 from transbridge.infra import codex_app_server
@@ -56,7 +56,7 @@ def make_window(app, monkeypatch, tmp_path):
     )
     workbench = SimpleNamespace(filtered_entries=lambda: tuple(collection), locate_entry=lambda _: None)
     windows, parents = [], []
-    monkeypatch.setattr(codex_app_server, "list_models", lambda **_: pytest.fail("Only settings may enumerate models"))
+    monkeypatch.setattr(codex_app_server, "list_models", lambda **_: pytest.fail("Tasks must not enumerate models"))
 
     def create(config=None, *, parent=None, profile=None, settings=None, show=True):
         config = config or LLMConfig()
@@ -79,24 +79,21 @@ def make_window(app, monkeypatch, tmp_path):
     wait_for(lambda: not get_api_worker_registry().busy)
 
 
-def test_saved_codex_without_key_uses_existing_read_only_summary(make_window):
+def test_desktop_has_no_agent_selector_or_implicit_codex_fallback(make_window):
     requested = []
-    window = make_window(LLMConfig(workflow_codex_model="selected"), settings=lambda: requested.append("settings"))
+    window = make_window(settings=lambda: requested.append("settings"))
     controls = window._view.controls
-    assert controls.start_btn.isEnabled()
+    wait_for(lambda: "API Key" in controls.preflight_label.full_text)
+    assert not controls.start_btn.isEnabled()
     label = controls.service_summary_label
-    assert "Codex (ChatGPT) · selected · 已配置" in label.full_text
+    assert "Codex" not in label.full_text
     assert label.isVisible() and controls.settings_btn.isVisible()
     assert not label.parentWidget().findChildren(QComboBox)
+    assert not label.parentWidget().findChildren(QCheckBox)
     assert not controls.provider_combo.isVisible() and not controls.model_edit.isVisible()
     controls.settings_btn.click()
     assert requested == ["settings"]
-    config = window._config_presenter.build()
-    assert (config.provider, config.model, config.max_concurrent) == ("codex", "selected", 2)
-    assert not config.api_key and not config.base_url
-    wait_for(lambda: "共享并发 2" in controls.estimate_lbl.text())
-    controls.concurrent_spin.setValue(1)
-    assert window._config_presenter.build().max_concurrent == 1
+    assert window._config_presenter.build().provider == "openai_compatible"
 
 
 def test_main_menu_save_refreshes_all_drafts_without_erasing_task_edits(make_window, monkeypatch):
@@ -116,7 +113,7 @@ def test_main_menu_save_refreshes_all_drafts_without_erasing_task_edits(make_win
     controls = first._view.controls
     controls.concurrent_spin.setValue(9)
     controls.tokens_spin.setValue(1550)
-    selections = iter(("saved-codex", "other-codex", ""))
+    selections = iter(("first-update", "second-update", "api-model"))
     monkeypatch.setattr(LLMConfig, "save_to_file", lambda self: None)
 
     class Dialog:
@@ -124,45 +121,44 @@ def test_main_menu_save_refreshes_all_drafts_without_erasing_task_edits(make_win
             self.draft = SettingsConfigDraft(llm_config, on_llm_saved=on_llm_saved)
 
         def exec(self):
-            self.draft.llm.workflow_codex_model = next(selections)
+            self.draft.llm.model = next(selections)
             assert self.draft.save().saved
             return QDialog.DialogCode.Accepted
 
     monkeypatch.setattr("transbridge.ui.settings_dialog.SettingsDialog", Dialog)
     tools.show_ui_settings("ai_service")
-    for window in (first, second):
-        draft = window._config_presenter.build()
-        assert (draft.provider, draft.model, draft.max_concurrent) == ("codex", "saved-codex", 2)
-        assert not draft.api_key and not draft.base_url
-        assert "private" not in str(execution_snapshot(draft))
-        label = window._view.controls.service_summary_label
-        assert "Codex (ChatGPT) · saved-codex" in label.full_text
-        assert "private" not in label.toolTip() and "api-model" not in label.full_text
-    wait_for(lambda: "共享并发 2" in controls.estimate_lbl.text())
+    draft = first._config_presenter.build()
+    assert (draft.provider, draft.model, draft.max_concurrent) == ("anthropic", "first-update", 9)
+    assert draft.api_key == "private" and draft.base_url == "https://test.invalid"
+    assert "private" not in str(execution_snapshot(draft))
+    wait_for(lambda: "first-update" in controls.service_summary_label.full_text)
+    assert "private" not in controls.service_summary_label.toolTip()
+    assert second._config_presenter.build().model == "first-update"
     assert controls.concurrent_spin.value() == 9
     assert first._config_presenter.build().max_tokens_per_batch == 1550
 
     controls.settings_btn.click()
-    modes = second._view.controls
-    for mode in (modes.mode_translate, modes.mode_mixed, modes.mode_custom, modes.mode_polish):
+    other = second._view.controls
+    for mode in (other.mode_mixed, other.mode_custom, other.mode_translate):
         mode.click()
         draft = second._config_presenter.build()
-        assert (draft.provider, draft.model) == ("codex", "other-codex")
-        assert not draft.api_key and not draft.base_url
+        assert (draft.provider, draft.model) == ("anthropic", "second-update")
+        assert draft.api_key == "private"
+    assert first._config_presenter.build().model == "second-update"
     controls.settings_btn.click()
     wait_for(controls.start_btn.isEnabled)
     api = first._config_presenter.build()
     assert (api.provider, api.model, api.api_key) == ("anthropic", "api-model", "private")
     assert api.base_url == "https://test.invalid" and api.max_concurrent == 9
     assert "Anthropic · api-model" in controls.service_summary_label.full_text
-    assert not settings.workflow_codex_model and settings.max_concurrent == 100
+    assert settings.model == "api-model" and settings.max_concurrent == 100
     bench.close()
 
 
 def test_unsaved_or_failed_settings_do_not_change_service(make_window, monkeypatch):
     window = make_window(LLMConfig(model="api", api_key="private"))
     draft = SettingsConfigDraft(LLMConfig(), on_llm_saved=window.refresh_service)
-    draft.llm.workflow_codex_model = "new-model"
+    draft.llm.model = "new-model"
     assert window._config_presenter.build().provider == "openai_compatible"
 
     def fail_save(self):
@@ -178,7 +174,7 @@ def test_refresh_failure_does_not_report_persistence_failure(monkeypatch, caplog
         raise RuntimeError("test refresh failure")
 
     monkeypatch.setattr(LLMConfig, "save_to_file", lambda self: None)
-    draft = SettingsConfigDraft(LLMConfig(workflow_codex_model="saved"), on_llm_saved=fail_refresh)
+    draft = SettingsConfigDraft(LLMConfig(model="saved", api_key="private"), on_llm_saved=fail_refresh)
     assert draft.save().saved
     assert "AI settings saved but open task drafts could not refresh" in caplog.text
 
@@ -187,7 +183,7 @@ def test_refresh_failure_does_not_report_persistence_failure(monkeypatch, caplog
 def test_service_refresh_waits_for_launch_to_return_to_draft(make_window, monkeypatch, fail):
     bench = QWidget()
     window = make_window(LLMConfig(model="api", api_key="private"), parent=bench)
-    config = LLMConfig(workflow_codex_model="new-model")
+    config = LLMConfig(model="new-model", api_key="private")
     launch = register_launch(window)
     WorkbenchWidget.refresh_ai_drafts(bench, config)
     assert window._config_presenter.build().provider == "openai_compatible"
@@ -205,31 +201,25 @@ def test_service_refresh_waits_for_launch_to_return_to_draft(make_window, monkey
 
 
 @pytest.mark.parametrize("base_mode", ["translate", "polish", "mixed"])
-def test_custom_workflow_uses_saved_codex_choice_and_keeps_profile_limits(make_window, base_mode):
-    config = LLMConfig(workflow_codex_model="supports-none", model="api-model")
+def test_custom_workflow_keeps_profile_limits_and_api_service(make_window, base_mode):
+    config = LLMConfig(model="api-model")
     profile = CustomWorkflowProfile.from_config("Custom", base_mode, LLMConfig(max_concurrent=11))
     window = make_window(config, profile=profile)
     controls = window._view.controls
     controls.mode_custom.click()
-    wait_for(lambda: controls.start_btn.isEnabled())
     assert window._view_port.mode == base_mode
-    assert "supports-none" in controls.service_summary_label.full_text
     presenter = window._config_presenter
-    draft = presenter.build()
-    assert (draft.provider, draft.model, draft.max_concurrent) == ("codex", "supports-none", 2)
-    assert not draft.api_key and not draft.base_url and not draft.workflow_codex_model
     assert presenter.profile_config().max_concurrent == 11
     assert presenter.active_custom_profile.limits["max_concurrent"] == 11
-    window.refresh_service(LLMConfig(model="api-model"))
     wait_for(lambda: "API Key" in controls.preflight_label.full_text)
     assert not controls.start_btn.isEnabled()
     api = presenter.build()
-    assert (api.model, api.max_concurrent, api.workflow_codex_model) == ("api-model", 11, "")
-    assert config.workflow_codex_model == "supports-none"
+    assert (api.model, api.max_concurrent) == ("api-model", 11)
+    assert config.provider == "openai_compatible"
 
 
 def test_custom_task_continuation_keeps_captured_settings_without_applying_base_preset(make_window):
-    config = LLMConfig(workflow_codex_model="supports-none")
+    config = LLMConfig(api_key="private", model="api")
     profile = CustomWorkflowProfile.from_config("Custom", "polish", LLMConfig(pp_strategy="strict"))
     window = make_window(config, profile=profile)
     window._view.controls.mode_custom.click()
@@ -245,7 +235,7 @@ def test_custom_task_continuation_keeps_captured_settings_without_applying_base_
 
 
 def test_rules_only_polish_can_start_and_continue_without_codex_model(make_window):
-    config = LLMConfig(workflow_codex_model="   ", api_key="private", model="api")
+    config = LLMConfig()
     profiles = ensure_workflow_profiles(config)
     for mode in ("polish", "mixed"):
         profiles[mode].update(
@@ -258,11 +248,11 @@ def test_rules_only_polish_can_start_and_continue_without_codex_model(make_windo
     window = make_window(config)
     controls = window._view.controls
     controls.mode_mixed.click()
-    wait_for(lambda: "Codex 模型" in controls.preflight_label.full_text)
+    wait_for(lambda: "API Key" in controls.preflight_label.full_text)
     assert not controls.start_btn.isEnabled()
     controls.mode_polish.click()
     wait_for(controls.start_btn.isEnabled)
-    draft = window._config_presenter.build()
+    draft = workflow_config(window._config_presenter.build(), agent="codex")
     assert (draft.provider, draft.model) == ("codex", "")
     snapshot = execution_snapshot(draft)
     reopened = make_window(config, show=False)
@@ -276,17 +266,17 @@ def test_rules_only_polish_can_start_and_continue_without_codex_model(make_windo
 
 
 def test_continue_api_task_uses_original_api_model_and_keeps_current_key(make_window):
-    window = make_window(LLMConfig(api_key="current", model="api", workflow_codex_model="selected"))
+    window = make_window(LLMConfig(api_key="current", model="api"))
     controls = window._view.controls
     controls.mode_polish.click()
     presenter = window._config_presenter
     saved = presenter.profile_config()
     saved.api_key, saved.model = "previous", "original-api-model"
     restored = presenter.restore_task_config(execution_snapshot(saved), "polish")
-    window.refresh_service(LLMConfig(workflow_codex_model="later-model"))
+    window.refresh_service(LLMConfig(model="later-model", api_key="private"))
     assert "OpenAI 兼容 · original-api-model" in controls.service_summary_label.full_text
     for config in (restored, presenter.build()):
-        assert (config.model, config.api_key, config.workflow_codex_model) == ("original-api-model", "current", "")
+        assert (config.model, config.api_key) == ("original-api-model", "current")
         assert execution_signature(config) == execution_signature(saved)
 
 
@@ -315,12 +305,12 @@ def test_run_identity_ignores_saved_workflow_default_but_keeps_effective_model()
 
 
 @pytest.mark.parametrize("mode", ["translate", "polish", "mixed"])
-def test_continue_pins_original_codex_model_without_rewriting_api_controls(make_window, mode):
-    window = make_window(LLMConfig(api_key="private", model="api-model", workflow_codex_model="new-model"), show=False)
+def test_continue_codex_uses_agent_defaults_without_rewriting_api_controls(make_window, mode):
+    window = make_window(LLMConfig(api_key="private", model="api-model"), show=False)
     getattr(window._view.controls, f"mode_{mode}").click()
     presenter = window._config_presenter
     config = presenter.build()
-    config.provider, config.model, config.api_key, config.base_url = "codex", "saved-model", "", ""
+    config.provider, config.model, config.api_key, config.base_url = "codex", "", "", ""
     config.max_concurrent = 2
     snapshot = execution_snapshot(config)
     restored = presenter.restore_task_config(snapshot, mode)
@@ -328,19 +318,22 @@ def test_continue_pins_original_codex_model_without_rewriting_api_controls(make_
     draft = presenter.build()
     assert execution_snapshot(draft) == snapshot
     assert execution_signature(draft) == execution_signature(config)
-    assert draft.model == "saved-model" and not draft.api_key and not draft.base_url and not restored.api_key
+    assert draft.model == "" and not draft.api_key and not draft.base_url and not restored.api_key
     assert window._view.controls.model_edit.text() == "api-model"
     assert window._view.controls.apikey_edit.text() == "private"
-    window.refresh_service(LLMConfig(workflow_codex_model="later-model"))
-    assert "Codex (ChatGPT) · saved-model" in window._view.controls.service_summary_label.full_text
-    with pytest.raises(ValueError, match="Codex"):
-        presenter.restore_task_config({**snapshot, "model": ""}, mode)
+    window.refresh_service(LLMConfig(model="later-model", api_key="private"))
+    assert "Codex 自行选择模型" in window._view.controls.service_summary_label.full_text
+    # Old records keep their identity only for the existing continuation check.
+    old = {**snapshot, "provider": "codex", "model": "historical-model"}
+    legacy = presenter.restore_task_config(old, mode)
+    assert execution_signature(legacy) == execution_signature(old)
+    assert presenter.build().model == "historical-model"  # For the original task signature only.
 
 
 @pytest.mark.parametrize("scheme", [ThemeScheme.LIGHT, ThemeScheme.DARK])
 def test_long_model_elides_without_displacing_settings_at_large_text(layout_app, make_window, scheme):
     model = "test-" + "long-name-" * 24
-    window = make_window(LLMConfig(workflow_codex_model=model))
+    window = make_window(LLMConfig(model=model, api_key="private"))
     apply_layout_font(window, _snapshot(scheme, 1), 14)
     window.resize(720, 560)
     settle_layout(layout_app)

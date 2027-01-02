@@ -522,7 +522,6 @@ def test_service_page_keeps_translation_providers_without_retired_controls(qapp,
     assert {page.provider_combo.itemData(i) for i in range(page.provider_combo.count())} == {
         "openai_compatible",
         "anthropic",
-        "codex",
     }
     for widget in [*page.findChildren(QLabel), *page.findChildren(QPushButton)]:
         assert "助手" not in widget.text()

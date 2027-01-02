@@ -140,7 +140,7 @@ class _Run:
 
     def start(self):
         self.keys = (next(iter(self.app.collection)).identity,)
-        started = self.call("start", scope="selection")
+        started = self.call("start", agent="codex", scope="selection")
         assert self.entered.wait(5)
         return started["task_id"], started["result_id"]
 
@@ -154,7 +154,7 @@ class _Run:
 @pytest.fixture
 def desktop(project, monkeypatch, tmp_path):
     TaskManager.reset()
-    config = LLMConfig(workflow_codex_model="test-model", retrieval_enabled=False)
+    config = LLMConfig(retrieval_enabled=False)
     monkeypatch.setattr(LLMConfig, "load_from_file", lambda: config)
     run = _Run(project, TaskStore(tmp_path / "task-storage"))
     yield run
@@ -182,6 +182,8 @@ def test_pause_reconnect_and_resume_own_job_preserves_concurrent_manual_edit(des
     record = store.load(result_id)
     assert record["origin"] == record["entrypoint"] == record["owner_id"] == "workbench"
     assert record["session_id"] == desktop.request.session_id
+    assert record["execution_config"]["provider"] == "codex"
+    assert not record["execution_config"]["model"]
     assert record["conflict_policy"] == "keep_current"
     assert desktop.calls[0][1] == desktop.request and desktop.calls[0][2]["config"].provider == "codex"
     assert desktop.call("merge_history", result_id=result_id, kind="conflicts")["total"] > 0
@@ -258,7 +260,7 @@ def test_missing_original_is_rejected_before_task_or_model_start(desktop):
     desktop.app.collection = desktop.app.active_slot.collection = TranslationEntryCollection([missing])
     desktop.keys = (missing.identity,)
     with pytest.raises(TaskError) as rejected:
-        desktop.call("start", scope="selection")
+        desktop.call("start", agent="codex", scope="selection")
     assert rejected.value.code == "SOURCE_INPUT_REQUIRED"
     assert not desktop.calls
     assert not TaskManager().list_active()
@@ -267,7 +269,7 @@ def test_missing_original_is_rejected_before_task_or_model_start(desktop):
 def test_empty_selection_never_expands_to_all_rows(desktop):
     desktop.keys = ()
     with pytest.raises(TaskError):
-        desktop.call("start", scope="selection")
+        desktop.call("start", agent="codex", scope="selection")
     assert not desktop.calls
 
 
@@ -280,7 +282,7 @@ def test_cancel_before_worker_admission_does_not_leave_phantom_preparing_record(
         return start_thread(identifier, target)
 
     monkeypatch.setattr(manager, "start_thread", cancel_first)
-    started = desktop.call("start", scope="source")
+    started = desktop.call("start", agent="codex", scope="source")
     assert desktop.finish(started["task_id"])["status"] == "cancelled"
     assert not desktop.calls
     assert desktop.call("history")["rows"] == []

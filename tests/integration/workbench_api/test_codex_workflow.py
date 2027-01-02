@@ -140,7 +140,7 @@ def _window(tmp_path, monkeypatch, app, *, shared_store=None):
 
 
 def _offline_provider(monkeypatch, *, before_reply=None):
-    config = LLMConfig(workflow_codex_model="offline", retrieval_enabled=False, enable_post_process=False)
+    config = LLMConfig(retrieval_enabled=False, enable_post_process=False)
     store_profile_settings(config, "translate")
     config.enable_post_process = True
     config.pp_enable_polish = config.pp_enable_arbitration = False
@@ -149,7 +149,6 @@ def _offline_provider(monkeypatch, *, before_reply=None):
     calls = []
 
     def run(self, messages, max_tokens, chunk_callback, intent):
-        assert self.model == "offline"
         clean, schema = extract_structured_output_directive(messages)
         content = clean[-1]["content"]
         calls.append((schema.name, content))
@@ -216,8 +215,8 @@ def _finish(client, started, *, timeout=10):
 
 def _translate(client):
     assert _action(client, "dictionary.apply").applied == 1
-    assert _action(client, "translation.config").model == "offline"
-    filters = {"mode": "translate", "stages": [0], "categories": ["对话"]}
+    assert _action(client, "translation.config").provider == "openai_compatible"
+    filters = {"agent": "codex", "mode": "translate", "stages": [0], "categories": ["对话"]}
     scope = _action(client, "translation.preview", **filters)
     assert (scope.total, scope.matched) == (3, 1)
     return _action(client, "translation.start", **filters)
@@ -229,7 +228,7 @@ def _review(client, started, expected):
         values = {row.original: row.translation for row in rows}
     assert values["Hello, traveler."] == "旅行者，你好。"
     assert values["Archivist"] == "" and values[expected].startswith("请关")
-    return _action(client, "translation.start", mode="polish", strategy="strict", categories=["对话"])
+    return _action(client, "translation.start", agent="codex", mode="polish", strategy="strict", categories=["对话"])
 
 
 def _show_issues(client, started, expected):
@@ -272,13 +271,9 @@ def _seed_memory(context):
     os.getenv("TRANSBRIDGE_CODEX_WORKBENCH_SMOKE") != "1", reason="Uses local Codex allowance on synthetic text"
 )
 def test_live_codex_translation_from_the_desktop_sdk(desktop, monkeypatch):
-    from transbridge.infra.codex_app_server import list_models
 
     app, window, transport = desktop
-    models = list_models()
-    model = next((item for item in models if item.is_default), models[0])
     config = LLMConfig(
-        workflow_codex_model=model.model,
         retrieval_enabled=False,
         enable_post_process=False,
         max_concurrent=1,
@@ -289,7 +284,7 @@ def test_live_codex_translation_from_the_desktop_sdk(desktop, monkeypatch):
     _seed_memory(window.context)
     script = _scripts(app, transport)
     assert script(_action, "dictionary.apply").applied == 1
-    started = script(_action, "translation.start", stages=[0], categories=["对话"])
+    started = script(_action, "translation.start", agent="codex", stages=[0], categories=["对话"])
     assert started.entry_count == 1
 
     def wait():
@@ -301,7 +296,7 @@ def test_live_codex_translation_from_the_desktop_sdk(desktop, monkeypatch):
     (translated,) = result.rows
     assert translated.original.startswith("Open") and translated.text and translated.applied
     assert window.context.collection.get(translated.identity).translation == translated.text
-    print(f"TransBridge -> Codex {model.model}: {translated.original} -> {translated.text}")
+    print(f"TransBridge -> Codex: {translated.original} -> {translated.text}")
 
 
 def test_main_window_dictionary_translate_strict_and_show_issues(desktop, monkeypatch):
@@ -410,7 +405,9 @@ def test_two_windows_share_task_services_but_cannot_read_merge_or_cancel_each_ot
                 one(_action, "translation.merge", result_id=other.result_id)
             assert one(_action, "translation.history", ended_only=True).total == 0
             assert not any(row.translation for row in first.context.collection if row.original.startswith("Open"))
-            review = two(_action, "translation.start", mode="polish", strategy="strict", categories=["对话"])
+            review = two(
+                _action, "translation.start", agent="codex", mode="polish", strategy="strict", categories=["对话"]
+            )
             _wait_until(app, reviewing.is_set)
             assert set(TaskManager().list_active()) == {active.task_id, review.task_id}
             second.workbench_bridge.close()

@@ -43,4 +43,4 @@ def translation_config(mode, args):
             config.pp_strategy = args["strategy"]
         if "intensity" in args:
             config.pp_polish_level = POLISH_LEVELS[args["intensity"]]
-    return workflow_config(config)
+    return workflow_config(config, agent=args.get("agent"))

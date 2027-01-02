@@ -52,7 +52,7 @@ class _AnswerLog:
             params = visible_request({
                 "model": model,
                 "messages": messages,
-                "reasoning_effort": effort,
+                **({"reasoning_effort": effort} if effort else {}),
                 "max_tokens": max_tokens,
             })
             if self.group.enabled:
@@ -97,7 +97,7 @@ def codex_workflow_log(
     callback: Callable[[str], None] | None,
     *,
     model: str,
-    effort: str,
+    effort: str | None,
 ) -> Iterator[Callable[[str], None]]:
     """Observe the final-answer stream independently of business callback buffering."""
     channel = current_workflow_channel()

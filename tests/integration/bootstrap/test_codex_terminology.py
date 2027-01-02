@@ -35,9 +35,10 @@ workflow = llm_build.workflow
 def turns(monkeypatch):
     calls = []
 
-    def open_session(*, model, intent, **kwargs):
+    def open_session(*, intent, **kwargs):
+        assert "model" not in kwargs
         assert intent is ReasoningIntent.PREFER_DIRECT
-        return nullcontext(SimpleNamespace(model=model, effort="low"))
+        return nullcontext(SimpleNamespace(model="synthetic", effort=None))
 
     def turn(session, text, schema, callback):
         calls.append((session.model, schema))
@@ -62,10 +63,10 @@ def turns(monkeypatch):
     return calls
 
 
-def test_extraction_reuses_matching_model_cache_but_rejudges_each_build(workflow, turns):
+def test_extraction_reuses_matching_settings_but_rejudges_each_build(workflow, turns):
     harness, inputs, config, _ = workflow
     inputs._client_factory = None
-    config.workflow_codex_model = "synthetic"
+    config.provider = "codex"
     config.api_key = config.model = config.base_url = ""
     harness.parser.entries["source-a"] += (
         _entry("source-a", "name", "Cyrodilic", "西罗帝尔"),
@@ -83,15 +84,16 @@ def test_extraction_reuses_matching_model_cache_but_rejudges_each_build(workflow
         ("synthetic", JUDGMENT_SCHEMA),
         ("synthetic", JUDGMENT_SCHEMA),
     ]
-    config.workflow_codex_model = "second"
+    config.max_tokens_per_batch += 10
     llm_build.build(harness, inputs)
-    assert turns[3:] == [("second", PROJECT_TERMINOLOGY_SCHEMA), ("second", JUDGMENT_SCHEMA)]
+    assert len(turns) == 5
+    assert turns[-2:] == [("synthetic", PROJECT_TERMINOLOGY_SCHEMA), ("synthetic", JUDGMENT_SCHEMA)]
 
 
 def test_failed_codex_extraction_is_partial_without_api_fallback(workflow, turns, monkeypatch):
     harness, inputs, config, _ = workflow
     inputs._client_factory = None
-    config.workflow_codex_model = "synthetic"
+    config.provider, config.model = "codex", ""
 
     def unavailable(**kwargs):
         raise RuntimeError("no ChatGPT account")
@@ -106,15 +108,15 @@ def test_failed_codex_extraction_is_partial_without_api_fallback(workflow, turns
 
 
 @pytest.mark.parametrize(("configured", "limit"), [(1, 1), (100, 2)])
-def test_judgment_inherits_captured_model_and_concurrency(workflow, turns, monkeypatch, configured, limit):
+def test_judgment_inherits_captured_agent_and_concurrency(workflow, turns, monkeypatch, configured, limit):
     harness, inputs, config, _ = workflow
     inputs._client_factory = None
-    config.workflow_codex_model = "synthetic"
+    config.provider, config.model = "codex", ""
     config.max_concurrent = configured
     captured = inputs.capture_build_input(harness.context, config={"llm_enabled": True}).value
-    config.workflow_codex_model = ""
+    config.provider = "anthropic"
     prepared = captured.extraction
-    assert prepared.display_label == "codex / synthetic"
+    assert "codex" in prepared.display_label
     assert prepared.identity["settings"]["base_url"] == ""
     assert config.api_key and config.base_url and config.max_concurrent == configured
     limits = []
@@ -134,10 +136,10 @@ def test_judgment_inherits_captured_model_and_concurrency(workflow, turns, monke
     assert all(item.canonical_translation == "西罗帝尔" for item in result)
 
 
-def test_alignment_without_api_key_or_endpoint_uses_frozen_codex_model(turns):
-    config = LLMConfig(workflow_codex_model="synthetic", base_url="", max_tokens_per_batch=10000)
+def test_alignment_without_api_key_or_endpoint_uses_codex_defaults(turns):
+    config = LLMConfig(provider="codex", base_url="", max_tokens_per_batch=10000)
     prepared = prepare_alignment(config_loader=lambda: config)
-    config.workflow_codex_model = ""
+    config.provider = "anthropic"
     assert not turns
     with prepared.open() as service:
         (decision,) = service.resolve_many((_request(),))
@@ -145,13 +147,12 @@ def test_alignment_without_api_key_or_endpoint_uses_frozen_codex_model(turns):
     assert turns == [("synthetic", ALIGNMENT_SCHEMA)]
 
 
-def test_codex_still_requires_model_before_capture_or_alignment(workflow, turns):
+def test_api_still_requires_model_before_capture_or_alignment(workflow, turns):
     harness, inputs, config, _ = workflow
-    config.provider, config.model = "codex", " "
+    config.provider, config.model = "anthropic", " "
     result = inputs.capture_build_input(harness.context, config={"llm_enabled": True})
     assert result.outcome is OperationOutcome.FAILED
-    assert "Codex" in result.diagnostics[0].message
-    with pytest.raises(ValueError, match="Codex"):
+    with pytest.raises(ValueError, match="模型"):
         prepare_alignment(config_loader=lambda: config)
     assert not turns
 
@@ -160,7 +161,7 @@ def test_codex_still_requires_model_before_capture_or_alignment(workflow, turns)
 def test_cancellation_reaches_active_codex_requests_and_discards_late_results(workflow, turns, monkeypatch, stage):
     harness, inputs, config, _ = workflow
     inputs._client_factory = None
-    config.workflow_codex_model = "synthetic"
+    config.provider, config.model = "codex", ""
     config.max_tokens_per_batch = 10000
     token = QueryCancellation()
     entered, interrupted = Event(), Event()

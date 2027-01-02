@@ -7,8 +7,6 @@ from collections.abc import Callable
 from PyQt6.QtCore import QObject, QSignalBlocker, Qt
 from PyQt6.QtWidgets import QListWidgetItem
 
-from transbridge.config.llm import workflow_config
-
 from ..config_dialogs import render_paratranz_source
 from .translator_view import AITranslatorView, AITranslatorViewCallbacks
 
@@ -45,7 +43,7 @@ class WindowConfigView:
             h.baseurl_edit.setText(cfg.base_url)
         del blockers
         self._callbacks.on_provider_changed()
-        self._view.refresh_service_summary(workflow_config(cfg, allow_incomplete=True))
+        self._view.refresh_service_summary(cfg)
 
     def _render_config(self, cfg: object) -> None:
         h = self._view.controls
