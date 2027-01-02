@@ -9,7 +9,7 @@
 
 AI 翻译的大多数请求不需要模型展开高强度推理；全局修改 LLM 配置却会同时改变智能助手的行为。不同 OpenAI 兼容服务还可能分别使用 `reasoning_effort`、`thinking.type` 或 `enable_thinking`，普通模型名称列表不能证明控制能力。Anthropic 早期集成曾依赖默认不启用扩展思考，但新模型可默认或强制启用 thinking，省略参数不再证明直接回答。官方 Models API 的显式能力字段可作为受信端点的证据；兼容网关需要协议验证。
 
-本项目只兼容既有的 OpenAI-compatible 与 Anthropic 两种协议，不维护供应商或模型能力表。探测不得持久化 API Key、提示词、响应正文或思考内容，也不得破坏 ADR-028 规定的标准校对“每批恰好一次业务 LLM 调用”。
+本文的 HTTP 探测与缓存适用于 OpenAI-compatible 与 Anthropic 两种协议，不维护供应商或模型能力表。探测不得持久化 API Key、提示词、响应正文或思考内容，也不得破坏 ADR-028 规定的标准校对“每批恰好一次业务 LLM 调用”。[ADR-062](062-codex-app-server.md) 使用相同的请求意图，能力由已登录的 Codex 模型目录提供。仅 Codex 的直接回答在缺少 `none` 时选择支持的最低已知档位。下文 HTTP 探测与回退规则不变。
 
 ## 决策
 

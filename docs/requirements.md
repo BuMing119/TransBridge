@@ -131,13 +131,16 @@ TransBridge 是一款面向 SSE (Skyrim Special Edition) Mod 翻译工作者的�
 
 **FR5.3 向量语义检索**: 系统 SHALL 支持基于 FAISS 的向量语义术语检索（可选），提供两阶段召回（精确匹配 + 语义检索）。
 
-**FR5.4 LLM 客户端抽象**: 系统 SHALL 支持 OpenAI 兼容 API 和 Anthropic API，具备流式输出和连接取消能力。
+**FR5.4 LLM 客户端抽象**: 系统 SHALL 保留 OpenAI 兼容 API 和 Anthropic API，并为现有文本工作流提供可选的 Codex App Server，具备流式输出和请求取消能力。
+
+  - **FR5.4.1 Codex 文本推理** — *2027-01-02 | 草稿，开发版已接入*。每次调用只接受 ChatGPT 登录，优先使用桌面版内置 CLI，缺失、启动失败或协议不兼容时才尝试独立 CLI。无法确认无工具临时线程、模型不可用或登录异常时停止该请求，禁止转用 API Key。同一客户端复用健康的 App Server 进程，每个批次、重试、抽取或后处理请求都使用新的无工具临时线程，不继承用户聊天和上一批正文。需要直接回答时优先关闭思考，无法关闭则使用模型支持的最低已知档位。保留 FR5.13 的任务调度及术语时序，Codex 任务的共用并发上限取配置值和 2 的较小者。见 [ADR-062](adr/062-codex-app-server.md)。
+  - **FR5.4.2 统一模型供应商** — *2027-01-02 | 草稿，开发版已接入*。AI 服务页 SHALL 在原「供应商」下拉框中并列提供 OpenAI 兼容、Anthropic 和 Codex (ChatGPT)。选择 Codex 时隐藏 API Key 与 Base URL，后台加载「默认模型」列表。旧配置保持原供应商，切回原 API 时保留密钥、地址、模型和并发设置。翻译、润色、校对、术语提取与对齐、冲突初判和 FOMOD 自动汉化使用这一选择。任务窗口只显示服务摘要并提供原统一设置入口。应用设置更新未启动的草稿，运行中和继续的任务沿用原供应商与模型。智能助手自身的工具对话、FR36 和向量检索各自保持原有边界。详见[供应商需求与验收](requirements/codex-app-server.md)。
 
 **FR5.5 断点续传**: 系统 SHALL 在翻译过程中保存进度断点，中断后可恢复，正常完成后自动清理。
 
-**FR5.6 暂停/停止控制**: 系统 SHALL 支持翻译过程中的暂停和停止操作，通过关闭 HTTP 连接立即中断。
+**FR5.6 暂停/停止控制**: 暂停 SHALL 阻止新请求，停止时中断在途请求。HTTP 客户端关闭连接，Codex 在已知轮次时尽力发送中断，回收对应子进程，其他任务的请求不受影响。
 
-**FR5.7 流式增量写回**: 系统 SHALL 在流式响应过程中实时解析并写回已完成的条目。
+**FR5.7 流式增量写回**: 系统 SHALL 增量解析并暂存已完成的条目，完整响应按 FR5.15 验证后再接纳，明确截断和异常重复沿用现有恢复规则。Codex 在原任务日志实时追加可确认的最终回答增量，无法判定消息阶段时等待完整回答。手动输出上限只延后业务回调，未经完整验证的日志片段不得用于提交。
 
 **FR5.8 批量翻译**: 系统 SHALL 支持跨多个插件的批量翻译，共享 in-flight 术语缓存。
 
@@ -203,7 +206,7 @@ TransBridge 是一款面向 SSE (Skyrim Special Edition) Mod 翻译工作者的�
 
   - **FR5.15.1 四入口一致覆盖**: 翻译、润色和混合入口 SHALL 使用同一套 Provider-neutral 结构化请求契约；具名自定义入口 SHALL 随其 `base_mode` 复用对应契约，不得形成独立的文本 JSON 回退路径。
   - **FR5.15.2 全流程结构化调用**: 正式翻译、翻译流程内的专有名词抽取、默认 proofread，以及 strict 后处理中的质量检测、修复、润色和裁决，只要模型响应由应用按 JSON 结构消费，就 SHALL 提交与该响应匹配的原生 JSON Schema，并对完整响应执行本地复验。连接检查和智能助手原生 function calling 不属于本条改造范围。
-  - **FR5.15.3 Provider 原生协议**: OpenAI-compatible 结构化请求 SHALL 通过 Responses API 提交 `text.format.type=json_schema`、命名 schema 与 schema 定义；Anthropic 请求 SHALL 提交 `output_config.format.type=json_schema`。Schema SHALL 使用两种协议共同支持的 JSON Schema 子集，根节点为 object，object 明确声明 `additionalProperties`，并对业务必需字段声明 `required`。
+  - **FR5.15.3 Provider 原生协议**: OpenAI-compatible 结构化请求 SHALL 通过 Responses API 提交 `text.format.type=json_schema`、命名 schema 与 schema 定义。Anthropic 请求 SHALL 提交 `output_config.format.type=json_schema`。Codex 请求 SHALL 通过 `turn/start.outputSchema` 提交同一业务 JSON Schema。根节点为 object，明确声明 `additionalProperties`，并对业务必需字段声明 `required`。
   - **FR5.15.4 领域语义仍由应用校验**: Provider 的语法和类型约束 SHALL NOT 替代应用对 entry key 完整性、未知或重复条目、空译文、受保护占位符、术语、裁决枚举及结果归属的验证。模型输出即使满足 JSON Schema，也只有通过现有领域校验后才能提交到翻译结果。Proofread 对可解析且可确定条目归属的响应 SHALL 逐条严格校验 Schema 与领域规则，保留通过的条目，仅恢复失败集合；未知条目不得按位置猜测归属，重复 key 仅拒绝对应条目，缺少 final_translation 或多余条目字段不得通过。重复 JSON 对象成员或无法解析、缺少 results 数组时才按整份结构异常恢复。Proofread 沿用受保护语法检查与有界恢复；最终仅存在语法差异且运行前译文非空时 SHALL 保留运行前译文、标为“有疑问”、计入成功并排除失败重试。取消、调用失败、空译文及其他校验失败不适用该降级规则。
   - **FR5.15.5 流式与运行护栏不回退**: 正式翻译 SHALL 保留流式增量展示、暂停、取消、并发预算、日志和缺项拆批恢复。限流、推理控制、prompt cache 和工作流日志包装器 SHALL 透明转发结构化输出契约；因缓存参数触发无缓存重试时 SHALL 保留相同 schema。
   - **FR5.15.6 明确失败语义**: Provider 拒绝 schema、模型拒答、输出因 token 上限截断、响应缺少结构化文本或本地解析/语义校验失败时，系统 SHALL 给出可诊断失败并沿用既有安全重试、拆批或保留原译文策略。Schema 诊断 SHALL 保留全部校验规则和字段位置，缺少译文优先于多余字段展示，普通错误消息不复制响应正文。Proofread 自动恢复及拆批请求 SHALL 按当前请求的 entry key 携带最近一轮可归属的校验反馈，包括缺字段、多余字段、类型、漏项、重复项或保护标记不一致；反馈使用有限长度的诊断数据，不复制整份旧响应、异常堆栈或网络错误。网络请求异常不得描述为模型校验失败；原校验标准和有界调用次数保持不变。完整响应若仅由单个 `json` 或无语言标签的 Markdown 代码块包裹，系统 MAY 去掉围栏后继续执行相同的 JSON Schema 与领域校验，并记录不含译文的恢复诊断；附带解释、多个代码块或不完整围栏 SHALL 失败。Proofread 的可归属条目按 FR5.15.4 分别判定，不得因同批其他条目校验失败而拒绝已通过条目；额外顶层字段记录诊断，不覆盖有效 results。生产 OpenAI-compatible 结构化请求 SHALL NOT 回退到 Chat Completions；OpenAI-compatible 或 Anthropic 客户端均 SHALL NOT 静默降级为仅靠提示词约束的文本 JSON 请求。
@@ -252,7 +255,7 @@ TransBridge 是一款面向 SSE (Skyrim Special Edition) Mod 翻译工作者的�
   - **FR5.16.39 浏览、比较与导出预算**: 在常规基准下，术语或冲突的搜索、筛选和排序 SHALL 在 500 毫秒内更新首屏，打开含 10 个版本的历史列表 SHALL 在 2 秒内可操作，比较两个 5 万术语版本 SHALL 在 5 秒内显示摘要并随后渐进加载明细。生成含 5 万术语和 5 千冲突组的 Excel 质量报告 SHALL 在 60 秒内完成，生成含 5 万项差异的更新日志 SHALL 在 30 秒内完成。超过单个导出格式容量时 SHALL 分卷、拆分工作表或给出可操作提示，不得静默截断。
   - **FR5.16.40 LLM 与外部依赖边界**: 外部 LLM 的排队和响应时间 SHALL 单独计量，不纳入 FR5.16.35 的本地构建时限；系统 SHALL 展示请求批次、已完成数量、等待时间、重试和预计剩余工作，并允许用户跳过 LLM 后用确定性候选继续。系统自身在相邻批次间的调度开销 SHALL 不造成可感知停顿，也不得以无限重试延长任务。
   - **FR5.16.41 发布验证与运行时解耦**: 性能基准、内存稳定性、迁移演练、崩溃恢复和报告容量等发布候选证据 SHALL 只用于 CI 与发行决策，不得由桌面应用启动时读取，也不得阻止用户创建、更新、调整、发布、比较、恢复或导出术语库。运行时只可依据当前操作真实需要的工程、Variant、来源可读性、存储可写性、构建完整性/新鲜度、草稿身份和并发修订等业务条件禁用操作；内部发布检查标识不得出现在普通用户界面。
-  - **FR5.16.42 LLM 冲突初判**: 名称字段按规则收集，正文可由 LLM 抽取；LLM 模式在抽取之后对同一术语的整组候选和上下文判断正常表达差异、真实冲突或不确定。整组不按本地 token 合批上限拆开或直接放弃，不代表绕过模型实际上下文限制；不同组并发上限 50，复用现有请求预算、限流与批次执行器。无法确定或请求失败保留人工处理。正常差异可自动归并，无差异项默认采用；人工决定优先，不能用判断直接改写原词条译文或构造多义术语库。复用抽取缓存仍执行此阶段。
+  - **FR5.16.42 LLM 冲突初判**: 名称字段按规则收集，正文可由 LLM 抽取。LLM 模式在抽取之后对同一术语的整组候选和上下文判断正常表达差异、真实冲突或不确定。整组不按本地 token 合批上限拆开或直接放弃，不代表绕过模型实际上下文限制。不同组的 API 并发上限为 50，Codex 沿用 FR5.4.1 的任务上限，复用现有请求预算、限流与批次执行器。无法确定或请求失败保留人工处理。正常差异可自动归并，无差异项默认采用。人工决定优先，不能用判断直接改写原词条译文或构造多义术语库。复用抽取缓存仍执行此阶段。
   - **FR5.16.43 项目提取缓存清理**: 工作台 SHALL 提供清理当前项目提取缓存入口，作用于该项目各翻译版本共用的 extraction 缓存。不得删除草稿、人工决定、构建记录、已发布术语、解析缓存或其他项目缓存；后台执行、显示清理数量/空结果/失败，当前窗口有术语任务时不清理。
   - **FR5.16.44 冲突审核与排除**: 查看编辑属于独立窗口；提取后存在待处理冲突时打开独立审核界面，默认只要求处理差异。主从界面保留进度、候选次数及完整证据，不默认替用户选译名。排除此术语 SHALL 直接保存忽略决定并在成功后前进，不要求先选译名；失败保留当前项，复用既有撤销。排除不删除原文或缓存；应用草稿后才影响有效术语。
   - **FR5.16.45 冲突工作簿与完整术语导出**: 冲突导出 SHALL 提供一个含冲突主表、少数译名证据、全部证据工作表的 xlsx；候选译名含去重词条次数，少数项保留完整原文译文与来源。单独 CSV/JSON 导出保持可用，但 CSV 不承载多工作表。完整有效术语另有独立导出入口，不受当前分页或搜索限制；不能把冲突表冒充术语库。
@@ -599,7 +602,7 @@ TransBridge 是一款面向 SSE (Skyrim Special Edition) Mod 翻译工作者的�
   - **FR7.15.1 安全护栏修复**: ReAct 模式 SHALL 通过 `execute_with_guardrails()` 执行工具，而非绕过中间件链直接调用 `spec.execute()`。ExecutionEngine SHALL 使用传入的 `middlewares` 参数构建护栏链，而非忽略用户配置。用户上传文件内容 SHALL NOT 直接拼接到系统提示词中。
   - **FR7.15.2 异步通知**: TaskManager SHALL 添加 `task_completed` / `task_failed` pyqtSignal，异步翻译/润色任务完成后自动通知 LLM 结果。
   - **FR7.15.3 安全加固**: MCP stdio 通道 SHALL 支持可选 token 认证。v1 工具 SHALL 添加路径校验。输入校验正则 SHALL 放宽以允许游戏标记语言中的合法 HTML 标签。
-  - **FR7.15.4 配置完整性**: `get_translation_config` SHALL 返回真实的后处理/术语配置。`start_translation` SHALL 检查 API Key/术语数据库等前置条件。`ToolResult.fail()` SHALL 支持 `error_category`/`error_code`/`recovery_action` 字段。
+  - **FR7.15.4 配置完整性**: `get_translation_config` SHALL 返回实际工作流模型、是否需要 API Key 和后处理、术语配置。`start_translation` SHALL 按所选服务检查模型、API 凭据及术语等前置条件。Codex 任务无需 API Key。`ToolResult.fail()` SHALL 支持 `error_category`/`error_code`/`recovery_action` 字段。
   - **FR7.15.5 线程与资源**: 面板关闭时 SHALL 清理运行中的 worker/engine。固定轮次裁剪要求已废除；ConversationManager SHALL 保留完整消息和工具结果，模型输入由请求上下文预算及摘要压缩管理。系统 SHALL 实现 Token 预算和截断机制。
   - **FR7.15.6 代码清理**: `context_builder.py` SHALL NOT 直接 import UI 模块（修复 ADR-008 违规）。死代码 SHALL 移除或正确实例化。collection-is-None 检查 SHALL 统一使用 `@require_collection` 装饰器。
   - **FR7.15.7 测试补充**: 系统 SHALL 为 ChatWorker / ConversationManager / ExecutionEngine / ContextBuilder / MarkdownRenderer / MCP 模块补充测试覆盖。
@@ -1265,7 +1268,7 @@ ChatWidget 保留职责：UI 渲染（bubble/card/thinking indicator/system mess
 #### FR15.5 fomod 界面文本翻译
 
 - **FR15.5.1 键匹配复用**: 新版 `ModuleConfig.xml` 中与旧版同名的 moduleName/installStep/group/plugin/description 文本 SHALL 直接复用旧版已译文本。
-- **FR15.5.2 AI 翻译新增**: 新增或文本变化且未被旧译覆盖的界面文本 SHALL 通过现有 LLM 能力自动翻译（目标语言中文）。fomod XML SHALL 正确处理 UTF-16LE 编码与 BOM。
+- **FR15.5.2 AI 翻译新增**: 启用 AI 时，插件和未被旧译覆盖的安装界面文本 SHALL 使用同一次运行选定的工作流模型及目标语言。保留可复用译文，逐项检查占位符、文件名及换行。失败项可单独重试。仅分析或关闭 AI 时不请求推理。FOMOD XML SHALL 正确处理 UTF-16LE 编码与 BOM。
 
 #### FR15.6 输出组装与侵权规避
 
@@ -2059,7 +2062,7 @@ S01～S19 已实施并完成联合复验（2026-12-11）。以规则归属、状
 
 ### FR36：用 Codex 和 Python 操作当前翻译工作台
 
-2027-01-01 需求草稿，Windows 智能助手已接入，桌面与发行验收待完成。点击「在 Codex 中打开」直接打开当前工程的工作区，由用户发送消息。Codex 可读取当前文件的全部词条、查阅术语和相关对话、操作工作台，按对话要求展示差异、直接修改或撤销。修改遇到冲突时整批拒绝，撤销保留后续人工修改。脚本可查询和执行归档、FOMOD 和 Nexus 任务，查看结果或请求取消。详见 [FR36 需求与验收](requirements/workbench-python-api.md)、[ADR-060 提议](adr/060-workbench-python-api.md) 和[实施计划](../plans/workbench-python-api/plan.md)。
+2027-01-02 需求草稿，Windows 开始页和主工作台「AI 翻译」旁提供「在 Codex 中打开」。各工程共用「TransBridge 工作台」目录，每次点击发起新对话，窗口和连接相互隔离。首次完成初始化后，用户可在该 Codex 项目新对话中直接提出需求。SDK 自动发现或启动本机 TB，多窗时仅按明确目标选窗。每个会话绑定一个窗口，未开工程即可接入。允许在同一对话中新建、打开或切换本地工程和翻译版本，切换后须重新核对目标，旧请求失效。允许在同一工程版本内指定来源、登记首个文件、查询与编辑词条、管理标签、调用 TB 批量翻译和严格校对、合入与查看质量、操作词典和导出文件、管理 ParaTranz 传输与双向术语同步。支持批量控制、核对冲突后采用候选、全局报告摘要及确认后更换 API 服务。保留智能助手、冲突保护、撤销、归档、FOMOD 和 Nexus 任务。详见 [FR36 需求与验收](requirements/workbench-python-api.md)、[ADR-060 提议](adr/060-workbench-python-api.md) 和[实施计划](../plans/workbench-python-api/plan.md)。
 
 ## Nexus Mods 接入需求（产品范围已确认）
 
@@ -2073,6 +2076,8 @@ S01～S19 已实施并完成联合复验（2026-12-11）。以规则归属、状
 
 | 日期 | 变更内容 | 来源 |
 |------|---------|------|
+| 2027-01-02 | FR36 更新主工作台入口、共享工作区、同版本来源切换和桌面业务任务。 | [工作台需求](requirements/workbench-python-api.md) |
+| 2027-01-02 | FR5.4.1～2 在原有供应商中加入 Codex，衔接 FR5.16、FR7.15 和 FR15。复用进程、按请求隔离并选择推理档位，FR5.7 明确实时日志和提交边界。 | [供应商需求与验收](requirements/codex-app-server.md) |
 | 2027-01-01 | 明确智能助手与 Codex 共同支持 FOMOD 增量翻译、审校和 Nexus 原版更新、打包及确认发布的范围。 | 用户要求两个对话入口都能调用 |
 | 2027-01-01 | 新增 [FR37](#fr37)，明确工程关联、汉化打包发布、原版更新跟踪和增量汉化的验收范围。 | [Nexus Mods 接入需求](requirements/nexus-mods-integration.md) |
 | 2027-01-01 | 新增 [FR36](#fr36) 需求草稿，明确启动选区与当前选区、工作台控制、审核写入和部分撤销的验收条件。 | [工作台 Python API 需求与验收](requirements/workbench-python-api.md) |

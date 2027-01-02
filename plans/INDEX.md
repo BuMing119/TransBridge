@@ -9,9 +9,11 @@
 
 ## 近期实施与验收
 
+- [Codex App Server](codex-app-server/plan.md)（草稿，[S10 进程复用、请求隔离、实时日志与推理档位已完成本机验证](../docs/changelogs/codex-app-server/story-10/2027-01-02-001-reuse.md)）。[供应商需求与验收](../docs/requirements/codex-app-server.md) · [ADR-062 提议](../docs/adr/062-codex-app-server.md)。
+
 - [Nexus Mods 原版跟踪与汉化发布](nexus-mods-integration/plan.md)（草稿，已实现并离线验证 28/28）。[FR37 需求与验收](../docs/requirements/nexus-mods-integration.md) · [ADR-061 提议](../docs/adr/061-nexus-mods-integration.md) · [桌面界面改版](../docs/changelogs/nexus-mods-integration/story-01-to-27/2027-01-01-002-desktop-ui.md)。[S28 审校与发布](../docs/changelogs/nexus-mods-integration/story-28/2027-01-01-001-fomod-review.md)已通过离线验收。真实联调和发行待验。
 
-- [用 Python 控制运行中的翻译工作台](workbench-python-api/plan.md)（草稿，Windows 智能助手已接入）。[FR36 需求与验收](../docs/requirements/workbench-python-api.md) · [ADR-060 提议](../docs/adr/060-workbench-python-api.md)。覆盖独立 Python SDK、整份文件读取、视图控制、直接写入和保留手改的撤销。S13～S16 跟踪智能助手与 Codex 共用的 FOMOD 和 Nexus 操作。真实 Codex 工作区及干净安装环境待验收。
+- [用 Python 控制运行中的翻译工作台](workbench-python-api/plan.md)（草稿，Windows 主工作台已接入）。[FR36 需求与验收](../docs/requirements/workbench-python-api.md) · [ADR-060 提议](../docs/adr/060-workbench-python-api.md)。覆盖独立 Python SDK、整份文件读取、视图控制、直接写入和保留手改的撤销。S13～S16 跟踪智能助手与 Codex 共用的 FOMOD 和 Nexus 操作。S17～S23 跟踪共享工作区、批量翻译、文件、词典、ParaTranz 与[业务覆盖验收](workbench-python-api/coverage.md)。S24 跟踪窗口会话与工程、翻译版本导航。S25 跟踪从 Codex 自动启动和连接 TB。干净安装环境待验收。
 
 - [FOMOD 增量汉化与成品审校](fomod-incremental-translation/plan.md)（草稿，S01～S11 已接入，S12 大包基准已完成，真实安装待验）。覆盖旧译继承、安装选项对齐、三方增量、集中审校与局部重试。
 

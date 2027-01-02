@@ -1,5 +1,25 @@
 # 变更日志索引
 
+- 2027-01-02 [FR36 S26　工作台自动等待、恢复连接和核实操作结果](workbench-python-api/story-26/2027-01-02-001-automatic-recovery.md)。
+
+- 2027-01-02 [FR36 S25　在工作区提供精简的 TransBridge 使用说明](workbench-python-api/story-25/2027-01-02-002-workspace-instructions.md)。
+
+- 2027-01-02 [FR36 S25　在 Codex 工作台新对话中自动启动和连接 TransBridge](workbench-python-api/story-25/2027-01-02-001-auto-connect.md)。
+
+- 2027-01-02 [FR36 S24　连接 TransBridge 窗口并切换工程和翻译版本](workbench-python-api/story-24/2027-01-02-001-window-session.md)。
+
+- 2027-01-02 [FR36 S23　补齐 Codex 工作台与智能助手之间的业务差异](workbench-python-api/story-23/2027-01-02-001-assistant-parity.md)。
+
+- 2027-01-02 [FR36 S17～S22　在共用的 Codex 工作台中操作 TransBridge 翻译工程](workbench-python-api/story-17-to-22/2027-01-02-001-desktop-actions.md)。
+
+- 2027-01-02 [FR5.4.1、FR5.7 S10　复用 Codex 进程，独立请求并实时显示回答](codex-app-server/story-10/2027-01-02-001-reuse.md)。
+
+- 2027-01-02 [FR5.4.2 S09　Codex 并入原有供应商菜单，恢复原任务与发布界面](codex-app-server/story-09/2027-01-02-001-provider.md)。
+
+- 2027-01-02 [FR5.4.2 S04～S08　翻译与校对、术语、FOMOD 和 Nexus 文案可选择 Codex 模型](codex-app-server/story-04-to-08/2027-01-02-001-workflows.md)。
+
+- 2027-01-02 [FR5.4.1 S01～S03　普通翻译可使用本机 Codex App Server](codex-app-server/story-01-to-03/2027-01-02-001-translation.md)。
+
 - 2027-01-01 [FR36 S01～S03、S12　工作台会话取消固定时限，Codex 预填消息跟随界面语言](workbench-python-api/story-01-to-12/2027-01-01-006-session-and-language.md)。
 
 - 2027-01-01 [FR36 S03、S12　Codex 项目和文件夹使用 TransBridge 前缀](workbench-python-api/story-01-to-12/2027-01-01-005-workspace-prefix.md)。
