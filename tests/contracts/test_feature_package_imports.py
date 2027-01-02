@@ -40,7 +40,6 @@ import pytest
         ),
         ("ui.paratranz.string_dialogs", "_CreateStringDialog _BatchStageDialog _SyncTranslationDialog"),
         ("ui.tools.ai_translator.config_view", "AITranslatorView ConfigAutosaveBinding WindowConfigView"),
-        ("ui.tools.smart_assistant.tool_card", "ToolCard BatchToolCard"),
         (
             "application.translation.postprocess_report",
             (
@@ -114,7 +113,7 @@ import pytest
         ("parser.strings_file", ("SkyrimStringsFile PluginStringsLookup SkyrimStringsWriter PluginStringsWriter")),
         (
             "persistence.v2.lifecycle_transactions",
-            ("ProjectLifecycleTransactionStore SessionLifecycleTransactionStore"),
+            ("ProjectLifecycleTransactionStore"),
         ),
         (
             "fomod.stages",
@@ -150,7 +149,7 @@ import pytest
                 "write_benchmark_bundle TerminologyBenchmarkBundleEvaluator"
             ),
         ),
-        ("smart_assistant.tools.types", ("ToolResult ExecutionContext HITLType HITLRequest HITLResponse")),
+        ("desktop_actions.execution.types", "DesktopResult ExecutionContext"),
         (
             "config.paratranz_credentials",
             (
@@ -161,10 +160,9 @@ import pytest
         ),
         (
             "application.projections.adapters",
-            ("project_projection session_projection ProjectProjectionPublisher SessionProjectionPublisher"),
+            ("project_projection ProjectProjectionPublisher"),
         ),
         ("ui.tools.terminology.object_views", "TermsView VersionsView"),
-        ("ui.tools.smart_assistant.session_binding", "SessionBinding ConversationBinding"),
         (
             "infra.llm_reasoning",
             (

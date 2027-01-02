@@ -9,6 +9,8 @@ import logging
 from threading import Condition, Event, Lock
 from time import monotonic
 
+from transbridge.application.tasks.desktop_scope import WORKBENCH_OWNER
+
 from . import catalog
 from .types import Result, TaskError
 
@@ -40,6 +42,7 @@ class Job:
     result: Result | None = None
     error: dict | None = None
     consumed: bool = False
+    cancel_requested: bool = False  # A migration refresh also stops the old connection.
 
     def snapshot(self):
         return {
@@ -76,7 +79,7 @@ class TaskQueue:
     def _remove(self, key, *, expire=False):
         job = self._jobs.pop(key)
         self._lock.notify_all()
-        if expire and job.scope.owner[0] == "codex":
+        if expire and job.scope.owner[0] == WORKBENCH_OWNER:
             self._expired.add(key)
         job.stopped.set()
         if job.result and job.result.cleanup:
@@ -101,7 +104,7 @@ class TaskQueue:
                     break
                 # Only the SDK's transport worker can wait for admission. Never block Qt.
                 remaining = deadline - monotonic()
-                if job.scope.owner[0] != "codex" or remaining <= 0:
+                if job.scope.owner[0] != WORKBENCH_OWNER or remaining <= 0:
                     raise TaskError("BUSY", "任务队列已满，本次任务未入队。")
                 self._lock.wait(min(remaining, 0.1))
             if len(self._jobs) >= _MAX_HISTORY:
@@ -148,7 +151,7 @@ class TaskQueue:
         with self._lock:
             job.progress = text[:256]
 
-    def status(self, scope: Scope, identifier: str, *, cancel=False, follow=False) -> dict:
+    def status(self, scope: Scope, identifier: str, *, cancel=False) -> dict:
         with self._lock:
             job = self._jobs.get((scope.owner, identifier))
             if not job:
@@ -157,24 +160,14 @@ class TaskQueue:
             project_changed = job.scope.project != scope.project or (
                 job.scope.opened != scope.opened and job.action != "nexus.migrate" and job.scope.epoch is None
             )
-            if (account_changed or project_changed) and not follow:
-                if account_changed:
-                    raise TaskError("ACCOUNT_CHANGED", "账号已切换。")
+            if account_changed:
+                raise TaskError("ACCOUNT_CHANGED", "账号已切换。")
+            if project_changed:
                 raise TaskError("PROJECT_CHANGED", "工程或翻译版本已变化。")
             if cancel and job.status == "running":
+                job.cancel_requested = True
                 job.stopped.set()
                 job.progress = "已请求取消，正在等待任务结束"
-            if account_changed or project_changed:
-                # Settle the original assistant effect even if its view has gone away.
-                # Do not deliver old project content, errors or progress into the new view.
-                return {
-                    "id": job.id,
-                    "action": job.action,
-                    "status": job.status,
-                    "result": {"status": "scope_changed"},
-                    "error": None,
-                    "progress": "",
-                }
             return job.snapshot()
 
     def previous(self, scope: Scope, identifier: str, allowed: tuple[str, ...], *, consume=False) -> Result:

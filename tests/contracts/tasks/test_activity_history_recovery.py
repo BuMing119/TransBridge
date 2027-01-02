@@ -272,6 +272,16 @@ def test_recovery_catalog_requires_registered_current_identity_and_owner() -> No
     assert catalog.list(actor)[0].recoverable is True
 
 
+def test_recovery_catalog_never_offers_retired_checkpoints_to_desktop_manager() -> None:
+    record = checkpoint(OwnerRef("owner", "smart-assistant", session_id="old-session"))
+    catalog = RecoveryCatalog(
+        Catalog(CheckpointCatalogItem("old-checkpoint", record=record)), RecoveryExpectationRegistry()
+    )
+    (candidate,) = catalog.list(owner(manage=True))
+    assert not candidate.recoverable
+    assert candidate.reason_code == "retired_entrypoint"
+
+
 def test_recovery_catalog_exposes_corrupt_entries_to_manager_only() -> None:
     item = CheckpointCatalogItem("broken", error_code="checkpoint_invalid_json", error_message="bad")
     catalog = RecoveryCatalog(Catalog(item), RecoveryExpectationRegistry())

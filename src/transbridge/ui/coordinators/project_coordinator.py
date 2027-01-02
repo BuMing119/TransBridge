@@ -178,7 +178,7 @@ class ProjectCoordinator:
         return True, DirtyDecision.SAVE if answer == QMessageBox.StandardButton.Yes else DirtyDecision.DISCARD
 
     def open_project_identity(self, context, on_finished) -> None:
-        """Open an assistant's exact binding through the normal background transaction."""
+        """Reopen the requested project and variant through the normal background transaction."""
         accepted, decision = self.confirm_project_switch()
         if not accepted:
             on_finished(False)

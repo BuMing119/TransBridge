@@ -56,7 +56,6 @@ PACKAGE_VERSION = "0.1.0"
 #   checkpoint-100k.save.p95     <= 100 ms
 #   checkpoint-100k.load.p95     <= 100 ms
 #   checkpoint-100k.recover      = 100%        (committed-id set must match)
-#   session-500.rss.growth       <= 15%
 #   archive.budget                versioned below
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True, slots=True)
@@ -73,7 +72,6 @@ class Thresholds:
     max_concurrent_workers: int = 3
     checkpoint_100k_save_p95_ms: float = 100.0
     checkpoint_100k_load_p95_ms: float = 100.0
-    session_500_rss_growth_ratio: float = 0.15  # <= 15% growth
     # FR25 UI modularization relative budgets. A before/after result may use
     # the wider of the relative or absolute allowance.
     ui_modularization_max_regression_ratio: float = 0.05
@@ -112,7 +110,7 @@ class BenchmarkCase:
     case_id:
         Stable identifier referenced by the gates (e.g. ``small-esp``).
     kind:
-        Workload family (parse / checkpoint / cancel / session / archive / ui).
+        Workload family (parse / checkpoint / cancel / archive / ui).
     tier:
         Hardware tier the case is calibrated for.
     warmup:
@@ -334,15 +332,6 @@ def _build_registry() -> tuple[BenchmarkCase, ...]:
                 "the fast gate uses a calibrated 10000-entry sample to validate the chain "
                 "and the 100ms boundary; hard 100k evidence by S05"
             ),
-        ),
-        BenchmarkCase(
-            case_id="session-500",
-            kind="session",
-            tier=HardwareTier.DEV_64BIT,
-            warmup=1,
-            repetitions=1,
-            threshold_p50=None,
-            note="500-round session aggregate RSS growth <=15% (psutil, tracemalloc fallback)",
         ),
         BenchmarkCase(
             case_id="archive-budget",

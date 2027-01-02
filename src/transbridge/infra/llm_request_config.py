@@ -9,7 +9,6 @@ from transbridge.config.llm import TRANSLATION_OUTPUT_TOKENS as TRANSLATION_OUTP
 
 ANTHROPIC_DEFAULT_ENDPOINT = "https://api.anthropic.com"
 OPENAI_DEFAULT_ENDPOINT = "https://api.openai.com/v1"
-ASSISTANT_OUTPUT_TOKENS = 4096
 
 
 def resolve_anthropic_endpoint(base_url: str | None = None) -> str:

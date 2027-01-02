@@ -493,10 +493,6 @@ def test_all_llm_settings_pages_round_trip_through_one_detached_save(
     embedding = dialog._settings_pages[SettingsSection.EMBEDDING]
     terminology = dialog._settings_pages[SettingsSection.TERMINOLOGY]
     defaults = dialog._settings_pages[SettingsSection.AI_DEFAULTS]
-    advanced = dialog._settings_pages[SettingsSection.ADVANCED]
-    dialog._settings_pages[SettingsSection.AI_SERVICE].context_window_spin.setValue(16384)
-    dialog._settings_pages[SettingsSection.AI_SERVICE].auto_compaction_check.setChecked(False)
-    dialog._settings_pages[SettingsSection.AI_SERVICE].prompt_cache_check.setChecked(False)
 
     embedding.mode_combo.setCurrentIndex(embedding.mode_combo.findData("api"))
     embedding.base_url_edit.setText("https://embedding.example/v1")
@@ -506,8 +502,6 @@ def test_all_llm_settings_pages_round_trip_through_one_detached_save(
     terminology.translation_col_edit.setText("D")
     terminology.max_terms_spin.setValue(77)
     defaults.bool_controls["pp_enable_polish"].setChecked(True)
-    advanced.mcp_enabled.setChecked(True)
-    advanced.policy_combo.setCurrentIndex(advanced.policy_combo.findData("confirm"))
 
     assert dialog.apply_draft()
     config = saved[0]
@@ -518,33 +512,23 @@ def test_all_llm_settings_pages_round_trip_through_one_detached_save(
     assert config.excel_translation_col == "D"
     assert config.max_terms_per_batch == 77
     assert config.workflow_profiles["translate"]["pp_enable_polish"] is True
-    assert config.mcp_enabled is True
-    assert config.mcp_write_tool_policy == "confirm"
-    assert config.assistant_context_window == 16384
-    assert config.assistant_auto_compaction is False
-    assert config.assistant_prompt_cache is False
     service.close()
 
 
-def test_context_capacity_page_explains_manual_limit_and_allows_auto(qapp):
-    from transbridge.ui.settings.ai_service_page import AiServicePage
-
-    config = LLMConfig(
-        model="deepseek-v4-flash", base_url="https://api.deepseek.com/v1", assistant_context_window=32768
-    )
-    page = AiServicePage(config)
-    assert "32,768" in page.context_capacity_note.text()
-    assert "1,000,000" in page.context_capacity_note.text()
-    assert "使用自动容量" not in page.context_capacity_note.text()
-    page.context_auto_button.click()
-    assert page.context_window_spin.value() == 0
-    assert "官方模型规格" in page.context_capacity_note.text()
-    page.apply_to_draft()
-    assert config.assistant_context_window == 0
-    page.base_url_edit.setText("https://proxy.example/v1")
-    assert "默认 128K" in page.context_capacity_note.text()
-    assert "131,072" in page.context_capacity_note.text()
-    page.close()
+def test_service_page_keeps_translation_providers_without_retired_controls(qapp, tmp_path: Path) -> None:
+    service, dialog = _dialog(qapp, _preferences(tmp_path), llm_config=LLMConfig(model="m"))
+    page = dialog._settings_pages[SettingsSection.AI_SERVICE]
+    assert SettingsSection.parse("advanced") == SettingsSection.APPEARANCE
+    assert {page.provider_combo.itemData(i) for i in range(page.provider_combo.count())} == {
+        "openai_compatible",
+        "anthropic",
+        "codex",
+    }
+    for widget in [*page.findChildren(QLabel), *page.findChildren(QPushButton)]:
+        assert "助手" not in widget.text()
+    assert "助手" not in page.output_tokens_spin.toolTip()
+    dialog.reject()
+    service.close()
 
 
 def test_credential_save_failure_never_closes_or_reveals_backend_details(

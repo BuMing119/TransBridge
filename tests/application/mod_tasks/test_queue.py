@@ -11,7 +11,7 @@ from transbridge.application.mod_tasks import catalog, queue as queue_module
 from transbridge.application.mod_tasks.queue import Job, Scope, TaskQueue
 from transbridge.application.mod_tasks.types import Result, TaskError
 
-_SCOPE = Scope(("codex", "one"), ("project", "variant"), 1, 3)
+_SCOPE = Scope(("workbench", "one"), ("project", "variant"), 1, 3)
 
 
 @pytest.fixture
@@ -62,7 +62,7 @@ def test_idempotence_scope_and_one_shot_previews(queue, monkeypatch):
     with pytest.raises(TaskError):
         queue.previous(_SCOPE, "id", ("nexus.publish",))
     for scope in (
-        replace(_SCOPE, owner=("assistant", "one")),
+        replace(_SCOPE, owner=("workbench", "other-window")),
         replace(_SCOPE, project=("project", "different")),
         replace(_SCOPE, generation=4),
         replace(_SCOPE, opened=2),
@@ -71,8 +71,6 @@ def test_idempotence_scope_and_one_shot_previews(queue, monkeypatch):
             queue.previous(scope, "id", allowed)
         with pytest.raises(TaskError):
             queue.status(scope, "id")
-    follow = queue.status(replace(_SCOPE, generation=4), "id", follow=True)
-    assert follow["result"] == {"status": "scope_changed"}
     assert queue.previous(_SCOPE, "id", allowed, consume=True).private is not None
     with pytest.raises(TaskError) as error:
         queue.previous(_SCOPE, "id", allowed, consume=True)

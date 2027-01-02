@@ -156,7 +156,7 @@ def test_page_parameters_checked_by_catalog(bad):
 def test_archive_page_uses_only_current_live_preview(monkeypatch):
     monkeypatch.setattr("transbridge.application.mod_tasks.queue._MAX_PREVIEWS", 1)
     queue = TaskQueue()
-    scope = Scope(("codex", "one"), ("project", "version"), 5, None, 2)
+    scope = Scope(("workbench", "one"), ("project", "version"), 5, None, 2)
 
     def submit(identifier, action, params, owner=scope):
         run = _Run()
@@ -173,7 +173,7 @@ def test_archive_page_uses_only_current_live_preview(monkeypatch):
         preview = submit("original", "filter", {"files": files})
         assert preview["result"]["kept"] == files[:50]
         query = {"task_id": "original", "category": "kept", "offset": 50}
-        for owner in (replace(scope, owner=("codex", "two")), replace(scope, opened=6), replace(scope, epoch=3)):
+        for owner in (replace(scope, owner=("workbench", "two")), replace(scope, opened=6), replace(scope, epoch=3)):
             job = submit(f"foreign-{owner}", "page", query, owner)
             assert job["error"]["code"] == "TASK_NOT_FOUND" and job["result"] is None
         assert submit("allowed", "page", query)["result"]["rows"] == files[50:]

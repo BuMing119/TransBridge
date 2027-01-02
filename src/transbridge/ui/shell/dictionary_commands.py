@@ -9,8 +9,8 @@ from PyQt6.QtCore import QObject, pyqtSignal, pyqtSlot
 from PyQt6.QtWidgets import QDialog, QMessageBox, QWidget
 
 from transbridge.application.tasks.controls import CancellationToken
-from transbridge.smart_assistant.tools._dictionary_application import apply_dictionary, save_dictionary
-from transbridge.smart_assistant.tools.types import ExecutionContext, ToolResult
+from transbridge.desktop_actions.execution.dictionary_application import apply_dictionary, save_dictionary
+from transbridge.desktop_actions.execution.types import DesktopResult, ExecutionContext
 from transbridge.ui.workers import ApiWorker
 
 _logger = logging.getLogger(__name__)
@@ -97,7 +97,7 @@ class DictionaryCommands(QObject):
         self.busy_changed.emit()
 
     @pyqtSlot(object)
-    def _result(self, result: ToolResult) -> None:
+    def _result(self, result: DesktopResult) -> None:
         if self._closed or self._cancel.is_set():
             return
         for warning in result.warnings or ():

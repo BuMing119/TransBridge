@@ -15,8 +15,7 @@ from transbridge.entrypoints.agent import invoke_operation as invoke_agent_opera
 from transbridge.entrypoints.cli import invoke_operation as invoke_cli_operation
 from transbridge.entrypoints.gui import invoke_operation as invoke_gui_operation
 from transbridge.entrypoints.headless import build_headless_binding
-from transbridge.smart_assistant.mcp import MCPAdapter, MCPServer
-from transbridge.smart_assistant.tool_registry import ToolSpec
+from transbridge.entrypoints.mcp_stdio import MCPAdapter, MCPServer
 
 PROJECT_ROOT = Path(__file__).parents[3]
 PROTOCOL_VERSION = "2025-06-18"
@@ -292,35 +291,34 @@ def _parity_signature(
     )
 
 
-def test_legacy_mcp_import_facade_preserves_canonical_schema() -> None:
-    canonical_schema = {
-        "type": "object",
-        "properties": {"count": {"type": "integer", "minimum": 1}},
-        "required": ["count"],
-        "additionalProperties": False,
-    }
-    spec = ToolSpec(
-        name="read_only",
-        display_name="Read only",
-        description="Compatibility tool",
-        parameters=canonical_schema,
+def test_cli_mcp_only_exposes_bound_queries_without_loading_chat_or_gui(tmp_path: Path) -> None:
+    script = (
+        "import sys; "
+        "from transbridge.cli import main; "
+        "code = main(['mcp', '--project-id', 'project-7']); "
+        "assert not any(name.startswith(('PyQt6', 'transbridge.ui.', 'transbridge.smart_assistant', "
+        "'transbridge.application.assistant_')) for name in sys.modules); "
+        "raise SystemExit(code)"
     )
+    messages = _initialize_sequence() + [
+        _request(2, "tools/list"),
+        _request(3, "tools/call", {"name": "terminology_sync_plan"}),
+        _request(4, "tools/call", {"name": "transbridge.project-context", "arguments": {"project_id": "other"}}),
+        _request(5, "tools/call", {"name": "transbridge.project-context"}),
+        _request(6, "shutdown"),
+    ]
+    completed, responses = _run_mcp(messages, cwd=tmp_path, command=[sys.executable, "-c", script])
 
-    class Registry:
-        @staticmethod
-        def list_all() -> list[ToolSpec]:
-            return [spec]
-
-        @staticmethod
-        def get(name: str, namespace: str | None = None) -> ToolSpec | None:
-            del namespace
-            return spec if name == spec.name else None
-
-    adapter = MCPAdapter(Registry)
-    server = MCPServer(Registry, adapter=adapter)
-
-    assert adapter.list_tools()[0]["inputSchema"] == canonical_schema
-    assert server._strict_lifecycle is False
+    assert completed.returncode == 0, completed.stderr
+    tools = responses[1]["result"]["tools"]
+    assert {tool["name"] for tool in tools} == {"transbridge.capabilities", "transbridge.project-context"}
+    for tool in tools:
+        assert tool["inputSchema"] == {"type": "object", "properties": {}, "additionalProperties": False}
+    assert responses[2]["error"]["code"] == -32602
+    assert responses[3]["error"]["code"] == -32602
+    payload = responses[4]["result"]
+    assert json.loads(payload["content"][0]["text"]) == payload["structuredContent"]
+    assert payload["structuredContent"]["value"]["context"]["project_id"] == "project-7"
 
 
 def test_shutdown_and_eof_close_the_bound_runtime_exactly_once() -> None:
@@ -343,11 +341,3 @@ def test_shutdown_and_eof_close_the_bound_runtime_exactly_once() -> None:
     assert close_calls == 1
     assert binding.runtime.closed is True
     assert [json.loads(line)["id"] for line in output.getvalue().splitlines()] == [1, 2]
-
-
-def test_primary_mcp_entrypoint_does_not_register_legacy_gui_tools() -> None:
-    source = (PROJECT_ROOT / "src" / "transbridge" / "entrypoints" / "mcp.py").read_text(encoding="utf-8")
-
-    assert "register_all" not in source
-    assert "ToolRegistry" not in source
-    assert "transbridge.ui" not in source

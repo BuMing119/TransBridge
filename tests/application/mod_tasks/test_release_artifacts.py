@@ -92,7 +92,7 @@ def test_preview_and_publish_inputs_cannot_redirect_the_chosen_archive_or_target
 
 def test_oversized_preview_never_becomes_a_publishable_result(tmp_path):
     run = _Run(tmp_path)
-    scope = Scope(("codex", "test"), ("project", "variant"), 1, run.generation)
+    scope = Scope(("workbench", "test"), ("project", "variant"), 1, run.generation)
     job = Job(scope, "preview", "nexus.preview_release")
     # Even a tiny request may require a diff beyond the queue's 768 KiB budget.
     run.remote.page = replace(run.remote.page, description="旧正文" * 90_000)

@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Review the same terminology facts in either conversation, without importing a tool registry."""
+"""Review project terminology from the workbench."""
 
 from dataclasses import asdict, fields
 from datetime import datetime

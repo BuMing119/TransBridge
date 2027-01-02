@@ -5,9 +5,9 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication
 
 from transbridge.application.projections import ProjectionSnapshot, ProjectionStore
+from transbridge.application.workbench_filters import filter_entries
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
-from transbridge.smart_assistant.tools.base import filter_entries
 from transbridge.ui.context import AppContext, CollectionSlot
 from transbridge.ui.entry_projection import EntryProjectionUpdate
 from transbridge.ui.project_labels import entry_label_key, exact_label_key, project_entry_labels
@@ -77,7 +77,9 @@ def test_label_filter_and_action_scope_do_not_include_same_key_sibling() -> None
     assert presenter.apply((first, second), labels) == [first]
     assert resolve_entry_action_scope(first, (first, second), (entry_label_key(first),)) == (first,)
     assert resolve_entry_action_scope(second, (first, second), (entry_label_key(first),)) == (second,)
-    assert filter_entries(TranslationEntryCollection((first, second)), {"labels": ["chosen"]}, labels) == [first]
+    assert filter_entries(
+        TranslationEntryCollection((first, second)), FilterState(labels=frozenset({"chosen"})), labels
+    ) == [first]
 
 
 def test_table_selection_and_row_refresh_distinguish_originals() -> None:

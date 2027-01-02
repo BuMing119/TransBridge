@@ -1,6 +1,0 @@
-# See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Safe reasons for refusing optional agent settings at admission."""
-
-
-class AgentOptionError(ValueError):
-    """An unavailable service. Never include a path, secret or raw configuration."""

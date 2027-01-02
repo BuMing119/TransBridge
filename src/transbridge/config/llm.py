@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field, fields
 import hmac
@@ -75,9 +75,6 @@ class LLMConfig:
     llm_max_retries: int = 2
     max_tokens_per_batch: int = 2000
     max_output_tokens: int = 0
-    assistant_context_window: int = 0
-    assistant_auto_compaction: bool = True
-    assistant_prompt_cache: bool = True
     temperature: float = 0.0
     term_priority: list[str] = field(default_factory=lambda: ["dynamic", "paratranz", "json", "csv", "excel"])
     local_json_path: str = ""
@@ -114,11 +111,6 @@ class LLMConfig:
     workflow_profiles: dict[str, dict[str, object]] = field(default_factory=dict)
     workflow_codex_model: str = field(default="", kw_only=True)
     mixed_execution_order: str = "serial"
-    guardrails_enable_admin_confirm: bool = True
-    guardrails_enable_input_validation: bool = True
-    guardrails_enable_output_validation: bool = True
-    guardrails_max_input_size: int = 102400
-    guardrails_write_require_confirm: bool = False
     mcp_enabled: bool = False
     mcp_transport: str = "stdio"
     mcp_admin_tool_whitelist: str = ""
@@ -127,6 +119,8 @@ class LLMConfig:
     credential_ref: CredentialRef = field(default=_LLM_REF, repr=False)
     mcp_credential_ref: CredentialRef = field(default=_MCP_REF, repr=False)
     config_revision: int = field(default=0, init=False)
+    # Carries historical task signature inputs only. Never load from or persist to preferences.
+    _legacy_task_fields: dict[str, int | bool] = field(default_factory=dict, kw_only=True, repr=False, compare=False)
     _repository: ConfigRepository | None = field(default=None, init=False, repr=False)
     _credential_store: CredentialStore | None = field(default=None, init=False, repr=False)
     _environment: Mapping[str, str] | None = field(default=None, init=False, repr=False)
@@ -137,9 +131,6 @@ class LLMConfig:
         ("llm_max_retries", "llm_max_retries", "int"),
         ("max_tokens_per_batch", "max_tokens_per_batch", "int"),
         ("max_output_tokens", "max_output_tokens", "int"),
-        ("assistant_context_window", "assistant_context_window", "int"),
-        ("assistant_auto_compaction", "assistant_auto_compaction", "bool"),
-        ("assistant_prompt_cache", "assistant_prompt_cache", "bool"),
         ("temperature", "temperature", "float"),
         ("local_json_path", "local_json_path", "str"),
         ("local_csv_path", "local_csv_path", "str"),
@@ -180,13 +171,6 @@ class LLMConfig:
         ("local_model_id", "embedding_local_model_id", "str"),
         ("local_model_path", "embedding_local_model_path", "str"),
     )
-    _GUARDRAILS_FIELDS: ClassVar[tuple[tuple[str, str, str], ...]] = (
-        ("guardrails_enable_admin_confirm", "enable_admin_confirm", "bool"),
-        ("guardrails_enable_input_validation", "enable_input_validation", "bool"),
-        ("guardrails_enable_output_validation", "enable_output_validation", "bool"),
-        ("guardrails_max_input_size", "max_input_size", "int"),
-        ("guardrails_write_require_confirm", "write_require_confirm", "bool"),
-    )
     _MCP_FIELDS: ClassVar[tuple[tuple[str, str, str], ...]] = (
         ("mcp_enabled", "enabled", "bool"),
         ("mcp_transport", "transport", "str"),
@@ -218,21 +202,24 @@ class LLMConfig:
         except CredentialStorageError:
             return None
 
-    def model_preset_store(self):
-        """Use this settings window's repository, including test and portable stores."""
-        from .model_presets import ModelPresetStore
+    def _translation_preferences(self) -> dict[str, Any]:
+        values = {key: getattr(self, attr) for attr, key, _kind in self._CONFIG_FIELDS}
+        values["term_priority"] = ",".join(self.term_priority)
+        values["pp_strategy"] = _normalize_persisted_postprocess_strategy(self.pp_strategy)
+        return values
 
-        return ModelPresetStore(
-            self._repository, credential_store=self._credential_store, environment=self._environment
-        )
-
-    def apply_assistant_policy(self, snapshot: ConfigSnapshot) -> None:
-        """Read shared policy without loading the translator's endpoint or credentials."""
-        for attr, key, kind in self._CONFIG_FIELDS:
-            if attr in {"assistant_auto_compaction", "assistant_prompt_cache", "llm_max_retries", "temperature"}:
-                _load_field(self, snapshot, "llm", attr, key, kind)
-        for attr, key, kind in self._GUARDRAILS_FIELDS:
-            _load_field(self, snapshot, "guardrails", attr, key, kind)
+    def save_fields(self, names: Iterable[str]) -> None:
+        """Publish selected non-secret translation preferences against their loaded revision."""
+        if self._repository is None:
+            raise ValueError("请先读取当前翻译配置。")
+        values = self._translation_preferences()
+        values.update(provider=self.provider, base_url=self.base_url, model=self.model)
+        selected = set(names)
+        if not selected or selected - values.keys():
+            raise ValueError("只能局部保存翻译配置项。")
+        updates = {key: value for key, value in values.items() if key in selected}
+        snapshot = self._repository.update_sections({"llm": updates}, expected_revision=self.config_revision)
+        self.config_revision = snapshot.revision
 
     def save_to_file(
         self,
@@ -266,7 +253,6 @@ class LLMConfig:
         llm: dict[str, Any | None] = {
             "credential_ref": self.credential_ref.target_name,
             "embedding_credential_ref": self.embedding.credential_ref.target_name,
-            "term_priority": ",".join(self.term_priority),
             "action_rules": self._serialize_action_rules(),
             "workflow_profiles": self._serialize_workflow_profiles() or None,
         }
@@ -276,12 +262,10 @@ class LLMConfig:
             and (self.provider == "anthropic" or str(self.base_url or "").strip())
         ):
             llm.update({"provider": self.provider, "base_url": self.base_url, "model": self.model})
-        llm.update({key: getattr(self, attr) for attr, key, _kind in self._CONFIG_FIELDS})
-        llm["pp_strategy"] = _normalize_persisted_postprocess_strategy(self.pp_strategy)
+        llm.update(self._translation_preferences())
         llm.update({key: getattr(self.embedding, attr) for attr, key, _kind in self._EMBEDDING_FIELDS})
         snapshot = repo.update_sections({
             "llm": llm,
-            "guardrails": {key: getattr(self, attr) for attr, key, _kind in self._GUARDRAILS_FIELDS},
             "mcp": {
                 **{key: getattr(self, attr) for attr, key, _kind in self._MCP_FIELDS},
                 "credential_ref": self.mcp_credential_ref.target_name,
@@ -338,8 +322,6 @@ class LLMConfig:
             _load_field(obj, snapshot, "llm", attr, key, kind)
         for attr, key, kind in cls._EMBEDDING_FIELDS:
             _load_field(obj.embedding, snapshot, "llm", attr, key, kind)
-        for attr, key, kind in cls._GUARDRAILS_FIELDS:
-            _load_field(obj, snapshot, "guardrails", attr, key, kind)
         for attr, key, kind in cls._MCP_FIELDS:
             _load_field(obj, snapshot, "mcp", attr, key, kind)
         priorities = snapshot.value("llm", "term_priority", "") or ""

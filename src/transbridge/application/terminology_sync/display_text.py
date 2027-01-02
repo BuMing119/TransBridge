@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Shared labels and field formatting for assistant and desktop synchronization reports."""
+"""Shared labels and field formatting for synchronization reports."""
 
 from __future__ import annotations
 

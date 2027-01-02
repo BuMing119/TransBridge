@@ -34,11 +34,11 @@ from transbridge.bootstrap import build_runtime
 from transbridge.config.llm import LLMConfig
 from transbridge.config.paratranz import ParatranzConfig
 from transbridge.config.paratranz_credentials import UnavailableCredentialStore
+from transbridge.desktop_actions.execution.task_manager import TaskManager
 from transbridge.infra.codex_app_server import CodexClient
 from transbridge.infra.llm_structured_outputs import extract_structured_output_directive
-from transbridge.smart_assistant.tools.task_manager import TaskManager
 from transbridge.ui.app import create_workbench_context
-from transbridge.ui.coordinators import codex_launch, workbench_bridge
+from transbridge.ui.coordinators import agent_workspace, workbench_bridge
 from transbridge.ui.coordinators.workbench_bridge import WorkbenchBridge
 from transbridge.ui.main_window import MainWindow
 
@@ -81,7 +81,7 @@ def desktop(tmp_path, monkeypatch):
     monkeypatch.setattr(ParatranzConfig, "create_or_load", lambda: config)
     monkeypatch.setattr(LLMConfig, "load_from_file", lambda **_: LLMConfig())
     monkeypatch.setattr("transbridge.ui.shell.window_lifecycle.WindowLifecycle.restore_state", lambda _: None)
-    monkeypatch.setattr(codex_launch, "documents_directory", lambda: tmp_path / "Documents")
+    monkeypatch.setattr(agent_workspace, "documents_directory", lambda: tmp_path / "Documents")
     with _window(tmp_path, monkeypatch, app) as opened:
         yield app, *opened
 
@@ -113,7 +113,8 @@ def _window(tmp_path, monkeypatch, app, *, shared_store=None):
         _wait_until(app, lambda: window.project_open_worker is None and len(context.slots) == 2)
         preview = window.workbench.preview
         _wait_until(app, lambda: preview.workbench_surface.paging.query_ready)
-        assert window.tool_windows.assistant_panel is None and not preview.selected_row_entry_keys()
+        assert not hasattr(window.tool_windows, "assistant_panel")
+        assert not preview.selected_row_entry_keys()
         button = window.findChild(QPushButton, "openInCodex")
         assert button.isVisible() and button.isEnabled()
         button.click()
@@ -126,7 +127,7 @@ def _window(tmp_path, monkeypatch, app, *, shared_store=None):
     finally:
         window.workbench_bridge.disconnect()
         _wait_until(app, lambda: window.project_open_worker is None and window.save_worker is None)
-        window.tool_windows.dispose(wait_for_worker=True)
+        window.tool_windows.dispose()
         window.context.close_projection()
         window.status_presenter.close()
         window._window_lifecycle._close_ready = True
@@ -300,7 +301,6 @@ def test_live_codex_translation_from_the_desktop_sdk(desktop, monkeypatch):
     (translated,) = result.rows
     assert translated.original.startswith("Open") and translated.text and translated.applied
     assert window.context.collection.get(translated.identity).translation == translated.text
-    assert window.tool_windows.assistant_panel is None
     print(f"TransBridge -> Codex {model.model}: {translated.original} -> {translated.text}")
 
 
@@ -327,7 +327,6 @@ def test_main_window_dictionary_translate_strict_and_show_issues(desktop, monkey
         script(_show_issues, proofread, expected.identity.serialize())
         results.update((translation.result_id, proofread.result_id))
         assert preview.selected_row_entry_keys() == (expected.identity,)
-        assert window.tool_windows.assistant_panel is None
 
     history = script(_action, "translation.history", ended_only=True)
     assert history.total == 4 and {row.result_id for row in history.rows} == results

@@ -1,4 +1,4 @@
-"""Exercise the shared assistant and Codex actions against real installer archives."""
+"""Exercise workbench actions against real installer archives."""
 
 import json
 from pathlib import Path
@@ -228,10 +228,10 @@ def test_revoked_request_denies_final_replace_and_keeps_cancellation_reason(tmp_
     target = tmp_path / "out.zip"
 
     def reject_commit(operation):
-        raise TaskError("CANCELLED", "助手请求已结束。")
+        raise TaskError("CANCELLED", "工作台请求已结束。")
 
     run.commit = reject_commit
-    with pytest.raises(TaskError, match="助手请求已结束") as denied:
+    with pytest.raises(TaskError, match="工作台请求已结束") as denied:
         run.call("fomod.translate", new_archive=update["new_archive"], output_archive=str(target), ai_enabled=False)
     assert denied.value.code == "CANCELLED"
     assert not target.exists() and not tuple(tmp_path.glob(".*.stage.zip"))

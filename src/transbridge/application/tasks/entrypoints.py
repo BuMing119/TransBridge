@@ -1,11 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Production task entrypoint bridge: submit -> JobRef -> terminal outcome.
-
-This is the AWAITING_TASK production path: a translator/post-process/Graph
-entrypoint submits a workload, receives a :class:`Deferred[JobRef]`, and the
-session controller coordinates completion through runtime events.  Late events
-from a previous session are audited but never accepted.
-"""
+"""Bridge submitted jobs to terminal outcomes and filter session-scoped events."""
 
 from __future__ import annotations
 
@@ -69,7 +63,7 @@ class RuntimeTaskBridge:
         owner: OwnerRef,
         workload: Callable[[CancellationToken], object],
     ) -> Deferred[JobRef]:
-        """AWAITING_TASK entry: returns a deferred JobRef, never a fake sync result."""
+        """Return the deferred job reference as soon as the workload is scheduled."""
         deferred = self._runtime.submit(specification, owner)
         self._runtime.schedule(deferred.ref, owner, workload)
         return deferred

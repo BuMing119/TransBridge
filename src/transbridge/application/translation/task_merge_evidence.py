@@ -11,6 +11,7 @@ from pathlib import Path
 from threading import RLock
 
 from transbridge.application.io.publish.filesystem import OsPublishFilesystem
+from transbridge.application.tasks.desktop_scope import is_workbench_origin
 
 from .result_merge import ResultMergePlan
 from .task_history import atomic_json
@@ -151,13 +152,14 @@ class TaskMergeEvidenceStore:
 
 
 def load_task_merge_evidence(directory: Path, record: dict):
-    """Read both assistant and desktop review receipts in publication order."""
+    """Read desktop and workbench receipts, including legacy result directories, in publication order."""
     task_id = record["task_id"]
     stores = [
         TaskMergeEvidenceStore(directory / "ai-task-recovery", run_id)
         for run_id in record.get("execution_runs", (task_id,))
     ]
-    if record.get("origin") in {"smart-assistant", "codex"}:
+    origin = record.get("origin")
+    if origin in {"gui", "smart-assistant"} or is_workbench_origin(origin):
         stores.append(TaskMergeEvidenceStore(directory, task_id))
     events = (item for store in stores for item in store._dated_records())
     return tuple(payload for _, payload in sorted(events, key=lambda item: item[0]))

@@ -16,15 +16,9 @@ from tests.integration.gui.test_project_paged_workbench import (
     _workbench,
 )
 from tests.ui.fixtures.current_editing import current_project_factory
-from transbridge.application.contracts import RequestContext
-from transbridge.application.io.identity import EntryKey, EntryRevision, SourceNamespace
-from transbridge.application.projects.assistant_undo import build_variant_inverse, capture_variant_undo
 from transbridge.application.workbench_api.history import apply_changes, reconcile, undo
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.persistence.project_store import reads
-from transbridge.persistence.v2.deferred_variant_rows import DeferredVariantRows
-from transbridge.persistence.v2.ids import ProjectId, VariantId, VariantRef
-from transbridge.persistence.v2.variant import SourceFingerprint, VariantAggregate, VariantEntryState, VariantSnapshot
 from transbridge.persistence.workbench_operations import OperationStore
 from transbridge.sdk.protocol import WorkbenchError
 from transbridge.ui.workbench.external_control.commit import WorkbenchCommit
@@ -213,29 +207,3 @@ def test_project_receipt_recovery_checks_every_identity_and_outcome(tmp_path, mo
         assert ctx.collection.snapshot(keys[0]).translation == "保存前的人工修改"
         assert ctx.project_commands.save(_CONTEXT).is_success
         assert reconcile(store, ctx.project_commands, undone).status == "saved"
-
-
-def test_sparse_assistant_receipt_and_inverse_never_open_full_deferred_range():
-    namespace = SourceNamespace("source")
-    key = EntryKey(namespace, "100000")
-    ref = VariantRef(VariantId("variant"), ProjectId("project"))
-    old = VariantEntryState(key, "旧译文", 1)
-    changed = replace(old, translation="新译文", revision=EntryRevision(1))
-    reads = []
-
-    def single(keys):
-        reads.extend(keys)
-        return (old,)
-
-    def forbidden(*args):
-        pytest.fail("A one-row inverse attempted a full Variant scan")
-
-    rows = DeferredVariantRows(forbidden, single, forbidden)
-    before = VariantSnapshot(ref, (SourceFingerprint(namespace, "a" * 64),), rows)
-    after = replace(before, revision=1, entries=rows.patched((changed,)))
-    receipt = capture_variant_undo(before, after, keys=(key,))
-    inverse = build_variant_inverse(after, receipt, run_id="undo")
-    aggregate = VariantAggregate(after)
-    aggregate.commit(inverse, RequestContext("test", run_id="undo"))
-    assert aggregate.snapshot().entries.get(key) == replace(old, revision=EntryRevision(2))
-    assert reads == [key]

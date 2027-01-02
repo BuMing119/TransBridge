@@ -9,13 +9,11 @@ from PyQt6.QtWidgets import QApplication
 import pytest
 
 from tests.plugin_fixtures import write_plugin
-from tests.smart_assistant.tools import test_source_import_authority as source_fixtures
+from tests.ui.fixtures import source_project as source_fixtures
 from tests.ui.test_project_export_records import records as records_fixture
 from transbridge.application.io import legacy_migration
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
-from transbridge.smart_assistant.tools.tool_parser import _tool_parse_esp
-from transbridge.smart_assistant.tools.types import ExecutionContext
 from transbridge.ui.coordinators.parse_coordinator import ParseCoordinator
 from transbridge.ui.projection_types import CollectionSlot
 
@@ -67,7 +65,7 @@ def _assert_rejected(host, records, code, guidance):
 
 def _source(project):
     path = write_plugin(project.root / "source.esp", [(0x800, "TestNpc", "Hello")])
-    result = _tool_parse_esp({"path": str(path)}, ExecutionContext(app_context=project.ctx))
+    result = source_fixtures.load_plugin(project, path)
     assert result.success, result.message
     return next(iter(project.ctx.collection))
 

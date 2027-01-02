@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Translate an assistant's explicit selection into one existing project command."""
+"""Translate the workbench selection into one existing project command."""
 
 from dataclasses import dataclass, replace
 from pathlib import Path

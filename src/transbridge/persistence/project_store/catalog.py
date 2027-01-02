@@ -22,7 +22,7 @@ from transbridge.persistence.v2.atomic_documents import AtomicDocumentStore
 from transbridge.persistence.v2.filesystem import OsPersistenceFilesystem
 from transbridge.persistence.v2.ids import ProjectId, ProjectRef
 from transbridge.persistence.v2.models import ReadOnlyWriteRefused
-from transbridge.persistence.v2.session_write_lease import persistence_write_lease
+from transbridge.persistence.v2.write_lease import persistence_write_lease
 
 from .connection import project_connection, project_mutation_lease
 from .entry_codec import unpack_text

@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -14,7 +13,6 @@ from transbridge.application.contracts import DomainError, ErrorCategory
 from transbridge.application.projects.models import LifecycleProjectUpdate
 from transbridge.persistence.v2 import (
     SCHEMA_VERSION,
-    SESSION_SCHEMA_VERSION,
     FutureSchemaResult,
     LoadedRecord,
     ProjectDto,
@@ -25,11 +23,6 @@ from transbridge.persistence.v2 import (
     ReadOnlyWriteRefused,
     SchemaEnvelope,
     SchemaValidationError,
-    SessionDto,
-    SessionId,
-    SessionRef,
-    SessionRepository,
-    UnsupportedSchemaResult,
     VariantDto,
     VariantId,
     VariantRef,
@@ -50,13 +43,11 @@ def test_repository_exports_preserve_constructor_and_conflict_identity() -> None
         exceptions,
         json_repository,
         project_repository,
-        session_repository,
         variant_repository,
     )
 
     assert repository.JsonRepository is json_repository.JsonRepository
     assert ProjectRepository is repository.ProjectRepository is project_repository.ProjectRepository
-    assert SessionRepository is repository.SessionRepository is session_repository.SessionRepository
     assert VariantRepository is repository.VariantRepository is variant_repository.VariantRepository
     assert repository.ProjectRevisionConflict is exceptions.ProjectRevisionConflict
     assert repository.RecordContentConflict is exceptions.RecordContentConflict
@@ -102,36 +93,6 @@ def _variant_dto() -> VariantDto:
     )
 
 
-def _session_dto() -> SessionDto:
-    ref = SessionRef(SessionId("session-1"))
-    return SessionDto(
-        SchemaEnvelope(
-            SESSION_SCHEMA_VERSION,
-            ref.kind,
-            ref.identity.value,
-            1,
-            {
-                "name": "Session",
-                "owner": {
-                    "owner_id": "owner",
-                    "entrypoint": "gui",
-                    "session_id": ref.identity.value,
-                    "project_id": "project-1",
-                    "variant_id": "main",
-                },
-                "created_at": "now",
-                "last_active_at": "now",
-                "history": [],
-                "assistant_state": {},
-                "transcript_manifest": {},
-                "messages": [],
-                "project_id": "project-1",
-                "variant_id": "main",
-            },
-        )
-    )
-
-
 @pytest.mark.parametrize(
     ("repository", "ref", "dto"),
     (
@@ -141,7 +102,6 @@ def _session_dto() -> SessionDto:
             VariantRef(VariantId("main"), ProjectId("project-1")),
             _variant_dto(),
         ),
-        (SessionRepository, SessionRef(SessionId("session-1")), _session_dto()),
     ),
 )
 def test_v2_round_trip_uses_staging_replace(repository, ref, dto) -> None:
@@ -154,8 +114,7 @@ def test_v2_round_trip_uses_staging_replace(repository, ref, dto) -> None:
     assert isinstance(saved, LoadedRecord)
     assert isinstance(loaded, LoadedRecord)
     assert loaded.value == dto
-    publication = "replace-durable" if isinstance(ref, SessionRef) else "replace"
-    assert any(operation == publication and path == repo.path_for(ref) for operation, path in filesystem.calls)
+    assert any(operation == "replace" and path == repo.path_for(ref) for operation, path in filesystem.calls)
     assert not any(".tmp" in path for path in filesystem.files)
 
 
@@ -420,28 +379,6 @@ def test_unknown_future_schema_is_read_only_and_not_rewritten() -> None:
     assert raised.value.code == "FUTURE_SCHEMA_READ_ONLY"
     assert filesystem.read_bytes(repo.path_for(ref)) == raw
     assert not any(operation in {"write", "replace"} for operation, _ in filesystem.calls[save_calls_before:])
-
-
-@pytest.mark.parametrize(
-    "document",
-    (
-        {"name": "missing messages", "session_id": "session-1"},
-        {"session_id": "../escape", "name": "bad", "messages": []},
-        {"session_id": "other", "name": "forged", "messages": []},
-    ),
-)
-def test_invalid_or_forged_v1_session_is_never_imported_or_modified(document: dict[str, Any]) -> None:
-    filesystem = MemoryFilesystem()
-    ref = SessionRef(SessionId("session-1"))
-    repo = SessionRepository(ROOT, filesystem)
-    path = repo.path_for(ref)
-    raw = json.dumps(document).encode()
-    filesystem.seed(path, raw)
-
-    result = repo.load(ref)
-
-    assert isinstance(result, UnsupportedSchemaResult)
-    assert filesystem.files == {path: raw}
 
 
 def test_v2_internal_id_and_reference_mismatch_is_quarantined() -> None:

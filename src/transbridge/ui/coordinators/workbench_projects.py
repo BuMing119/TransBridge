@@ -7,10 +7,11 @@ from uuid import uuid4
 
 from transbridge.application.mod_tasks.queue import Job, Scope
 from transbridge.application.mod_tasks.types import TaskError
+from transbridge.application.tasks.desktop_scope import WORKBENCH_OWNER
 from transbridge.desktop_actions import catalog
 
 from . import workbench_project_ops, workbench_variant_ops
-from .codex_workspace import ensure_project_knowledge
+from .agent_workspace import ensure_project_knowledge
 from .workbench_navigation import admit_on_window
 
 _LOG = logging.getLogger(__name__)
@@ -29,7 +30,7 @@ class WindowProjects:
         self._desktop = desktop
         self._target = target
         self._host = host
-        self._owner = ("codex", uuid4().hex)
+        self._owner = (WORKBENCH_OWNER, uuid4().hex)
         self._visits = {}
 
     def revoke(self):
@@ -147,6 +148,6 @@ class _Navigation:
             knowledge = ensure_project_knowledge(project)
         except (OSError, ValueError) as exc:
             # The project is already installed. An unavailable workspace must not invite a second creation.
-            _LOG.warning("Could not prepare Codex project knowledge (%s)", type(exc).__name__)
+            _LOG.warning("Could not prepare workbench project knowledge (%s)", type(exc).__name__)
             knowledge = None
         return {"project_id": project, "variant_id": variant, "knowledge_dir": knowledge}

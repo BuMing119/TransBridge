@@ -25,11 +25,11 @@ def test_window_app_user_model_id_delegates_to_native_hwnd(monkeypatch) -> None:
         lambda hwnd, app_id: calls.append((hwnd, app_id)),
     )
 
-    assert windows_taskbar.set_window_app_user_model_id(window, "TransBridge.SmartAssistant") is True
+    assert windows_taskbar.set_window_app_user_model_id(window, "TransBridge.HistorySearch") is True
     assert windows_taskbar.clear_window_app_user_model_id(window) is True
     assert qualified_hwnds == [int(window.winId())]
     assert calls == [
-        (int(window.winId()), "TransBridge.SmartAssistant"),
+        (int(window.winId()), "TransBridge.HistorySearch"),
         (int(window.winId()), None),
     ]
     window.close()
@@ -39,7 +39,7 @@ def test_window_app_user_model_id_is_noop_off_windows(monkeypatch) -> None:
     window = QWidget()
     monkeypatch.setattr(windows_taskbar, "_uses_native_windows_qt", lambda: False)
 
-    assert windows_taskbar.set_window_app_user_model_id(window, "TransBridge.SmartAssistant") is False
+    assert windows_taskbar.set_window_app_user_model_id(window, "TransBridge.HistorySearch") is False
     assert windows_taskbar.clear_window_app_user_model_id(window) is False
     window.close()
 

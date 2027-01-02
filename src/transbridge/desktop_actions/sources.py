@@ -54,8 +54,7 @@ ACTIONS = {
 
 
 def execute(run, action: str, params: dict) -> Result:
-    from transbridge.smart_assistant.tools.file_input_access import authorized_input_path
-
+    from .execution.file_input_access import authorized_input_path
     from .source_import import SOURCE_TYPES, run_file_operation
 
     if action not in ACTIONS:
@@ -74,7 +73,7 @@ def execute(run, action: str, params: dict) -> Result:
     if options.get("format") == "auto":
         del options["format"]
     try:
-        resolved = authorized_input_path(execution, path, plugin=file_type == "esp")
+        resolved = authorized_input_path(execution.request_context, path, plugin=file_type == "esp")
         run.progress("正在匹配当前来源的译文" if append else "正在解析翻译文件")
         result = run_file_operation(
             file_type,

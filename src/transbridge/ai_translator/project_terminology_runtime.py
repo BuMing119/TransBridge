@@ -161,9 +161,8 @@ def resolve_project_terminology(owner: object) -> ProjectTerminologyBinding:
     """Build a binding from an AppContext-like object, otherwise preserve legacy behavior.
 
     The factory is deliberately injected into the context instead of discovered
-    from process globals.  Smart Assistant's execution context delegates these
-    two properties to the same AppContext, so GUI and Agent entrypoints consume
-    exactly the same Project/Variant line and gate.
+    from process globals. Desktop and SDK operations read the same project
+    and variant through the owning window's context.
     """
 
     identity = getattr(owner, "active_version_identity", None)

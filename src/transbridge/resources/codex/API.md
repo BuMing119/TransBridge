@@ -6,10 +6,10 @@ Use TransBridge batch tasks for translation and proofreading. TransBridge calls 
 
 ## Connect to the workbench
 
-**Each session connects to one TransBridge window.** You can change projects in that window. Run PowerShell from the workspace root. Codex may ask for permission to run a command.
+**Each session connects to one TransBridge window.** You can change projects in that window. Run PowerShell from the workspace root. Your agent may ask for permission to run a command.
 
 - **This conversation has a prefilled command.** Use its `--launch` command first. It runs `check.py` next to this guide. Keep the interpreter and launch ID for subsequent scripts.
-- **New chat or expired session.** Use the interpreter in `guides/CONNECT.md` with `-I -m transbridge.sdk --auto`. This only discovers or starts TB and returns a fresh session. The first setup uses **Open in Codex** in TB. On subsequent starts TB refreshes managed guides in the registered workspace.
+- **New chat or expired session.** Use the interpreter in `guides/CONNECT.md` with `-I -m transbridge.sdk --auto`. This only discovers or starts TB and returns a fresh session. For first setup choose **Open in Codex** in TB or select **Codex** under **View > External Agents**. On subsequent starts TB refreshes managed guides in the registered workspace.
 
 Use the following arguments with the interpreter and `-I -m transbridge.sdk` prefix from the template.
 
@@ -18,7 +18,7 @@ Use the following arguments with the interpreter and `-I -m transbridge.sdk` pre
 | `--windows` | List open windows in a JSON `windows` array without starting TransBridge. |
 | `--auto` | Start TransBridge if needed and connect to a single window. |
 | `--auto --project 'Example' --variant 'Review' --source 'Dialog.esp'` | Combine any of the three exact names to identify an open window. These filters do not switch targets. |
-| `--auto --window <window_id>` | Connect to the chosen open window by its full ID. |
+| `--auto --window <window_id>` | Connect to the chosen open window by its full ID. If it has closed, ask for a new connection command. |
 | `--launch <launch_id> 'scripts/example.py'` | Run an explicit script with the same session ID. Replace the example path with the intended script. |
 
 Read `error`, `message` and `windows` on discovery failure (JSON on stdout, exit 1). Resolve candidates using the conversation and the live project, variant and source. Never guess from foreground order or recency. Ask only about a remaining choice of work, in terms the user recognizes. Resolve internal IDs yourself.

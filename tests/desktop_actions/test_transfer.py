@@ -2,22 +2,56 @@
 
 from dataclasses import replace
 import json
+from types import SimpleNamespace
 
 import pytest
 
-from tests.smart_assistant.tools.test_project_download import (
-    assert_saved,
-    download as download_fixture,
-    project as project_fixture,
-)
+from tests.ui.fixtures.source_project import load_source, project as project_fixture
 from tests.ui.operations.test_categorized_upload_bridge import _Remote
+from transbridge.application.io.paratranz_mapping import paratranz_record_from_entry
 from transbridge.application.mod_tasks.types import TaskError
 from transbridge.application.tasks import CancellationToken
 from transbridge.desktop_actions import transfer
-from transbridge.smart_assistant.tools.types import ExecutionContext
+from transbridge.desktop_actions.execution.types import ExecutionContext
+from transbridge.paratranz import batch_download_snapshot
+from transbridge.paratranz.service import ParaTranzService
 
-download = download_fixture
 project = project_fixture
+
+
+class _DownloadFiles:
+    def __init__(self, path, entry):
+        self.path = path
+        self.entry = entry
+        self.calls = []
+        self.on_read = None
+
+    def inventory(self, project_id):
+        self.calls.append(("inventory", project_id))
+        return {self.path: 1}
+
+    def get_file_translation(self, project_id, file_id):
+        self.calls.append(("file", project_id, file_id))
+        if self.on_read:
+            self.on_read()
+        return [dict(paratranz_record_from_entry(self.entry), id=1, translation="共享流程译文", stage=1)]
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def download(project, monkeypatch):
+    entry = load_source(project)
+    source = project.ctx.project_commands.file_sources_catalog(project.request).value[0]
+    files = _DownloadFiles(source.label + "/任务/对话_[Discerning the Transmundane].json", entry)
+    monkeypatch.setattr(batch_download_snapshot, "FilePublicationGateway", lambda _config: files)
+    monkeypatch.setattr(
+        ParaTranzService,
+        "from_config",
+        lambda _config: SimpleNamespace(list_projects=lambda **_: [SimpleNamespace(project_id=7)], close=lambda: None),
+    )
+    return SimpleNamespace(project=project, entry=entry, source=source, files=files)
 
 
 class _Run:
@@ -31,8 +65,8 @@ class _Run:
     def execution(self):
         request = replace(
             self.app.runtime_context,
-            owner_id="codex",
-            session_id="codex-test-grant",
+            owner_id="workbench",
+            session_id="workbench-test-grant",
             project_id=self.project_id,
             variant_id=self.variant_id,
         )
@@ -184,12 +218,16 @@ def test_download_previews_locally_then_saves_with_launch_owner(client, download
     receipt = run.confirm("download")
     assert receipt["updated_count"] == 1 and not receipt["partial"]
     assert run.app.collection.get(download.entry.identity).translation == "共享流程译文"
-    assert_saved(download)
-    store = run.app.task_store.recovery(owner_id="codex", session_id="codex-test-grant")
+    services = download.project.services
+    active = services.project_lifecycle.active
+    assert not active.dirty
+    assert services.variants.read_snapshot(active.formal_variant_ref) == active.variant.snapshot().to_dto()
+    store = run.app.task_store.recovery(owner_id="workbench", session_id="workbench-test-grant")
     record = store.load(receipt["result_id"])
-    assert (record["origin"], record["mode"], record["state"]) == ("codex", "download", "completed")
+    assert record["entrypoint"] == record["owner_id"] == "workbench"
+    assert (record["origin"], record["mode"], record["state"]) == ("workbench", "download", "completed")
     assert record["candidate_rows"][0]["text"] == "共享流程译文"
-    assert not run.app.task_store.recovery(owner_id="codex", session_id="other").contains(receipt["result_id"])
+    assert not run.app.task_store.recovery(owner_id="workbench", session_id="other").contains(receipt["result_id"])
 
 
 def test_download_preserves_concurrent_edits(client, download):

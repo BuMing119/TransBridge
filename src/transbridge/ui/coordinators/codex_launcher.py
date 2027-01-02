@@ -87,11 +87,8 @@ class CodexLauncher(QObject):
             return
         handoff, self._pending = self._pending, None
         if not QDesktopServices.openUrl(QUrl.fromEncoded(handoff.url.encode("ascii"))):
-            self._warn(
-                "无法打开 Codex。请检查是否已安装桌面客户端，或在 Codex 中打开以下目录，"
-                "新建对话并发送下方消息。\n\n"
-                f"{handoff.directory}\n\n{handoff.prompt}"
-            )
+            self._bridge.disconnect()
+            self._warn("无法打开 Codex。请确认已安装 Codex 桌面客户端，然后重试。")
 
     def _clear_warning(self):
         if self._warning is not None:

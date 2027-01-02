@@ -13,7 +13,7 @@ from PyQt6.QtWidgets import QApplication, QMenu
 
 from transbridge.application.projects.dictionary_apply import dictionary_library
 from transbridge.config.dictionary_preferences import DictionaryPreferences, dictionary_preferences
-from transbridge.smart_assistant.tools.types import ExecutionContext
+from transbridge.desktop_actions.execution.types import ExecutionContext
 from transbridge.translation_memory.library import DictionaryLibrary
 from transbridge.ui.shell.dictionary_events import dictionary_events
 from transbridge.ui.workers import ApiWorker

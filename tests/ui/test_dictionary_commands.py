@@ -9,7 +9,7 @@ import pytest
 
 from tests.ui.fixtures.current_editing import current_project_factory as project_fixture
 from transbridge.converter.translation_entry import TranslationEntry
-from transbridge.smart_assistant.tools.types import ToolResult
+from transbridge.desktop_actions.execution.types import DesktopResult
 from transbridge.translation_memory.library import DictionaryLibrary
 from transbridge.ui.shell.dictionary_commands import DictionaryCommands
 
@@ -77,7 +77,7 @@ def test_desktop_save_and_apply_work_on_current_file(desktop):
 
 def test_desktop_command_failure_and_worker_error_show_warning_dialog(desktop):
     commands, _, _, popups, refreshed, _ = desktop
-    commands._result(ToolResult.fail("写入服务不可用"))
+    commands._result(DesktopResult.fail("写入服务不可用"))
     assert popups[-1][:2] == ("warning", "翻译词典操作失败")
     assert "写入服务不可用" not in popups[-1][2]
     assert not refreshed

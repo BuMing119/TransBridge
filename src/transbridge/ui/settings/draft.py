@@ -125,10 +125,6 @@ class SettingsConfigDraft:
     def embedding_secret_read_only(self) -> bool:
         return _environment_has(self._llm_source, "TRANSBRIDGE_EMBEDDING_API_KEY")
 
-    @property
-    def mcp_secret_read_only(self) -> bool:
-        return _environment_has(self._llm_source, "TRANSBRIDGE_MCP_AUTH_TOKEN")
-
     def validate(self) -> str | None:
         if self.nexus is not None and (error := self.nexus.validate()):
             return error
@@ -148,11 +144,6 @@ class SettingsConfigDraft:
             if not 5 <= int(self.paratranz.timeout) <= 300:
                 return "ParaTranz 请求超时必须在 5 到 300 秒之间。"
         return None
-
-    def presets_saved(self, previous: int, committed: int) -> None:
-        """Only advance past our own preset transaction, never past another window's changes."""
-        if self.llm_revision == previous:
-            self.llm_revision = committed
 
     def save(self) -> SettingsSaveResult:
         if getattr(self.llm, "workflow_codex_model", ""):

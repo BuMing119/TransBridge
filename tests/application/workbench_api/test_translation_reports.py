@@ -17,9 +17,9 @@ from transbridge.application.translation.result_merge import ResultEntryChange, 
 from transbridge.application.translation.task_merge_evidence import TaskMergeEvidenceStore
 from transbridge.config.llm import LLMConfig
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
+from transbridge.desktop_actions.execution.translation_task_results import DesktopTaskResults
 from transbridge.desktop_actions.reports import execute
 from transbridge.persistence.task_store import TaskStore
-from transbridge.smart_assistant.tools.translation_task_results import DesktopTaskResults
 
 _SESSION = "launch-201"
 _KEYS = [EntryKey(SourceNamespace("demo"), "same", original) for original in ("One", "Two", "Three", "Four")]
@@ -52,11 +52,11 @@ def _record(store, result_id, **overrides):
     recovery = store.recovery()
     recovery.create({
         "task_id": result_id,
-        "owner_id": "codex",
+        "owner_id": "workbench",
         "session_id": _SESSION,
         "project_id": "project",
         "variant_id": "variant",
-        "origin": "codex",
+        "origin": "workbench",
         "mode": "polish",
         "config_digest": "test",
         "state": "partial",
@@ -96,7 +96,7 @@ def _record(store, result_id, **overrides):
 
 
 def _read(store, action, *, session=_SESSION, project="project", variant="variant", **params):
-    request = RequestContext("codex", project_id=project, variant_id=variant, session_id=session)
+    request = RequestContext("workbench", project_id=project, variant_id=variant, session_id=session)
     run = SimpleNamespace(
         project_id=request.project_id,
         variant_id=request.variant_id,
@@ -131,7 +131,7 @@ def test_latest_ended_quality_report_paginates_review_conflict_and_failure(store
     if historical:
         report = load_candidate_report(store.recovery(), "mine")
         report["sources"][0]["snapshot"]["issues"] = 2
-        store.history(owner_id="codex", session_id=_SESSION).save(report)
+        store.history(owner_id="workbench", session_id=_SESSION).save(report)
     _record(store, "newer", state="running", created_at="2027-01-02T02:00:00+00:00")
     assert _read(store, "history", limit=1)["rows"][0]["result_id"] == "newer"
     assert _read(store, "history", ended_only=True)["total"] == 1
@@ -169,6 +169,10 @@ def test_quality_waits_for_the_requested_result_and_does_not_follow_another_job(
 
 def test_history_and_explicit_queries_reject_other_projects_sessions_and_non_translation_runs(store):
     _record(store, "mine")
+    _record(store, "legacy", owner_id="codex", origin="codex", entrypoint="codex")
+    with pytest.raises(TaskError) as error:
+        _read(store, "results", result_id="legacy")
+    assert error.value.code == "TASK_RESULT_UNAVAILABLE"
     for name in ("owner_id", "session_id", "project_id", "variant_id", "origin", "mode"):
         _record(store, name, **{name: "other"})
         for action in ("results", "quality", "merge_history"):
@@ -182,7 +186,7 @@ def test_history_and_explicit_queries_reject_other_projects_sessions_and_non_tra
 
 def test_download_results_preserve_ambiguous_alternatives_and_do_not_replace_quality_history(store):
     _record(store, "proofread")
-    request = RequestContext("codex", project_id="project", variant_id="variant", session_id=_SESSION)
+    request = RequestContext("workbench", project_id="project", variant_id="variant", session_id=_SESSION)
     commands = SimpleNamespace(result_receipt=lambda *_: None, project_exists=lambda _: True)
     download = DownloadTaskResults(store, request, commands, "remote")
     base = ResultEntryState(_KEYS[0], "One", "译文", 1)
@@ -228,16 +232,14 @@ def test_unsaved_snapshot_is_scoped_and_never_retries_persistence(store, monkeyp
     entries = [make_entry(f"task-{i}", original=f"Entry {i}") for i in range(2)]
     collection = TranslationEntryCollection(entries)
     app = SimpleNamespace(
-        runtime_context=RequestContext("codex", session_id=_SESSION, project_id="project", variant_id="variant"),
+        runtime_context=RequestContext("workbench", session_id=_SESSION, project_id="project", variant_id="variant"),
         active_version_identity=("project", "variant"),
         task_store=store,
         project_commands=object(),
         slots={},
         active_key="sample",
     )
-    task = DesktopTaskResults.capture(
-        app, collection, entries, LLMConfig(api_key="private-unit-key"), None, mode="translate"
-    )
+    task = DesktopTaskResults(app, collection, entries, LLMConfig(api_key="private-unit-key"), None, mode="translate")
     result_id = task.result_id
     with monkeypatch.context() as patch:
 

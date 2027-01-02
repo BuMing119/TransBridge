@@ -102,17 +102,16 @@ class TaskCenterController(QObject):
         try:
             projection = getattr(self._runtime, "task_projection", None)
             if projection is None:
-                # Legacy shell test hosts have no request service; production AppRuntime
-                # always supplies the shared application control projection.
                 getattr(self._runtime.tasks, action)(ref, self._actor, expected_revision=revision)
             else:
                 result = projection.control(ref, self._actor, action, expected_revision=revision)
                 if not result.accepted:
                     _logger.warning("Task control rejected run=%s action=%s code=%s", run_id, action, result.code)
-                    message = {
-                        "REQUEST_PAUSED": "所属请求仍在等待，请先在助手中处理。",
-                        "revision_conflict": "任务状态已变化，请核对后再操作。",
-                    }.get(result.code, "无法完成此操作，请核对任务状态。")
+                    message = (
+                        "任务状态已变化，请核对后再操作。"
+                        if result.code == "revision_conflict"
+                        else "无法完成此操作，请核对任务状态。"
+                    )
                     self._panel.show_error(message)
                     return
             self._panel.show_error("")

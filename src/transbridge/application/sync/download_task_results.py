@@ -6,13 +6,17 @@ from __future__ import annotations
 from collections import Counter
 from datetime import UTC, datetime
 
-from transbridge.application.tasks.desktop_scope import task_origin
+from transbridge.application.tasks.desktop_scope import WORKBENCH_OWNER, task_origin
 from transbridge.application.tasks.result_application import ResultApplication, select_saved_rows
 
 
 class DownloadTaskResults:
     def __init__(self, store, request, commands, run_id):
-        self.store = store.recovery(owner_id=request.owner_id, session_id=request.session_id)
+        self.store = store.recovery(
+            owner_id=request.owner_id,
+            session_id=request.session_id,
+            entrypoint=WORKBENCH_OWNER if request.owner_id == WORKBENCH_OWNER else None,
+        )
         self.service = ResultApplication.for_commands(self.store, commands)
         self.request, self.run_id = request, run_id
         self._created = False

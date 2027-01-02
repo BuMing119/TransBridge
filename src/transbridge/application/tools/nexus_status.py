@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Read-only, account-scoped projection of saved Nexus checks for the desktop assistant."""
+"""Read-only, account-scoped projection of saved Nexus checks for the workbench."""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ class StatusGrant:
 
 
 class StatusUnavailable(Exception):
-    """Only predefined, actionable messages may reach the assistant."""
+    """Only predefined, actionable messages may reach the client."""
 
 
 def _belongs_to(row: CheckRow, scope: StatusScope, grant: StatusGrant) -> bool:

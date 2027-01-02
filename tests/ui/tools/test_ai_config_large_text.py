@@ -5,8 +5,8 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QWidget
 import pytest
 
+from tests.ui.fixtures.theme import snapshot as _snapshot
 from tests.ui.responsive_layout_support import apply_layout_font, settle_layout, themed_layout_app as themed_layout_app
-from tests.ui.tools.smart_assistant.test_theme_migration import _snapshot
 from tests.ui.tools.test_ai_translator_task_layout import _Callbacks
 from transbridge.paratranz.config_manager import LLMConfig
 from transbridge.ui.foundation.model import ThemeScheme

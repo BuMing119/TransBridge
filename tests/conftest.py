@@ -252,18 +252,6 @@ class MockAppContext:
         return inst
 
 
-class MockToolSpec:
-    """Minimal tool spec for guardrail/execute tests."""
-
-    def __init__(self, name, permission, execute):
-        self.name = name
-        self.permission = permission
-        self.parameters = {}
-        self.execute = execute
-        self.require_confirmation = False
-        self.is_long_running = False
-
-
 def make_llm_config(**overrides):
     """Create a mock LLMConfig with sensible defaults for all pp_* fields."""
     cfg = MagicMock()
@@ -299,11 +287,6 @@ def make_llm_config(**overrides):
     cfg.excel_original_col = overrides.get("excel_original_col", "A")
     cfg.excel_translation_col = overrides.get("excel_translation_col", "B")
     cfg.enable_post_process = overrides.get("enable_post_process", True)
-    cfg.guardrails_enable_admin_confirm = True
-    cfg.guardrails_enable_input_validation = True
-    cfg.guardrails_enable_output_validation = True
-    cfg.guardrails_max_input_size = 102400
-    cfg.guardrails_write_require_confirm = False
     cfg.mcp_enabled = False
     cfg.mcp_transport = "stdio"
     cfg.mcp_admin_tool_whitelist = ""

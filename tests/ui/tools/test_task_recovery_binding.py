@@ -54,7 +54,6 @@ def setup_binding(tmp_path):
         ("api_key", "credential", False),
         ("max_concurrent", 10, False),
         ("llm_max_retries", 8, False),
-        ("assistant_context_window", 8000, False),
         ("mcp_auth_token", "token", False),
     ],
 )
@@ -63,6 +62,37 @@ def test_signature(field, value, changed):
     updated = deepcopy(original)
     setattr(updated, field, value)
     assert (signature(original) != signature(updated)) == changed
+
+
+def test_legacy_task_fields_preserve_signature_without_changing_active_settings(tmp_path):
+    from transbridge.application.translation.task_config_snapshot import execution_snapshot, restore_execution_snapshot
+
+    binding, request, _, window = setup_binding(tmp_path)
+    snapshot = execution_snapshot(request.config)
+    assert not any(key.startswith("guardrails_") for key in snapshot)
+    snapshot.update(
+        guardrails_enable_admin_confirm=True,
+        guardrails_enable_input_validation=False,
+        guardrails_enable_output_validation=True,
+        guardrails_max_input_size=2048,
+        guardrails_write_require_confirm=False,
+    )
+    binding.record["config_digest"] = signature(snapshot)
+    restored = restore_execution_snapshot(request.config, snapshot).copy_for_execution()
+    assert not hasattr(restored, "guardrails_max_input_size")
+    assert execution_snapshot(restored) == snapshot
+    assert recovery_sources(window, restored)
+    restored.model = "different"
+    with pytest.raises(ValueError):
+        recovery_sources(window, restored)
+
+
+@pytest.mark.parametrize("name", ["guardrails_max_input_size", "guardrails_unknown", "guardrails_enable_admin_confirm"])
+def test_legacy_task_rejects_malformed_and_unknown_fields(name):
+    from transbridge.application.translation.task_config_snapshot import restore_execution_snapshot
+
+    with pytest.raises(ValueError):
+        restore_execution_snapshot(LLMConfig(), {name: "malformed"})
 
 
 def test_exact_identities_and_object_ownership(tmp_path):

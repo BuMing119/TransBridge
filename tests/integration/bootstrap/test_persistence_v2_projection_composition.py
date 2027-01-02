@@ -23,7 +23,7 @@ class _Ids:
 
 
 def _services(root):
-    return build_persistence_v2_services(root, id_factory=_Ids(), timestamp_factory=lambda: "2026-08-18T00:00:00+00:00")
+    return build_persistence_v2_services(root, id_factory=_Ids())
 
 
 def _project_with_source(services, tmp_path, context):
@@ -171,47 +171,29 @@ def test_variant_catalog_create_copy_switch_and_delete(tmp_path: Path) -> None:
         assert [item.identity.value for item in project.summary().variants] == [original_ref.identity.value, copied_id]
 
 
-def test_session_gui_commands_publish_only_committed_full_conversation(tmp_path: Path) -> None:
-    ids = _Ids()
-    services = build_persistence_v2_services(
-        tmp_path / "projects-v2",
-        id_factory=ids,
-        timestamp_factory=lambda: "2026-08-18T00:00:00+00:00",
-    )
-    context = RequestContext("gui", run_id="run")
-    created = services.gui_session_commands.create_and_activate("Session A", context)
-    session_id = created.value["session_id"]
-    saved = services.gui_session_commands.save_conversation(
-        services.session_lifecycle.active.aggregate.ref,
-        [{"role": "user", "content": "visible"}],
-        [{"role": "user", "content": "backend"}],
-        context,
-    )
-    projection = services.session_projection.snapshot()
-
-    assert created.is_success
-    assert saved.is_success
-    assert projection is not None and not projection.dirty
-    assert projection.to_dict()["values"]["session_id"] == session_id
-    assert projection.to_dict()["values"]["backend_history"][0]["content"] == "backend"
-
-    services.close()
-    restarted = build_persistence_v2_services(
-        tmp_path / "projects-v2",
-        id_factory=_Ids(),
-        timestamp_factory=lambda: "2026-08-18T00:01:00+00:00",
-    )
-    catalog = restarted.gui_session_commands.list_sessions()
-    restored = restarted.gui_session_commands.switch(
-        services.session_lifecycle.active.aggregate.ref,
-        context,
-    )
-
-    assert catalog[0]["session_id"] == session_id
-    assert catalog[0]["message_count"] == 1
-    assert restored.is_success
-    restored_projection = restarted.session_projection.snapshot()
-    assert restored_projection.to_dict()["values"]["backend_history"][0]["content"] == "backend"
+def test_runtime_preserves_retired_session_data_without_loading_chat_services(tmp_path: Path) -> None:
+    legacy = {
+        tmp_path / "session-catalog.json": b"old-catalog",
+        tmp_path / "sessions" / "id-cw.json": b"old-version-unreadable",
+        tmp_path / "assistant" / "id-cw" / "segments" / "old.json": b"old-conversation",
+    }
+    for path, data in legacy.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    runtime = build_runtime({"entrypoint": "gui", "persistence_v2_root": str(tmp_path)})
+    try:
+        assert set(runtime.use_cases.names()).isdisjoint({
+            "gui_session_commands",
+            "session_lifecycle",
+            "session_projection",
+            "assistant_agent_resources",
+        })
+        assert not hasattr(runtime.use_cases.resolve("persistence_v2"), "sessions")
+    finally:
+        runtime.close()
+    assert {path: path.read_bytes() for path in legacy} == legacy
+    assert not (tmp_path / "quarantine" / "sessions").exists()
+    assert not (tmp_path / "assistant-undo-files").exists()
 
 
 def test_runtime_registers_real_v2_services_and_releases_projection_subscriptions(tmp_path: Path) -> None:

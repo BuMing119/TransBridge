@@ -15,7 +15,7 @@ from transbridge.sdk.protocol import WorkbenchError
 
 @dataclass(frozen=True, slots=True)
 class _EffectiveSource:
-    """Only the project's effective line. No legacy dictionary, sync/account or assistant dependencies."""
+    """Read only the project's effective terminology line."""
 
     create_adapter: Callable
 

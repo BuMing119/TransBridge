@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class WorkbenchSurface:
-    """Existing per-window view ports, with no access to the shell or assistant."""
+    """Per-window view ports without access to the application shell."""
 
     table: TranslationTable
     paging: WorkbenchProjectPaging

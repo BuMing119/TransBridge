@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Source identity and detached inputs shared by desktop and assistant imports."""
+"""Source identity and detached inputs shared by desktop and SDK imports."""
 
 from __future__ import annotations
 

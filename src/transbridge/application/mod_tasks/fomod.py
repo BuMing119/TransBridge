@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""FOMOD actions shared by the assistant and the Codex workbench session."""
+"""FOMOD actions for a workbench session."""
 
 from __future__ import annotations
 

@@ -22,7 +22,7 @@ from transbridge.config.paratranz_credentials import UnavailableCredentialStore
 from transbridge.infra.workbench_ipc.discovery import revoke
 from transbridge.sdk import _auto, _discovery
 from transbridge.ui.app import create_workbench_context
-from transbridge.ui.coordinators import codex_launch, codex_workspace, workbench_bridge
+from transbridge.ui.coordinators import agent_workspace, codex_launch, workbench_bridge
 from transbridge.ui.coordinators.workbench_bridge import WorkbenchBridge
 from transbridge.ui.main_window import MainWindow
 
@@ -37,8 +37,8 @@ def desktop(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("LOCALAPPDATA", str(local))
     monkeypatch.setattr(_discovery, "_local_data", lambda: local)
-    monkeypatch.setattr(codex_launch, "documents_directory", lambda: tmp_path / "Documents")
-    monkeypatch.setattr(codex_workspace, "location_directory", lambda: tmp_path / "locations")
+    monkeypatch.setattr(agent_workspace, "documents_directory", lambda: tmp_path / "Documents")
+    monkeypatch.setattr(agent_workspace, "location_directory", lambda: tmp_path / "locations")
     monkeypatch.setattr("transbridge.config.paths.default_data_path", lambda: tmp_path / "settings")
     monkeypatch.setattr("transbridge.ui.shell.window_lifecycle.WindowLifecycle.restore_state", lambda _: None)
     monkeypatch.setattr("transbridge.ui.coordinators.project_coordinator.workspace_path", lambda: tmp_path / "ws.json")
@@ -71,11 +71,10 @@ def desktop(tmp_path, monkeypatch):
         _wait_until(qt, lambda: window.project_open_worker is None)
         assert not window.context.active_project_id
         yield qt, bridge, launches
-        assert window.tool_windows.assistant_panel is None
     finally:
         bridge.close()
         _wait_until(qt, lambda: window.project_open_worker is None and window.save_worker is None)
-        window.tool_windows.dispose(wait_for_worker=True)
+        window.tool_windows.dispose()
         window.context.close_projection()
         window.status_presenter.close()
         window._window_lifecycle._close_ready = True
@@ -122,7 +121,7 @@ def test_uninitialized_window_is_not_advertised(desktop):
     from transbridge.sdk._rendezvous import discover
 
     qt, bridge, _ = desktop
-    assert codex_workspace.initialized_workspace() is None
+    assert agent_workspace.initialized_workspace() is None
     bridge.enable_discovery()
 
     def check():
@@ -133,7 +132,7 @@ def test_uninitialized_window_is_not_advertised(desktop):
             sleep(0.03)
 
     run_script(qt, check)
-    assert codex_workspace.initialized_workspace() is None
+    assert agent_workspace.initialized_workspace() is None
 
 
 def test_discovery_repairs_missing_guide_only_in_an_initialized_workspace(desktop):
@@ -142,10 +141,10 @@ def test_discovery_repairs_missing_guide_only_in_an_initialized_workspace(deskto
     guide = workspace / "guides" / "CONNECT.md"
     original = guide.read_bytes()
     guide.unlink()
-    assert codex_workspace.initialized_workspace() is None
+    assert agent_workspace.initialized_workspace() is None
     bridge.enable_discovery()
     run_script(qt, lambda: _issue(_offer(), launches))
-    assert guide.read_bytes() == original and codex_workspace.initialized_workspace() == workspace
+    assert guide.read_bytes() == original and agent_workspace.initialized_workspace() == workspace
     assert not bridge.active
 
 
@@ -154,7 +153,7 @@ def test_button_and_automatic_sessions_keep_distinct_tasks_references_and_undo(d
     plugin = write_plugin(tmp_path / "Guard.esp", [(0x800, "Guard", "Watchman")])
     # Simulate setup on a previous run. This window has never started a button session.
     workspace = codex_launch.prepare_launch(None, uuid4().hex, None).directory
-    assert codex_workspace.initialized_workspace() == workspace
+    assert agent_workspace.initialized_workspace() == workspace
     bridge.enable_discovery()
 
     def edit():

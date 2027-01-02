@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Account-scoped Nexus browsing, checks and original downloads shared by both assistants."""
+"""Account-scoped Nexus browsing, checks and original downloads for the workbench."""
 
 from dataclasses import dataclass, field
 from pathlib import Path

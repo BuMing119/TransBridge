@@ -1,5 +1,6 @@
 """Private processes for the Windows cold-start test. Never discover an existing user window."""
 
+import faulthandler
 import os
 from pathlib import Path
 import runpy
@@ -22,14 +23,14 @@ def _gui(root):
     from transbridge.config.paratranz import ParatranzConfig
     from transbridge.config.paratranz_credentials import UnavailableCredentialStore
     from transbridge.ui import app
-    from transbridge.ui.coordinators import codex_launch, project_coordinator
+    from transbridge.ui.coordinators import agent_workspace, project_coordinator
     from transbridge.ui.shell.window_lifecycle import WindowLifecycle
 
     (root / f"started-{os.getpid()}").touch()
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     application = QApplication([])
     paths.default_data_path = lambda: root / "settings"
-    codex_launch.documents_directory = lambda: root / "Documents"
+    agent_workspace.documents_directory = lambda: root / "Documents"
     project_coordinator.workspace_path = lambda: root / "ws.json"
     WindowLifecycle.restore_state = lambda _self: None
     ParatranzConfig.create_or_load = lambda: ParatranzConfig(
@@ -41,12 +42,25 @@ def _gui(root):
         "ui_config_path": root / "config.ini",
         "translation_memory_root": root / "dictionary",
     })
+
+    def request_exit():
+        if not (root / "stop").exists():
+            return
+        # Submit one close request. Qt can keep pumping events while the window drains workers.
+        timer.stop()
+        faulthandler.dump_traceback_later(6, file=diagnostics)
+        application.quit()
+
     timer = QTimer()
-    timer.timeout.connect(lambda: application.quit() if (root / "stop").exists() else None)
+    timer.timeout.connect(request_exit)
     timer.start(50)
     QTimer.singleShot(60_000, application.quit)
     sys.argv = ["transbridge", "gui"]
-    runpy.run_module("transbridge.cli", run_name="__main__")
+    with (root / f"shutdown-{os.getpid()}.log").open("w") as diagnostics:
+        try:
+            runpy.run_module("transbridge.cli", run_name="__main__")
+        finally:
+            faulthandler.cancel_dump_traceback_later()
 
 
 def _main(root, namespace, *args):

@@ -17,7 +17,7 @@ RELEASES_URL = f"{REPOSITORY_URL}/releases"
 
 CAPABILITY_SUMMARY = (
     "整合本地翻译工程、翻译版本与历史还原点、AI 批量翻译与校对、项目术语库与译名方案、"
-    "词典与历史检索、智能助手、ParaTranz 团队协作同步以及 FOMOD 安装包翻译。"
+    "词典与历史检索、ParaTranz 团队协作同步以及 FOMOD 安装包翻译。"
 )
 FORMAT_SUMMARY = (
     "ESP / ESM / ESL 插件 · EET / EET XML · xTranslator XML / SST (SSU8 / SSU9) · "

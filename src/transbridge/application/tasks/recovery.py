@@ -10,6 +10,7 @@ from typing import Protocol
 
 from .activity import TaskOwnerScope
 from .checkpoint import CheckpointError, CheckpointExpectation, CheckpointRecord
+from .desktop_scope import is_retired_entrypoint
 from .history import TASKS_MANAGE_PERMISSION
 from .models import OwnerRef
 
@@ -161,6 +162,17 @@ class RecoveryCatalog:
 
             record = item.record
             if not manager and not record.owner.same_scope(actor):
+                continue
+            if is_retired_entrypoint(record.owner.entrypoint):
+                output.append(
+                    _availability(
+                        item,
+                        descriptor=None,
+                        recoverable=False,
+                        reason_code="retired_entrypoint",
+                        reason_message="原任务入口已停用，不能恢复。",
+                    )
+                )
                 continue
             descriptor = self._expectations.resolve(record.run_id)
             if descriptor is None:

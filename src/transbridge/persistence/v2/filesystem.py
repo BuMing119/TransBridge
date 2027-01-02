@@ -3,24 +3,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
 import ctypes
 import hashlib
 import os
 from pathlib import Path
-from threading import Lock, RLock
-from time import sleep
 from typing import Protocol, runtime_checkable
-from weakref import WeakValueDictionary
 
 from transbridge.filesystem_paths import extended_path
 
 from .ids import EntityKind, EntityRef, ProjectRef
 from .models import AtomicWriteError, BackupVerificationError, PathBoundaryError
-
-_session_io_locks: WeakValueDictionary[str, RLock] = WeakValueDictionary()
-_session_io_guard = Lock()
 
 
 @runtime_checkable
@@ -60,21 +52,6 @@ def canonical_path_key(path: str) -> str:
     if os.name == "nt" and not path.startswith("\\\\.\\"):
         path = str(extended_path(path, force=True))
     return os.path.normcase(path)
-
-
-@contextmanager
-def session_record_io(ref: EntityRef, path: str) -> Iterator[None]:
-    """Keep Windows snapshot handles closed during replacement of the same record."""
-    if os.name != "nt" or ref.kind is not EntityKind.SESSION:
-        yield
-        return
-    # Catalog recovery can read snapshots while holding its own lock. Never
-    # take the root write lease here or hold this lock across validation.
-    key = canonical_path_key(path)
-    with _session_io_guard:
-        lock = _session_io_locks.setdefault(key, RLock())
-    with lock:
-        yield
 
 
 def _within_root(root: str, canonical: str) -> bool:
@@ -258,20 +235,6 @@ class RepositoryPaths:
         return self.guard(os.path.join(self.root, *parts))
 
 
-def _publish_durable(filesystem: PersistenceFilesystemPort, ref: EntityRef, stage: str, destination: str) -> None:
-    # A Windows handle outside the session lock can briefly deny replacement.
-    # Keep the write lease and retry just the verified move, never the command.
-    delays = (0.005, 0.010, 0.020) if os.name == "nt" and ref.kind is EntityKind.SESSION else ()
-    for attempt in range(len(delays) + 1):
-        try:
-            filesystem.replace_durable(stage, destination)
-            return
-        except PermissionError as exc:
-            if attempt == len(delays) or getattr(exc, "winerror", None) not in {5, 32}:
-                raise
-            sleep(delays[attempt])
-
-
 def staging_replace(
     filesystem: PersistenceFilesystemPort,
     paths: RepositoryPaths,
@@ -292,11 +255,10 @@ def staging_replace(
         filesystem.write_bytes(stage, data)
         if filesystem.read_bytes(stage) != data:
             raise AtomicWriteError("staging verification failed")
-        with session_record_io(ref, destination):
-            if durable:
-                _publish_durable(filesystem, ref, stage, destination)
-            else:
-                filesystem.replace(stage, destination)
+        if durable:
+            filesystem.replace_durable(stage, destination)
+        else:
+            filesystem.replace(stage, destination)
     except Exception as exc:
         try:
             filesystem.remove(stage, missing_ok=True)
@@ -348,7 +310,7 @@ def _scope(ref: EntityRef) -> tuple[str, ...]:
         return ("projects",)
     if ref.kind is EntityKind.VARIANT:
         return ("projects", ref.project_id.encoded, "variants")
-    return ("sessions",)
+    raise TypeError("Unknown persistence entity.")
 
 
 __all__ = [
@@ -357,7 +319,6 @@ __all__ = [
     "PersistenceFilesystemPort",
     "RepositoryPaths",
     "canonical_path_key",
-    "session_record_io",
     "staging_replace",
     "verified_copy",
 ]

@@ -3,10 +3,8 @@
 from uuid import uuid4
 
 from tests.plugin_fixtures import write_plugin
-from tests.smart_assistant.tools import test_source_import_authority as source_fixtures
+from tests.ui.fixtures import source_project as source_fixtures
 from transbridge.bootstrap.persistence import build_persistence_v2_services
-from transbridge.smart_assistant.tools.tool_parser import _tool_parse_esp
-from transbridge.smart_assistant.tools.types import ExecutionContext
 from transbridge.ui.entry_projection import EntryProjectionUpdate
 
 project = source_fixtures.project
@@ -17,7 +15,7 @@ def test_same_key_entries_edit_save_and_reopen_independently(project):
         project.root / "same-key.esp",
         [(0x800, "Same", "First"), (0x800, "Same", "Second"), (0x801, "Other", "Ordinary")],
     )
-    loaded = _tool_parse_esp({"path": str(source)}, ExecutionContext(app_context=project.ctx))
+    loaded = source_fixtures.load_plugin(project, source)
     assert loaded.success, loaded.message
     entries = list(project.ctx.collection)
     first, second, ordinary = entries

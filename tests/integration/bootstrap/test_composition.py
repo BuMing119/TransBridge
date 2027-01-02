@@ -15,7 +15,7 @@ from transbridge.application.capabilities import (
     CapabilityReport,
     CapabilityState,
 )
-from transbridge.application.contracts import ErrorCategory, OperationOutcome, RequestContext
+from transbridge.application.contracts import ErrorCategory, OperationOutcome
 from transbridge.bootstrap import RuntimePorts, bind_runtime, build_runtime
 
 
@@ -217,40 +217,3 @@ def test_entrypoint_binding_reuses_runtime_identity() -> None:
     assert agent.runtime is runtime
     assert gui.context.owner_id == "gui"
     assert agent.context.owner_id == "agent"
-
-
-def test_legacy_tool_wrappers_reject_missing_injected_context() -> None:
-    from transbridge.smart_assistant.tools import ExecutionContext
-    from transbridge.smart_assistant.tools.tool_editor import _tool_set_filters
-    from transbridge.smart_assistant.tools.tool_proofreader import _tool_get_quality_report
-    from transbridge.smart_assistant.tools.tool_translator import _tool_get_translation_config
-
-    headless_legacy_context = ExecutionContext(app_context=None, task_manager=object())
-    for result in (
-        _tool_set_filters({}, None),
-        _tool_get_quality_report({}, None),
-        _tool_get_translation_config({}, None),
-        _tool_get_quality_report({}, headless_legacy_context),
-    ):
-        assert result.success is False
-        assert result.error_category == "config"
-        assert result.error_code == "RUNTIME_CONTEXT_REQUIRED"
-
-    projected_context = ExecutionContext(app_context=object(), task_manager=object())
-    missing_scope = _tool_get_quality_report({}, projected_context)
-    assert not missing_scope.success
-    assert missing_scope.error_code == "TASK_RESULT_SCOPE_REQUIRED"
-    projected_context.request_context = RequestContext("bootstrap-report-test", session_id="report-scope")
-    scoped = _tool_get_quality_report({}, projected_context)
-    assert scoped.success
-    assert scoped.data == {"reports": []}
-
-
-def test_legacy_controller_modules_no_longer_construct_hidden_context() -> None:
-    project_root = Path(__file__).parents[3]
-    tools = project_root / "src" / "transbridge" / "smart_assistant" / "tools"
-
-    for filename in ("tool_editor.py", "tool_proofreader.py", "tool_translator.py"):
-        source = (tools / filename).read_text(encoding="utf-8")
-        assert "Controller(AppContext(), TaskManager())" not in source
-        assert "from transbridge.ui.context import AppContext" not in source

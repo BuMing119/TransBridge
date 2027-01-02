@@ -12,7 +12,7 @@ from weakref import WeakValueDictionary
 
 from transbridge.filesystem_paths import extended_path, native_path, sqlite_uri
 from transbridge.persistence.v2.filesystem import OsPersistenceFilesystem
-from transbridge.persistence.v2.session_write_lease import persistence_write_lease
+from transbridge.persistence.v2.write_lease import persistence_write_lease
 
 from .alignment_cache_schema import SCHEMA as ALIGNMENT_CACHE_SCHEMA
 from .format import (

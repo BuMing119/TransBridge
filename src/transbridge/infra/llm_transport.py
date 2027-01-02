@@ -4,16 +4,8 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Sequence
-from typing import TYPE_CHECKING
 
 import httpx
-
-from transbridge.infra.llm_structured_outputs import extract_structured_output_directive
-
-if TYPE_CHECKING:
-    from transbridge.infra.llm_tool_calling import LlmToolDefinition, LlmTurn
-    from transbridge.infra.llm_usage import SendPermit
 
 # LLM API 调用通常需要 30-60+ 秒，httpx 默认 5s 超时会导致误报超时失败
 _DEFAULT_TIMEOUT = httpx.Timeout(60.0, connect=10.0)
@@ -23,14 +15,6 @@ DEFAULT_MAX_RETRIES = 2
 
 def create_http_client() -> httpx.Client:
     return httpx.Client(timeout=_DEFAULT_TIMEOUT)
-
-
-def reject_structured_output_tool_request(messages: list[dict]) -> None:
-    """Keep Structured Outputs metadata out of the independent tool-calling protocol."""
-
-    _clean_messages, output_schema = extract_structured_output_directive(messages)
-    if output_schema is not None:
-        raise ValueError("Structured Outputs and function calling cannot be combined in one LLM request")
 
 
 class LLMClient(ABC):
@@ -49,29 +33,6 @@ class LLMClient(ABC):
         if result:
             chunk_callback(result)
         return result
-
-    @property
-    def supports_send_permit(self) -> bool:
-        """The inherited text fallback cannot intercept SDK retries."""
-        return type(self).chat_stream_with_tools is not LLMClient.chat_stream_with_tools
-
-    def chat_stream_with_tools(
-        self,
-        messages: list[dict],
-        max_tokens: int,
-        tools: Sequence[LlmToolDefinition],
-        chunk_callback: Callable[[str], None],
-        *,
-        usage_callback=None,
-        purpose: str = "execution",
-        send_permit: SendPermit | None = None,
-    ) -> LlmTurn:
-        """Stream a tool-aware turn, degrading to text for legacy clients."""
-        from transbridge.infra.llm_tool_calling import LlmTurn
-
-        if send_permit is not None:
-            raise TypeError("Text fallback cannot enforce a per-attempt send_permit")
-        return LlmTurn(text=self.chat_stream(messages, max_tokens, chunk_callback))
 
     def cancel(self) -> None:
         """中断当前进行中的请求（关闭 HTTP 连接），并重建客户端供后续使用。

@@ -1,1 +1,0 @@
-"""Smart Assistant UI tests."""

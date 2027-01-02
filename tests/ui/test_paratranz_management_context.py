@@ -8,12 +8,10 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QComboBox, QFileDialog, QLineEdit, QMessageBox, QPushButton
 import pytest
 
-from tests.conftest import MockAppContext
 from tests.ui.responsive_layout_support import settle_layout, themed_layout_app as themed_layout_app
 from transbridge.config.paratranz import ParatranzConfig
 from transbridge.config.paratranz_credentials import UnavailableCredentialStore
 from transbridge.paratranz.service import ParaTranzService
-from transbridge.smart_assistant.tools.tool_paratranz import _tool_get_project_info
 from transbridge.ui.paratranz import files_tab, members_tab, overview_tab, terms_tab
 
 
@@ -101,7 +99,7 @@ def management(layout_app, monkeypatch):
 
 
 @pytest.mark.parametrize("count", [0, 6])
-def test_overview_and_assistant_share_remote_project_details(management, monkeypatch, count):
+def test_overview_shows_remote_project_details(management, monkeypatch, count):
     context, page, _ = management("overview")
     project = {"id": 12, "name": "Cloud", "privacy": 1, "members": count, "total": 750}
     api = Mock()
@@ -110,13 +108,10 @@ def test_overview_and_assistant_share_remote_project_details(management, monkeyp
     context.current_project = {"id": 12, "name": "Cached name"}
     fetch = page._workers[-2]
     fetch.result.emit(fetch.call())
-    result = _tool_get_project_info({"project_id": 12}, MockAppContext())
-    assert result.success
-    assert result.data == {"id": 12, "name": "Cloud", "visibility": "internal", "member_count": count}
-    assert page._lbl_name.toolTip() == result.data["name"]
+    assert page._lbl_name.toolTip() == project["name"]
     assert page._lbl_privacy.text() == "内部"
     assert page._lbl_members.text() == str(count)
-    assert [call.args for call in api.get_project.call_args_list] == [(12,), (12,)]
+    assert [call.args for call in api.get_project.call_args_list] == [(12,)]
     old_result = fetch.call()
     before = len(page._workers)
     context.current_project = {"id": 13, "name": "Cached", "privacy": 2, "members": 4}
@@ -126,7 +121,7 @@ def test_overview_and_assistant_share_remote_project_details(management, monkeyp
     assert (page._lbl_privacy.text(), page._lbl_members.text(), page._lbl_members.toolTip()) == ("私密", "4", "")
 
 
-def test_unknown_remote_member_count_and_mismatched_project_id(management, monkeypatch):
+def test_unknown_remote_member_count(management, monkeypatch):
     context, page, _ = management("overview")
     api = Mock()
     api.get_project.return_value = {"id": 12, "name": "Cloud", "privacy": 0, "total": 750}
@@ -135,8 +130,6 @@ def test_unknown_remote_member_count_and_mismatched_project_id(management, monke
     fetch = page._workers[-2]
     fetch.result.emit(fetch.call())
     assert page._lbl_members.text() == "—"
-    assert _tool_get_project_info({"project_id": 12}, MockAppContext()).data["member_count"] is None
-    assert not _tool_get_project_info({"project_id": 13}, MockAppContext()).success
 
 
 def _accept_modal(context=None):

@@ -18,12 +18,12 @@ def _check_view(actual, expected):
 
 
 def _knowledge_path(project):
-    from transbridge.ui.coordinators.codex_workspace import project_knowledge_path
+    from transbridge.ui.coordinators.agent_workspace import project_knowledge_path
 
     try:
         return project_knowledge_path(project)
     except (ValueError, OSError) as exc:
-        logging.getLogger(__name__).warning("Cannot verify Codex knowledge directory (%s)", type(exc).__name__)
+        logging.getLogger(__name__).warning("Cannot verify workbench knowledge directory (%s)", type(exc).__name__)
         return None
 
 

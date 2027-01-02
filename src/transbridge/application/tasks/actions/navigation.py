@@ -6,6 +6,7 @@ import threading
 from typing import Protocol
 
 from ..activity import TaskNavigationIntent
+from ..desktop_scope import is_retired_entrypoint
 from ..history import TaskHistoryRecord
 from ..models import OwnerRef
 from .contracts import TaskCenterAction
@@ -52,7 +53,7 @@ class TaskHistoryNavigationRegistry:
 
     def prepare_retry(self, record: TaskHistoryRecord, actor: OwnerRef) -> TaskNavigationIntent | None:
         """Open feature-owned preparation; this never submits or replays a task."""
-        if not record.visible_to(actor):
+        if not record.visible_to(actor) or is_retired_entrypoint(record.owner.entrypoint):
             return None
         with self._lock:
             navigator = self._handlers.get(record.job_type)

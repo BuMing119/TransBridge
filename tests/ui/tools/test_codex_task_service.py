@@ -7,9 +7,9 @@ from types import SimpleNamespace
 from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QWidget
 import pytest
 
+from tests.ui.fixtures.theme import snapshot as _snapshot
 from tests.ui.responsive_layout_support import apply_layout_font, settle_layout, themed_layout_app as themed_layout_app
 from tests.ui.tools.ai_read_projection_support import wait_for
-from tests.ui.tools.smart_assistant.test_theme_migration import _snapshot
 from transbridge.application.translation.ai_execution_profile import ensure_workflow_profiles
 from transbridge.application.translation.custom_workflow_profile import CustomWorkflowProfile
 from transbridge.application.translation.task_config_snapshot import execution_signature, execution_snapshot

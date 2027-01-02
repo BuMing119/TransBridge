@@ -7,7 +7,7 @@ from collections.abc import Callable
 from copy import deepcopy
 from functools import partial
 
-from transbridge.application.assistant_feedback import Failure, connection_failure_text
+from transbridge.application.translation.connection_feedback import Failure, connection_failure_text
 from transbridge.ui.workers import ApiWorker
 
 from .config_presenter import ConnectionTestResult, check_llm_connection

@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Publication plans and source-keyed receipts shared by the two desktop clients."""
+"""Publication plans and source-keyed receipts for desktop write-back."""
 
 from dataclasses import dataclass
 
@@ -47,7 +47,7 @@ class PreparedWriteBack:
 
 
 def publication_receipt(result, source_keys, paths):
-    """Keep per-file outcomes even if publication, durability or undo capture failed."""
+    """Keep per-file outcomes even if publication or durability checks failed."""
     data = {
         **dict(result.value or {}),
         "outcome": result.outcome.value,

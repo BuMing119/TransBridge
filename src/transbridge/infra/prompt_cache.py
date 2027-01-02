@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 PROMPT_CACHE_METADATA_KEY = "_transbridge_prompt_cache"
 _OFFICIAL_OPENAI_BASE = "https://api.openai.com/v1"
 
-CacheProfile = Literal["translation_layered", "single_stable_prefix", "assistant_stable"]
+CacheProfile = Literal["translation_layered", "single_stable_prefix"]
 CacheBreakpoint = Literal["A", "B", "FINAL"]
 
 _OPENAI_EXPLICIT_MIN_TOKENS = 1024
@@ -150,7 +150,7 @@ def _extract_one(message: dict) -> PromptCacheDirective | None:
     breakpoint = value.get("breakpoint")
     if not isinstance(key, str) or not key:
         return None
-    if profile not in ("translation_layered", "single_stable_prefix", "assistant_stable"):
+    if profile not in ("translation_layered", "single_stable_prefix"):
         return None
     if breakpoint not in ("A", "B", "FINAL"):
         return None
@@ -158,11 +158,7 @@ def _extract_one(message: dict) -> PromptCacheDirective | None:
 
 
 def _strip_message(message: dict) -> dict:
-    return {
-        key: value
-        for key, value in message.items()
-        if key not in {PROMPT_CACHE_METADATA_KEY, "_transbridge_assistant_context"}
-    }
+    return {key: value for key, value in message.items() if not key.startswith("_transbridge_")}
 
 
 def extract_prompt_cache_directives(
@@ -191,10 +187,6 @@ def validate_prompt_cache_directives(
 
     if profile == "translation_layered":
         valid = _validate_layered_topology(messages, slots, has_metadata)
-    elif profile == "assistant_stable":
-        from transbridge.infra.assistant_prompt_cache import validate_assistant_topology
-
-        valid = validate_assistant_topology(messages, slots, has_metadata)
     else:
         valid = _validate_single_topology(messages, slots, has_metadata)
     if not valid:
@@ -379,11 +371,6 @@ def prepare_openai_chat_cache_request(
         )
         return _disabled_openai_request(clean)
 
-    if profile == "assistant_stable":
-        from transbridge.infra.assistant_prompt_cache import prepare_assistant_openai
-
-        return prepare_assistant_openai(messages=clean, model=model, base_url=base_url, key=directives[0]["key"])
-
     capability = openai_cache_capability(model)
     if capability == "disabled":
         return _disabled_openai_request(clean)
@@ -475,7 +462,7 @@ def build_anthropic_system_blocks(
     clean, directives = _validated_directives(messages)
     profile = directives[0]["profile"] if directives else None
     breakpoint_indexes = set()
-    if enable_cache and profile and profile != "assistant_stable":
+    if enable_cache and profile:
         cacheable, reason = _anthropic_breakpoint_eligibility(model, base_url, profile, clean)
         if cacheable:
             breakpoint_indexes = {0, 1} if profile == "translation_layered" else {0}

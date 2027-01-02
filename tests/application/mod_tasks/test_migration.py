@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Offline assistant and Codex source updates against a real three-variant project."""
+"""Offline workbench source updates against a real three-variant project."""
 
 from dataclasses import replace
 import json

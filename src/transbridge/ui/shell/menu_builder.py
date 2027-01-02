@@ -38,7 +38,6 @@ class MenuCallbacks:
     show_appearance: VoidCallback
     show_config: VoidCallback
     open_ai_translator: VoidCallback
-    toggle_smart_assistant: VoidCallback
     open_dictionary: VoidCallback
     open_fomod: VoidCallback
     show_user: VoidCallback
@@ -87,8 +86,6 @@ class MenuHandles:
     export_transbridge: QAction
     import_transbridge: QAction
     ai_translator: QAction
-    smart_assistant: QAction
-    view_assistant: QAction
     dictionary: QAction
     history_search: QAction
     terminology: QAction
@@ -230,13 +227,6 @@ class MenuBuilder:
 
         workbench_nexus = self._nexus_menus()
         view_menu = bar.addMenu(self._gettext("视图"))
-        smart_assistant = self._intent_action(
-            view_menu,
-            IntentId.VIEW_SMART_ASSISTANT,
-            callbacks.toggle_smart_assistant,
-        )
-        # Compatibility handles deliberately point to one authoritative QAction.
-        view_assistant = smart_assistant
         self._intent_action(view_menu, IntentId.TASK_OPEN_ACTIVITY, callbacks.show_task_activity)
 
         settings_menu = bar.addMenu(self._gettext("设置"))
@@ -286,8 +276,6 @@ class MenuBuilder:
             export_transbridge=export_transbridge,
             import_transbridge=import_transbridge,
             ai_translator=ai_translator,
-            smart_assistant=smart_assistant,
-            view_assistant=view_assistant,
             dictionary=dictionary,
             save_dictionary=save_dictionary,
             save_dictionary_batch=save_dictionary_batch,

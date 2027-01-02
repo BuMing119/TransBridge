@@ -94,7 +94,7 @@ def window_case(tmp_path, monkeypatch, request):
         lambda: window.foreground_worker is None and window.project_open_worker is None and window.save_worker is None
     )
     window._window_lifecycle.auto_saver.stop()
-    window.tool_windows.dispose(wait_for_worker=True)
+    window.tool_windows.dispose()
     window.context.close_projection()
     window.status_presenter.close()
     window._window_lifecycle._close_ready = True

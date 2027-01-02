@@ -65,18 +65,19 @@ def test_settings_fit_narrow_window_and_keep_draft_through_theme_and_navigation(
 
         dialog.select_section(SettingsSection.AI_SERVICE)
         scroll = dialog._stack.currentWidget()
-        scroll.ensureWidgetVisible(ai_page.prompt_cache_check)
+        temperature = ai_page.temperature_spin
+        scroll.ensureWidgetVisible(temperature)
         settle_layout(layout_app)
-        checkbox_center = ai_page.prompt_cache_check.mapTo(
-            scroll.viewport(), ai_page.prompt_cache_check.rect().center()
-        )
-        assert scroll.viewport().rect().contains(checkbox_center)
-        previous = ai_page.prompt_cache_check.isChecked()
-        QTest.mouseClick(ai_page.prompt_cache_check, Qt.MouseButton.LeftButton)
-        assert ai_page.prompt_cache_check.isChecked() != previous
+        center = temperature.mapTo(scroll.viewport(), temperature.rect().center())
+        assert scroll.viewport().rect().contains(center)
+        previous = temperature.value()
+        QTest.mouseClick(temperature, Qt.MouseButton.LeftButton)
+        QTest.keyClick(temperature, Qt.Key.Key_Up)
+        assert temperature.value() > previous
         QTest.mouseClick(dialog._cancel_button, Qt.MouseButton.LeftButton)
         assert not dialog.isVisible()
         assert source.model == original_model
+        assert source.temperature == previous
     finally:
         dialog.reject()
         dialog.deleteLater()

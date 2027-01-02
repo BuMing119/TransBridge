@@ -158,19 +158,19 @@ def test_invalid_files_and_duplicate_registration_leave_original_source_usable(e
 
 
 def test_cancel_before_registration_commit_releases_view_and_keeps_launch(empty_project, tmp_path, monkeypatch):
-    from transbridge.ui.coordinators.workbench_execution import WorkbenchExecution
+    from transbridge.desktop_actions import source_import
 
     ctx, invoke = empty_project
     ready, proceed = Event(), Event()
-    before_commit = WorkbenchExecution.run_admitted
+    before_commit = source_import._commit_registration
     path = source_file(tmp_path, "xml.xt")
 
-    def pause(execution, callback):
+    def pause(target, opened, request, authority):
         ready.set()
         assert proceed.wait(5)
-        return before_commit(execution, callback)
+        return before_commit(target, opened, request, authority)
 
-    monkeypatch.setattr(WorkbenchExecution, "run_admitted", pause)
+    monkeypatch.setattr(source_import, "_commit_registration", pause)
 
     def script(client):
         tasks = client.ops.tasks
@@ -241,7 +241,7 @@ def test_file_action_cannot_expand_an_existing_path_grant(tmp_path):
 
     root = tmp_path / "authorized"
     root.mkdir()
-    caller = RequestContext("codex")
+    caller = RequestContext("workbench")
     narrowed = file_request(caller, root)
     assert narrowed == replace(caller, authorized_roots=(str(root),))
     assert caller.authorized_roots == ()

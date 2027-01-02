@@ -32,7 +32,7 @@ def test_one_visible_codex_action_uses_the_same_launcher_across_pages(request, m
         QTest.keyClick(button, Qt.Key.Key_Space)
     assert len(launches) == 3 and all(launcher is launches[0] for launcher in launches)
     assert launches[0].parent() is window
-    assert window.tool_windows.assistant_panel is None
+    assert not hasattr(window.tool_windows, "assistant_panel")
 
 
 @pytest.mark.parametrize("desk_window", ["standard"], indirect=True)

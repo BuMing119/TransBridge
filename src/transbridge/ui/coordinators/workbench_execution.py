@@ -1,7 +1,7 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Use the desktop business context with launch-bound dispatch and no chat or tool registry."""
 
-from transbridge.smart_assistant.tools.types import ExecutionContext
+from transbridge.desktop_actions.execution.types import ExecutionContext
 
 
 class WorkbenchExecution(ExecutionContext):
@@ -11,7 +11,7 @@ class WorkbenchExecution(ExecutionContext):
         self._dispatch = dispatch
         self._editable = editable
 
-    def call_on_app_thread(self, app_ctx, fn, *, timeout=30.0):
+    def call_on_app_thread(self, app_ctx, fn):
         if app_ctx is not self.app_context:
             raise ValueError("工作台窗口不匹配。")
         return self._dispatch(fn)

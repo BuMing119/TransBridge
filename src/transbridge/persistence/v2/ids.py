@@ -40,15 +40,9 @@ class VariantId(OpaqueId):
     pass
 
 
-@dataclass(frozen=True, order=True, slots=True)
-class SessionId(OpaqueId):
-    pass
-
-
 class EntityKind(StrEnum):
     PROJECT = "project"
     VARIANT = "variant"
-    SESSION = "session"
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,20 +68,7 @@ class VariantRef:
         return EntityKind.VARIANT
 
 
-@dataclass(frozen=True, slots=True)
-class SessionRef:
-    identity: SessionId
-
-    @property
-    def kind(self) -> EntityKind:
-        return EntityKind.SESSION
-
-    @property
-    def project_id(self) -> None:
-        return None
-
-
-EntityRef = ProjectRef | VariantRef | SessionRef
+EntityRef = ProjectRef | VariantRef
 
 
 __all__ = [
@@ -96,8 +77,6 @@ __all__ = [
     "OpaqueId",
     "ProjectId",
     "ProjectRef",
-    "SessionId",
-    "SessionRef",
     "VariantId",
     "VariantRef",
 ]

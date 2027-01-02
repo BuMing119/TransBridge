@@ -26,7 +26,7 @@ import weakref
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-FIXTURE_SCHEMA_VERSION = 2
+FIXTURE_SCHEMA_VERSION = 3
 CANONICAL_ENTRY_COUNT = 10_000
 FIXED_FONT_FAMILY = "Segoe UI"
 FIXED_FONT_POINT_SIZE = 10.0
@@ -40,7 +40,6 @@ REPRESENTATIVE_COMPONENTS = (
     "transbridge.ui.guidance.qt.GuidanceBanner",
     "transbridge.ui.paratranz.widget.ParaTranzWidget",
     "transbridge.ui.tools.ai_translator.ai_translator_window.AITranslatorWindow",
-    "transbridge.ui.tools.smart_assistant.chat_widget.ChatWidget",
     "transbridge.ui.shell.task_center.TaskCenterPanel",
     "transbridge.ui.shell.command_palette_qt.CommandPaletteDialog",
     "transbridge.ui.operations.plan_dialog.OperationPlanDialog",
@@ -139,9 +138,6 @@ class RepresentativeWindowTree:
         from PyQt6.QtWidgets import QApplication
 
         for window in reversed(self.auxiliary_windows):
-            shutdown = getattr(window, "shutdown", None)
-            if callable(shutdown):
-                shutdown(wait_for_worker=False)
             close_runtime = getattr(window, "close_runtime", None)
             if callable(close_runtime):
                 close_runtime()
@@ -235,8 +231,6 @@ def build_representative_window_tree(
         from transbridge.ui.tools.ai_translator import config_presenter as ai_config_module
         from transbridge.ui.tools.ai_translator.ai_translator_window import AITranslatorWindow
         from transbridge.ui.tools.fomod.fomod_panel import FomodPanel
-        from transbridge.ui.tools.smart_assistant.chat_widget import ChatWidget
-        from transbridge.ui.tools.smart_assistant.theme_support import SmartAssistantTheme
 
         stack.enter_context(patch.object(ai_config_module.LLMConfig, "load_from_file", return_value=LLMConfig()))
         from pathlib import Path
@@ -261,15 +255,6 @@ def build_representative_window_tree(
         ai_window = AITranslatorWindow(
             main_window.context, main_window.workbench.preview, main_window, theme_view=theme_view
         )
-        chat_theme = SmartAssistantTheme(theme_view.snapshot() if theme_view is not None else None)
-        chat = ChatWidget(main_window.context, main_window, theme=chat_theme)
-        if theme_view is not None:
-            # The standalone fixture does not construct the session-owning assistant panel.
-            def refresh_chat(snapshot):
-                chat_theme.update(snapshot)
-                chat.apply_theme(chat_theme)
-
-            theme_view.subscribe(chat, refresh_chat)
         task_center = TaskCenterPanel(main_window)
         availability = tuple(
             DEFAULT_ACTION_CATALOG.availability(item.intent_id, enabled=True) for item in DEFAULT_ACTION_CATALOG.all()
@@ -293,7 +278,7 @@ def build_representative_window_tree(
             main_window,
         )
         fomod = FomodPanel(main_window.context, main_window)
-        auxiliary = (ai_window, chat, task_center, palette, operation, fomod)
+        auxiliary = (ai_window, task_center, palette, operation, fomod)
         return RepresentativeWindowTree(
             profile=_profile(app, entry_count=entry_count, warmup=warmup, repetitions=repetitions),
             main_window=main_window,

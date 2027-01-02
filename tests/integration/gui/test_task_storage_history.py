@@ -1,6 +1,5 @@
 from dataclasses import replace
 import time
-from types import SimpleNamespace
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
@@ -10,11 +9,12 @@ import pytest
 from transbridge.application.contracts import RequestContext
 from transbridge.application.io import EntryKey, SourceNamespace
 from transbridge.application.projects import ProjectProvisioningRequest
+from transbridge.application.tasks.translation_reports import TranslationReports
 from transbridge.bootstrap import build_runtime
 from transbridge.paratranz.config_manager import ParatranzConfig
-from transbridge.smart_assistant.tools.translation_task_results import result_view
 from transbridge.ui.context import AppContext
 from transbridge.ui.tools.ai_translator.task_registry import AiTaskRegistry
+from transbridge.ui.tools.ai_translator.task_source_selection import require_recoverable_task
 
 
 def _wait_until(app, condition):
@@ -25,6 +25,13 @@ def _wait_until(app, condition):
             return
         QTest.qWait(5)
     raise AssertionError("The task history operation did not finish")
+
+
+@pytest.mark.parametrize("field", ["origin", "entrypoint"])
+def test_retired_translation_runs_cannot_restart_without_a_results_only_flag(field):
+    with pytest.raises(ValueError, match="只能查看"):
+        require_recoverable_task({field: "smart-assistant"})
+    require_recoverable_task({field: "gui"})
 
 
 def test_desktop_history_displays_and_exports_a_result_after_its_project_is_deleted(tmp_path, monkeypatch):
@@ -99,16 +106,16 @@ def test_desktop_history_displays_and_exports_a_result_after_its_project_is_dele
         assert "独立成果" in exported.read_text(encoding="utf-8-sig")
         assert not use_cases.resolve("project_catalog").list_projects().projects
 
-        assistant = SimpleNamespace(app_context=app_context, request_context=task_context)
-        (available,) = result_view(assistant)["results"]
-        assert available["result_id"] == run_id and available["target_unavailable"]
-        detached = result_view(assistant, run_id)
-        assert detached["target_unavailable"]
-        assert detached["entries"][0]["translation"] == "独立成果"
-        assistant.request_context = replace(task_context, session_id="different-session")
-        assert result_view(assistant)["results"] == []
+        record = recovery.load(run_id)
+        assert record["origin"] == "smart-assistant"
+        assert record["owner_id"] == task_context.owner_id and record["session_id"] == task_context.session_id
+        with pytest.raises(ValueError, match="只能查看"):
+            require_recoverable_task(record)
+        caller = replace(task_context, owner_id="workbench", project_id=project_id, variant_id=variant_id)
+        reports = TranslationReports(task_store, caller, (project_id, variant_id))
+        assert not list(reports.history())
         with pytest.raises(ValueError):
-            result_view(assistant, run_id)
+            reports.load(run_id)
     finally:
         if registry is not None:
             registry.shutdown()

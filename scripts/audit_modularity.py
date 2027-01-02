@@ -20,6 +20,7 @@ DOMAIN_PACKAGES = {
     "application",
     "config",
     "converter",
+    "desktop_actions",
     "fileops",
     "fomod",
     "migrator",
@@ -61,8 +62,7 @@ def audit_production(root: Path) -> list[ui.Finding]:
             continue
         if rel not in STATIC_CATALOGS:
             findings.extend(ui.size_findings(tree, source, rel))
-        domain = relative.parts[0] in DOMAIN_PACKAGES or rel == "smart_assistant/tools/tool_proofreader.py"
-        if not domain and relative.parts[0] != "smart_assistant":
+        if relative.parts[0] not in DOMAIN_PACKAGES:
             continue
         package = ".".join(("transbridge", *relative.parts[:-1]))
         for node in ui.runtime_imports(tree):
@@ -71,10 +71,7 @@ def audit_production(root: Path) -> list[ui.Finding]:
                 (
                     name
                     for name in targets
-                    if name == "transbridge.ui"
-                    or name.startswith("transbridge.ui.")
-                    or (domain and name.split(".")[0] == "PyQt6")
-                    or name.startswith(("PyQt6.QtWidgets", "PyQt6.QtGui"))
+                    if name == "transbridge.ui" or name.startswith("transbridge.ui.") or name.split(".")[0] == "PyQt6"
                 ),
                 None,
             )

@@ -7,6 +7,7 @@ from time import sleep
 from transbridge.application.io import EntryKey
 from transbridge.application.mod_tasks.types import Action, Result, TaskError
 from transbridge.application.security import SecretRedactor
+from transbridge.application.tasks.desktop_scope import WORKBENCH_OWNER
 from transbridge.application.tasks.history_service import saved_outcomes
 from transbridge.application.tasks.translation_reports import TranslationReportPending, TranslationReports
 from transbridge.converter.translation_entry import STAGE_QUESTIONABLE
@@ -222,12 +223,12 @@ def execute(run, action, params):
         return Result(page)
     context = run.execution().request_context
     store = run.ui(lambda app: app.task_store)
-    if store is None or context.owner_id != "codex" or not context.session_id:
+    if store is None or context.owner_id != WORKBENCH_OWNER or not context.session_id:
         raise TaskError("TASK_RESULT_SCOPE_REQUIRED", "当前工作台没有可用的任务存储或会话。")
     try:
         pending = ()
         if action != "translation.quality" and not params.get("ended_only"):
-            from transbridge.smart_assistant.tools.translation_task_results import pending_result_snapshots
+            from .execution.translation_task_results import pending_result_snapshots
 
             pending = pending_result_snapshots(context, params.get("result_id"))
         reports = TranslationReports(store, context, (run.project_id, run.variant_id), pending=pending)

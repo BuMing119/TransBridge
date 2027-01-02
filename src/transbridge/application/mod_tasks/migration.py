@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Preview and publish a single project-wide source update from either assistant."""
+"""Preview and publish a single project-wide source update from the workbench."""
 
 from dataclasses import asdict, dataclass, replace
 

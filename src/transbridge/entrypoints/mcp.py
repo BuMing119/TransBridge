@@ -58,7 +58,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     from transbridge.config.storage_access import storage_access
     from transbridge.entrypoints.headless import build_headless_binding
-    from transbridge.smart_assistant.mcp import MCPAdapter, MCPServer
+    from transbridge.entrypoints.mcp_stdio import MCPAdapter, MCPServer
 
     roots: tuple[str, ...] | None = None
     if args.authorized_root is not None:

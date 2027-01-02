@@ -8,8 +8,8 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QDialog
 import pytest
 
+from tests.ui.fixtures.theme import snapshot as _snapshot
 from tests.ui.responsive_layout_support import apply_layout_font, settle_layout, themed_layout_app as themed_layout_app
-from tests.ui.tools.smart_assistant.test_theme_migration import _snapshot
 from transbridge.ui.foundation.model import ThemeScheme
 from transbridge.ui.tools.fomod.fomod_panel import FomodPanel
 

@@ -23,7 +23,6 @@ from transbridge.ui.operations.plan_view import OperationKind, OperationPlanView
 from transbridge.ui.paratranz.strings_tab import StringsTab
 from transbridge.ui.settings_dialog import SettingsDialog
 from transbridge.ui.shell.status_presenter import ApiStatusIndicator
-from transbridge.ui.tools.smart_assistant.thinking_indicator import ThinkingIndicator
 from transbridge.ui.workbench.translation_table import TranslationTable
 
 
@@ -82,7 +81,6 @@ def test_theme_matrix_declares_contrast_and_non_colour_state_contracts(qapp: QAp
         cues = (
             AccessibleStateCue("shell", visible_text="● 正常"),
             AccessibleStateCue("workbench", visible_text="有疑问"),
-            AccessibleStateCue("smart", visible_text="正在思考中"),
             AccessibleStateCue("paratranz", visible_text="待审核"),
             AccessibleStateCue("operation", visible_text="✓ 预检通过"),
         )
@@ -90,7 +88,6 @@ def test_theme_matrix_declares_contrast_and_non_colour_state_contracts(qapp: QAp
 
         shell = ApiStatusIndicator()
         workbench = TranslationTable(on_progress=lambda *_: None, on_batch=lambda: None)
-        smart = ThinkingIndicator()
         paratranz = StringsTab(_ParaContext())
         operation = OperationPlanDialog(
             OperationPlanViewState(
@@ -108,10 +105,9 @@ def test_theme_matrix_declares_contrast_and_non_colour_state_contracts(qapp: QAp
         )
         assert shell.accessibleName() and shell.accessibleDescription()
         assert workbench.accessibleName() and workbench.accessibleDescription()
-        assert smart.accessibleName() and smart.accessibleDescription()
         assert paratranz._table.accessibleName() and paratranz._table.accessibleDescription()
         assert operation.accessibleName() and operation.accessibleDescription()
-        for widget in (shell, workbench, smart, paratranz, operation):
+        for widget in (shell, workbench, paratranz, operation):
             widget.close()
     finally:
         service.close()

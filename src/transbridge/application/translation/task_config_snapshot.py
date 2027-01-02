@@ -26,9 +26,27 @@ _OMITTED = frozenset({
 })
 
 
+# These fields contributed to older translation task signatures. Carry only the
+# recorded values until such drafts are no longer supported.
+_LEGACY_TASK_FIELDS = {
+    "guardrails_enable_admin_confirm": bool,
+    "guardrails_enable_input_validation": bool,
+    "guardrails_enable_output_validation": bool,
+    "guardrails_max_input_size": int,
+    "guardrails_write_require_confirm": bool,
+}
+
+
+def _snapshot_fields(value):
+    data = {field.name: getattr(value, field.name) for field in fields(value)}
+    legacy = data.pop("_legacy_task_fields", {})
+    data.update((key, legacy[key]) for key in _LEGACY_TASK_FIELDS if key in legacy)
+    return data
+
+
 def _signature_value(value):
     if is_dataclass(value):
-        value = {field.name: getattr(value, field.name) for field in fields(value)}
+        value = _snapshot_fields(value)
     elif hasattr(value, "__dict__") and not isinstance(value, Enum):
         value = vars(value)
     if isinstance(value, Mapping):
@@ -77,7 +95,7 @@ def _excluded(name):
 
 def execution_snapshot(value):
     if is_dataclass(value):
-        value = {field.name: getattr(value, field.name) for field in fields(value)}
+        value = _snapshot_fields(value)
     elif hasattr(value, "__dict__") and not isinstance(value, Enum):
         value = vars(value)
     if isinstance(value, Mapping):
@@ -98,7 +116,15 @@ def restore_execution_snapshot(current, snapshot):
     if not isinstance(snapshot, dict):
         raise ValueError("恢复任务配置格式无效。")
     restored = current.copy_for_execution() if hasattr(current, "copy_for_execution") else deepcopy(current)
+    legacy = getattr(restored, "_legacy_task_fields", None)
+    if legacy is not None:
+        legacy.clear()
     for name, value in snapshot.items():
+        if legacy is not None and name in _LEGACY_TASK_FIELDS:
+            if type(value) is not _LEGACY_TASK_FIELDS[name]:
+                raise ValueError(f"恢复任务配置字段无效：{name}")
+            legacy[name] = value
+            continue
         if _excluded(name) or not hasattr(restored, name):
             raise ValueError(f"恢复任务配置字段无效：{name}")
         before = getattr(restored, name)

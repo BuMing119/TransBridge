@@ -102,7 +102,7 @@ def shared_plugin_window(tmp_path, monkeypatch, request):
                 and not get_api_worker_registry().busy
             )
         )
-        window.tool_windows.dispose(wait_for_worker=True)
+        window.tool_windows.dispose()
         window.context.close_projection()
         window.status_presenter.close()
         window._window_lifecycle._close_ready = True

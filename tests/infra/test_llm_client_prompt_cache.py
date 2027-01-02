@@ -175,6 +175,19 @@ class TestOpenAIExplicitBreakpoint(_OfflineTokenizerTestCase):
 
 
 class TestOpenAICacheValidation(_OfflineTokenizerTestCase):
+    def test_retired_cache_profile_and_private_context_never_reach_provider(self):
+        messages = _plain_messages()
+        messages[0][PROMPT_CACHE_METADATA_KEY] = {"key": "old", "profile": "assistant_stable", "breakpoint": "FINAL"}
+        messages[0]["_transbridge_assistant_context"] = {"private": "old context"}
+        client = _make_openai_client()
+        client._client.chat.completions.create.return_value = _fake_response("ok")
+
+        self.assertEqual(client.chat(messages), "ok")
+        request = client._client.chat.completions.create.call_args.kwargs
+        self.assertEqual(request["messages"], _plain_messages())
+        self.assertNotIn("prompt_cache_key", request.get("extra_body", {}))
+        self.assertIn(PROMPT_CACHE_METADATA_KEY, messages[0])
+
     @patch("transbridge.infra.prompt_cache.tiktoken")
     def test_tokenizer_failure_omits_explicit_breakpoints(self, tokenizer_mock):
         tokenizer_mock.encoding_for_model.side_effect = KeyError("unknown")

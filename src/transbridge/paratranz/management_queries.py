@@ -16,7 +16,7 @@ class TargetError(ValueError):
 
 
 class ProjectRequired(TargetError):
-    """No explicit selection and no binding. Existing assistants ask for the project ID."""
+    """No explicit selection and no binding. The caller must supply a project ID."""
 
 
 def operation_target(context, args):

@@ -10,7 +10,6 @@ from PyQt6.QtWidgets import QApplication, QMainWindow, QMessageBox, QPlainTextEd
 import pytest
 
 from tests.ui.operations.test_production_facade import _ConfirmingDialog
-from transbridge.application.assistant_requests.models import RequestError
 from transbridge.application.contracts import (
     Diagnostic,
     OperationCounts,
@@ -268,24 +267,6 @@ def test_prepared_intent_rechecks_current_project_and_variant(desktop, identity)
     intent = actions.execute(item, TaskCenterAction.RETRY, desktop.actor, retry_context=None).navigation
     desktop.identity[0] = identity
     with pytest.raises(ValueError, match="工程、版本"):
-        desktop.composition._task_navigation.dispatch(intent)
-    assert desktop.facade.active_plan_count == 0
-    assert len(desktop.runtime.tasks.list(desktop.actor)) == 1
-
-
-def test_recovery_permission_is_rechecked_when_prepared_intent_is_dispatched(desktop):
-    _ref, item = _record(desktop)
-    actions = desktop.runtime.use_cases.resolve("task_center_actions")
-    revoked = [False]
-
-    def preflight(*_args):
-        if revoked[0]:
-            raise RequestError("REQUEST_RECOVERY_REQUIRED", "Original request was revoked")
-
-    actions.set_request_preflight(preflight)
-    intent = actions.execute(item, TaskCenterAction.RETRY, desktop.actor, retry_context=None).navigation
-    revoked[0] = True
-    with pytest.raises(RequestError, match="REQUEST_RECOVERY_REQUIRED"):
         desktop.composition._task_navigation.dispatch(intent)
     assert desktop.facade.active_plan_count == 0
     assert len(desktop.runtime.tasks.list(desktop.actor)) == 1

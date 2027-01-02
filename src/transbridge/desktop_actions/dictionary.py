@@ -21,7 +21,7 @@ ACTIONS = {
 
 
 def execute(run, action: str, params: dict) -> Result:
-    from transbridge.smart_assistant.tools._dictionary_application import apply_dictionary, save_dictionary
+    from transbridge.desktop_actions.execution.dictionary_application import apply_dictionary, save_dictionary
 
     execution = run.execution()
     try:

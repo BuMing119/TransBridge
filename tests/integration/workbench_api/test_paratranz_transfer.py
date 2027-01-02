@@ -70,4 +70,4 @@ def test_transfer_from_main_window_reconnects_and_reads_saved_candidates(desktop
     run_script(app, lambda: task("translation.merge", result_id=result_id))
     assert window.context.collection.get(entry.identity).translation == "用户后续手改"
     assert remote.reads == reads
-    assert len(remote.writes) == 1 and window.tool_windows.assistant_panel is None
+    assert len(remote.writes) == 1

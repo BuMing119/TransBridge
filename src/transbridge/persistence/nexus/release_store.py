@@ -25,7 +25,7 @@ from transbridge.application.nexus.release_plan import require_confirmation
 from transbridge.config.storage_location import location_directory
 from transbridge.persistence.v2.filesystem import OsPersistenceFilesystem
 from transbridge.persistence.v2.models import ReadOnlyWriteRefused
-from transbridge.persistence.v2.session_write_lease import persistence_write_lease
+from transbridge.persistence.v2.write_lease import persistence_write_lease
 
 from .release_codec import decode_record, encode_intent, encode_progress
 from .release_database import transaction

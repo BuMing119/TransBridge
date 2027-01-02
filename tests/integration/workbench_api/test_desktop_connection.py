@@ -19,7 +19,7 @@ from tests.integration.gui.test_project_paged_workbench import (
 from tests.integration.workbench_api.test_workbench_scripts import _edit, _sample_project, run_script
 from transbridge.infra.workbench_ipc.discovery import revoke
 from transbridge.sdk import _credentials, _discovery
-from transbridge.ui.coordinators import codex_launch
+from transbridge.ui.coordinators import agent_workspace, codex_launch
 from transbridge.ui.coordinators.workbench_bridge import WorkbenchBridge
 
 pytestmark = [pytest.mark.integration, pytest.mark.skipif(os.name != "nt", reason="Windows desktop connection")]
@@ -91,7 +91,7 @@ def _retired(launch):
 def test_two_live_windows_share_workspace_files_and_keep_operations_separate(tmp_path, monkeypatch):
     _require_logon_credentials()
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
-    monkeypatch.setattr(codex_launch, "documents_directory", lambda: tmp_path / "docs")
+    monkeypatch.setattr(agent_workspace, "documents_directory", lambda: tmp_path / "docs")
     app = _application(monkeypatch)
     roots = tmp_path / "data-a", tmp_path / "data-b"
     databases = _create_batch_project(roots[0], tmp_path)[0], _sample_project(tmp_path, roots[1])
@@ -161,7 +161,7 @@ def test_isolated_sdk_edits_and_undo_across_connections_until_explicit_disconnec
     workspace.mkdir()
     documents = tmp_path / "我的文档"
     documents.mkdir()
-    monkeypatch.setattr(codex_launch, "documents_directory", lambda: documents)
+    monkeypatch.setattr(agent_workspace, "documents_directory", lambda: documents)
     script = workspace / "修改 与撤销.py"
     script.write_text(_SCRIPT, encoding="utf-8")
     app = _application(monkeypatch)

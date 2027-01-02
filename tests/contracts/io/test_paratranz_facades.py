@@ -11,7 +11,6 @@ from transbridge.application.io import EntryKey, ExternalEntryRef, SourceNamespa
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 from transbridge.converter.translation_entry_collection_export import export_to_categorized_json_files
-from transbridge.smart_assistant.file_parser.paratranz_parser import ParatranzParser
 
 
 @pytest.mark.parametrize("prefix", ["", "00000042|"])
@@ -70,22 +69,6 @@ def test_paratranz_public_package_keeps_active_exports_after_lazy_loading() -> N
 
     assert set(package.__all__) == expected
     assert all(getattr(package, name, None) is not None for name in expected)
-
-
-def test_smart_assistant_legacy_parser_delegates_to_v2_mapping(tmp_path: Path) -> None:
-    source = tmp_path / "legacy.json"
-    source.write_text(
-        '[{"id":null,"key":"dialogue","original":"Hello","translation":"你好","stage":1}]',
-        encoding="utf-8",
-    )
-
-    document = ParatranzParser().parse(source)
-
-    assert document.format == "paratranz"
-    assert document.metadata["outcome"] == "completed"
-    assert document.sections[0]["entries"] == [
-        {"key": "dialogue", "original": "Hello", "id": None, "translation": "你好", "stage": 1}
-    ]
 
 
 def test_categorized_export_uses_local_key_and_only_real_external_id(tmp_path: Path) -> None:

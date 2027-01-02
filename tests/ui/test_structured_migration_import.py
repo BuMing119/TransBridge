@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from PyQt6.QtWidgets import QApplication
 import pytest
 
-from tests.smart_assistant.tools import test_source_import_authority as source_fixtures
+from tests.ui.fixtures import source_project as source_fixtures
 from transbridge.parser.xt.sst_parser import SST_Parser
 from transbridge.ui.coordinators.parse_coordinator import ParseCoordinator
 from transbridge.ui.shell.intent_composition import ShellIntentComposition

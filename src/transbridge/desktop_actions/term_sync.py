@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Operate the workbench's formal terminology sync service from a single Codex launch."""
+"""Operate the workbench's formal terminology sync service from a single external session."""
 
 from dataclasses import dataclass, replace
 
@@ -7,6 +7,7 @@ from transbridge.application.contracts import JobRef
 from transbridge.application.mod_tasks.types import Action, Result, TaskError
 from transbridge.application.ports.paratranz import ExternalServiceError
 from transbridge.application.tasks import JobState, OwnerRef, TaskAccessError, TransitionError
+from transbridge.application.tasks.desktop_scope import WORKBENCH_OWNER
 from transbridge.application.terminology_sync.display_text import outcome_reason
 from transbridge.application.terminology_sync.draft_import_models import DraftImportStaleError
 from transbridge.application.terminology_sync.execution_models import TerminologySyncItemStatus
@@ -127,7 +128,7 @@ def revoke(grant_id, tasks, project):
     """Cancel detached sync work for this launch, including retries and reconciliation."""
     if not callable(getattr(tasks, "list", None)):
         return
-    owner = OwnerRef("codex", "codex", *project, session_id=grant_id)
+    owner = OwnerRef(WORKBENCH_OWNER, WORKBENCH_OWNER, *project, session_id=grant_id)
     for job in _active(tasks, owner):
         if job.state is JobState.CANCELLING:
             continue
@@ -335,13 +336,18 @@ def _inbound(run, service, context, action, params):
 def _dispatch(run, action, params, context):
     if "confirmed" in ACTIONS[action].required and params.get("confirmed") is not True:
         raise TaskError("CONFIRMATION_REQUIRED", "本次术语同步操作尚未获得用户确认。")
-    if not context.session_id or context.owner_id != "codex" or not context.project_id or not context.variant_id:
+    if (
+        not context.session_id
+        or context.owner_id != WORKBENCH_OWNER
+        or not context.project_id
+        or not context.variant_id
+    ):
         raise TaskError("SCOPE_DENIED", "当前连接没有有效的工程与翻译版本。")
     factory = run.ui(lambda app: app.terminology_sync_service_factory)
     if factory is None:
         raise TaskError("UNAVAILABLE", "当前工作台未提供术语同步服务。")
     service = factory.sync_service_for(context)
-    owner = owner_from_context(replace(context, permissions=frozenset()), entrypoint="codex")
+    owner = owner_from_context(replace(context, permissions=frozenset()), entrypoint=WORKBENCH_OWNER)
     run.check()
     if action == "terms.preflight":
         account = run.ui(account_stamp)

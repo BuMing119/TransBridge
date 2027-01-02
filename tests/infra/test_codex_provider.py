@@ -443,8 +443,8 @@ def test_text_only_with_local_output_cap(server):
     for invalid in ([], _input(" "), _input([]), [{"role": "assistant", "content": "earlier"}]):
         with pytest.raises(ValueError):
             client.chat(invalid)
-    with pytest.raises(ValueError, match="工具"):
-        client.chat_stream_with_tools([], 0, [], pytest.fail)
+    with pytest.raises(ValueError, match="纯文本"):
+        client.chat([{"role": "user", "content": "hello", "tool_calls": [{"id": "call"}]}])
     assert not server.processes
     with pytest.raises(LlmStructuredOutputTruncatedError):
         client.chat_stream(_input("too long"), 1, pytest.fail)

@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Quality counts shared by desktop and assistant reports."""
+"""Quality counts shared by desktop and SDK reports."""
 
 from dataclasses import dataclass
 

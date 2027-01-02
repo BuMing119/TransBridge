@@ -17,7 +17,7 @@ from tests.integration.workbench_api.test_codex_workflow import (
     _wait_until,
     desktop as desktop_fixture,
 )
-from transbridge.smart_assistant.tools.translation_task_results import DesktopTaskResults
+from transbridge.desktop_actions.execution.translation_task_results import DesktopTaskResults
 
 pytestmark = [pytest.mark.integration, pytest.mark.skipif(os.name != "nt", reason="Windows desktop entry point")]
 desktop = desktop_fixture
@@ -64,7 +64,7 @@ def test_reconnect_after_manual_edit_and_inspect_merge_history_without_applying(
     assert evidence.rows[0].generation == row.generation
     assert evidence.rows[0].incoming == row.incoming
     assert context.collection.get(key).translation == "人工改动" and context.variant_revision == before_revision
-    assert calls == before_calls and window.tool_windows.assistant_panel is None
+    assert calls == before_calls
 
 
 def test_sdk_reads_validated_results_after_disk_failure_even_when_storage_recovers(desktop, monkeypatch):

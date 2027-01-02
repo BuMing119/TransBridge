@@ -26,10 +26,8 @@ from transbridge.application.contracts import (
     OperationResult,
     RequestContext,
     map_exception,
-    operation_result_from_tool_result,
     operation_result_json_schema,
 )
-from transbridge.smart_assistant.tools.types import ToolResult
 
 
 def test_completed_result_round_trips_through_json() -> None:
@@ -197,73 +195,6 @@ def test_job_ref_and_deferred_have_explicit_serializable_shape() -> None:
 
     assert payload["kind"] == "deferred"
     assert restored == deferred
-
-
-def test_legacy_tool_result_partial_mapping_is_lossless() -> None:
-    tool_result = ToolResult.partial_ok(
-        "Two items succeeded and one failed.",
-        data={"succeeded": ["a", "b"]},
-        failed_items=[{"id": "c", "reason": "conflict"}],
-    )
-    tool_result.warnings = ["Review the failed item."]
-
-    result = operation_result_from_tool_result(tool_result, succeeded_count=2)
-
-    assert result.outcome is OperationOutcome.PARTIAL
-    assert result.value is not None
-    assert result.value["presentation_status"] == "[PARTIAL]"
-    assert result.value["failed_items"] == tool_result.failed_items
-    assert result.counts == OperationCounts(succeeded=2, failed=1)
-    assert {diagnostic.code for diagnostic in result.diagnostics} == {
-        "LEGACY_TOOL_WARNING",
-        "LEGACY_PARTIAL_RESULT",
-    }
-    assert OperationResult.from_dict(result.to_dict()) == result
-
-
-def test_legacy_tool_failure_keeps_structured_fields_in_diagnostic() -> None:
-    tool_result = ToolResult.fail(
-        "Revision changed.",
-        failed_items=[{"id": "entry-1"}],
-        error_category="conflict",
-        error_code="REVISION_CONFLICT",
-        recovery_action="reload",
-    )
-
-    result = operation_result_from_tool_result(tool_result)
-
-    assert result.outcome is OperationOutcome.FAILED
-    assert result.diagnostics[0].category is ErrorCategory.CONFLICT
-    details = dict(result.diagnostics[0].details)
-    assert details["legacy_result"]["failed_items"] == [{"id": "entry-1"}]
-    assert details["legacy_result"]["recovery_action"] == "reload"
-
-
-def test_legacy_cancelled_failure_maps_to_cancelled_not_failed() -> None:
-    tool_result = ToolResult.fail(
-        "Cancelled at a safe point.",
-        error_category="cancelled",
-        error_code="OPERATION_CANCELLED",
-    )
-
-    result = operation_result_from_tool_result(tool_result)
-
-    assert result.outcome is OperationOutcome.CANCELLED
-    assert result.counts.cancelled == 1
-
-
-def test_legacy_internal_failure_does_not_expose_raw_message_or_data() -> None:
-    tool_result = ToolResult(
-        success=False,
-        message="token=top-secret at C:/private/file",
-        data={"api_key": "top-secret"},
-        error_category="internal",
-    )
-
-    serialized = json.dumps(operation_result_from_tool_result(tool_result).to_dict())
-
-    assert "top-secret" not in serialized
-    assert "C:/private" not in serialized
 
 
 def test_registered_capability_reports_all_three_states() -> None:

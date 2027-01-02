@@ -18,7 +18,6 @@ from transbridge.application.security.diagnostic_logging import (
     protected_console_record,
 )
 from transbridge.bootstrap import AppRuntime, bind_runtime, build_runtime
-from transbridge.bootstrap.nexus_queries import build_nexus_status
 from transbridge.config.storage_access import storage_access
 from transbridge.config.storage_location import StorageLocationError
 from transbridge.paratranz.config_manager import ParatranzConfig
@@ -158,7 +157,6 @@ def create_workbench_context(runtime: AppRuntime, context) -> AppContext:
         terminology_sync_service_factory=optional("terminology_sync_service_factory"),
         task_result_preferences_provider=use_cases.resolve("task_result_preferences").load,
         task_store=use_cases.resolve("task_store"),
-        nexus_status=build_nexus_status(optional("nexus_config"), projects),
     )
 
 
@@ -218,11 +216,9 @@ def _run_logged_window(app, runtime, initial_project_path, initial_import_path):
             _logger.exception("UI Foundation startup failed; continuing with the Qt default appearance")
         app._transbridge_ui_foundation = ui_foundation  # type: ignore[attr-defined]
 
-        from transbridge.smart_assistant.tools import register_all as register_all_tools
-        from transbridge.smart_assistant.tools.task_manager import TaskManager
+        from transbridge.desktop_actions.execution.task_manager import TaskManager
 
         TaskManager().bind_runtime(app_runtime.tasks, projection=app_runtime.task_projection)
-        register_all_tools()
 
         projection = create_workbench_context(app_runtime, binding.context)
         window = MainWindow(

@@ -22,7 +22,7 @@ from transbridge.config.paratranz_credentials import UnavailableCredentialStore
 from transbridge.infra.workbench_ipc.discovery import revoke
 from transbridge.sdk import _discovery
 from transbridge.ui.app import create_workbench_context
-from transbridge.ui.coordinators import codex_launch, codex_workspace, workbench_bridge
+from transbridge.ui.coordinators import agent_workspace, codex_launch, workbench_bridge
 from transbridge.ui.main_window import MainWindow
 
 pytestmark = [pytest.mark.integration, pytest.mark.skipif(os.name != "nt", reason="Windows desktop connection")]
@@ -46,8 +46,8 @@ def desktop(tmp_path, monkeypatch, request):
     monkeypatch.setattr("transbridge.config.paths.default_data_path", lambda: tmp_path / "settings")
     monkeypatch.setattr("transbridge.ui.shell.window_lifecycle.WindowLifecycle.restore_state", lambda _: None)
     monkeypatch.setattr("transbridge.ui.coordinators.project_coordinator.workspace_path", lambda: tmp_path / "ws.json")
-    monkeypatch.setattr(codex_launch, "documents_directory", lambda: tmp_path / "Documents")
-    monkeypatch.setattr(codex_workspace, "location_directory", lambda: tmp_path / "locations")
+    monkeypatch.setattr(agent_workspace, "documents_directory", lambda: tmp_path / "Documents")
+    monkeypatch.setattr(agent_workspace, "location_directory", lambda: tmp_path / "locations")
     qt = _application(monkeypatch)
     config = ParatranzConfig(environment={}, credential_store=UnavailableCredentialStore())
     monkeypatch.setattr(ParatranzConfig, "create_or_load", lambda: config)
@@ -67,18 +67,18 @@ def desktop(tmp_path, monkeypatch, request):
     launch = None
     try:
         _wait_until(qt, lambda: window.project_open_worker is None)
-        assert not window.context.active_project_id and window.tool_windows.assistant_panel is None
+        assert not window.context.active_project_id
         launch = bridge.start()
         _wait_until(qt, lambda: bridge.status == "等待连接" or not bridge.active)
         assert bridge.active
         handoff = codex_launch.prepare_launch(None, launch, None)
         assert f"--launch {launch}" in handoff.command
         yield qt, window, partial(connect, launch), handoff.directory
-        assert bridge.active and window.tool_windows.assistant_panel is None
+        assert bridge.active
     finally:
         bridge.disconnect()
         _wait_until(qt, lambda: window.project_open_worker is None and window.save_worker is None)
-        window.tool_windows.dispose(wait_for_worker=True)
+        window.tool_windows.dispose()
         window.context.close_projection()
         window.status_presenter.close()
         window._window_lifecycle._close_ready = True

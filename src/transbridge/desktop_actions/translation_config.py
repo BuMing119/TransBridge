@@ -131,7 +131,7 @@ def prepare_start(run, params: dict, ctx) -> tuple[dict, object]:
 
 
 def execute(run, action: str, params: dict) -> Result:
-    from transbridge.smart_assistant.tools.translation_settings import TranslationSettings
+    from .execution.translation_settings import TranslationSettings
 
     ctx = run.execution()
     settings = TranslationSettings(commit=run.commit)
@@ -147,12 +147,12 @@ def execute(run, action: str, params: dict) -> Result:
             result = settings.get_translation_config(params, ctx, describe_api=describe_api)
         elif action == "translation.set_config":
             updates = {key: value for key, value in params.items() if key not in APPROVAL_PROPERTIES}
-            result = settings.set_translation_config(updates, ctx, prepare_api=partial(prepare_api, params=params))
+            result = settings.set_translation_config(updates, prepare_api=partial(prepare_api, params=params))
         elif action == "translation.set_terms":
             for field in ("json_path", "csv_path", "excel_path"):
                 if value := params.get(field, "").strip():
                     absolute_path(value)
-            result = settings.set_term_config(params, ctx)
+            result = settings.set_term_config(params)
         else:
             raise TaskError("INVALID_ARGUMENT", "未知的翻译配置操作。")
     except (ValueError, OSError) as exc:

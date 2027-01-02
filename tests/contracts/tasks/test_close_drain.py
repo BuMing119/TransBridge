@@ -47,7 +47,7 @@ def test_cancel_drains_rollback_and_blocks_late_commit_and_other_owner_admission
         assert tasks.get(ref, OWNER).state is JobState.CANCELLING
         assert drain.poll().pending == (ref,)
         with pytest.raises(RuntimeError, match="suspended"):
-            tasks.submit(spec(), OwnerRef("assistant", "assistant", session_id="other"))
+            tasks.submit(spec(), OwnerRef("workbench", "workbench", session_id="other"))
         subscription = tasks.subscribe(lambda event: None)
         assert not subscription.closed
     finally:
@@ -138,13 +138,13 @@ def test_cancel_during_backend_dispatch_never_reports_quiet_before_start_finishe
 
 def test_close_cancels_queued_jobs_across_owner_scopes_and_holds_are_independent():
     tasks = runtime()
-    refs = [tasks.submit(spec(), owner).ref for owner in (OWNER, OwnerRef("other", "assistant"))]
+    refs = [tasks.submit(spec(), owner).ref for owner in (OWNER, OwnerRef("other", "workbench"))]
     first, second = tasks.prepare_close(), tasks.prepare_close()
     first.cancel()
     assert not first.poll().pending
     assert all(
         tasks.get(ref, owner).state is JobState.CANCELLED
-        for ref, owner in zip(refs, (OWNER, OwnerRef("other", "assistant")), strict=True)
+        for ref, owner in zip(refs, (OWNER, OwnerRef("other", "workbench")), strict=True)
     )
     first.close()
     with pytest.raises(RuntimeError, match="suspended"):

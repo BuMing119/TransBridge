@@ -9,11 +9,11 @@ from types import SimpleNamespace
 from PyQt6.QtWidgets import QApplication
 import pytest
 
-from tests.smart_assistant.tools import test_source_import_authority as source_fixtures
+from tests.ui.fixtures import source_project as source_fixtures
 from transbridge.application.io import FormatId
-from transbridge.smart_assistant.tools.task_manager import TaskManager
-from transbridge.smart_assistant.tools.tool_writer import _tool_write_back
-from transbridge.smart_assistant.tools.types import ExecutionContext
+from transbridge.application.tasks import CancellationToken
+from transbridge.desktop_actions import export
+from transbridge.desktop_actions.execution.types import ExecutionContext
 from transbridge.ui.coordinators import parse_coordinator as parse_module
 from transbridge.ui.source_hydration import prepare_project_slots
 from transbridge.ui.workers import ApiWorker
@@ -57,7 +57,6 @@ def _plugin(path: Path, index: int) -> None:
 
 @pytest.fixture
 def parsing(project, monkeypatch):
-    TaskManager.reset()
     # Translation-memory files are external user input and irrelevant to source hydration.
     monkeypatch.setattr(parse_module, "_apply_dictionary_to_collection", lambda collection, *a, **kw: (collection, 0))
     messages = []
@@ -101,7 +100,6 @@ def parsing(project, monkeypatch):
     yield SimpleNamespace(start=start, host=host, coordinator=coordinator, state=state, messages=messages)
     for worker in host.workers:
         _until(project, lambda w=worker: not w.isRunning())
-    TaskManager.reset()
 
 
 @pytest.mark.parametrize("kind", ["eet", "esp", "batch"])
@@ -131,11 +129,18 @@ def test_gui_parse_publishes_authoritative_hydration_usable_by_safe_writer(proje
         directory = project.root / "written"
         target = directory / Path(paths[-1]).name
         options = {"target": "esp", "output_dir": str(directory), "input_plugins": {keys[-1]: paths[-1]}}
-    result = _tool_write_back(options, ExecutionContext(app_context=project.ctx, request_context=project.request))
-    assert result.success, result.message
-    handle = TaskManager().get_handle(result.data["task_id"])
-    _until(project, lambda: not handle._thread.is_alive())
-    assert TaskManager().get_status(result.data["task_id"])["status"] == "completed"
+    ctx = ExecutionContext(
+        app_context=project.ctx, request_context=project.request, cancellation_token=CancellationToken()
+    )
+    run = SimpleNamespace(
+        id=project.request.run_id,
+        execution=lambda: ctx,
+        ui=lambda callback: callback(project.ctx),
+        check=ctx.cancellation_token.raise_if_cancelled,
+        cancelled=lambda: ctx.cancellation_token.is_cancelled,
+        progress=lambda _message: None,
+    )
+    export.execute(run, "export.write_back", options)
     assert target.is_file()
     assert project.services.gui_project_commands.save(project.request).is_success
     for path in paths:

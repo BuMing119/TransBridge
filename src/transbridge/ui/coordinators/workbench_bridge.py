@@ -57,7 +57,7 @@ class WorkbenchBridge(QObject):
         """Install the production window endpoint. The workspace must be initialized to use it."""
         if self._closed or self._discovery is not None or self._factory is not None:
             return
-        from .codex_launch import refresh_initialized_workspace
+        from .agent_setup import refresh_initialized_workspace
         from .workbench_discovery import WindowDiscovery
 
         self._worker.submit(refresh_initialized_workspace)

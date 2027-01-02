@@ -24,7 +24,6 @@ a = Analysis(
             for filename in ("AGENTS.template.md", "API.md", "check.py")
         ],
         (str(ROOT / "data" / "prompts"), "data/prompts"),
-        (str(ROOT / "data" / "skills"), "data/skills"),
         *copy_metadata("transbridge"),
     ],
     hiddenimports=[

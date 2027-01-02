@@ -27,15 +27,6 @@ from transbridge.application.io import (
     SourceDescriptor,
     TranslationIoUseCase,
 )
-from transbridge.application.sessions import (
-    ControllerSnapshot,
-    ControllerState,
-    RecoveryStatus,
-    SessionAggregate,
-    SessionEventKind,
-    SessionRuntimeEvent,
-    SessionSnapshot,
-)
 from transbridge.application.tasks import (
     BoundedThreadPoolBackend,
     CheckpointFrontier,
@@ -43,12 +34,10 @@ from transbridge.application.tasks import (
     FilesystemCheckpointPort,
     JobCapabilities,
     JobSpec,
-    JobState,
     OwnerRef,
     ShutdownPolicy,
     TaskRuntime,
 )
-from transbridge.persistence.v2 import ProjectId, SessionId, SessionRef, VariantId
 
 from . import benchmark_cases as cases, measure
 
@@ -385,88 +374,6 @@ def test_gate_fault_recovery_after_replace_commits_new_ids(tmp_path) -> None:
 
     recovered = stable.load(good.run_id)
     assert recovered.completed_commit_ids == frozenset({"commit:a", "commit:new"})
-
-
-# ---------------------------------------------------------------------------
-# Gate 6: 500-round Session RSS growth <= 15%
-# ---------------------------------------------------------------------------
-def _session_snapshot(revision: int = 1) -> SessionSnapshot:
-    ref = SessionRef(SessionId("session-a"))
-    owner = OwnerRef(
-        "owner",
-        "gui",
-        project_id="project-a",
-        variant_id="variant-a",
-        session_id=ref.identity.value,
-    )
-    return SessionSnapshot(
-        ref=ref,
-        name="会话 A",
-        owner=owner,
-        messages=({"role": "user", "content": "hello", "parts": [["pair", 1]]},),
-        backend_history=({"role": "user", "content": "canonical"},),
-        backend_summary="summary",
-        controller=ControllerSnapshot(ControllerState.AWAITING_CONFIRM),
-        project_id=ProjectId("project-a"),
-        variant_id=VariantId("variant-a"),
-        approvals=(),
-        jobs=(),
-        revision=revision,
-        created_at="2026-08-18T00:00:00Z",
-        last_active_at="2026-08-18T00:00:00Z",
-    )
-
-
-def test_gate_session_500_round_rss_growth_le_15_percent() -> None:
-    if measure.psutil is None:
-        pytest.skip("psutil unavailable: exact RSS not measurable; see report for boundary / S05 evidence")
-    aggregate = SessionAggregate(_session_snapshot(revision=0))
-    owner = aggregate.owner
-    counter = {"n": 0}
-
-    def round_fn(i: int) -> None:
-        # Each round mimics a session turn: append a growing message and apply
-        # a job-state runtime event so the aggregate accumulates real state.
-        counter["n"] += 1
-        snap = aggregate.snapshot()
-        aggregate.replace_snapshot(
-            SessionSnapshot(
-                ref=snap.ref,
-                name=snap.name,
-                owner=snap.owner,
-                messages=snap.messages + ({"role": "assistant", "content": "x" * 200, "i": i},),
-                backend_history=snap.backend_history,
-                backend_summary="summary",
-                controller=snap.controller,
-                project_id=snap.project_id,
-                variant_id=snap.variant_id,
-                approvals=snap.approvals,
-                jobs=snap.jobs,
-                revision=i + 1,
-                created_at="2026-08-18T00:00:00Z",
-                last_active_at="2026-08-18T00:00:00Z",
-                recovery=RecoveryStatus.COMPLETE,
-            ),
-            expected_revision=i,
-        )
-        aggregate.apply_runtime_event(
-            SessionRuntimeEvent(
-                SessionEventKind.JOB_STATE,
-                owner,
-                f"run-{i}",
-                aggregate_revision=i + 1,
-                sequence=1,
-                job_id=f"job-{i}",
-                job_state=JobState.COMPLETED,
-            )
-        )
-
-    result = measure.measure_rss_growth(round_fn, rounds=500, samples_every=50)
-    growth = result["growth_ratio"]
-    assert growth <= TH.session_500_rss_growth_ratio, (
-        f"session 500-round RSS growth={growth * 100:.1f}% exceeds 15% "
-        f"(proxy={result['proxy']}, base={result['base_bytes']}B, peak={result['peak_bytes']}B)"
-    )
 
 
 # ---------------------------------------------------------------------------

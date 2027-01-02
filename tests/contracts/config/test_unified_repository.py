@@ -4,7 +4,6 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -51,6 +50,20 @@ def _repository(tmp_path: Path, store: MemoryStore | None = None) -> ConfigRepos
         legacy_path=tmp_path / "paratranz_config.ini",
         credential_store=store or MemoryStore(),
     )
+
+
+def test_partial_preference_save_requires_loaded_config_and_rejects_secret_fields(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="先读取"):
+        LLMConfig().save_fields(["temperature"])
+    repository = _repository(tmp_path)
+    config = LLMConfig.load_from_file(repository=repository, environment={})
+    before = repository.load()
+    config.temperature = 0.6
+    config.api_key = "private-test-value"
+    with pytest.raises(ValueError, match="配置项"):
+        config.save_fields(["temperature", "api_key"])
+    assert repository.load() == before
+    assert repository.credential_store.get(config.credential_ref) is None
 
 
 def test_term_csv_source_persists_and_old_default_priority_migrates(tmp_path: Path) -> None:
@@ -112,7 +125,7 @@ def test_endpoint_identity_is_atomic_and_revisioned(tmp_path: Path) -> None:
     with pytest.raises(ConfigRepositoryError, match="updated atomically"):
         repository.update_sections({"llm": {"model": "m2"}})
 
-    second = repository.update_sections({"guardrails": {"max_input_size": 42}})
+    second = repository.update_sections({"llm": {"max_concurrent": 42}})
     assert first.revision == 1
     assert second.revision == 2
     assert second.value("llm", "model") == "m1"
@@ -139,7 +152,7 @@ def test_concurrent_section_updates_do_not_lose_data(tmp_path: Path) -> None:
 def test_replace_fault_preserves_last_verified_file(tmp_path: Path) -> None:
     path = tmp_path / "transbridge.ini"
     repository = ConfigRepository(path, legacy_path=path, credential_store=MemoryStore())
-    repository.update_sections({"guardrails": {"max_input_size": 10}})
+    repository.update_sections({"llm": {"max_concurrent": 10}})
     before = path.read_bytes()
 
     def fail_replace(source: str | os.PathLike[str], target: str | os.PathLike[str]) -> None:
@@ -153,7 +166,7 @@ def test_replace_fault_preserves_last_verified_file(tmp_path: Path) -> None:
         replace_func=fail_replace,
     )
     with pytest.raises(OSError, match="injected"):
-        faulty.update_sections({"guardrails": {"max_input_size": 11}})
+        faulty.update_sections({"llm": {"max_concurrent": 11}})
     assert path.read_bytes() == before
 
 
@@ -176,7 +189,7 @@ def test_atomic_write_retries_transient_windows_sharing_violation(tmp_path: Path
         credential_store=MemoryStore(),
         replace_func=flaky_replace,
     )
-    snapshot = repository.update_sections({"guardrails": {"max_input_size": 10}})
+    snapshot = repository.update_sections({"llm": {"max_concurrent": 10}})
 
     assert attempts == 3
     assert snapshot.revision == 1
@@ -308,76 +321,44 @@ def test_environment_llm_secret_is_read_only_and_not_persisted(tmp_path: Path) -
     assert canary not in repository.path.read_text(encoding="utf-8")
 
 
-def test_gui_agent_mcp_and_fomod_observe_one_config_revision(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from transbridge.smart_assistant.tools import _common
-    from transbridge.smart_assistant.tools.tool_translator import TranslationController
-
+def test_retired_settings_are_ignored_and_preserved_on_save(tmp_path: Path) -> None:
     store = MemoryStore()
     repository = _repository(tmp_path, store)
+    legacy = {
+        "llm": {"assistant_context_window": "invalid", "assistant_prompt_cache": "false"},
+        "assistant_models": {"directory": "opaque legacy data"},
+        "guardrails": {"max_input_size": "512"},
+    }
+    repository.update_sections(legacy)
+    config = LLMConfig.load_from_file(repository=repository, credential_store=store, environment={})
+    assert not hasattr(config, "assistant_context_window")
+    assert not hasattr(config, "guardrails_max_input_size")
+    config.workflow_codex_model = "saved-model"
+    config.save_to_file()
+
+    snapshot = repository.load()
+    assert snapshot.value("llm", "workflow_codex_model") == "saved-model"
+    for section, values in legacy.items():
+        for key, value in values.items():
+            assert snapshot.value(section, key) == value
+    assert snapshot.value("llm", "assistant_auto_compaction") is None
+    assert snapshot.value("guardrails", "enable_admin_confirm") is None
+
+
+def test_gui_and_execution_config_share_revision_after_endpoint_change(tmp_path: Path) -> None:
+    from transbridge.config.llm import workflow_config
+
+    repository = _repository(tmp_path)
     expected = repository.update_sections({
         "llm": {
-            "provider": "openai",
+            "provider": "openai_compatible",
             "base_url": "https://example.test/v1",
             "model": "m1",
+            "workflow_codex_model": "saved-model",
         }
     })
-    # GUI and FOMOD both consume the compatibility facade; Agent and MCP share
-    # the registered translator controller and its common loader.
-    gui_config = LLMConfig.load_from_file(repository=repository, credential_store=store)
-    fomod_config = LLMConfig.load_from_file(repository=repository, credential_store=store)
-    monkeypatch.setattr(_common, "load_llm_config", lambda: gui_config)
-    tool_result = TranslationController().get_translation_config({}, SimpleNamespace(esp_path=""))
-
-    assert tool_result.success
-    assert {
-        gui_config.config_revision,
-        fomod_config.config_revision,
-        tool_result.data["config_revision"],
-    } == {expected.revision}
-
-
-def test_agent_endpoint_update_rejects_partial_identity_and_commits_one_revision(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from transbridge.config.language_profiles import LanguageProfile
-    from transbridge.smart_assistant.tools import _common
-    from transbridge.smart_assistant.tools.tool_translator import TranslationController
-
-    store = MemoryStore()
-    repository = _repository(tmp_path, store)
-    repository.update_sections({
-        "llm": {
-            "provider": "old",
-            "base_url": "https://old.example/v1",
-            "model": "old-model",
-        }
-    })
-    config = LLMConfig.load_from_file(repository=repository, credential_store=store)
-    monkeypatch.setattr(_common, "load_llm_config", lambda: config)
-    monkeypatch.setattr(
-        "transbridge.config.language_profiles.load_language_profile",
-        lambda locale: LanguageProfile(locale, "日本語", "English", "Japanese"),
-    )
-    controller = TranslationController()
-
-    rejected = controller.set_translation_config({"model": "partial"}, None)
-    accepted = controller.set_translation_config(
-        {
-            "provider": "anthropic",
-            "base_url": "https://new.example/v1",
-            "model": "new-model",
-            "target_lang": "ja_JP",
-        },
-        None,
-    )
-    snapshot = repository.load()
-
-    assert not rejected.success
-    assert accepted.success
-    assert accepted.data["config_revision"] == snapshot.revision == 2
-    assert (
-        snapshot.value("llm", "provider"),
-        snapshot.value("llm", "base_url"),
-        snapshot.value("llm", "model"),
-        snapshot.value("llm", "target_lang"),
-    ) == ("anthropic", "https://new.example/v1", "new-model", "ja_JP")
+    gui_config = LLMConfig.load_from_file(repository=repository, environment={})
+    execution = workflow_config(gui_config)
+    assert gui_config.config_revision == execution.config_revision == expected.revision
+    assert gui_config.model == "m1"
+    assert (execution.provider, execution.model, execution.base_url) == ("codex", "saved-model", "")

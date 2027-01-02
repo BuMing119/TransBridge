@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Route desktop actions to the existing window queue without starting the assistant."""
+"""Route desktop actions through the owning window's queue."""
 
 from contextlib import contextmanager
 from dataclasses import replace
@@ -9,7 +9,9 @@ from uuid import uuid4
 from transbridge.application.mod_tasks import catalog as mods
 from transbridge.application.mod_tasks.queue import Job, Scope
 from transbridge.application.mod_tasks.types import TaskError
+from transbridge.application.tasks import TASKS_MANAGE_PERMISSION
 from transbridge.application.tasks.controls import CancellationToken
+from transbridge.application.tasks.desktop_scope import WORKBENCH_OWNER
 from transbridge.desktop_actions import catalog
 from transbridge.sdk.protocol import WorkbenchError
 
@@ -78,7 +80,7 @@ class WorkbenchTasks:
         if action in ("terms.execute", "terms.retry", "terms.reconcile"):
             self._sync.set()
         project = (binding.project_id, binding.variant_id) if binding.project_id else None
-        scope = Scope(("codex", grant_id), project, binding.generation, None, grant.epoch)
+        scope = Scope((WORKBENCH_OWNER, grant_id), project, binding.generation, None, grant.epoch)
         try:
             if action in catalog.NAVIGATION_ACTIONS:
                 return self._projects.start(action, params["params"], operation_id, request_check)
@@ -188,7 +190,9 @@ class WorkbenchRun:
 
         request = replace(
             self.request,
-            owner_id="codex",
+            owner_id=WORKBENCH_OWNER,
+            permissions=self.request.permissions.difference({"gui", TASKS_MANAGE_PERMISSION}),
+            metadata=tuple((dict(self.request.metadata) | {"entrypoint": WORKBENCH_OWNER}).items()),
             session_id=self._job.scope.owner[1],
             project_id=self.project_id,
             variant_id=self.variant_id,

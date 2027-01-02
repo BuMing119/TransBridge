@@ -1,4 +1,4 @@
-"""Workbench configuration and scope parity without creating an assistant or calling a provider."""
+"""Workbench configuration and scope parity without calling a provider."""
 
 from types import SimpleNamespace
 
@@ -13,10 +13,10 @@ from transbridge.application.mod_tasks.types import TaskError
 from transbridge.config.llm import LLMConfig
 from transbridge.config.paratranz_credentials import CredentialStorageError, SecretValue
 from transbridge.converter.translation_entry import TranslationEntry
+from transbridge.desktop_actions.execution.translation_options import translation_config
+from transbridge.desktop_actions.execution.translation_scope import translation_targets
+from transbridge.desktop_actions.execution.types import ExecutionContext
 from transbridge.desktop_actions.translation_config import ACTIONS, execute, prepare_start
-from transbridge.smart_assistant.tools.translation_options import translation_config
-from transbridge.smart_assistant.tools.translation_scope import translation_targets
-from transbridge.smart_assistant.tools.types import ExecutionContext
 
 current_project_factory = project_fixture
 
@@ -201,6 +201,18 @@ def test_unsafe_endpoints_never_persist_or_echo_inputs(desktop, url):
     assert desktop.repository.load() == before
 
 
+@pytest.mark.parametrize(
+    "model",
+    ["https://private-host.test/model", "/private-account/model", r"C:\private-folder\model", "prefix-private-key"],
+)
+def test_unsafe_model_names_never_persist_or_echo_inputs(desktop, model):
+    before = desktop.repository.load()
+    with pytest.raises(TaskError) as error:
+        _call(desktop, "set_config", model=model)
+    assert "private-" not in str(error.value)
+    assert desktop.repository.load() == before
+
+
 def test_replacement_checks_atomic_group_and_binds_anthropic_default(desktop, monkeypatch):
     desktop.environment.clear()
     assert _call(desktop, "config")["saved_api"]["api_key_configured"] is False
@@ -315,7 +327,7 @@ def test_frozen_targets_intersect_filters_and_never_expand_a_missing_or_empty_se
 
 
 def test_preview_recounts_after_same_source_label_change(desktop, monkeypatch):
-    from transbridge.smart_assistant.tools.translation_settings import TranslationSettings
+    from transbridge.desktop_actions.execution.translation_settings import TranslationSettings
 
     preview = TranslationSettings.get_scope_preview
 
@@ -330,8 +342,8 @@ def test_preview_recounts_after_same_source_label_change(desktop, monkeypatch):
 
 
 def test_preview_does_not_keep_retrying_while_the_source_is_changing(desktop, monkeypatch):
+    from transbridge.desktop_actions.execution.translation_settings import TranslationSettings
     from transbridge.persistence.project_store.format import ProjectStorageConflict
-    from transbridge.smart_assistant.tools.translation_settings import TranslationSettings
 
     def conflict(*_args, **_kwargs):
         raise ProjectStorageConflict("outdated token")

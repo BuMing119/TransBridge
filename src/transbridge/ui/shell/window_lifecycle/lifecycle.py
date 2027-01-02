@@ -137,7 +137,7 @@ class WindowLifecycle:
             settings = QSettings("TransBridge", "MainWindow")
             settings.setValue("geometry", self._host.saveGeometry())
             settings.setValue("state", self._host.saveState())
-            self._host.tool_windows.dispose(wait_for_worker=False)
+            self._host.tool_windows.dispose()
             ai_tasks = getattr(self._host.workbench, "ai_tasks", None)
             if ai_tasks is not None:
                 ai_tasks.dispose()

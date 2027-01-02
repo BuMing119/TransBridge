@@ -31,25 +31,22 @@ class _Window(QObject):
     variant = pyqtSignal()
 
 
-def _migration_status(tasks, *, assistant=None):
+def _migration_status(tasks):
     def call(method, params, operation_id=None):
         return tasks.handle("new-grant", method, params, operation_id, lambda: None, lambda: None)
 
     action = "nexus.migration_status"
-    if assistant:
-        job = tasks.assistant(assistant, action, {})
-    else:
-        job = call("tasks.start", {"action": action, "params": {}}, uuid4().hex)
+    job = call("tasks.start", {"action": action, "params": {}}, uuid4().hex)
     deadline = monotonic() + 10
     while job["status"] == "running" and monotonic() < deadline:
         QTest.qWait(5)
         params = {"id": job["id"]}
-        job = tasks.assistant(assistant, "tasks.status", params) if assistant else call("tasks.status", params)
+        job = call("tasks.status", params)
     assert job["status"] == "completed", job
     return job["result"]
 
 
-def _check_reconnection(tasks, host, run, assistant, outcome, messages):
+def _check_reconnection(tasks, host, run, outcome, messages):
     for action in ("nexus.preview_migration", "nexus.migrate"):
         with pytest.raises(WorkbenchError, match="TASK_NOT_FOUND"):
             tasks.handle("new-grant", "tasks.status", {"id": action}, None, lambda: None, lambda: None)
@@ -65,7 +62,6 @@ def _check_reconnection(tasks, host, run, assistant, outcome, messages):
         "next": "可继续补译与复核。",
     }
     assert result["backup_path"].startswith("project-snapshot:") and result["backup_path"] in messages[-1]
-    assert _migration_status(tasks, assistant=assistant) == result
     view = host.context
     if outcome == "codex":
         # Even with identical project, variant, installation and account, this is a different window.
@@ -136,7 +132,7 @@ def test_gui_thread_releases_view_and_never_repeats_a_commit(run, outcome, monke
     view.variant_changed, view.project_editability_changed = host.variant, host.editability
     events = []
     messages = []
-    codex = outcome.startswith("codex")
+    revoke_at_begin = outcome.startswith("codex")
 
     def save(*, on_finished):
         assert get_ident() == gui_thread
@@ -152,7 +148,7 @@ def test_gui_thread_releases_view_and_never_repeats_a_commit(run, outcome, monke
         view.project_opening = True
         view.project_editability_changed.emit()
         # Revocation during begin must not abort the already claimed submission.
-        if codex:
+        if revoke_at_begin:
             tasks.revoke("grant")
         if outcome == "cancel":
             call("tasks.cancel", {"id": migration["id"]})
@@ -190,17 +186,8 @@ def test_gui_thread_releases_view_and_never_repeats_a_commit(run, outcome, monke
     tasks = ModTasks(view, host)
     run.nexus.config.generation = run.generation
     tasks.services = run.nexus
-    assistant = SimpleNamespace(
-        assistant_gate=None,
-        assistant_required=False,
-        request_context=run.request,
-        owner_id=run.request.owner_id,
-        captured_version_identity=view.active_version_identity,
-    )
 
     def call(action, params):
-        if not codex:
-            return tasks.assistant(assistant, action, params)
         if action.startswith("tasks."):
             return tasks.handle("grant", action, params, None, lambda: None, lambda: None)
         args = {"action": action, "params": params}
@@ -211,7 +198,7 @@ def test_gui_thread_releases_view_and_never_repeats_a_commit(run, outcome, monke
         while monotonic() < deadline:
             app.processEvents()
             QTest.qWait(5)
-            if codex and "begin" in events:
+            if revoke_at_begin and "begin" in events:
                 if "finish" in events:
                     return
                 continue
@@ -253,12 +240,12 @@ def test_gui_thread_releases_view_and_never_repeats_a_commit(run, outcome, monke
             assert job["error"]["code"] == ("CANCELLED" if outcome == "cancel_waiting" else "MIGRATION_STALE")
             assert events == ["save"] and run.store.read(run.ref) == run.before
             return
-        if codex:
+        if revoke_at_begin:
             with pytest.raises(WorkbenchError, match="TASK_NOT_FOUND"):
                 call("tasks.status", {"id": migration["id"]})
             assert events == ["save", "begin", "refresh", "finish"]
             assert fixture.project._versions(run.store.read(run.ref).project) == []
-            _check_reconnection(tasks, host, run, assistant, outcome, messages)
+            _check_reconnection(tasks, host, run, outcome, messages)
             return
         if outcome in {"success", "refresh_failed"}:
             assert job["status"] == "completed", job

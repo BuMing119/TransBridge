@@ -54,7 +54,6 @@ def test_sdk_binding_change_rejects_stale_preview_and_replay(desktop, monkeypatc
     run_script(app, script)
     assert writes == ["/projects/43/artifacts"]
     assert window.context.paratranz_binding["project_id"] == 43
-    assert window.tool_windows.assistant_panel is None
 
 
 def test_accepted_export_recovers_after_polling_failure_without_another_post(desktop, monkeypatch):

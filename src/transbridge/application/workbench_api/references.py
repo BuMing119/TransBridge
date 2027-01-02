@@ -1,12 +1,11 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Read-only evidence for one explicitly authorised source, independent of assistant sessions."""
+"""Read-only evidence for one explicitly authorised source."""
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from itertools import batched
 import re
 
-from transbridge.application.assistant_agents.scope import AgentScope
 from transbridge.application.dialogue.index import build_dialogue_index
 from transbridge.application.io import EntryKey, EntrySnapshot, SourceNamespace
 from transbridge.application.terminology.effective import (
@@ -117,7 +116,7 @@ class References:
                     entries[item.entry_key] = _dialogue_entry(item)
             if len(entries) == 1:
                 continue
-            for entry in self._related(key, entries):
+            for entry in self._related(key, entries, topic.identity):
                 size += len(entry.original) + len(entry.translation)
                 if size > MAX_FRAME or len(rows) >= MAX_PAGE_SIZE:
                     raise WorkbenchError("LIMIT_EXCEEDED", "同主题关联内容过多，无法完整返回。")
@@ -143,17 +142,14 @@ class References:
             raise _stale()
         self.check()
 
-    def _related(self, target: EntryKey, entries: dict[EntryKey, TranslationEntry]) -> Iterable[TranslationEntry]:
-        def current() -> bool:
-            self.check()
-            return True
-
-        scope = AgentScope(
-            source_id=self.namespace.value,
-            version=self.identity[1],
-            keys=tuple(entries),
-            read_batch=lambda keys: (entries[key] for key in keys),
-            current=current,
-        )
-        for key in scope.dialogue(target):
-            yield entries[key]
+    def _related(
+        self, target: EntryKey, entries: dict[EntryKey, TranslationEntry], topic_id: tuple
+    ) -> Iterable[TranslationEntry]:
+        """Restrict the authorised page to an explicit topic, regardless of display order."""
+        self.check()
+        index = build_dialogue_index(tuple(entries.values()))
+        for quest in index.quests:
+            for topic in quest.topics:
+                if topic.identity == topic_id:
+                    yield from (entries[key] for key in topic.entries if key != target)
+        self.check()

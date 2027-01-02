@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 from transbridge.application.io.identity import EntryKey
 from transbridge.application.io.stage_policy import DEFAULT_STAGE_POLICY
+from transbridge.application.tasks.desktop_scope import is_retired_entrypoint
 from transbridge.application.translation.task_scope import SourceTask
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 
@@ -146,8 +147,8 @@ def capture_selection_intent(window, config):
 
 
 def require_recoverable_task(record):
-    if record.get("origin") == "smart-assistant" or record.get("results_only"):
-        raise ValueError("助手任务只能查看和合并已保存的结果。")
+    if record.get("results_only") or any(is_retired_entrypoint(record.get(key)) for key in ("origin", "entrypoint")):
+        raise ValueError("此任务只能查看和合并已保存的结果。")
 
 
 def recover_task_sources(selection, identity, mode, config, slots):

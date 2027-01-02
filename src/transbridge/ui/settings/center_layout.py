@@ -26,7 +26,6 @@ from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, 
 from transbridge.ui.foundation.components.status_feedback import StatusFeedback
 from transbridge.ui.foundation.preview import ThemePreviewWidget
 
-from .advanced_page import AdvancedSettingsPage
 from .ai_defaults_page import AiDefaultsPage
 from .ai_service_page import AiServicePage
 from .connection_checks import (
@@ -74,7 +73,6 @@ def build_settings_center(dialog: object, initial_section: SettingsSection) -> N
             parent=dialog,
             locale_service=dialog._locale_service,
         )
-        ai_page.presets_saved.connect(dialog._config_draft.presets_saved)
         _add_page(
             dialog,
             SettingsSection.AI_SERVICE,
@@ -116,15 +114,6 @@ def build_settings_center(dialog: object, initial_section: SettingsSection) -> N
         embedding_page.manage_models_button.clicked.connect(lambda: _manage_embedding_models(embedding_page))
         _add_page(dialog, SettingsSection.AI_DEFAULTS, AiDefaultsPage(config, dialog))
         _add_page(dialog, SettingsSection.TERMINOLOGY, TerminologySettingsPage(config, dialog))
-        _add_page(
-            dialog,
-            SettingsSection.ADVANCED,
-            AdvancedSettingsPage(
-                config,
-                secret_read_only=dialog._config_draft.mcp_secret_read_only,
-                parent=dialog,
-            ),
-        )
 
     paratranz = dialog._config_draft.paratranz
     if paratranz is not None:

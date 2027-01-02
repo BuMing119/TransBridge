@@ -1,4 +1,4 @@
-"""Guarded file publication from paginated project sources, without an assistant session."""
+"""Guarded file publication from paginated project sources through the SDK."""
 
 from dataclasses import replace
 import json
@@ -41,7 +41,7 @@ def desk(tmp_path):
         json.dumps([{"key": f"entry-{i}", "original": str(i), "stage": 0, "translation": ""} for i in range(215)]),
         encoding="utf-8",
     )
-    request = RequestContext("codex", project_id="demo", variant_id="main", session_id="window")
+    request = RequestContext("workbench", project_id="demo", variant_id="main", session_id="window")
     preparer = TranslationIoProjectSourcePreparer()
     sources = tuple(
         extract_source(
@@ -88,7 +88,7 @@ def desk(tmp_path):
 
     grant = Grant("original", ())
     job = Job(
-        Scope(("codex", grant.id), app.active_version_identity, 1, None, grant.epoch), "test", "export.write_back"
+        Scope(("workbench", grant.id), app.active_version_identity, 1, None, grant.epoch), "test", "export.write_back"
     )
     desktop = SimpleNamespace(
         request=request,

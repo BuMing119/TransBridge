@@ -8,8 +8,8 @@ import pytest
 from tests.conftest import make_test_collection
 from tests.ui.fixtures.current_editing import current_project_factory as project_fixture
 from transbridge.application.mod_tasks.types import TaskError
+from transbridge.desktop_actions.execution.types import ExecutionContext
 from transbridge.desktop_actions.project import execute
-from transbridge.smart_assistant.tools.types import ExecutionContext
 
 current_project_factory = project_fixture
 

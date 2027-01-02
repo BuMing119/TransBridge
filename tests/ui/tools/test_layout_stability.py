@@ -5,18 +5,13 @@ from pathlib import Path
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtGui import QFont, QFontDatabase
-from PyQt6.QtWidgets import QApplication, QSizePolicy, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QApplication, QSizePolicy, QWidget
 import pytest
 
 from tests.ui.tools.ai_read_projection_support import wait_for
 from transbridge.infra.llm_request_config import TRANSLATION_OUTPUT_TOKENS
 from transbridge.ui.tools.ai_translator._llm_log_viewer import _LLMLogViewer
 from transbridge.ui.tools.ai_translator.config_view import AITranslatorView
-from transbridge.ui.tools.smart_assistant.composer_editor import ComposerEditor
-from transbridge.ui.tools.smart_assistant.input_view import ChatInputView
-from transbridge.ui.tools.smart_assistant.task_monitor import _TaskCard
-from transbridge.ui.tools.smart_assistant.tool_card import ToolCard
 
 
 @pytest.fixture(scope="module")
@@ -81,169 +76,6 @@ def test_ai_scope_estimates_wrap_inside_horizontal_scroll_free_view(qapp) -> Non
         assert label.heightForWidth(320) > label.fontMetrics().height()
 
     parent.close()
-
-
-def test_smart_assistant_dynamic_text_keeps_action_columns_stable(qapp) -> None:
-    def noop(*_args, **_kwargs) -> None:
-        pass
-
-    host = QWidget()
-    layout = QVBoxLayout(host)
-    input_view = ChatInputView(
-        set_input=noop,
-        select_skill=noop,
-        upload=noop,
-        clear=noop,
-        send=noop,
-        toggle_auto=noop,
-        auto_mode=False,
-    )
-    input_view.build_toolbar(layout)
-    upload_text = "已上传 50 个: " + ", ".join(f"参考文件-{index}-{'x' * 80}.md" for index in range(50))
-    _assert_horizontal_stable(
-        qapp,
-        host,
-        input_view._upload_button,
-        lambda: input_view.upload_label.set_full_text(upload_text),
-        width=900,
-    )
-
-    card = ToolCard({"tool": "translate"})
-    result = "工具失败：" + "详细错误" * 200
-    _assert_horizontal_stable(qapp, card, card._exec_btn, lambda: card.set_result(False, result), width=500)
-    assert card._result_label.toolTip().endswith(result)
-    assert result in card._result_label.accessibleDescription()
-
-    task = _TaskCard(
-        "task-1",
-        {"status": "running", "progress": {"message": "准备中"}, "metadata": {"name": "普通任务"}},
-    )
-    task_name = "后台任务-" + "很长的任务名称" * 200
-    _assert_horizontal_stable(
-        qapp,
-        task,
-        task._action_buttons[0][0],
-        lambda: task._name_label.set_full_text(task_name),
-        width=900,
-    )
-
-
-@pytest.mark.parametrize("font_size", (9, 14))
-@pytest.mark.parametrize(
-    "transition", ("execute", "ignore", "expire", "interrupt", "success", "failure", "cancelled", "started", "unknown")
-)
-def test_tool_card_status_changes_keep_action_geometry_with_cjk_font(qapp, font_size, transition) -> None:
-    font_path = Path("C:/Windows/Fonts/msyh.ttc")
-    if not font_path.exists():
-        pytest.skip("This regression requires the Windows Chinese font used by the desktop application")
-    font_id = QFontDatabase.addApplicationFont(str(font_path))
-    if font_id < 0:
-        pytest.skip("The Chinese font could not be loaded")
-    previous_font = QFont(qapp.font())
-    card = None
-    try:
-        qapp.setFont(QFont("Microsoft YaHei", font_size))
-        card = ToolCard({"tool": "translate"})
-        change = {
-            "execute": card._on_execute,
-            "ignore": card._on_ignore,
-            "expire": card.expire,
-            "interrupt": card.interrupt,
-            "success": lambda: card.set_result(True, "完成"),
-            "failure": lambda: card.set_result(False, "工具失败：" + "详细错误" * 200),
-            "cancelled": lambda: card.set_result(False, "已取消", status="cancelled"),
-            "started": lambda: card.set_result(True, "任务已启动", status="started"),
-            "unknown": lambda: card.set_result(False, "结果待核对", status="unknown"),
-        }[transition]
-        _assert_horizontal_stable(qapp, card, card._exec_btn, change, width=500)
-        assert card._exec_btn.width() >= card._exec_btn.sizeHint().width()
-    finally:
-        if card is not None:
-            card.close()
-            card.deleteLater()
-        qapp.processEvents()
-        qapp.setFont(previous_font)
-        QFontDatabase.removeApplicationFont(font_id)
-
-
-def test_smart_assistant_input_is_one_bounded_composer_card(qapp) -> None:
-    def noop(*_args, **_kwargs) -> None:
-        pass
-
-    host = QWidget()
-    layout = QVBoxLayout(host)
-    input_view = ChatInputView(
-        set_input=noop,
-        select_skill=noop,
-        upload=noop,
-        clear=noop,
-        send=noop,
-        toggle_auto=noop,
-        auto_mode=False,
-    )
-    input_view.build_toolbar(layout)
-    input_view.build_editor(layout, host)
-
-    try:
-        composer = input_view.host_widget
-        editor = input_view.input
-        send_button = input_view.send_button
-        assert layout.count() == 1
-        assert layout.itemAt(0).widget() is composer
-        assert editor.minimumHeight() == ComposerEditor.MINIMUM_HEIGHT
-        assert editor.maximumHeight() <= ComposerEditor.MAXIMUM_HEIGHT
-        assert editor.sizePolicy().verticalPolicy() is QSizePolicy.Policy.Preferred
-        assert input_view.auto_checkbox.isCheckable()
-        assert send_button.text() == "发送"
-        assert not send_button.icon().isNull()
-
-        host.resize(600, 400)
-        host.show()
-        qapp.processEvents()
-        host_size = host.size()
-        cards = [
-            widget
-            for widget in composer.findChildren(QWidget)
-            if widget.isVisible() and widget.property("tbSurface") == "card"
-        ]
-        assert len(cards) == 1
-        card = cards[0]
-        assert card.width() == composer.width()
-        for control in (editor, send_button):
-            assert card.isAncestorOf(control)
-            assert control.isVisible()
-
-        left, right = 17, 31
-        input_view.set_horizontal_margin(left, right)
-        qapp.processEvents()
-        assert card.mapTo(composer, card.rect().topLeft()).x() == left
-        assert card.width() == composer.width() - left - right
-        compact_height = editor.height()
-        send_size = send_button.size()
-        send_x = send_button.mapTo(host, send_button.rect().topLeft()).x()
-        assert compact_height == ComposerEditor.MINIMUM_HEIGHT
-        assert 0 < send_button.minimumWidth() == send_size.width() == send_button.maximumWidth()
-
-        message = "long message\n" * 1000
-        editor.setPlainText(message)
-        qapp.processEvents()
-
-        assert compact_height < editor.height() == ComposerEditor.MAXIMUM_HEIGHT
-        assert editor.verticalScrollBar().isVisible()
-        assert editor.verticalScrollBar().maximum() > 0
-        assert editor.toPlainText() == message
-        assert host.size() == host_size
-        assert send_button.size() == send_size
-        assert send_button.mapTo(host, send_button.rect().topLeft()).x() == send_x
-        for control in (editor, send_button):
-            assert control.isVisible()
-            for point in (control.rect().topLeft(), control.rect().bottomRight()):
-                assert card.rect().contains(control.mapTo(card, point))
-                assert host.rect().contains(control.mapTo(host, point))
-    finally:
-        input_view.close()
-        host.close()
-        host.deleteLater()
 
 
 def test_log_viewer_long_path_keeps_toolbar_stable(qapp) -> None:

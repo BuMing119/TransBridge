@@ -6,6 +6,7 @@ from importlib.resources import files
 from pathlib import Path
 import re
 
+from jsonschema import Draft202012Validator
 import pytest
 
 from tests.contracts.workbench_api.test_sdk import Endpoint, _client
@@ -23,11 +24,26 @@ def guide():
     return files("transbridge.resources").joinpath("codex", "API.md").read_text(encoding="utf-8")
 
 
-def test_shipped_guide_covers_available_actions_and_examples_parse(guide):
+@pytest.fixture(scope="module")
+def actions():
     mods = mod_actions.describe()
     desktop = workbench_actions.describe()
     assert mods.keys().isdisjoint(desktop)
-    actions = mods | desktop
+    return mods | desktop
+
+
+def test_registered_actions_have_descriptions_and_closed_parameter_schemas(actions):
+    assert len(actions) == 88
+    for name, spec in actions.items():
+        assert spec["description"].strip(), name
+        assert isinstance(spec["write"], bool), name
+        schema = spec["parameters"]
+        Draft202012Validator.check_schema(schema)
+        assert schema["type"] == "object" and schema["additionalProperties"] is False, name
+        assert set(schema["required"]) <= schema["properties"].keys(), name
+
+
+def test_shipped_guide_covers_available_actions_and_examples_parse(guide, actions):
     documented = set(re.findall(r"`([a-z_]+\.[a-z_]+)`", guide))
     assert actions.keys() <= documented
 
@@ -39,17 +55,9 @@ def test_shipped_guide_covers_available_actions_and_examples_parse(guide):
                 assert ast.literal_eval(node.args[1]) in actions
 
 
-def test_business_map_tracks_both_live_directories():
-    from transbridge.smart_assistant.native_tools import PROPOSE_PLAN_TOOL_NAME, build_native_tool_definitions
-    from transbridge.smart_assistant.tool_registry import ToolRegistry
-    from transbridge.smart_assistant.tools import register_all
-
-    register_all()
-    native = build_native_tool_definitions(ToolRegistry.list_all_namespaces())
-    tools = {item.name for item in native} - {PROPOSE_PLAN_TOOL_NAME}
-    actions = mod_actions.describe() | workbench_actions.describe()
+def test_business_map_covers_the_desktop_and_mod_action_catalogs(actions):
     document = Path(__file__).resolve().parents[3] / "plans/workbench-python-api/coverage.md"
-    mapped_tools, mapped_actions, sdk_only = set(), set(), set()
+    mapped_actions, sdk_only = set(), set()
     for line in document.read_text(encoding="utf-8").splitlines():
         if not line.startswith("|"):
             continue
@@ -62,7 +70,6 @@ def test_business_map_tracks_both_live_directories():
         assert operations or "`app." in counterpart, line
         if exclusive:
             sdk_only.update(operations)
-        mapped_tools.update(names)
         mapped_actions.update(operations)
     assert sdk_only == {
         "project.create",
@@ -71,7 +78,6 @@ def test_business_map_tracks_both_live_directories():
         "project.create_variant",
         "project.switch_variant",
     }
-    assert mapped_tools == tools
     assert mapped_actions == actions.keys()
 
 

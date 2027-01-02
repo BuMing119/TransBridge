@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Safe Project/Variant/Session persistence V2 kernel."""
+"""Safe Project/Variant persistence V2 kernel."""
 
 from .filesystem import (
     FilesystemPort,
@@ -12,8 +12,6 @@ from .ids import (
     OpaqueId,
     ProjectId,
     ProjectRef,
-    SessionId,
-    SessionRef,
     VariantId,
     VariantRef,
 )
@@ -31,13 +29,11 @@ from .models import (
     ReadOnlyWriteRefused,
     SchemaEnvelope,
     SchemaValidationError,
-    SessionDto,
     UnsupportedSchemaResult,
     VariantDto,
 )
-from .repository import ProjectRepository, SessionRepository, VariantRepository
+from .repository import ProjectRepository, VariantRepository
 from .schema import schema_for
-from .schema_versions import SESSION_SCHEMA_VERSION
 from .variant import (
     FingerprintConflict,
     FingerprintMigrationPlan,
@@ -76,13 +72,8 @@ __all__ = [
     "ReadOnlyWriteRefused",
     "RepositoryPaths",
     "SCHEMA_VERSION",
-    "SESSION_SCHEMA_VERSION",
     "SchemaEnvelope",
     "SchemaValidationError",
-    "SessionDto",
-    "SessionId",
-    "SessionRef",
-    "SessionRepository",
     "UnsupportedSchemaResult",
     "VariantDto",
     "SourceBaseline",

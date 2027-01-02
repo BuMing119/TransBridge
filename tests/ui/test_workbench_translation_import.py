@@ -15,10 +15,8 @@ from PyQt6.QtWidgets import QApplication, QWidget
 import pytest
 
 from tests.plugin_fixtures import write_plugin
-from tests.smart_assistant.tools import test_source_import_authority as source_fixtures
+from tests.ui.fixtures import source_project as source_fixtures
 from transbridge.application.io import migration_import
-from transbridge.smart_assistant.tools.tool_parser import _tool_parse_esp
-from transbridge.smart_assistant.tools.types import ExecutionContext
 from transbridge.ui.coordinators.parse_coordinator import ParseCoordinator
 from transbridge.ui.shell.action_catalog import IntentId
 from transbridge.ui.shell.intent_composition import ShellIntentComposition
@@ -86,7 +84,7 @@ def _until(app, predicate):
 
 def _source(project):
     source = write_plugin(project.root / "source.esp", [(0x800, "TestNpc", "Hello")])
-    result = _tool_parse_esp({"path": str(source)}, ExecutionContext(app_context=project.ctx))
+    result = source_fixtures.load_plugin(project, source)
     assert result.success, result.message
     return next(iter(project.ctx.collection))
 

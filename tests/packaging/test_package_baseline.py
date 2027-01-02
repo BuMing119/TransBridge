@@ -115,6 +115,22 @@ def test_workbench_guides_are_included_in_the_desktop_bundle() -> None:
         assert f'"{name}"' in spec
 
 
+def test_desktop_bundle_keeps_translation_prompts_without_retired_chat_resources() -> None:
+    spec = (ROOT / "transbridge.spec").read_text(encoding="utf-8")
+    assert '"data/prompts"' in spec
+    assert (ROOT / "data/prompts/translation/default.toml").is_file()
+    assert "data/skills" not in spec
+    assert "smart_assistant" not in spec
+    package = ROOT / "src/transbridge"
+    for folder in (
+        "smart_assistant",
+        "ui/tools/smart_assistant",
+        "application/assistant_agents",
+        "application/sessions",
+    ):
+        assert not list((package / folder).rglob("*.py")), folder
+
+
 def test_embedding_model_catalog_is_bundled_as_editable_package_data() -> None:
     spec = (ROOT / "transbridge.spec").read_text(encoding="utf-8")
     build = (ROOT / "build.bat").read_text(encoding="utf-8")

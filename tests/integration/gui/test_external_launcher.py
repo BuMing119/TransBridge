@@ -16,7 +16,7 @@ import pytest
 
 from tests.ui.test_project_creation_reuse import _until, shared_plugin_window as window_fixture
 from transbridge.config.llm import LLMConfig
-from transbridge.ui.coordinators import codex_launch
+from transbridge.ui.coordinators import agent_setup, agent_workspace, codex_launch
 
 shared_plugin_window = window_fixture
 pytestmark = [pytest.mark.integration, pytest.mark.skipif(os.name != "nt", reason="Windows desktop launcher")]
@@ -29,7 +29,7 @@ def desktop(tmp_path, monkeypatch, request):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
     documents = tmp_path / "我的文档"
     documents.mkdir()
-    monkeypatch.setattr(codex_launch, "documents_directory", lambda: documents)
+    monkeypatch.setattr(agent_workspace, "documents_directory", lambda: documents)
     monkeypatch.setattr("transbridge.config.paths.default_data_path", lambda: tmp_path / "settings")
     monkeypatch.setattr(LLMConfig, "load_from_file", lambda *args, **kwargs: LLMConfig())
     if installed:
@@ -38,7 +38,7 @@ def desktop(tmp_path, monkeypatch, request):
         runtime.parent.mkdir(parents=True)
         runtime.touch()
         executable = tmp_path / "安装目录" / "TransBridge.exe"
-        monkeypatch.setattr(codex_launch, "sys", SimpleNamespace(frozen=True, executable=str(executable)))
+        monkeypatch.setattr(agent_setup, "sys", SimpleNamespace(frozen=True, executable=str(executable)))
     listeners, urls = [], []
 
     class LocalListener:
@@ -65,7 +65,7 @@ def desktop(tmp_path, monkeypatch, request):
 
 
 def _codex_button(window):
-    assert window.tool_windows.assistant_panel is None
+    assert not hasattr(window.tool_windows, "assistant_panel")
     (button,) = window.workbench.findChildren(QPushButton, "openInCodex")
     assert button.isEnabled() and button.focusPolicy() & Qt.FocusPolicy.TabFocus
     return button
@@ -94,7 +94,7 @@ def test_start_page_launches_a_window_without_selecting_any_project(shared_plugi
     button.setFocus()
     QTest.keyClick(button, Qt.Key.Key_Space)
     _until(lambda: bool(desktop.urls))
-    assert _dialogs() == before and window.tool_windows.assistant_panel is None
+    assert _dialogs() == before and not hasattr(window.tool_windows, "assistant_panel")
     assert window.workbench_bridge.active and not window.context.active_project_id
     (listener,) = desktop.listeners
     directory, prompt = _handoff(desktop.urls[0])
@@ -153,7 +153,7 @@ def test_one_key_opens_codex_without_dialog_and_reopening_replaces_session(share
     assert bridge.active and bridge.status == "等待连接"
     assert directory == desktop.documents / "TransBridge" / "Codex" / "TransBridge 工作台"
     assert directory.is_dir()
-    assert window.tool_windows.assistant_panel is None
+    assert not hasattr(window.tool_windows, "assistant_panel")
     assert all(bridge.describe()[field] in prompt for field in ("project", "variant", "source"))
     assert f"--launch {first.grant.id}" in prompt
     assert "Project A translation" not in prompt and "Original" not in prompt

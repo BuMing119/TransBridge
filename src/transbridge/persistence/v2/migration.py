@@ -22,9 +22,7 @@ def migrate_v1(document: dict[str, Any], ref: EntityRef) -> MigrationDraft:
     source = deepcopy(document)
     if ref.kind is EntityKind.PROJECT:
         return _migrate_project(source, ref)
-    if ref.kind is EntityKind.VARIANT:
-        return _migrate_variant(source, ref)
-    raise SchemaValidationError("UNSUPPORTED_MIGRATION_PATH", "Session records cannot be migrated.")
+    return _migrate_variant(source, ref)
 
 
 def migrate_v2_to_v3(document: dict[str, Any], ref: EntityRef) -> MigrationDraft:
@@ -107,7 +105,7 @@ def migrate_to_current(document: dict[str, Any], ref: EntityRef) -> MigrationDra
         defaults.extend(draft.defaults)
         conflicts.extend(draft.conflicts)
         version = SCHEMA_VERSION
-    if version != SCHEMA_VERSION or ref.kind is EntityKind.SESSION:
+    if version != SCHEMA_VERSION:
         raise SchemaValidationError("UNSUPPORTED_MIGRATION_PATH", "No migration path exists for this schema version.")
     return MigrationDraft(
         source,
@@ -299,8 +297,6 @@ def _check_legacy_identity(source: dict[str, Any], ref: EntityRef, fields: tuple
 
 
 def _check_v2_identity(source: dict[str, Any], ref: EntityRef) -> None:
-    if ref.kind is EntityKind.SESSION:
-        raise SchemaValidationError("UNSUPPORTED_MIGRATION_PATH", "Session records cannot be migrated.")
     if source.get("entity_type") != ref.kind.value:
         raise SchemaValidationError("V2_ENTITY_TYPE_MISMATCH", "V2 entity type does not match the requested reference.")
     if source.get("id") != ref.identity.value:

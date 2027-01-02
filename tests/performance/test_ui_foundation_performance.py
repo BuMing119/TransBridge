@@ -390,7 +390,7 @@ def test_representative_fixture_fingerprint_and_current_composition_are_stable()
     assert first == second
     assert len(first) == 64
     assert fixture.CANONICAL_ENTRY_COUNT == 10_000
-    assert fixture.FIXTURE_SCHEMA_VERSION == 2
+    assert fixture.FIXTURE_SCHEMA_VERSION == 3
     components = fixture.REPRESENTATIVE_COMPONENTS
     for expected in (
         "MainWindow",
@@ -400,7 +400,6 @@ def test_representative_fixture_fingerprint_and_current_composition_are_stable()
         "GuidanceBanner",
         "ParaTranzWidget",
         "AITranslatorWindow",
-        "ChatWidget",
         "TaskCenterPanel",
         "CommandPaletteDialog",
         "OperationPlanDialog",
@@ -556,7 +555,7 @@ def test_real_qt_baseline_runs_in_an_isolated_process_and_marks_its_authority() 
     assert result["schema_version"] == 1
     assert result["mode"] == "baseline-no-foundation"
     assert result["authority"] == "partial-boundary"
-    assert result["profile"]["fixture_schema"] == 2
+    assert result["profile"]["fixture_schema"] == 3
     assert result["profile"]["entry_count"] == 48
     assert result["profile"]["qt_version"]
     assert result["profile"]["pyqt_version"]

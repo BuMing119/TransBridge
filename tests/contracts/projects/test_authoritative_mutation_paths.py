@@ -11,11 +11,10 @@ def _source(relative: str) -> str:
 
 
 _MUTATION_FILES = (
-    "smart_assistant/tools/_dictionary_application.py",
-    "smart_assistant/tools/tool_editor.py",
-    "smart_assistant/tools/types/execution_context.py",
-    "smart_assistant/tools/types/hitl.py",
-    "smart_assistant/tools/types/tool_result.py",
+    "desktop_actions/execution/dictionary_application.py",
+    "desktop_actions/project.py",
+    "desktop_actions/execution/types/execution_context.py",
+    "desktop_actions/execution/types/desktop_result.py",
     "application/sync/download_merge.py",
     "ui/tools/ai_translator/task_session.py",
     "ui/tools/dictionary_lookup.py",
@@ -64,10 +63,10 @@ class _ProjectionWriteVisitor(ast.NodeVisitor):
 
 
 def test_known_translation_adapters_commit_or_fail_closed_for_v2_projects() -> None:
-    assert "lambda: plan.commit(" in _source("smart_assistant/tools/_dictionary_application.py")
+    assert "plan.commit(" in _source("desktop_actions/execution/dictionary_application.py")
     assert "commands.replace_entry_states(" in _source("application/projects/dictionary_apply.py")
-    assert "return merge_saved_results(" in _source("smart_assistant/tools/translation_task_results.py")
-    assert "commands.merge_entry_states(" in _source("smart_assistant/tools/translation_task_merge.py")
+    assert "return merge_saved_results(" in _source("desktop_actions/execution/translation_task_results.py")
+    assert "commands.merge_entry_states(" in _source("desktop_actions/execution/translation_task_merge.py")
     assert "commands.merge_entry_states(" in _source("application/sync/download_merge.py")
     for action in ("translation_stage_action", "translation_reset"):
         source = _source(f"ui/workbench/{action}.py")

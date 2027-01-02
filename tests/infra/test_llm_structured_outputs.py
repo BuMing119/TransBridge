@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import pytest
 
-from transbridge.infra.llm_client import AnthropicClient, OpenAICompatibleClient
 from transbridge.infra.llm_structured_outputs import (
     STRUCTURED_OUTPUT_METADATA_KEY,
     LlmOutputSchema,
@@ -249,17 +248,3 @@ def test_unrelated_provider_error_is_not_reclassified() -> None:
     cause = RuntimeError("connection failed")
     cause.status_code = 500  # type: ignore[attr-defined]
     assert raise_if_structured_output_unsupported(cause, provider="openai") is None
-
-
-@pytest.mark.parametrize("client_type", [OpenAICompatibleClient, AnthropicClient])
-def test_function_calling_rejects_structured_output_directive(client_type, output_schema) -> None:
-    client = object.__new__(client_type)
-    messages = [
-        attach_structured_output_directive(
-            {"role": "user", "content": "Translate"},
-            output_schema,
-        )
-    ]
-
-    with pytest.raises(ValueError, match="cannot be combined"):
-        client.chat_stream_with_tools(messages, 100, [], lambda _chunk: None)

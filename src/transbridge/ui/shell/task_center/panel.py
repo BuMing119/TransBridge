@@ -18,7 +18,6 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from transbridge.application.assistant_requests.task_controls import AGENT_JOB_TYPE
 from transbridge.application.tasks import TaskActionAvailability, TaskCenterAction, TaskCenterItem
 from transbridge.application.tasks.activity import has_partial_outcome
 from transbridge.ui.foundation.accessibility import configure_accessible_widget
@@ -48,11 +47,6 @@ def _activity_label(state) -> str:
             label += f" · {stage}"
             if progress.get("total"):
                 label += f" {progress['current']}/{progress['total']}"
-    if state.job_type == AGENT_JOB_TYPE:
-        progress = dict(state.progress)
-        for key, name in (("complete", "完整读取"), ("partial", "部分读取"), ("unread", "未读")):
-            if key in progress:
-                label += f" · {name} {progress[key]} 条"
     return label
 
 

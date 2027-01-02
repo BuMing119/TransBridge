@@ -18,7 +18,7 @@ from threading import RLock
 from transbridge.application.terminology.identity import normalize_original, normalize_translation
 from transbridge.persistence.v2.filesystem import OsPersistenceFilesystem
 from transbridge.persistence.v2.models import ReadOnlyWriteRefused
-from transbridge.persistence.v2.session_write_lease import persistence_write_lease
+from transbridge.persistence.v2.write_lease import persistence_write_lease
 
 from .shared_term_snapshot import SharedTermSnapshot, SharedTermSnapshots
 from .term_formats import TermEntry, term_entries_from_data, term_entry_to_canonical_dict

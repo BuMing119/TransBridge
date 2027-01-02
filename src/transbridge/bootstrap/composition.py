@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from contextlib import contextmanager, nullcontext
 import logging
 from pathlib import Path
 import sys
@@ -54,18 +53,6 @@ from .persistence import build_persistence_v2_services
 from .runtime import AppRuntime, RuntimePorts, UseCaseRegistry
 
 _logger = logging.getLogger(__name__)
-
-
-def _project_deletion_scope(terminology, projects):
-    @contextmanager
-    def drain(project_id):
-        with (
-            projects.deletion_scope(project_id) if projects is not None else nullcontext(),
-            terminology.deletion_scope(project_id) if terminology is not None else nullcontext(),
-        ):
-            yield
-
-    return drain
 
 
 def build_runtime(
@@ -154,7 +141,6 @@ def build_runtime(
     persistence = build_persistence_v2_services(
         persistence_root,
         id_factory=runtime_ports.ids.new_id,
-        timestamp_factory=lambda: runtime_ports.clock.now().isoformat(),
         text_encoding_defaults=runtime_use_cases.resolve("text_encoding_defaults"),
         initial_dictionary=lambda encodings: automatic_dictionary_library(
             None, encodings=encodings, base_dir=translation_memory_root, preferences=dictionary_preferences
@@ -184,44 +170,16 @@ def build_runtime(
     )
     task_retry_intents = TaskRetryIntentRegistry()
     task_recovery_intents = TaskRecoveryIntentRegistry()
-    from transbridge.application.assistant_requests.recovery import request_recovery_preflight
-    from transbridge.application.assistant_requests.task_controls import request_task_control
-
-    request_preflight = request_recovery_preflight(persistence.gui_session_commands.assistant_requests)
-    agent_projects = None
-    if runtime_settings.get("entrypoint") == "gui" and "assistant_agent_resources" not in runtime_use_cases.names():
-        from transbridge.smart_assistant.agents.desktop import desktop_agent_resources
-
-        defaults = desktop_agent_resources()
-        if runtime_settings.get("assistant_agents_enabled", True) is not True:
-            defaults["enabled"] = False
-        runtime_use_cases.register("assistant_agent_resources", defaults)
-    if "assistant_agent_resources" in runtime_use_cases.names():
-        from .assistant_agents import bind_agent_runtime
-
-        agent_projects = bind_agent_runtime(
-            runtime_use_cases, persistence.gui_session_commands.assistant_requests, tasks
-        )
-    from transbridge.application.assistant_requests.deletion import deletion_preflight
-
-    persistence.session_lifecycle.set_delete_preflight(
-        deletion_preflight(persistence.gui_session_commands.assistant_requests, tasks)
-    )
     task_history_navigators = TaskHistoryNavigationRegistry()
     existing_use_cases = set(runtime_use_cases.names())
     if "task_retry_intents" in existing_use_cases:
         task_retry_intents = runtime_use_cases.resolve("task_retry_intents")
     if "task_recovery_intents" in existing_use_cases:
         task_recovery_intents = runtime_use_cases.resolve("task_recovery_intents")
-    task_retry_intents.set_request_preflight(request_preflight)
-    task_recovery_intents.set_request_preflight(request_preflight)
     task_projection = (
         runtime_use_cases.resolve("task_projection")
         if "task_projection" in existing_use_cases
         else RuntimeTaskProjection(tasks)
-    )
-    task_projection.set_request_control(
-        request_task_control(persistence.gui_session_commands.assistant_requests, tasks)
     )
     task_center_actions = TaskCenterActions(
         runtime_use_cases.resolve("task_history") if "task_history" in existing_use_cases else task_history,
@@ -236,7 +194,6 @@ def build_runtime(
     )
     if "task_center_actions" in existing_use_cases:
         task_center_actions = runtime_use_cases.resolve("task_center_actions")
-    task_center_actions.set_request_preflight(request_preflight)
     persistence_use_cases = {
         "persistence_v2": persistence,
         "project_lifecycle": persistence.project_lifecycle,
@@ -251,10 +208,7 @@ def build_runtime(
         "project_source_updates": persistence.project_source_updates,
         "project_text_encodings": persistence.project_text_encodings,
         "project_source_references": ProjectSourceReferences(persistence.projects, persistence.project_lifecycle),
-        "session_lifecycle": persistence.session_lifecycle,
-        "gui_session_commands": persistence.gui_session_commands,
         "project_projection": persistence.project_projection,
-        "session_projection": persistence.session_projection,
         "source_baselines": persistence.baselines,
         "task_history": task_history,
         "task_recovery": task_recovery,
@@ -344,7 +298,8 @@ def build_runtime(
                 "terminology_tasks",
                 TerminologyTaskEntrypoint(tasks, runtime_use_cases.resolve("terminology_workloads"), commit_port),
             )
-    persistence.project_management.bind_deletion_scope(_project_deletion_scope(terminology_resource, agent_projects))
+    if terminology_resource is not None:
+        persistence.project_management.bind_deletion_scope(terminology_resource.deletion_scope)
     if "history_search" not in runtime_use_cases.names():
         from transbridge.translation_memory.library import default_library_dir
 
@@ -369,8 +324,6 @@ def build_runtime(
         tasks=tasks,
         resources=closeables(resources),
         internal_resources=closeables(
-            resource
-            for resource in (persistence, task_history_recorder, terminology_resource, agent_projects)
-            if resource is not None
+            resource for resource in (persistence, task_history_recorder, terminology_resource) if resource is not None
         ),
     )

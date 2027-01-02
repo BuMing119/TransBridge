@@ -17,7 +17,7 @@ from tests.integration.workbench_api.test_desktop_connection import (
 from tests.integration.workbench_api.test_workbench_scripts import run_script
 from tests.ui.test_project_creation_reuse import _until, shared_plugin_window as window_fixture
 from transbridge.config.llm import LLMConfig
-from transbridge.ui.coordinators import codex_launch
+from transbridge.ui.coordinators import agent_workspace
 
 shared_plugin_window = window_fixture
 pytestmark = [
@@ -33,7 +33,7 @@ pytestmark = [
 def desktop_paths(tmp_path, monkeypatch):
     _require_logon_credentials()
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
-    monkeypatch.setattr(codex_launch, "documents_directory", lambda: tmp_path / "Documents")
+    monkeypatch.setattr(agent_workspace, "documents_directory", lambda: tmp_path / "Documents")
     monkeypatch.setattr("transbridge.config.paths.default_data_path", lambda: tmp_path / "settings")
     monkeypatch.setattr(LLMConfig, "load_from_file", lambda *args, **kwargs: LLMConfig())
 
@@ -52,7 +52,6 @@ def test_native_codex_handoff_and_independent_check_script(shared_plugin_window,
         return accepted
 
     monkeypatch.setattr(QDesktopServices, "openUrl", observe)
-    assert window.tool_windows.assistant_panel is None
     empty = shared_plugin_window.original_project_id is None
     button = window.findChild(QPushButton, "startOpenInCodex" if empty else "openInCodex")
     _until(button.isVisible)
@@ -73,6 +72,5 @@ def test_native_codex_handoff_and_independent_check_script(shared_plugin_window,
         assert result["selected_count"] == 0
     else:
         assert result["source_id"] == window.context.active_slot.source_id
-    assert window.tool_windows.assistant_panel is None
     bridge.disconnect()
     _until(lambda: _retired(launch))

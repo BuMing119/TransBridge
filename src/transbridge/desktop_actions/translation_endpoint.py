@@ -3,6 +3,7 @@
 
 from ipaddress import ip_address
 import os
+import re
 from urllib.parse import unquote, urlsplit
 
 import httpx
@@ -10,8 +11,8 @@ import httpx
 from transbridge.application.mod_tasks.types import TaskError
 from transbridge.application.security import SecretRedactor
 from transbridge.config.llm import LLMConfig
-from transbridge.config.model_presets.models import checked_endpoint, validate_public_text
 from transbridge.config.repository import validate_llm_endpoint_update
+from transbridge.infra.llm_request_config import ANTHROPIC_DEFAULT_ENDPOINT, resolve_anthropic_endpoint
 
 APPROVAL_PROPERTIES = {
     "confirmed": {
@@ -27,9 +28,9 @@ APPROVAL_PROPERTIES = {
 }
 
 
-def _service_redactor(key: str) -> SecretRedactor:
+def _service_redactor(key: str, *, redact_paths: bool = False) -> SecretRedactor:
     secrets = (key, os.environ.get("ANTHROPIC_AUTH_TOKEN", ""))
-    return SecretRedactor(known_secrets=[value for value in secrets if len(value) >= 6])
+    return SecretRedactor(redact_paths=redact_paths, known_secrets=[value for value in secrets if len(value) >= 6])
 
 
 def service_host(address: str, *, key: str = "") -> str | None:
@@ -66,7 +67,21 @@ def _is_loopback(host: str) -> bool:
 def _checked_address(provider: str, address: str, key: str) -> str:
     try:
         # An empty Anthropic URL must not silently follow a future environment override.
-        value = checked_endpoint(provider, address)
+        value = address.strip()
+        if provider == "anthropic":
+            value = value or ANTHROPIC_DEFAULT_ENDPOINT
+            resolve_anthropic_endpoint(value)
+        endpoint = urlsplit(value)
+        if (
+            endpoint.scheme not in {"https", "http"}
+            or not endpoint.hostname
+            or endpoint.port == 0
+            or endpoint.username is not None
+            or any(char.isspace() or char in "?#\\" for char in value)
+            or SecretRedactor.default().redact_text(value) != value
+        ):
+            raise ValueError
+        value = endpoint._replace(netloc=endpoint.netloc.lower()).geturl().rstrip("/")
         parsed = httpx.URL(value)
         decoded = unquote(value)
         if not parsed.host or parsed.userinfo or not decoded.isprintable() or "%" in parsed.host:
@@ -88,9 +103,13 @@ def prepare_api(config: LLMConfig, updates: dict, *, params: dict) -> None:
         raise TaskError("config_revision_conflict", "配置版本已变化，未保存本次修改。")
     if "model" in updates:
         model = updates["model"]
-        if not model.isprintable() or _service_redactor(config.api_key).redact_text(model) != model:
-            raise TaskError("INVALID_ARGUMENT", "模型名不能包含控制字符或凭据。")
-        validate_public_text(model, key=config.api_key)
+        if (
+            not model.isprintable()
+            or (config.api_key and config.api_key == model)
+            or _service_redactor(config.api_key, redact_paths=True).redact_text(model) != model
+            or re.search(r"://|\\|(?:^|\s)/\S", model)
+        ):
+            raise TaskError("INVALID_ARGUMENT", "模型名不能包含控制字符、地址、路径或凭据。")
     if not {"provider", "base_url"}.intersection(updates):
         if "model" in updates:
             updates.update(provider=config.provider, base_url=config.base_url)

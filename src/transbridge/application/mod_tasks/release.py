@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Prepare and submit one Nexus release from either conversation surface."""
+"""Prepare and submit one Nexus release from the workbench."""
 
 from dataclasses import asdict, replace
 from pathlib import Path

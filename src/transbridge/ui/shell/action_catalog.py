@@ -81,7 +81,6 @@ class IntentId(StrEnum):
     NEXUS_CHECK = "nexus.check"
     NEXUS_SOURCE_UPDATE = "nexus.source-update"
     NEXUS_PACKAGE = "nexus.package"
-    VIEW_SMART_ASSISTANT = "view.smart-assistant"
     SETTINGS_APPEARANCE = "settings.appearance"
     SETTINGS_SERVICES = "settings.services"
     SETTINGS_NEXUS = "settings.nexus"
@@ -367,14 +366,6 @@ DEFAULT_ACTION_CATALOG = ActionCatalog((
     ActionDescriptor(IntentId.NEXUS_SOURCE_UPDATE, "更新原版文件…", ActionSection.NEXUS, aliases=("Nexus 迁移",)),
     ActionDescriptor(IntentId.NEXUS_PACKAGE, "打包汉化…", ActionSection.NEXUS, aliases=("离线打包", "ZIP", "7z")),
     ActionDescriptor(IntentId.SETTINGS_NEXUS, "Nexus Mods 设置…", ActionSection.NEXUS, aliases=("N 网账号",)),
-    ActionDescriptor(
-        IntentId.VIEW_SMART_ASSISTANT,
-        "智能助手",
-        ActionSection.VIEW,
-        shortcut="Ctrl+Shift+I",
-        checkable=True,
-        aliases=("智能助手面板", "聊天", "助手"),
-    ),
     ActionDescriptor(
         IntentId.SETTINGS_APPEARANCE,
         "通用设置…",

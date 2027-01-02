@@ -29,7 +29,7 @@ def test_background_request_owns_one_terms_client_and_keeps_outcomes_on_cleanup_
     closed = []
     remote_config = object()
     source = SimpleNamespace(entries=(SimpleNamespace(id="one", key="one"),), esp_path=None)
-    owner = RequestContext("owner", project_id="project", variant_id="version", session_id="request")
+    owner = RequestContext("workbench", project_id="project", variant_id="version", session_id="request")
     result = (object(),)
 
     def close(_client):
@@ -37,7 +37,7 @@ def test_background_request_owns_one_terms_client_and_keeps_outcomes_on_cleanup_
         raise OSError("transport cleanup failed")
 
     def execute(worker):
-        assert worker.request.spec.owner.entrypoint == "smart-assistant"
+        assert worker.request.spec.owner.entrypoint == "workbench"
         assert worker.request.spec.owner.session_id == owner.session_id
         assert worker.request.run_id == "test-task" and worker.request.runtime_ref is None
         assert worker._attempt_id == "test-task-attempt-1"

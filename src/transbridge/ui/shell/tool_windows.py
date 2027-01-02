@@ -6,14 +6,12 @@ from __future__ import annotations
 import logging
 from os import getpid
 
-from PyQt6.QtCore import QRect, Qt
-from PyQt6.QtWidgets import QApplication, QDialog
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QDialog
 
 from transbridge.paratranz.api.paratranz_user_api import ParatranzUserAPI
 from transbridge.ui.windowing import show_and_activate
 from transbridge.ui.workers import ApiWorker
-
-from .overlay_geometry import workspace_overlay_rect
 
 _logger = logging.getLogger(__name__)
 
@@ -34,9 +32,7 @@ def _fetch_current_user(config):
 class ToolWindows:
     def __init__(self, host) -> None:
         self._host = host
-        self.assistant_panel = None
         self._codex_launcher = None
-        self._assistant_overlay_host_geometry: QRect | None = None
         self._terminology_launcher = None
         self._dictionary_window = None
         self._history_search_windows: dict[int, object] = {}
@@ -363,47 +359,7 @@ class ToolWindows:
             )
         self._codex_launcher.open()
 
-    def get_assistant_panel(self):
-        if self.assistant_panel is None or self.assistant_panel.is_disposed:
-            from transbridge.ui.tools.smart_assistant import SmartAssistantPanel
-
-            from .assistant_navigation import assistant_navigation
-
-            previous = self.assistant_panel
-            if previous is not None:
-                previous.deleteLater()
-                self.assistant_panel = None
-            panel = SmartAssistantPanel(
-                self._host.context,
-                None,
-                session_commands=self._host.session_commands,
-                session_projection=self._host.session_projection,
-                runtime_context=self._host.runtime_context,
-                theme_view=getattr(self._host, "theme_view", None),
-                navigation=assistant_navigation(self._host, lambda: self.show_ui_settings("ai_service")),
-            )
-            icon_getter = getattr(self._host, "windowIcon", None)
-            application = QApplication.instance()
-            if callable(icon_getter):
-                icon = icon_getter()
-            else:
-                icon = None if application is None else application.windowIcon()
-            if icon is not None and not icon.isNull():
-                panel.setWindowIcon(icon)
-            self.assistant_panel = panel
-            self._assistant_overlay_host_geometry = None
-            panel.visibility_changed.connect(self.on_assistant_visibility_changed)
-            panel_identity = id(panel)
-            panel.destroyed.connect(lambda _obj=None: self._clear_assistant_panel(panel_identity))
-            panel.hide()
-        return self.assistant_panel
-
-    def _clear_assistant_panel(self, panel_identity: int) -> None:
-        if self.assistant_panel is not None and id(self.assistant_panel) == panel_identity:
-            self.assistant_panel = None
-            self._assistant_overlay_host_geometry = None
-
-    def dispose(self, *, wait_for_worker: bool = True) -> None:
+    def dispose(self) -> None:
         if self._codex_launcher is not None:
             self._codex_launcher.deleteLater()
             self._codex_launcher = None
@@ -417,37 +373,3 @@ class ToolWindows:
         if self._terminology_launcher is not None:
             self._terminology_launcher.close()
             self._terminology_launcher = None
-        panel = self.assistant_panel
-        if panel is not None:
-            panel.close()
-            panel.dispose(wait_for_worker=wait_for_worker)
-            panel.deleteLater()
-            self.assistant_panel = None
-            self._assistant_overlay_host_geometry = None
-
-    def toggle_smart_assistant(self) -> None:
-        panel = self.get_assistant_panel()
-        if panel.isMinimized():
-            panel.showNormal()
-            panel.raise_()
-            panel.activateWindow()
-        elif panel.isVisible():
-            panel.hide()
-        else:
-            # The parentless Qt.Window remains independent from the translation
-            # workbench; SmartAssistantPanel gives its HWND a separate taskbar
-            # identity when it is shown on Windows.
-            host_geometry = QRect(self._host.frameGeometry())
-            if self._assistant_overlay_host_geometry != host_geometry:
-                overlay_rect = workspace_overlay_rect(self._host.rect())
-                panel.resize(overlay_rect.size())
-                panel.move(self._host.mapToGlobal(overlay_rect.topLeft()))
-                self._assistant_overlay_host_geometry = host_geometry
-            panel.show()
-            panel.raise_()
-            panel.activateWindow()
-
-    def on_assistant_visibility_changed(self, visible: bool) -> None:
-        self._host.operation_menu.smart_assistant.setChecked(visible)
-        if self._host.operation_menu.view_assistant is not self._host.operation_menu.smart_assistant:
-            self._host.operation_menu.view_assistant.setChecked(visible)

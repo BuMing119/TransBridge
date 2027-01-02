@@ -61,8 +61,6 @@ def test_openai_rejects_invalid_limits_on_all_client_entry_points(monkeypatch, i
             client.chat(messages, invalid_limit)
         with pytest.raises(ValueError, match="max_tokens"):
             client.chat_stream(messages, invalid_limit, received.append)
-        with pytest.raises(ValueError, match="max_tokens"):
-            client.chat_stream_with_tools(messages, invalid_limit, [], received.append)
         assert not sdk.mock_calls
     finally:
         client._http_client.close()

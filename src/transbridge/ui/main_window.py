@@ -59,8 +59,6 @@ class MainWindow(QMainWindow):
     write_card = _composition_port("_card_write")
     mode_tabs = _composition_port("_mode_tabs")
     paratranz_widget = _composition_port("_pt_widget")
-    session_commands = _composition_port("_session_commands")
-    session_projection = _composition_port("_session_projection")
     workers = _composition_port("_workers")
     foreground_worker = _composition_port("_foreground_worker")
     project_open_worker = _composition_port("_project_open_worker")
@@ -121,8 +119,6 @@ class MainWindow(QMainWindow):
         )
         self._project_commands = None if runtime is None else runtime.use_cases.resolve("gui_project_commands")
         self._current_project_opener = None if runtime is None else runtime.use_cases.resolve("current_project_opener")
-        self._session_commands = None if runtime is None else runtime.use_cases.resolve("gui_session_commands")
-        self._session_projection = None if runtime is None else runtime.use_cases.resolve("session_projection")
         self._terminology_profile_factory = None
         if runtime is not None and "terminology_profile_service_factory" in runtime.use_cases.names():
             self._terminology_profile_factory = runtime.use_cases.resolve("terminology_profile_service_factory")
@@ -452,8 +448,6 @@ class MainWindow(QMainWindow):
     # ── Operation worker helper (proxies to Step2 progress) ────
 
     # ── Existing actions ──────────────────────────────────────
-
-    # ── Smart Assistant ───────────────────────────────────────
 
     # ── 持久化：工作区管理（S03） ─────────────────────────────
 

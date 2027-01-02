@@ -1,5 +1,6 @@
 """Exercise production terminology preflight on an unbound, synthetic desktop project."""
 
+from dataclasses import replace
 import os
 from types import SimpleNamespace
 
@@ -21,8 +22,8 @@ def test_translation_actions_opt_in_to_the_current_launchs_native_sync_jobs(desk
     script = _scripts(app, transport)
     tasks = window.app_runtime.tasks
     scope = window.context.active_version_identity
-    owner = OwnerRef("codex", "codex", *scope, session_id=transport.launch_id)
-    other = OwnerRef("codex", "codex", *scope, session_id="unrelated")
+    owner = OwnerRef("workbench", "workbench", *scope, session_id=transport.launch_id)
+    other = OwnerRef("workbench", "workbench", *scope, session_id="unrelated")
     spec = JobSpec("operation.terminology_sync.reconcile", "line", "plan", metadata=(("token", "do-not-export"),))
     mine, theirs = tasks.submit(spec, owner).ref, tasks.submit(spec, other).ref
     try:
@@ -52,6 +53,21 @@ def test_translation_actions_opt_in_to_the_current_launchs_native_sync_jobs(desk
 def test_unbound_project_exposes_preflight_and_inbound_history_without_remote_access(desktop, monkeypatch):
     app, window, transport = desktop
     monkeypatch.setattr(ParaTranzTermsService, "from_config", lambda _config: SimpleNamespace(close=lambda: None))
+    queue = window.context.mod_tasks
+    gui = replace(
+        queue.request,
+        permissions=frozenset({"gui", "tasks:manage", "entry.translation.write"}),
+        metadata=(("entrypoint", "gui"),),
+    )
+    monkeypatch.setattr(queue, "request", gui)
+    original = TerminologySyncApplicationService.preflight
+    requests = []
+
+    def capture(service, context, mode):
+        requests.append(context)
+        return original(service, context, mode)
+
+    monkeypatch.setattr(TerminologySyncApplicationService, "preflight", capture)
 
     def task(action, **params):
         with transport.connect(transport.launch_id) as client:
@@ -68,15 +84,20 @@ def test_unbound_project_exposes_preflight_and_inbound_history_without_remote_ac
         return preflight.project_id, preflight.variant_id
 
     assert run_script(app, inspect) == window.context.active_version_identity
-    assert window.tool_windows.assistant_panel is None
+    assert queue.request == gui
+    assert requests
+    for request in requests:
+        assert request.owner_id == dict(request.metadata)["entrypoint"] == "workbench"
+        assert request.session_id == transport.launch_id
+        assert request.permissions == {"entry.translation.write"}
 
 
 def test_disconnect_revokes_only_terminology_jobs_owned_by_this_launch(desktop, monkeypatch):
     app, window, transport = desktop
     tasks = window.app_runtime.tasks
     scope = window.context.active_version_identity
-    owner = OwnerRef("codex", "codex", *scope, session_id=transport.launch_id)
-    other = OwnerRef("codex", "codex", *scope, session_id="unrelated")
+    owner = OwnerRef("workbench", "workbench", *scope, session_id=transport.launch_id)
+    other = OwnerRef("workbench", "workbench", *scope, session_id="unrelated")
     spec = JobSpec("operation.terminology_sync.reconcile", "line", "plan")
     queued = []
 

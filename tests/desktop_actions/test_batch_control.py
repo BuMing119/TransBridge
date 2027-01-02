@@ -12,11 +12,11 @@ from transbridge.application.mod_tasks.types import TaskError
 from transbridge.application.tasks import JobSpec, JobState, OwnerRef, TaskRuntime
 from transbridge.bootstrap.adapters import SystemClock, UuidGenerator
 from transbridge.desktop_actions import translation
-from transbridge.smart_assistant.tools.task_manager import TaskManager
-from transbridge.smart_assistant.tools.task_runtime_bridge import task_metadata
-from transbridge.smart_assistant.tools.types import ExecutionContext
+from transbridge.desktop_actions.execution.task_manager import TaskManager
+from transbridge.desktop_actions.execution.task_runtime_bridge import task_metadata
+from transbridge.desktop_actions.execution.types import ExecutionContext
 
-_CALLER = RequestContext("codex", project_id="p", variant_id="v", session_id="window")
+_CALLER = RequestContext("workbench", project_id="p", variant_id="v", session_id="window")
 _SCHEMA = Draft202012Validator(translation.ACTIONS["translation.control"].schema())
 
 
@@ -63,14 +63,14 @@ def test_batch_targets_all_modes_across_sources_in_current_launch_only(manager, 
         register(manager, session_id="other-window"),
         register(manager, project_id="different"),
         register(manager, variant_id="different"),
-        register(manager, owner_id="assistant"),
-        register(manager, entrypoint="smart-assistant"),
+        register(manager, owner_id="other-owner"),
+        register(manager, entrypoint="gui"),
         register(manager, type="remote-sync"),
         register(manager, mode="download"),
         register(manager, result_id=""),
     }
     done = register(manager)
-    manager.notify_completed(done, {})
+    manager.notify_finished(done, True, data={})
     if action == "resume":
         for task_id in selected | excluded:
             assert manager.pause(task_id)
@@ -150,7 +150,7 @@ def test_batch_freezes_ids_and_reports_revision_conflicts_without_retrying(manag
 @pytest.mark.parametrize("operation", ["backup", "bidirectional", "reconcile"])
 def test_native_sync_requires_opt_in_and_actual_job_type_within_exact_launch_scope(manager, operation):
     native = manager.runtime
-    owner = OwnerRef("codex", "codex", "p", "v", "window")
+    owner = OwnerRef("workbench", "workbench", "p", "v", "window")
     spec = JobSpec(
         f"operation.terminology_sync.{operation}",
         "private line",
@@ -197,7 +197,7 @@ def test_native_sync_requires_opt_in_and_actual_job_type_within_exact_launch_sco
 
 def test_second_windows_runtime_supplies_sync_jobs_but_translation_control_stays_shared(manager):
     other_window = TaskRuntime(id_generator=UuidGenerator(), clock=SystemClock())
-    owner = OwnerRef("codex", "codex", "p", "v", "window")
+    owner = OwnerRef("workbench", "workbench", "p", "v", "window")
     spec = JobSpec("operation.terminology_sync.backup", "line", "plan")
     foreign = manager.runtime.submit(spec, owner).ref
     mine = other_window.submit(spec, owner).ref

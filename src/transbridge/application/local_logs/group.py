@@ -15,7 +15,6 @@ from typing import TextIO
 from uuid import uuid4
 
 from transbridge.application.security.diagnostic_logging import diagnostic_credentials
-from transbridge.filesystem_paths import extended_path
 
 from . import runtime
 from .events import Materials, encode, safe_text, snapshot, split_live_text
@@ -27,7 +26,7 @@ class LogGroup:
     """Hold one writer lease until the ordered final record, even between file appends."""
 
     def __init__(self, root: Path | None, name: str, identity: dict) -> None:
-        self._root = extended_path(root, force=True) if root and identity["category"] == "assistant" else root
+        self._root = root
         self._identity = identity
         self._name = name
         self._pending = Lock()
@@ -73,23 +72,11 @@ class LogGroup:
         with diagnostic_credentials(*self._credentials):
             return split_live_text(text)
 
-    def _deleted(self) -> bool:
-        if self._identity["category"] != "assistant":
-            return False
-        from .session_deletion import is_deleted
-
-        return is_deleted(self._root, self._identity["owner"], self._identity["session_id"])
-
     def _open(self) -> None:
         try:
-            if self._deleted():
-                self._failed = True
-                return
             directory = create_directory(
                 self._root,
                 self._identity["category"],
-                self._identity["owner"],
-                self._identity["session_id"],
                 self._name,
                 self._identity["operation"],
                 self._identity["run_id"],
@@ -97,9 +84,6 @@ class LogGroup:
             self._files.enter_context(group_lock(directory))
             self._summary = directory / "summary.log"
             self._write_summary("active", None, ("runtime.log",) if self._identity["category"] == "application" else ())
-            if self._deleted():
-                self._failed = True
-                return
             self._directory = directory
         except (OSError, ValueError):
             self.mark_incomplete()
@@ -152,9 +136,6 @@ class LogGroup:
         if not self._directory:
             return
         try:
-            if self._deleted():
-                self._failed = True
-                return
             if self._stream is None:
                 self._stream = self._files.enter_context((self._directory / "events.jsonl").open("x", encoding="utf-8"))
             self._stream.write(encode(self._materials.pack(event)) + "\n")
@@ -199,15 +180,11 @@ def start_group(
     *,
     name: str = "",
     run_id: str = "",
-    owner: str = "",
-    session_id: str = "",
     root: Path | None = None,
 ) -> LogGroup:
     identity = {
         "format": "transbridge.local.v1",
         "category": category,
-        "owner": safe_text(owner),
-        "session_id": safe_text(session_id),
         "operation": safe_text(operation),
         "run_id": safe_text(run_id or uuid4().hex),
         "started_at": time(),

@@ -57,7 +57,7 @@ def desk_window(tmp_path, monkeypatch, request):
                 window.foreground_worker is None and window.project_open_worker is None and window.save_worker is None
             )
         )
-        window.tool_windows.dispose(wait_for_worker=True)
+        window.tool_windows.dispose()
         window.context.close_projection()
         window.status_presenter.close()
         window._window_lifecycle._close_ready = True

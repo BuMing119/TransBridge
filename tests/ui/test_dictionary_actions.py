@@ -11,7 +11,7 @@ from transbridge.application.contracts import RequestContext
 from transbridge.application.mod_tasks.types import TaskError
 from transbridge.application.projects.dictionary_apply import dictionary_library
 from transbridge.desktop_actions.dictionary import execute
-from transbridge.smart_assistant.tools.types import ExecutionContext
+from transbridge.desktop_actions.execution.types import ExecutionContext
 
 current_project = project_fixture
 
@@ -26,7 +26,7 @@ def dictionary_run(current_project, tmp_path):
     library = dictionary_library(ctx)
     library.save((replace(row, stage=1, translation="Match") for row in entries), "fixture", main="Main")
     library.select_main("Main")
-    request = RequestContext("codex", run_id="run", session_id="test")
+    request = RequestContext("workbench", run_id="run", session_id="test")
     run = SimpleNamespace(
         execution=lambda: ExecutionContext(ctx, request_context=request),
         keys=tuple(entry.identity for entry in entries),

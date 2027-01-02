@@ -32,8 +32,8 @@ class _Run:
     def __init__(self, queue, service, launch="launch-one", *, tasks=None):
         self.queue = queue
         self.tasks = tasks or SimpleNamespace(list=lambda _owner: ())
-        self.scope = Scope(("codex", launch), ("project-1", "variant-1"), 1, None)
-        self.context = RequestContext("codex", project_id="project-1", variant_id="variant-1", session_id=launch)
+        self.scope = Scope(("workbench", launch), ("project-1", "variant-1"), 1, None)
+        self.context = RequestContext("workbench", project_id="project-1", variant_id="variant-1", session_id=launch)
         self.app = SimpleNamespace(
             config=SimpleNamespace(base_url="https://paratranz.cn", user_id=7, token="hidden-value"),
             terminology_sync_service_factory=SimpleNamespace(sync_service_for=lambda context: service),

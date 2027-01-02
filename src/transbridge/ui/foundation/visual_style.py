@@ -10,7 +10,6 @@ from .field_table_style import compile_field_table_style
 from .file_desk_style import compile_file_desk_style
 from .nexus_style import compile_nexus_style
 from .paratranz_panel_style import compile_paratranz_panel_style
-from .smart_assistant_style import compile_smart_assistant_style
 from .start_center_style import compile_start_center_style
 from .task_visual_style import compile_task_visual_styles
 from .terminology_workbench_style import compile_terminology_workbench_style
@@ -181,7 +180,6 @@ QMenuBar[tbComponentKind="menu"]::item:pressed {{
 
 {compile_paratranz_panel_style(snapshot)}
 
-{compile_smart_assistant_style(snapshot)}
 QPushButton[tbProjectOpenMode="true"] {{
     min-height: 88px;
     max-height: 88px;

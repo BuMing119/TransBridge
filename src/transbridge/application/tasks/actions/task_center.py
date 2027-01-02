@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from ..activity import TaskActionAvailability, TaskNavigationIntent
+from ..desktop_scope import is_retired_entrypoint
 from ..history import TaskHistoryPort, TaskHistoryRecord
 from ..models import OwnerRef
 from ..recovery import RecoveryCatalog, TaskRecoveryAvailability
@@ -32,13 +33,6 @@ class TaskCenterActions:
         self._retry_intents = retry_intents
         self._recovery_intents = recovery_intents
         self._navigators = navigators
-        self._request_preflight = None
-
-    def set_request_preflight(self, callback) -> None:
-        """Apply mandatory ownership checks to the registries this facade actually uses."""
-        self._retry_intents.set_request_preflight(callback)
-        self._recovery_intents.set_request_preflight(callback)
-        self._request_preflight = callback
 
     def list_history(
         self,
@@ -94,8 +88,6 @@ class TaskCenterActions:
 
     def validate_preparation(self, record: TaskHistoryRecord, actor: OwnerRef) -> TaskNavigationIntent:
         """Recheck the selected record at dispatch without rebuilding the entire catalog."""
-        if self._request_preflight is not None:
-            self._request_preflight(record.run_id, record.owner, actor)
         intent = self._navigators.prepare_retry(record, actor)
         if intent is None:
             raise TaskCenterActionError("action_unavailable", "此任务当前无法重新准备。")
@@ -109,10 +101,11 @@ class TaskCenterActions:
     ) -> TaskCenterItem:
         result, result_reason = self._navigation_availability(record, actor, TaskCenterAction.OPEN_RESULT)
         log, log_reason = self._navigation_availability(record, actor, TaskCenterAction.OPEN_LOG)
-        retry = retry_context is not None and self._retry_intents.supports(record.job_type)
+        retired = is_retired_entrypoint(record.owner.entrypoint)
+        retry = not retired and retry_context is not None and self._retry_intents.supports(record.job_type)
         preparation = None
         preparation_reason = ""
-        if not retry:
+        if not retired and not retry:
             try:
                 preparation = self._navigators.prepare_retry(record, actor)
             except Exception:
@@ -129,6 +122,8 @@ class TaskCenterActions:
             navigation_reason = result_reason or log_reason or preparation_reason
             if navigation_reason:
                 reason = navigation_reason
+            elif retired:
+                reason = "原任务入口已停用，不能重试。"
             elif self._retry_intents.supports(record.job_type) and retry_context is None:
                 reason = "缺少原任务的输入内容，无法重试。"
             else:
@@ -160,7 +155,12 @@ class TaskCenterActions:
             return None, f"暂时无法查看任务{label}。"
 
     def _recovery_item(self, candidate: TaskRecoveryAvailability) -> TaskCenterItem:
-        available = candidate.recoverable and self._recovery_intents.supports(candidate.job_type)
+        available = (
+            candidate.recoverable
+            and candidate.owner is not None
+            and not is_retired_entrypoint(candidate.owner.entrypoint)
+            and self._recovery_intents.supports(candidate.job_type)
+        )
         reason = "" if available else "此任务当前无法恢复。"
         if candidate.run_id is None:
             reason = "无法读取恢复记录。"

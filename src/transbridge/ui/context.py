@@ -30,7 +30,6 @@ __all__ = ["AppContext", "CollectionSlot"]
 if TYPE_CHECKING:
     from transbridge.application.projections import ProjectionSnapshot, ProjectionStore
     from transbridge.application.projects.nexus_binding import NexusBindingCommands, NexusProjectBinding
-    from transbridge.application.tools.nexus_status import NexusStatusQuery
     from transbridge.persistence.v2.ids import VariantRef
     from transbridge.persistence.workspace import WorkspaceState
 
@@ -77,7 +76,6 @@ class AppContext(QObject):
         task_result_preferences_provider=None,
         project_catalog=None,
         task_store=None,
-        nexus_status: NexusStatusQuery | None = None,
     ):
         super().__init__(parent)
         self._browsing = ParaTranzBrowsingState(ParatranzConfig.create_or_load())
@@ -121,7 +119,9 @@ class AppContext(QObject):
         self.prepare_opened_source_view = opened_source
         self.project_catalog = project_catalog
         self.task_store = task_store
-        self.nexus_status = nexus_status
+        from transbridge.ui.coordinators.workbench_dispatch import GuiDispatch
+
+        self.desktop_dispatch = GuiDispatch(self)
         self.__init_safe_mutate()
         self._project_view = ProjectViewBinding(self, project_projection)
         self._project_view.start()

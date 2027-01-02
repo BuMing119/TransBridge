@@ -3,11 +3,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
 from contextlib import ExitStack
 import logging
 import threading
-from typing import TYPE_CHECKING
 
 import httpx
 
@@ -24,16 +22,10 @@ from transbridge.infra.llm_structured_outputs import (
     raise_if_structured_output_unsupported,
     validate_structured_output,
 )
-
-if TYPE_CHECKING:
-    from transbridge.infra.llm_tool_calling import LlmToolDefinition, LlmTurn
-    from transbridge.infra.llm_usage import SendPermit
-
 from transbridge.infra.llm_transport import (
     DEFAULT_MAX_RETRIES,
     LLMClient,
     create_http_client,
-    reject_structured_output_tool_request,
 )
 
 logger = logging.getLogger("transbridge.infra.llm_client")
@@ -269,28 +261,3 @@ class AnthropicClient(AnthropicReasoningProtocolMixin, LLMClient):
             with self._lock:
                 self._active_requests -= 1
         return full_text
-
-    def chat_stream_with_tools(
-        self,
-        messages: list[dict],
-        max_tokens: int,
-        tools: Sequence[LlmToolDefinition],
-        chunk_callback: Callable[[str], None],
-        *,
-        usage_callback=None,
-        purpose: str = "execution",
-        send_permit: SendPermit | None = None,
-    ) -> LlmTurn:
-        from transbridge.infra.anthropic_tool_calling import chat_stream_with_tools
-
-        reject_structured_output_tool_request(messages)
-        return chat_stream_with_tools(
-            self,
-            messages,
-            max_tokens,
-            tools,
-            chunk_callback,
-            usage_callback=usage_callback,
-            purpose=purpose,
-            send_permit=send_permit,
-        )

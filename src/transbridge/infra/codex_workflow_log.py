@@ -49,9 +49,12 @@ class _AnswerLog:
         # wrapper's whole-response fallback even if the log sink fails.
         self.channel.attempts.append(self.call_id)
         with self.observing():
-            params = visible_request(
-                {"model": model, "messages": messages, "reasoning_effort": effort, "max_tokens": max_tokens}, {}
-            )
+            params = visible_request({
+                "model": model,
+                "messages": messages,
+                "reasoning_effort": effort,
+                "max_tokens": max_tokens,
+            })
             if self.group.enabled:
                 self.group.request(self.call_id, params)
                 self.group.event("dispatch", provider="codex", call_id=self.call_id)

@@ -89,7 +89,6 @@ def _callbacks(calls: list[str]) -> MenuCallbacks:
         show_appearance=callback("appearance"),
         show_config=callback("config"),
         open_ai_translator=callback("ai"),
-        toggle_smart_assistant=callback("assistant"),
         open_dictionary=callback("dictionary"),
         open_history_search=callback("history_search"),
         open_fomod=callback("fomod"),
@@ -113,18 +112,14 @@ def test_menu_builder_connects_each_intent_once() -> None:
 
     handles.prepare_content.trigger()
     handles.upload.trigger()
-    handles.smart_assistant.trigger()
     handles.dictionary.trigger()
     handles.history_search.trigger()
     handles.appearance.trigger()
 
-    assert calls == ["prepare_content", "upload", "assistant", "dictionary", "history_search", "appearance"]
+    assert calls == ["prepare_content", "upload", "dictionary", "history_search", "appearance"]
     assert handles.prepare_content.data() == IntentId.WORKBENCH_CONTENT_PREPARE.value
     assert handles.prepare_content.text() == "添加翻译文件…"
     assert handles.upload.text() == "上传…"
-    assert handles.smart_assistant is handles.view_assistant
-    assert handles.smart_assistant.shortcut().toString() == "Ctrl+Shift+I"
-    assert handles.smart_assistant.data() == IntentId.VIEW_SMART_ASSISTANT.value
     assert handles.dictionary.data() == IntentId.TRANSLATION_DICTIONARY.value
     assert handles.dictionary.text() == "词典与历史搜索…"
     assert handles.dictionary.shortcut().isEmpty()
@@ -224,7 +219,7 @@ def test_menu_tree_has_independent_service_groups_and_keeps_legacy_handles() -> 
                 IntentId.SETTINGS_NEXUS,
             ),
         ),
-        ("视图", ActionSection.VIEW, (IntentId.VIEW_SMART_ASSISTANT, IntentId.TASK_OPEN_ACTIVITY)),
+        ("视图", ActionSection.VIEW, (IntentId.TASK_OPEN_ACTIVITY,)),
         (
             "设置",
             ActionSection.SETTINGS,
@@ -281,7 +276,7 @@ def test_menu_tree_has_independent_service_groups_and_keeps_legacy_handles() -> 
                 if action.shortcut().toString():
                     shortcuts.append(action.shortcut().toString())
             assert tuple(actual) == expected
-        assert sorted(shortcuts) == ["Ctrl+Q", "Ctrl+R", "Ctrl+S", "Ctrl+Shift+I", "F1"]
+        assert sorted(shortcuts) == ["Ctrl+Q", "Ctrl+R", "Ctrl+S", "F1"]
         actions[IntentId.HELP_OPEN_LOG_FOLDER].trigger()
         for intent in (IntentId.PROJECT_VARIANT_MANAGE, IntentId.PROJECT_SNAPSHOT_MANAGE, IntentId.PROJECT_PROPERTIES):
             actions[intent].trigger()
@@ -421,15 +416,17 @@ def test_shortcuts_trigger_existing_callbacks_once_in_both_menu_states() -> None
         bar.collapse()
         assert not bar.is_expanded
         ctrl = Qt.KeyboardModifier.ControlModifier
-        expected = ["save", "refresh", "assistant", "exit"]
+        expected = ["save", "refresh", "exit"]
         for expand in (False, True):
             if expand:
                 bar.expand()
             QTest.keyClick(central, Qt.Key.Key_S, ctrl)
             QTest.keyClick(central, Qt.Key.Key_R, ctrl)
+            before = list(calls)
             QTest.keyClick(central, Qt.Key.Key_I, ctrl | Qt.KeyboardModifier.ShiftModifier)
+            assert calls == before
             QTest.keyClick(central, Qt.Key.Key_Q, ctrl)
-            assert calls[-4:] == expected
+            assert calls[-3:] == expected
         assert calls == expected * 2
     finally:
         window.close()

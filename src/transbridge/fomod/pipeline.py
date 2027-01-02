@@ -69,7 +69,7 @@ class FomodPipeline:
         source_locale: str | None = None,
     ):
         self._rules = rules
-        # Desktop, compatibility workers and assistant jobs share this boundary.
+        # Desktop, compatibility workers and SDK jobs share this boundary.
         self._llm_config = freeze_workflow(llm_config)
         self._tm_manager = tm_manager
         self._stage_event_sink = stage_event_sink

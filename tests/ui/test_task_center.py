@@ -135,10 +135,11 @@ def test_task_center_tracks_runtime_events_and_only_enables_real_actions(qapp):
     panel.close()
 
 
-def test_task_center_and_assistant_use_the_same_revision_checked_controls(qapp):
+def test_task_center_and_workbench_use_the_same_revision_checked_controls(qapp):
     from transbridge.application.contracts import RequestContext
-    from transbridge.smart_assistant.tools.task_control import control_tasks
-    from transbridge.smart_assistant.tools.task_manager import TaskManager
+    from transbridge.desktop_actions.execution.task_control import control_tasks
+    from transbridge.desktop_actions.execution.task_manager import TaskManager
+    from transbridge.desktop_actions.execution.task_runtime_bridge import task_metadata
 
     TaskManager.reset()
     manager = TaskManager()
@@ -147,11 +148,13 @@ def test_task_center_and_assistant_use_the_same_revision_checked_controls(qapp):
     use_cases = UseCaseRegistry({"task_history": _Catalog(), "task_recovery": _Catalog()})
     panel = TaskCenterPanel()
     runtime = SimpleNamespace(tasks=manager.runtime, use_cases=use_cases, task_projection=projection)
-    caller = RequestContext("owner", session_id="session")
-    controller = TaskCenterController(runtime, caller, panel)
+    workbench = SimpleNamespace(
+        request_context=RequestContext("workbench", session_id="session", project_id="p", variant_id="v")
+    )
+    controller = TaskCenterController(runtime, RequestContext("gui"), panel)
     controller.start()
     try:
-        metadata = {"owner_id": caller.owner_id, "session_id": caller.session_id}
+        metadata = task_metadata(workbench, {})
         first = manager.register(metadata=metadata)
         second = manager.register(metadata=metadata)
         qapp.processEvents()
@@ -163,7 +166,7 @@ def test_task_center_and_assistant_use_the_same_revision_checked_controls(qapp):
         ):
             assert button.isEnabled()
             button.click()
-            result = control_tasks({"task_id": second, "action": action}, caller, manager)
+            result = control_tasks({"task_id": second, "action": action}, workbench, manager)
             assert result.success, result.message
             qapp.processEvents()
             assert manager.get_status(first)["status"] == result.data["status"] == state
@@ -173,43 +176,47 @@ def test_task_center_and_assistant_use_the_same_revision_checked_controls(qapp):
         panel.close()
 
 
-def test_same_named_agent_jobs_control_only_selected_run_and_keep_live_names_private(qapp):
+def test_same_named_jobs_control_only_selected_run_and_keep_live_names_private(qapp):
     from transbridge.application.contracts import RequestContext
     from transbridge.application.tasks.projection import job_snapshot_to_public_dict
-    from transbridge.smart_assistant.agents.agent_task_runtime import AgentTaskRuntime
 
     tasks = TaskRuntime(id_generator=_Ids(), clock=_Clock())
-    context = RequestContext("owner", session_id="session")
+    context = RequestContext("gui")
     projection = RuntimeTaskProjection(tasks)
     runtime = SimpleNamespace(
         tasks=tasks,
         task_projection=projection,
         use_cases=UseCaseRegistry({"task_history": _Catalog(), "task_recovery": _Catalog()}),
     )
-    agents = AgentTaskRuntime(tasks, context)
+    owner = OwnerRef("workbench", "workbench", session_id="session")
     goal = "检查同伴称呼"
-    first, second = [agents.reserve("request", 1, key, goal) for key in ("first", "second")]
+    spec = JobSpec(
+        "translation",
+        "project:one",
+        "fingerprint",
+        "AI 翻译",
+        capabilities=JobCapabilities(supports_pause=True, supports_resume=True),
+        activity_title=goal,
+    )
+    first, second = [tasks.submit(spec, owner).ref for _ in range(2)]
     panel = TaskCenterPanel()
     panel.resize(420, 340)
     panel.show()
     controller = TaskCenterController(runtime, context, panel)
     controller.start()
     try:
-        for handle in (first, second):
-            snapshot = tasks.start(handle.ref, handle.owner)
+        for ref in (first, second):
+            snapshot = tasks.start(ref, owner)
             assert goal not in str(job_snapshot_to_public_dict(snapshot))
         item = panel._find(panel._current, second.run_id)
         panel._current.setCurrentItem(item)
         qapp.processEvents()
-        second.progress(complete=80, partial=5, unread=35, total=120)
         assert goal in item.text() and second.run_id not in item.toolTip()
         QTest.mousePress(panel._cancel, Qt.MouseButton.LeftButton)
         panel._current.setCurrentItem(panel._find(panel._current, first.run_id))
         QTest.mouseRelease(panel._cancel, Qt.MouseButton.LeftButton)
-        assert all(tasks.get(handle.ref, handle.owner).state is JobState.RUNNING for handle in (first, second))
+        assert all(tasks.get(ref, owner).state is JobState.RUNNING for ref in (first, second))
         panel._current.setCurrentItem(item)
-        assert "完整读取 80 条" in item.text() and "部分读取 5 条" in item.text() and "未读 35 条" in item.text()
-        assert "%" not in item.text() and "已完成" not in item.text()
         for button, expected in (
             (panel._pause, JobState.PAUSED),
             (panel._resume, JobState.RUNNING),
@@ -219,15 +226,15 @@ def test_same_named_agent_jobs_control_only_selected_run_and_keep_live_names_pri
             QTest.keyClick(button, Qt.Key.Key_Space)
             qapp.processEvents()
             assert panel._current.hasFocus() and panel._current.currentItem() is item
-            assert tasks.get(second.ref, second.owner).state is expected
-            assert tasks.get(first.ref, first.owner).state is JobState.RUNNING
+            assert tasks.get(second, owner).state is expected
+            assert tasks.get(first, owner).state is JobState.RUNNING
     finally:
         controller.close()
         panel.close()
-        for handle in (first, second):
-            if tasks.get(handle.ref, handle.owner).state is JobState.RUNNING:
-                tasks.cancel(handle.ref, handle.owner)
-            tasks.finish_cancelled(handle.ref, handle.owner)
+        for ref in (first, second):
+            if tasks.get(ref, owner).state is JobState.RUNNING:
+                tasks.cancel(ref, owner)
+            tasks.finish_cancelled(ref, owner)
         tasks.close()
 
 

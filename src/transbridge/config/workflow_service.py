@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Choose the text provider for a detached business workflow, never for a tool conversation."""
+"""Choose the text provider for a detached translation workflow."""
 
 from __future__ import annotations
 

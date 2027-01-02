@@ -9,7 +9,7 @@ from threading import RLock, local
 from weakref import WeakMethod
 
 from .filesystem import OsPersistenceFilesystem, PersistenceFilesystemPort
-from .session_write_lease import persistence_write_lease
+from .write_lease import persistence_write_lease
 
 
 class ProjectWriteLock:

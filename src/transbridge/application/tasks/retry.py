@@ -9,6 +9,7 @@ from typing import Protocol
 
 from transbridge.application.contracts import JobRef
 
+from .desktop_scope import is_retired_entrypoint
 from .history import TaskHistoryRecord
 from .models import OwnerRef
 
@@ -46,11 +47,6 @@ class TaskRetryIntentRegistry:
     def __init__(self) -> None:
         self._handlers: dict[str, TaskRetryIntent] = {}
         self._lock = threading.RLock()
-        self._request_preflight = None
-
-    def set_request_preflight(self, callback) -> None:
-        """Composition-root check for persisted assistant ownership before feature retry."""
-        self._request_preflight = callback
 
     def register(self, job_type: str, handler: TaskRetryIntent) -> None:
         if not job_type.strip():
@@ -75,8 +71,8 @@ class TaskRetryIntentRegistry:
     def retry(self, previous: TaskHistoryRecord, context: TaskRetryContext) -> JobRef:
         if not previous.visible_to(context.actor):
             raise TaskRetryError("owner_mismatch", "retry actor cannot access the previous task")
-        if self._request_preflight is not None:
-            self._request_preflight(previous.run_id, previous.owner, context.actor)
+        if is_retired_entrypoint(previous.owner.entrypoint):
+            raise TaskRetryError("retired_entrypoint", "原任务入口已停用，不能重试。")
         with self._lock:
             handler = self._handlers.get(previous.job_type)
         if handler is None:

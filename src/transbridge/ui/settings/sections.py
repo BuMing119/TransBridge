@@ -17,7 +17,6 @@ class SettingsSection(StrEnum):
     DICTIONARY = "dictionary"
     TASK_RESULTS = "task_results"
     TEXT_ENCODING = "text_encoding"
-    ADVANCED = "advanced"
     STORAGE = "storage"
 
     @classmethod
@@ -40,8 +39,6 @@ class SettingsSection(StrEnum):
             "tm": cls.DICTIONARY,
             "translation_memory": cls.DICTIONARY,
             "translation_dictionary": cls.DICTIONARY,
-            "security": cls.ADVANCED,
-            "mcp": cls.ADVANCED,
         }
         if normalized in aliases:
             return aliases[normalized]
@@ -62,7 +59,6 @@ SECTION_LABELS: tuple[tuple[SettingsSection, str], ...] = (
     (SettingsSection.DICTIONARY, "翻译词典"),
     (SettingsSection.TASK_RESULTS, "结果与冲突"),
     (SettingsSection.TEXT_ENCODING, "文本编码"),
-    (SettingsSection.ADVANCED, "高级与安全"),
     (SettingsSection.STORAGE, "数据存放位置"),
 )
 

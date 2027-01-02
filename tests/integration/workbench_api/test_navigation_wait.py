@@ -12,7 +12,7 @@ from tests.integration.workbench_api.test_window_isolation import _action, _edit
 from tests.integration.workbench_api.test_workbench_scripts import run_script
 from transbridge import sdk as tb
 from transbridge.application.mod_tasks.types import TaskError
-from transbridge.ui.coordinators import codex_workspace, workbench_connection, workbench_navigation
+from transbridge.ui.coordinators import agent_workspace, workbench_connection, workbench_navigation
 from transbridge.ui.workbench.external_control.navigation import Navigation
 
 pytestmark = [pytest.mark.integration, pytest.mark.skipif(os.name != "nt", reason="Windows desktop connection")]
@@ -21,7 +21,7 @@ desktop = desktop_fixture
 
 @pytest.fixture(autouse=True)
 def isolate_workspace(tmp_path, monkeypatch):
-    monkeypatch.setattr(codex_workspace, "location_directory", lambda: tmp_path / "locations")
+    monkeypatch.setattr(agent_workspace, "location_directory", lambda: tmp_path / "locations")
 
 
 @pytest.mark.parametrize("outcome", ["resume", "cancel", "different-source", "timeout"])

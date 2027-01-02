@@ -81,7 +81,6 @@ def _callbacks(calls: list[str]) -> MenuCallbacks:
         show_appearance=callback("settings.appearance"),
         show_config=callback("config.open"),
         open_ai_translator=callback("translation.ai"),
-        toggle_smart_assistant=callback("assistant.toggle"),
         open_dictionary=callback("dictionary.open"),
         open_history_search=callback("history.search"),
         open_fomod=callback("publish.fomod"),
@@ -103,8 +102,6 @@ def test_current_navigation_routes_each_public_intent_once() -> None:
     handles.dictionary.trigger()
     handles.history_search.trigger()
     handles.fomod.trigger()
-    handles.smart_assistant.trigger()
-    handles.view_assistant.trigger()
     handles.appearance.trigger()
     assert calls == [
         "translation.prepare_content",
@@ -112,8 +109,6 @@ def test_current_navigation_routes_each_public_intent_once() -> None:
         "dictionary.open",
         "history.search",
         "publish.fomod",
-        "assistant.toggle",
-        "assistant.toggle",
         "settings.appearance",
     ]
     window.close()

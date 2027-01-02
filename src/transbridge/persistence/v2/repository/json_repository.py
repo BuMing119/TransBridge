@@ -9,7 +9,6 @@ from typing import cast
 from ..filesystem import (
     PersistenceFilesystemPort,
     RepositoryPaths,
-    session_record_io,
     staging_replace,
     verified_copy,
 )
@@ -25,18 +24,16 @@ from ..models import (
     QuarantineResult,
     ReadOnlyWriteRefused,
     SchemaValidationError,
-    UnsupportedSchemaResult,
 )
 from ..project_record_guard import record_matches
 from ..project_write_lock import ProjectWriteLock, project_write_lock_for
 from ..schema import parse_json_bytes, serialize_document, validate_v2, version_of
-from ..schema_versions import schema_version_for
 from ..validated_reads import decode_validated_read, remember_validated_read, validated_read, validated_record_version
 from .exceptions import RecordContentConflict
 
 
 class JsonRepository[RefT, DtoT]:
-    """Generic implementation behind typed Project/Variant/Session facades."""
+    """Generic implementation behind typed Project/Variant facades."""
 
     def __init__(
         self,
@@ -78,13 +75,12 @@ class JsonRepository[RefT, DtoT]:
         view cannot seed current-schema evidence or bypass load-time migration.
         """
         path = self.path_for(ref)
-        with session_record_io(ref, path):
-            raw = self._filesystem.read_bytes(path)
+        raw = self._filesystem.read_bytes(path)
         cached = validated_read(self, ref, raw)
         if cached is not None:
             return cached
         document = parse_json_bytes(raw)
-        if ref.kind is not EntityKind.SESSION and version_of(document) < schema_version_for(ref.kind):
+        if version_of(document) < SCHEMA_VERSION:
             document = migrate_to_current(document, ref).document
             return LoadedRecord(ref, validate_v2(document, ref), hashlib.sha256(raw).hexdigest(), migrated=True)
         return decode_validated_read(self, ref, raw, validate=validate_v2, document=document)
@@ -103,21 +99,17 @@ class JsonRepository[RefT, DtoT]:
         except SchemaValidationError as exc:
             return self._quarantine(ref, path, raw, digest, exc)
 
-        supported = schema_version_for(ref.kind)
-        if version > supported:
+        if version > SCHEMA_VERSION:
             identity_error = _validate_future_identity(document, ref)
             if identity_error is not None:
                 return self._quarantine(ref, path, raw, digest, identity_error)
-            return FutureSchemaResult(ref=ref, found_version=version, supported_version=supported)
+            return FutureSchemaResult(ref=ref, found_version=version, supported_version=SCHEMA_VERSION)
 
-        if version == supported:
+        if version == SCHEMA_VERSION:
             try:
                 return decode_validated_read(self, ref, raw, validate=validate_v2, document=document)
             except SchemaValidationError as exc:
                 return self._quarantine(ref, path, raw, digest, exc)
-
-        if ref.kind is EntityKind.SESSION:
-            return UnsupportedSchemaResult(ref=ref, found_version=version, supported_version=supported)
 
         backup_path = self._paths.backup(ref, digest, version)
         verified_copy(
@@ -177,7 +169,6 @@ class JsonRepository[RefT, DtoT]:
         validated = decode_validated_read(self, ref, raw, validate=validate_v2, remember=False, reuse_unchanged=True)
         digest = validated.source_hash
         path = self.path_for(ref)
-        self._validate_record_links(ref, validated.value)
         self._assert_writable_destination(ref, path)
         staging_replace(
             self._filesystem,
@@ -187,7 +178,6 @@ class JsonRepository[RefT, DtoT]:
             raw,
             token=digest,
             purpose="save",
-            durable=ref.kind is EntityKind.SESSION,
         )
         return remember_validated_read(self, raw, validated)
 
@@ -197,8 +187,7 @@ class JsonRepository[RefT, DtoT]:
         self._check_ref(ref)
         path = self.path_for(ref)
         self._assert_writable_destination(ref, path)
-        with session_record_io(ref, path):
-            self._filesystem.remove(path, missing_ok=False)
+        self._filesystem.remove(path, missing_ok=False)
 
     def restore_bytes_if_match(
         self,
@@ -229,8 +218,6 @@ class JsonRepository[RefT, DtoT]:
             restored = decode_validated_read(self, ref, raw, validate=validate_v2, remember=False, reuse_unchanged=True)
             if not isinstance(restored.value, self._dto_type):
                 raise TypeError("restored persistence preimage has the wrong DTO type")
-            self._validate_record_links(ref, current.value)
-            self._validate_record_links(ref, restored.value)
             digest = hashlib.sha256(raw).hexdigest()
             path = self.path_for(ref)
             staging_replace(
@@ -248,16 +235,12 @@ class JsonRepository[RefT, DtoT]:
                 raise RuntimeError("restored persistence preimage could not be verified")
             return loaded
 
-    def _validate_record_links(self, ref: RefT, value: DtoT) -> None:
-        """Repositories owning external content verify references before replacing either record."""
-
     def _assert_writable_destination(self, ref: RefT, path: str) -> None:
         if not self._filesystem.exists(path):
             return
         existing = self._filesystem.read_bytes(path)
-        supported = schema_version_for(ref.kind)
         cached = validated_record_version(self, ref, existing)
-        if cached is not None and ref.kind is not EntityKind.SESSION:
+        if cached is not None:
             return
         try:
             document = parse_json_bytes(existing)
@@ -267,23 +250,18 @@ class JsonRepository[RefT, DtoT]:
                 "INVALID_EXISTING_RECORD",
                 "Refusing to overwrite an invalid persistence record.",
             ) from exc
-        if version > supported:
+        if version > SCHEMA_VERSION:
             raise ReadOnlyWriteRefused(
                 "FUTURE_SCHEMA_READ_ONLY",
                 "Refusing to overwrite a future-schema persistence record.",
             )
-        if version != supported:
-            if ref.kind is EntityKind.SESSION:
-                raise ReadOnlyWriteRefused(
-                    "UNSUPPORTED_SCHEMA_READ_ONLY", "Refusing to overwrite an unsupported Session record."
-                )
+        if version != SCHEMA_VERSION:
             raise ReadOnlyWriteRefused(
                 "MIGRATION_REQUIRED",
                 "Load and migrate the legacy record before saving current-schema data.",
             )
         try:
-            current = decode_validated_read(self, ref, existing, validate=validate_v2, document=document)
-            self._validate_record_links(ref, current.value)
+            decode_validated_read(self, ref, existing, validate=validate_v2, document=document)
         except SchemaValidationError as exc:
             raise ReadOnlyWriteRefused(
                 "INVALID_EXISTING_RECORD",
@@ -362,10 +340,9 @@ class JsonRepository[RefT, DtoT]:
         try:
             document = parse_json_bytes(raw)
             version = version_of(document)
-            supported = schema_version_for(ref.kind)
-            if version > supported:
+            if version > SCHEMA_VERSION:
                 return
-            if version == supported:
+            if version == SCHEMA_VERSION:
                 # The caller still owns the read lease. Reuse this validated
                 # read rather than parsing and validating the same file again.
                 return decode_validated_read(self, ref, raw, validate=validate_v2, document=document)

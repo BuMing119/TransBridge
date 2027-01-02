@@ -126,13 +126,6 @@ class CodexClient(LLMClient):
     def chat_stream(self, messages: list[dict], max_tokens: int, chunk_callback) -> str:
         return self._run(messages, max_tokens, chunk_callback, self._intent)
 
-    @property
-    def supports_send_permit(self) -> bool:
-        return False
-
-    def chat_stream_with_tools(self, messages, max_tokens, tools, chunk_callback, **kwargs):
-        raise ValueError("Codex 工作流不支持工具调用。")
-
     def cancel(self) -> None:
         self._lifetime.cancel()
 

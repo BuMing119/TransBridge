@@ -5,8 +5,8 @@ from dataclasses import replace
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import QMessageBox
 
+from tests.ui.fixtures.theme import snapshot as _snapshot
 from tests.ui.responsive_layout_support import apply_layout_font, settle_layout, themed_layout_app as themed_layout_app
-from tests.ui.tools.smart_assistant.test_theme_migration import _snapshot
 from transbridge.application.fomod.review import ReviewReport, ReviewRow
 from transbridge.ui.foundation.model import ThemeScheme
 from transbridge.ui.tools.fomod.result_view import ResultView

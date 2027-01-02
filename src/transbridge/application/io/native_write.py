@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Build the native write requests used by desktop export and assistant publication."""
+"""Build the native write requests used by desktop and SDK exports."""
 
 from __future__ import annotations
 

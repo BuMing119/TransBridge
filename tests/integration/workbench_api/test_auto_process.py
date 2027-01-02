@@ -12,7 +12,7 @@ from uuid import uuid4
 import pytest
 
 from tests.integration.workbench_api.test_desktop_connection import _require_logon_credentials
-from transbridge.ui.coordinators import codex_launch
+from transbridge.ui.coordinators import agent_setup, agent_workspace
 
 pytestmark = [pytest.mark.integration, pytest.mark.skipif(os.name != "nt", reason="Windows desktop connection")]
 
@@ -26,7 +26,8 @@ def _stop(root):
             if not any((root / "local/TransBridge").glob("workbench-*/*/endpoint.json")):
                 return
         sleep(0.05)
-    pytest.fail("The isolated workbench did not exit and retire its endpoints")
+    stacks = "\n".join(path.read_text(encoding="utf-8", errors="replace") for path in root.glob("shutdown-*.log"))
+    pytest.fail(f"The isolated workbench did not exit and retire its endpoints\n{stacks}")
 
 
 def test_two_fresh_chats_cold_start_one_gui_then_reconnect_after_exit(tmp_path, monkeypatch):
@@ -34,8 +35,8 @@ def test_two_fresh_chats_cold_start_one_gui_then_reconnect_after_exit(tmp_path, 
     root = tmp_path / "隔离的 TB"
     (root / "local").mkdir(parents=True)
     monkeypatch.setenv("LOCALAPPDATA", str(root / "local"))
-    monkeypatch.setattr(codex_launch, "documents_directory", lambda: root / "Documents")
-    handoff = codex_launch.prepare_launch(None, uuid4().hex, None)
+    monkeypatch.setattr(agent_workspace, "documents_directory", lambda: root / "Documents")
+    handoff = agent_setup.prepare_workspace()
     namespace = uuid4().hex
     probe = Path(__file__).with_name("_auto_process.py")
     guide = (handoff.directory / "guides" / "CONNECT.md").read_text(encoding="utf-8")

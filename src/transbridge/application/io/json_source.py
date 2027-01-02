@@ -67,7 +67,7 @@ def parse_json_source(path: str, args: dict, *, content: bytes | None = None):
         parsed = ParatranzJsonAdapter().parse_content(
             ParseRequest(
                 descriptor,
-                RequestContext("smart-assistant-parser"),
+                RequestContext("json-source-parser"),
                 format_id,
                 source_namespace=namespace,
                 options=options,

@@ -267,10 +267,6 @@ msgid "翻译 FOMOD 安装包…"
 msgstr ""
 
 #: ui/shell/menu_builder.py
-msgid "智能助手"
-msgstr ""
-
-#: ui/shell/menu_builder.py
 msgid "通用设置…"
 msgstr ""
 
@@ -671,10 +667,6 @@ msgid "文本编码"
 msgstr ""
 
 #: ui/settings/center_layout.py
-msgid "高级与安全"
-msgstr ""
-
-#: ui/settings/center_layout.py
 msgid "数据存放位置"
 msgstr ""
 
@@ -718,11 +710,11 @@ msgstr ""
 
 #: ui/settings/ai_service_page.py
 #, python-brace-format
-msgid "Codex 使用 ChatGPT 额度，单个任务最多并发 {count} 个请求。智能助手仍使用原 API 或助手预设。"
+msgid "Codex 使用 ChatGPT 额度，单个任务最多并发 {count} 个请求。"
 msgstr ""
 
 #: ui/settings/ai_service_page.py
-msgid "以下设置用于批量翻译和校对。未创建预设时，智能助手也使用此模型。"
+msgid "以下设置用于批量翻译和校对。"
 msgstr ""
 
 #: ui/settings/ai_service_page.py

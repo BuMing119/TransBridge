@@ -6,6 +6,7 @@ from time import monotonic, sleep
 
 from transbridge.application.mod_tasks.types import Action, Result, TaskError
 from transbridge.application.security import SecretRedactor, diagnostic_exception_text
+from transbridge.application.tasks.desktop_scope import WORKBENCH_OWNER
 from transbridge.application.translation.task_recovery_lease import TaskRecoveryBusy
 
 from .translation_config import START_PROPERTIES, prepare_start
@@ -108,8 +109,7 @@ def _is_translation(row):
     owner = row.get("owner", {})
     metadata = row.get("metadata", {})
     return (
-        owner.get("entrypoint") == "codex"
-        and owner.get("owner_id") == "codex"
+        owner.get("entrypoint") == owner.get("owner_id") == WORKBENCH_OWNER
         and metadata.get("type") in {"translation", "polish"}
         and metadata.get("mode") in {"translate", "polish", "mixed"}
         and bool(metadata.get("result_id") and metadata.get("source_key"))
@@ -118,7 +118,8 @@ def _is_translation(row):
 
 def _track(ctx, manager, action, params, *, runtime=None):
     from transbridge.application.tasks import RuntimeTaskProjection
-    from transbridge.smart_assistant.tools.task_control import control_tasks, get_scoped_task_status
+
+    from .execution.task_control import control_tasks, get_scoped_task_status
 
     # Translations use the shared manager. Native sync jobs belong to this window's runtime.
     projection = RuntimeTaskProjection(runtime) if runtime is not None and runtime is not manager.runtime else None
@@ -130,7 +131,7 @@ def _track(ctx, manager, action, params, *, runtime=None):
         owner = row["owner"]
         return (
             include_sync
-            and owner["owner_id"] == owner["entrypoint"] == "codex"
+            and owner["owner_id"] == owner["entrypoint"] == WORKBENCH_OWNER
             and all(owner.get(name) for name in ("session_id", "project_id", "variant_id"))
             and row["native_job_type"].startswith("operation.terminology_sync.")
         )
@@ -158,7 +159,7 @@ def _track(ctx, manager, action, params, *, runtime=None):
 
 def revoke(grant_id):
     """Revoking a launch stops its own background work, including any paused jobs."""
-    from transbridge.smart_assistant.tools.task_manager import TaskManager
+    from .execution.task_manager import TaskManager
 
     manager = TaskManager()
     for task_id in manager.list_active():
@@ -199,8 +200,8 @@ def _acquire_result(run, store, result_id):
 
 
 def _merge(run, ctx, params):
-    from transbridge.smart_assistant.tools.translation_task_merge import merge_saved_results
-    from transbridge.smart_assistant.tools.translation_task_results import locked_task_result
+    from .execution.translation_task_merge import merge_saved_results
+    from .execution.translation_task_results import locked_task_result
 
     result_id = params["result_id"]
     reviewed = params.get("expected_variant_revision")
@@ -229,8 +230,7 @@ def _merge(run, ctx, params):
 
 
 def execute(run, action, params):
-    from transbridge.smart_assistant.tools.task_manager import TaskManager
-
+    from .execution.task_manager import TaskManager
     from .translation_workflow import start_translation
 
     if action == "translation.start":

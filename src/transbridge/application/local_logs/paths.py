@@ -7,32 +7,17 @@ import re
 
 from .protection import check_directory
 
-CATEGORIES = ("application", "assistant", "translation", "project", "paratranz", "export")
-
-
-def _identity(value: str) -> str:
-    if not value:
-        raise ValueError("Missing session identity")
-    # Escape uppercase too, so Windows case folding cannot join different owners.
-    return "id-" + "".join(
-        chr(b) if b in b"abcdefghijklmnopqrstuvwxyz0123456789-_" else f"~{b:02x}" for b in value.encode()
-    )
-
-
-def assistant_directory(root: Path, owner: str, session_id: str) -> Path:
-    return root / "assistant" / _identity(owner) / _identity(session_id)
+CATEGORIES = ("application", "translation", "project", "paratranz", "export")
 
 
 def _component(value: str) -> str:
     return re.sub(r'[<>:"/\\|?*\x00-\x1f\x7f]+', "_", value).strip(" ._")
 
 
-def create_directory(
-    root: Path, category: str, owner: str, session_id: str, name: str, operation: str, run_id: str
-) -> Path:
+def create_directory(root: Path, category: str, name: str, operation: str, run_id: str) -> Path:
     if category not in CATEGORIES:
         raise ValueError("Unexpected log category")
-    parent = assistant_directory(root, owner, session_id) if category == "assistant" else root / category
+    parent = root / category
     root.mkdir(exist_ok=True, parents=True)
     check_directory(root, parent, create=True)
     timestamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")

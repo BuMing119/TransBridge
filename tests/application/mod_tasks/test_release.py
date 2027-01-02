@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Offline publication through the shared assistant and Codex task entry point."""
+"""Offline publication through the workbench task entry point."""
 
 from dataclasses import replace
 import json

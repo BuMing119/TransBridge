@@ -11,7 +11,7 @@ from transbridge.sdk._rendezvous import parse_window_request
 from transbridge.sdk._reservation import parse_control
 from transbridge.sdk.protocol import WorkbenchError, encode_response
 
-from . import codex_workspace
+from . import agent_workspace
 
 _LOG = logging.getLogger(__name__)
 
@@ -85,16 +85,16 @@ class WindowDiscovery:
             self.revoked.wait(0.05)
 
     def _request(self, ticket, check):
-        if codex_workspace.initialized_workspace() is None:
+        if agent_workspace.initialized_workspace() is None:
             raise WorkbenchError("NOT_INITIALIZED", "工作区尚未初始化。")
         if ticket is None:
             return self._dispatch.call(self._describe, check)
         info = self._dispatch.call(lambda: self._current(ticket), check)
         if project := info["project_id"]:
             try:
-                codex_workspace.ensure_project_knowledge(project)
+                agent_workspace.ensure_project_knowledge(project)
             except (OSError, ValueError) as exc:
-                _LOG.warning("Could not prepare Codex project knowledge (%s)", type(exc).__name__)
+                _LOG.warning("Could not prepare workbench project knowledge (%s)", type(exc).__name__)
         grant, started = self._admit(lambda: self._create(ticket), check)
         try:
             started.result(timeout=5)

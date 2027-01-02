@@ -10,7 +10,7 @@ from dataclasses import replace
 from PyQt6.QtCore import QObject
 from PyQt6.QtWidgets import QLabel, QPushButton, QWidget
 
-from transbridge.application.assistant_feedback import Failure, connection_failure_text
+from transbridge.application.translation.connection_feedback import Failure, connection_failure_text
 from transbridge.ui.foundation.accessibility import configure_accessible_widget, update_accessible_state
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState
 from transbridge.ui.tools.ai_translator.config_presenter import ConnectionTestResult, check_llm_connection

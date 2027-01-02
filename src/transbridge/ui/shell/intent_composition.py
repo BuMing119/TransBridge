@@ -87,7 +87,6 @@ class ShellIntentComposition:
             show_terminology_alignment=callback(IntentId.SETTINGS_TERMINOLOGY_ALIGNMENT),
             clear_alignment_cache=callback(IntentId.SETTINGS_ALIGNMENT_CACHE_CLEAR),
             open_ai_translator=callback(IntentId.TRANSLATION_AI),
-            toggle_smart_assistant=callback(IntentId.VIEW_SMART_ASSISTANT),
             open_dictionary=callback(IntentId.TRANSLATION_DICTIONARY),
             save_dictionary=callback(IntentId.TRANSLATION_DICTIONARY_SAVE),
             save_dictionary_batch=callback(IntentId.TRANSLATION_DICTIONARY_SAVE_BATCH),
@@ -328,7 +327,6 @@ class ShellIntentComposition:
             _call(host.parse_coordinator.parse_plugin),
             availability=self._has_project,
         )
-        register(IntentId.VIEW_SMART_ASSISTANT, _call(host.tool_windows.toggle_smart_assistant))
         register(IntentId.SETTINGS_APPEARANCE, _call(host.tool_windows.show_ui_settings))
         register(IntentId.SETTINGS_SERVICES, _call(lambda: host.tool_windows.show_ui_settings("ai_service")))
         register(IntentId.SETTINGS_DICTIONARY, _call(lambda: host.tool_windows.show_ui_settings("dictionary")))

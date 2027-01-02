@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Offline tests of the common Nexus commands used by the desktop assistants."""
+"""Offline tests of the common Nexus commands used by the workbench."""
 
 from dataclasses import replace
 from io import BytesIO

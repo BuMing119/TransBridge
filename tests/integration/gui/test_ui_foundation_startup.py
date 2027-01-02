@@ -148,10 +148,8 @@ def test_gui_entrypoint_creates_foundation_before_window_and_closes_it_before_ru
     monkeypatch.setattr(QApplication, "exec", lambda _self: 0)
     monkeypatch.setattr(app_module.ParatranzConfig, "get_data_dir", lambda: str(tmp_path))
 
-    from transbridge.smart_assistant import tools
-    from transbridge.smart_assistant.tools.task_manager import TaskManager
+    from transbridge.desktop_actions.execution.task_manager import TaskManager
 
-    monkeypatch.setattr(tools, "register_all", lambda: None)
     monkeypatch.setattr(TaskManager, "bind_runtime", lambda _self, _runtime, *, projection: None)
 
     assert app_module.main(runtime) == int(not closed)
@@ -193,10 +191,8 @@ def test_gui_entrypoint_keeps_business_window_available_when_foundation_startup_
     monkeypatch.setattr(QApplication, "exec", lambda _self: 0)
     monkeypatch.setattr(app_module.ParatranzConfig, "get_data_dir", lambda: str(tmp_path))
 
-    from transbridge.smart_assistant import tools
-    from transbridge.smart_assistant.tools.task_manager import TaskManager
+    from transbridge.desktop_actions.execution.task_manager import TaskManager
 
-    monkeypatch.setattr(tools, "register_all", lambda: None)
     monkeypatch.setattr(TaskManager, "bind_runtime", lambda _self, _runtime, *, projection: None)
 
     assert app_module.main(runtime) == 0

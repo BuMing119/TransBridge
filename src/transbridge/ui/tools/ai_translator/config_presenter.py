@@ -8,7 +8,6 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Protocol
 
-from transbridge.application.assistant_feedback import Failure, classify_failure, connection_failure_text
 from transbridge.application.translation.ai_execution_profile import (
     AiExecutionProfile,
     AiWorkflowPreset,
@@ -16,6 +15,7 @@ from transbridge.application.translation.ai_execution_profile import (
     ensure_workflow_profiles,
     store_profile_settings,
 )
+from transbridge.application.translation.connection_feedback import Failure, classify_failure, connection_failure_text
 from transbridge.application.translation.custom_workflow_profile import CustomWorkflowProfile
 from transbridge.config.llm import LLMConfig, apply_codex_translation, workflow_config
 

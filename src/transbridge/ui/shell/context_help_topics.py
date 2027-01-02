@@ -95,19 +95,19 @@ def build_default_help_topics(topic_cls: type) -> tuple:
             "命令搜索与快捷键",
             "汇总命令搜索面板（Ctrl+K）与全窗口常用键盘快捷键，减少多层菜单查找。",
             "记住操作名称但一时找不到菜单入口，或希望纯键盘高效操作时使用。",
-            aliases=("命令搜索", "快捷键", "Ctrl+K", "F1", "Ctrl+S", "Ctrl+Shift+I"),
+            aliases=("命令搜索", "快捷键", "Ctrl+K", "F1", "Ctrl+S"),
             section=HelpSection.GETTING_STARTED,
             entry_hint="任意界面按 Ctrl+K 打开命令搜索；按 F1 打开本帮助窗口",
             steps=(
                 "1. 按 Ctrl+K 呼出「查找命令」，支持用中文功能名、格式简称（如 ESP、DSD、快照）或最近工程名搜索。",
                 (
                     "2. 常用快捷键：F1 打开功能与术语帮助；Ctrl+S 保存当前工程；"
-                    "Ctrl+Shift+I 显示/隐藏智能助手；Ctrl+R 刷新 ParaTranz 项目列表；Ctrl+Q 退出应用。"
+                    "Ctrl+R 刷新 ParaTranz 项目列表；Ctrl+Q 退出应用。"
                 ),
                 "3. 在帮助、命令搜索等浮层或弹窗内按 Esc 可直接关闭当前窗口，不会误中止后台任务。",
             ),
             notes=("命令搜索结果会实时展示不可用原因；带有风险的同步或写回操作在执行前仍会弹出二次确认。",),
-            related_topics=("quick-start", "smart-assistant", "task"),
+            related_topics=("quick-start", "open-in-codex", "task"),
         ),
         # 2. 工程、文件与版本管理
         topic_cls(
@@ -413,32 +413,12 @@ def build_default_help_topics(topic_cls: type) -> tuple:
                 "3. 告诉 Codex 要操作的工程、翻译版本和文件。需要先检查差异时，请明确要求只预览。",
             ),
             notes=(
-                "无需先打开智能助手或配置内置模型。批量 AI 翻译仍使用 TransBridge 的当前服务设置。",
+                "连接 Codex 无需配置内置模型。批量 AI 翻译仍使用 TransBridge 的当前服务设置。",
                 "首次连接后，可直接在 Codex 的「TransBridge 工作台」项目中新建对话。TransBridge 未运行时可自动启动。",
                 "多个对话可连接同一窗口，共享视图、各自管理任务。切换目标后请重新核对文件和选区。",
                 "再次点击按钮只会替换该窗口上一次通过按钮建立的连接。关闭窗口会断开该窗口的所有连接。",
             ),
             related_topics=("local-project", "ai-translation"),
-        ),
-        topic_cls(
-            "smart-assistant",
-            "智能助手",
-            "内置的对话式 AI 翻译助手，可在确认与变更预览下协助查词、批量改写、翻译或调用工作台能力。",
-            "希望用自然语言下达复杂筛选、批量译文检查、词典/术语查询或小范围修改指令时使用。",
-            aliases=("助手", "聊天", "Copilot", "Ctrl+Shift+I"),
-            related_intents=(IntentId.VIEW_SMART_ASSISTANT,),
-            section=HelpSection.WORKBENCH_TOOLS,
-            entry_hint="顶部菜单「视图 → 智能助手」或快捷键 Ctrl+Shift+I",
-            steps=(
-                "1. 按 Ctrl+Shift+I 唤出智能助手面板，直接用自然语言说明需求（例如分析异译、试译指定范围词条等）。",
-                "2. 涉及修改工程数据或执行批量操作时，助手会展示变更预览或请求确认后再执行。",
-                "3. 若对某轮修改不满意，可在对应对话轮次使用撤销能力恢复，并随时关闭面板。",
-            ),
-            notes=(
-                "智能助手依赖可用的 AI 服务配置；请先在「设置 → AI 服务与 API…」中填写并验证至少一个模型配置。",
-                "大批量整文件翻译建议使用专门的「AI 翻译…」任务窗口，便于断点恢复、并发控制与报告留档。",
-            ),
-            related_topics=("ai-translation", "command-palette-shortcuts", "general-settings"),
         ),
         # 4. AI 翻译与术语体系
         topic_cls(

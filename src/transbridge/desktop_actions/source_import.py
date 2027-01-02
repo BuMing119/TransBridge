@@ -1,6 +1,7 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Prepare and publish one translation file for both desktop entry points."""
+"""Prepare and publish one translation file in the bound desktop project."""
 
+from contextlib import nullcontext
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -17,13 +18,13 @@ from transbridge.application.io.open_translation_file import (
 from transbridge.application.io.translation_import import changed_translation_states, prepare_translation_import
 from transbridge.application.projects.dictionary_apply import automatic_dictionary_library
 from transbridge.application.projects.source_encoding import context_text_encodings
+from transbridge.application.security import diagnostic_exception_text
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 from transbridge.persistence.v2.ids import ProjectId, VariantId, VariantRef
-from transbridge.smart_assistant.tools._project_tool_mutations import ProjectToolTarget
-from transbridge.smart_assistant.tools.diagnostics import technical_error
-from transbridge.smart_assistant.tools.input_prerequisites import source_input_failure
-from transbridge.smart_assistant.tools.types import ExecutionContext, ToolResult
-from transbridge.smart_assistant.tools.undo_capture import capture_variant_command
+
+from .execution.input_prerequisites import source_input_failure
+from .execution.project_target import ProjectTarget
+from .execution.types import DesktopResult
 
 SOURCE_TYPES = {
     ".esp": "esp",
@@ -70,7 +71,7 @@ def _options(file_type, args):
 
 def run_file_operation(file_type, path, args, ctx, *, registration=None, inspect_only=False):
     action, replace_existing, hint = _options(file_type, args)
-    target = ProjectToolTarget.capture(ctx)
+    target = ProjectTarget.capture(ctx)
     app = target.app
     caller = getattr(ctx, "request_context", None) or getattr(app, "runtime_context", None)
     if target.identity is None or caller is None or getattr(app, "project_commands", None) is None:
@@ -115,12 +116,10 @@ def run_file_operation(file_type, path, args, ctx, *, registration=None, inspect
         )
         if inspect_only:
             check_current()
-            return ToolResult.ok(data=_summary(opened))
-        if registration is None:
-            return _register(target, opened, request, authority, check_current)
+            return DesktopResult.ok(data=_summary(opened))
         # Only the version-checked source transaction may advance a live script's binding.
-        with registration():
-            return _register(target, opened, request, authority, check_current, ui=ctx.safe_mutate_wait)
+        with registration() if registration is not None else nullcontext():
+            return _register(target, opened, request, authority, check_current)
     return _append(
         target,
         path,
@@ -141,7 +140,7 @@ def _append(target, path, request, check_current, **options):
     slot = app.active_slot
     if slot is None or target.collection is None:
         raise ValueError("没有可供导入译文的活动来源。")
-    missing = source_input_failure(ctx, target.collection)
+    missing = source_input_failure(target.collection)
     if missing is not None:
         return missing
     migration_target = MigrationTarget.capture(slot)
@@ -169,16 +168,12 @@ def _append(target, path, request, check_current, **options):
         if states:
             if require_editable := getattr(ctx, "require_editable", None):
                 require_editable(states.keys())
-            result = capture_variant_command(
-                ctx,
-                lambda: app.project_commands.replace_entry_states(
-                    states,
-                    request,
-                    expected_variant_ref=VariantRef(VariantId(variant_id), ProjectId(project_id)),
-                    expected_project_revision=target.project_revision,
-                    expected_variant_revision=target.variant_revision,
-                ),
-                warnings=warnings,
+            result = app.project_commands.replace_entry_states(
+                states,
+                request,
+                expected_variant_ref=VariantRef(VariantId(variant_id), ProjectId(project_id)),
+                expected_project_revision=target.project_revision,
+                expected_variant_revision=target.variant_revision,
             )
             if not result.is_success:
                 raise ValueError("；".join(item.message for item in result.diagnostics))
@@ -190,8 +185,8 @@ def _append(target, path, request, check_current, **options):
     except Exception as exc:
         if not committed:
             raise
-        warnings.append(f"译文已导入，操作回执未确认（{technical_error(exc)}）。")
-    return ToolResult.ok(
+        warnings.append(f"译文已导入，操作回执未确认（{diagnostic_exception_text(exc)}）。")
+    return DesktopResult.ok(
         f"已导入 {len(states)} 条译文。",
         data={"action": "append", "added_count": len(states), "total_count": len(entries), "target_label": slot.label},
         warnings=warnings or None,
@@ -203,14 +198,22 @@ def _summary(opened):
     return {"label": Path(source.location).stem, "format": source.format_id.value, "entry_count": len(source.entries)}
 
 
-def _register(target, opened, request, authority, check_current, *, ui=None):
+def _commit_registration(target, opened, request, authority):
+    """Recheck the source on the worker after the view transition has started."""
+    cancellation = getattr(target.context, "cancellation_token", None)
+    if cancellation is not None:
+        cancellation.raise_if_cancelled()
+    target.check()
+    hydration, _ = register_opened_source(target.app.project_commands, opened, request, authority)
+    return hydration
+
+
+def _register(target, opened, request, authority, check_current):
     app = target.app
     identity = target.identity
     summary = _summary(opened)
     ctx = target.context
-    execution = ctx if isinstance(ctx, ExecutionContext) else ExecutionContext(app_context=app)
-    if ui is None:
-        ui = ExecutionContext(app_context=app).safe_mutate_wait
+    ui = target.dispatch
     cancellation = getattr(ctx, "cancellation_token", None)
     hydration = None
     warnings = []
@@ -218,13 +221,6 @@ def _register(target, opened, request, authority, check_current, *, ui=None):
     def begin():
         check_current()
         return app.begin_project_open()
-
-    def register():
-        nonlocal hydration
-        if cancellation is not None:
-            cancellation.raise_if_cancelled()
-        target.check()
-        hydration, _ = register_opened_source(app.project_commands, opened, request, authority)
 
     def install(addition, token):
         if app.active_version_identity != identity:
@@ -246,20 +242,11 @@ def _register(target, opened, request, authority, check_current, *, ui=None):
         addition = view.prepare_slot()
         ui(lambda: install(addition, token))
 
-    def commit():
-        # The worker holds request admission only for the project command.
-        try:
-            execution.run_admitted(register)
-        except Exception as exc:
-            if hydration is None:
-                raise
-            warnings.append(f"来源已登记，操作回执未确认（{technical_error(exc)}）。")
-
     view_token = ui(begin)
     activated = False
     try:
         try:
-            commit()
+            hydration = _commit_registration(target, opened, request, authority)
             prepare_and_install(view_token)
             activated = True
         finally:
@@ -270,7 +257,7 @@ def _register(target, opened, request, authority, check_current, *, ui=None):
         if hydration is None:
             raise
         if activated and not app.project_view_failed:
-            warnings.append(f"来源已登记并激活，工作台收尾失败（{technical_error(exc)}）。")
+            warnings.append(f"来源已登记并激活，工作台收尾失败（{diagnostic_exception_text(exc)}）。")
         else:
             try:
                 prepare_and_install(None)
@@ -278,10 +265,10 @@ def _register(target, opened, request, authority, check_current, *, ui=None):
             except Exception as refresh_error:
                 activated = False
                 ui(mark_view_failed)
-                warnings.append(f"来源已登记，刷新视图后仍未激活（{technical_error(refresh_error)}）。")
+                warnings.append(f"来源已登记，刷新视图后仍未激活（{diagnostic_exception_text(refresh_error)}）。")
     if cancellation is not None and cancellation.is_cancelled:
         warnings.append("停止时来源已登记，已提交的登记会保留。")
-    return ToolResult.ok(
+    return DesktopResult.ok(
         f"已登记工程来源「{summary['label']}」。",
         data={
             "action": "create_slot",

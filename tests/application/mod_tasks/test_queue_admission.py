@@ -14,7 +14,7 @@ from transbridge.application.mod_tasks.types import Result, TaskError
 
 @pytest.mark.parametrize("changed", [False, True])
 def test_saturated_queue_wakes_for_release_without_duplicating_or_switching(monkeypatch, changed):
-    scope = Scope(("codex", "one"), ("project", "variant"), 1, None)
+    scope = Scope(("workbench", "one"), ("project", "variant"), 1, None)
     monkeypatch.setattr(queue_module, "_MAX_PENDING", 1)
     entered, finish, submitted = Event(), Event(), Event()
     calls = []
@@ -58,7 +58,7 @@ def test_saturated_queue_wakes_for_release_without_duplicating_or_switching(monk
 def test_busy_after_deadline_never_admits_or_runs_the_request(monkeypatch):
     monkeypatch.setattr(queue_module, "_MAX_PENDING", 0)
     monkeypatch.setattr(queue_module, "_ADMISSION_SECONDS", 0)
-    scope = Scope(("codex", "one"), ("project", "variant"), 1, None)
+    scope = Scope(("workbench", "one"), ("project", "variant"), 1, None)
     with closing(TaskQueue()) as queue:
         with pytest.raises(TaskError) as error:
             queue.start(

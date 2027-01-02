@@ -11,8 +11,8 @@ from tests.integration.workbench_api.desktop import desktop
 from tests.integration.workbench_api.test_workbench_scripts import run_script
 from transbridge import sdk as tb
 from transbridge.config.llm import LLMConfig
+from transbridge.desktop_actions.execution.translation_options import translation_config
 from transbridge.infra.llm_client import create_llm_client
-from transbridge.smart_assistant.tools.translation_options import translation_config
 
 pytestmark = pytest.mark.integration
 

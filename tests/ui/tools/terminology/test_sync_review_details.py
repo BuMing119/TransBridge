@@ -8,7 +8,7 @@ from tests.application.terminology_sync import test_draft_import as inbound
 from tests.application.terminology_sync.test_mixed_recovery import MixedBackup
 from tests.application.terminology_sync.test_service import _plan
 from tests.application.terminology_sync.test_task_failure_feedback import runtime_service
-from tests.contracts.terminology_sync.test_desktop_assistant_parity import _Contexts, _FixedPlan
+from tests.contracts.terminology_sync.test_desktop_sync import _Contexts, _FixedPlan
 from transbridge.application.contracts import JobRef, RequestContext
 from transbridge.application.tasks import JobCapabilities, JobSpec, JobState, OwnerRef
 from transbridge.application.terminology_sync.execution_models import (

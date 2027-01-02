@@ -79,7 +79,7 @@ def test_close_waits_for_ai_tasks_before_project_save_then_disposes(shutdown_hos
     callback(True)
 
     registry.dispose.assert_called_once()
-    host.tool_windows.dispose.assert_called_once_with(wait_for_worker=False)
+    host.tool_windows.dispose.assert_called_once_with()
     host.context.close_projection.assert_called_once()
     host.context.workspace.save.assert_called_once()
     host.close.assert_called_once()

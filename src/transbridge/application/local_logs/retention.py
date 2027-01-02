@@ -12,9 +12,8 @@ import time
 
 from transbridge.filesystem_paths import extended_path
 
-from .paths import CATEGORIES, assistant_directory
+from .paths import CATEGORIES
 from .protection import LOCK_NAME, READERS_NAME, check_directory, group_lock, plain_file, read_lock
-from .session_deletion import is_deleted, retry_markers
 
 _logger = logging.getLogger(__name__)
 
@@ -34,7 +33,6 @@ class _Group:
     run_id: str
     ended: float
     complete: bool
-    deleted: bool
     files: tuple[str, ...]
     size: int
     stamp: tuple[int, int]
@@ -61,12 +59,7 @@ def _directories(parent: Path) -> Iterator[Path]:
 def _groups(root: Path) -> Iterator[tuple[str, Path]]:
     for category in CATEGORIES:
         for child in _directories(root / category):
-            if category == "assistant":
-                for session in _directories(child):
-                    for directory in _directories(session):
-                        yield category, directory
-            else:
-                yield category, child
+            yield category, child
 
 
 def _allowed(category: str, filename: str) -> bool:
@@ -94,14 +87,6 @@ def _inspect(root: Path, category: str, directory: Path, *, locked: bool = False
         return None
     if not all(isinstance(data.get(key), str) and data[key] for key in ("run_id", "operation", "status")):
         return None
-    deleted = False
-    if category == "assistant":
-        owner, session_id = data.get("owner"), data.get("session_id")
-        if not isinstance(owner, str) or not isinstance(session_id, str):
-            return None
-        if assistant_directory(root, owner, session_id).parts != directory.parent.parts:
-            return None
-        deleted = is_deleted(root, owner, session_id)
     names = data.get("files")
     if not isinstance(names, list) or not all(isinstance(name, str) and _allowed(category, name) for name in names):
         return None
@@ -133,7 +118,6 @@ def _inspect(root: Path, category: str, directory: Path, *, locked: bool = False
         data["run_id"],
         ended,
         complete,
-        deleted,
         tuple(files),
         size,
         (stat.st_ino, stat.st_mtime_ns),
@@ -172,7 +156,6 @@ def cleanup(
     except OSError:
         _logger.warning("Log cleanup root unavailable %s", root, exc_info=True)
         return CleanupReport(0, 0, 0, None)
-    retry_markers(root)
     for category, directory in _groups(root):
         try:
             group = _inspect(root, category, directory)
@@ -181,13 +164,11 @@ def cleanup(
             continue
         if group is not None:
             groups.append(group)
-    groups.sort(key=lambda group: (not group.deleted, group.ended, group.directory))
-    protected = next(
-        (g.directory for g in reversed(groups) if g.complete and not g.deleted and g.category != "application"), None
-    )
+    groups.sort(key=lambda group: (group.ended, group.directory))
+    protected = next((g.directory for g in reversed(groups) if g.complete and g.category != "application"), None)
     remaining = sum(g.size for g in groups)
     for group in groups:
-        if group.directory == protected or (not group.deleted and group.ended > cutoff and remaining <= max_bytes):
+        if group.directory == protected or (group.ended > cutoff and remaining <= max_bytes):
             continue
         try:
             if _remove(root, group):

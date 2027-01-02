@@ -16,7 +16,7 @@ from transbridge.application.local_logs import (
     shutdown_logs,
     start_group,
 )
-from transbridge.application.local_logs.paths import assistant_directory, create_directory
+from transbridge.application.local_logs.paths import create_directory
 from transbridge.application.local_logs.runtime import logging_incomplete
 from transbridge.application.security import SecretValue
 from transbridge.application.security.diagnostic_logging import diagnostic_credentials
@@ -33,7 +33,7 @@ def logs(tmp_path):
 
 
 def test_restore_protocol_inputs_after_mutation_and_cross_call_dedup(logs):
-    group = start_group("assistant", "检查", owner="session:A", session_id="A", run_id="request")
+    group = start_group("translation", "检查", run_id="request")
     history = [{"role": "user", "content": "token=password 游戏原文"}]
     expected = []
     with bind_group(group, task="review"):
@@ -103,14 +103,13 @@ def test_group_directory_separators_after_truncation(tmp_path, name, operation, 
     root = tmp_path / ("r" * (parent_length - len(str(tmp_path / "export")) - 1))
     with patch("transbridge.application.local_logs.paths.datetime") as clock:
         clock.now.return_value = datetime(2026, 12, 25, 14, 30, 25)
-        first = create_directory(root, "export", "", "", name, operation, run_id)
-        second = create_directory(root, "export", "", "", name, operation, run_id)
+        first = create_directory(root, "export", name, operation, run_id)
+        second = create_directory(root, "export", name, operation, run_id)
     assert first.name == f"{timestamp}_{expected}"
     assert second.name == f"{first.name}_1"
 
 
-def test_identical_names_and_different_owners_are_isolated(logs):
-    assert assistant_directory(logs, "A", "A") != assistant_directory(logs, "a", "a")
+def test_identical_names_are_isolated(logs):
     for i in range(3):
         group = start_group("export", "导出", name="../CON:invalid?*" * 100, run_id="duplicate")
         group.event("entry", index=i)

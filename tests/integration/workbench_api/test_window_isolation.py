@@ -13,7 +13,7 @@ from tests.integration.workbench_api.test_workbench_scripts import run_script
 from transbridge import sdk as tb
 from transbridge.application.mod_tasks.types import TaskError
 from transbridge.desktop_actions import catalog
-from transbridge.ui.coordinators import codex_launch, codex_workspace
+from transbridge.ui.coordinators import agent_workspace
 
 pytestmark = [pytest.mark.integration, pytest.mark.skipif(os.name != "nt", reason="Windows desktop entry point")]
 desktop = desktop_fixture
@@ -22,8 +22,8 @@ desktop = desktop_fixture
 @pytest.fixture(autouse=True)
 def isolated_window(tmp_path, monkeypatch):
     # The desktop fixture supplies an empty credential store, temporary settings and a loopback transport.
-    monkeypatch.setattr(codex_launch, "documents_directory", lambda: tmp_path / "Documents")
-    monkeypatch.setattr(codex_workspace, "location_directory", lambda: tmp_path / "local")
+    monkeypatch.setattr(agent_workspace, "documents_directory", lambda: tmp_path / "Documents")
+    monkeypatch.setattr(agent_workspace, "location_directory", lambda: tmp_path / "local")
     attempts = []
 
     def offline(*_args, **_kwargs):
@@ -163,7 +163,6 @@ def test_copied_variant_rejects_old_edits_undo_and_delayed_publish_even_after_re
     run_script(qt, script, timeout=30)
     assert window.workbench_bridge.active and transport.launch_id == launch
     assert window.context.active_variant == "Second version"
-    assert window.tool_windows.assistant_panel is None
 
 
 def _translate_dialogue(client, state):
@@ -249,7 +248,6 @@ def test_switch_projects_saves_only_on_request_and_does_not_resurrect_translatio
     run_script(qt, script, timeout=30)
     assert calls and window.workbench_bridge.active and transport.launch_id == launch
     assert window.context.project_name == "Two files" and not window.context.dirty
-    assert window.tool_windows.assistant_panel is None
 
 
 def test_failed_explicit_save_leaves_the_original_visit_and_changes_intact(desktop, monkeypatch):

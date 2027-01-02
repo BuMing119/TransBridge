@@ -10,6 +10,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 import pytest
 
+from transbridge.application.workbench_filters import updated_filter_state
 from transbridge.converter.translation_entry import STAGE_QUESTIONABLE, TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 from transbridge.ui import context as context_module
@@ -156,39 +157,32 @@ def test_reset_also_clears_labels_and_focus(preview):
     assert filters.state() == FilterState()
 
 
-def test_assistant_and_workbench_apply_the_same_filters_in_both_directions(preview):
-    from transbridge.smart_assistant.tools.tool_default import _tool_get_current_filters
-    from transbridge.smart_assistant.tools.tool_editor import _tool_get_visible_entries, _tool_set_filters
-
-    ctx = preview._ctx
-    ctx.label_library = {"review": {"name": "待校对"}}
-    assert _tool_set_filters({"labels": ["待校对"]}, ctx).success
+def test_partial_filter_updates_preserve_other_workbench_fields(preview):
+    labels = {"review": {"name": "待校对"}}
+    preview.apply_filter_state(updated_filter_state(preview.get_filter_state(), {"labels": ["待校对"]}, labels))
     assert preview.get_filter_state()["label"] == ["review"]
-    assert _tool_get_visible_entries({}, ctx).data["total_count"] == len(preview.filtered_entries()) == 0
-    assert not _tool_set_filters({"search_field": "context", "clear": True}, ctx).success
-    assert ctx.filter_state["label"] == ["review"]
+    assert not preview.filtered_entries()
+    with pytest.raises(ValueError, match="不支持此搜索字段"):
+        updated_filter_state(preview.get_filter_state(), {"search_field": "context", "clear": True})
+    assert preview.get_filter_state()["label"] == ["review"]
 
     preview.apply_filter_state(FilterState(search_all="Dragon", stages=frozenset({0})).to_mapping())
-    assert _tool_get_current_filters({}, ctx).data["active_filter_count"] == 2
-    page = _tool_get_visible_entries({}, ctx)
-    assert [row["id"] for row in page.data["entries"]] == [entry.id for entry in preview.filtered_entries()] == ["3"]
-    assert _tool_set_filters({"search_query": "Wolf", "search_field": "original"}, ctx).success
+    assert [entry.id for entry in preview.filtered_entries()] == ["3"]
+    search = {"search_query": "Wolf", "search_field": "original"}
+    preview.apply_filter_state(updated_filter_state(preview.get_filter_state(), search))
     assert preview.get_filter_state()["search_all"] == "Dragon"
-    assert _tool_get_visible_entries({}, ctx).data["total_count"] == len(preview.filtered_entries()) == 0
+    assert not preview.filtered_entries()
 
 
 def test_saved_search_can_be_cleared_and_ambiguous_label_is_rejected(preview):
-    from transbridge.smart_assistant.tools.tool_editor import _tool_set_filters
-    from transbridge.smart_assistant.tools.types import ExecutionContext
-
-    app = preview._ctx
-    app.label_library = {"a": {"name": "待校对"}, "b": {"name": "待校对"}}
-    execution = ExecutionContext(app_context=app)
-    object.__setattr__(execution, "filter_state", {"search_query": "editor-id", "search_field": "id"})
-    assert not _tool_set_filters({"labels": ["a"]}, execution).success
+    labels = {"a": {"name": "待校对"}, "b": {"name": "待校对"}}
+    saved = {"search_query": "editor-id", "search_field": "id"}
+    with pytest.raises(ValueError, match="不支持此搜索字段"):
+        updated_filter_state(saved, {"labels": ["a"]}, labels)
     assert preview.get_filter_state() == FilterState().to_mapping()
-    assert _tool_set_filters({"clear": True, "labels": ["a"]}, execution).success
-    assert not _tool_set_filters({"labels": ["待校对"]}, execution).success
+    preview.apply_filter_state(updated_filter_state(saved, {"clear": True, "labels": ["a"]}, labels))
+    with pytest.raises(ValueError, match="标签名称不唯一"):
+        updated_filter_state(preview.get_filter_state(), {"labels": ["待校对"]}, labels)
     assert preview.get_filter_state()["label"] == ["a"]
-    assert _tool_set_filters({"labels": ["missing-label"]}, execution).success
+    preview.apply_filter_state(updated_filter_state(preview.get_filter_state(), {"labels": ["missing-label"]}, labels))
     assert not preview.filtered_entries()

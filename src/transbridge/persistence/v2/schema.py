@@ -15,16 +15,14 @@ from transbridge.application.projects.source_registry import SourceRegistrySnaps
 
 from .ids import EntityKind, EntityRef, OpaqueId
 from .models import (
-    SCHEMA_VERSION as SCHEMA_VERSION,
+    SCHEMA_VERSION,
     PersistenceDto,
     ProjectDto,
     SchemaEnvelope,
     SchemaValidationError,
-    SessionDto,
     VariantDto,
 )
 from .schema_execution import local_schema_validator, schema_execution
-from .schema_versions import schema_version_for
 from .variant_validation import variant_validation_view
 
 _COMMON_PROPERTIES = {
@@ -232,51 +230,6 @@ _DATA_SCHEMAS: dict[EntityKind, dict[str, Any]] = {
         },
         "additionalProperties": True,
     },
-    EntityKind.SESSION: {
-        "type": "object",
-        "required": [
-            "name",
-            "messages",
-            "history",
-            "project_id",
-            "variant_id",
-            "owner",
-            "created_at",
-            "last_active_at",
-            "assistant_state",
-            "transcript_manifest",
-        ],
-        "properties": {
-            "name": {"type": "string", "minLength": 1},
-            "messages": {"type": "array", "items": {"type": "object"}},
-            "project_id": {"type": ["string", "null"]},
-            "variant_id": {"type": ["string", "null"]},
-            "history": {"type": "array", "items": {"type": "object"}},
-            "owner": {
-                "type": "object",
-                "required": ["owner_id", "entrypoint", "session_id"],
-                "properties": {
-                    key: {"type": "string", "minLength": 1} for key in ("owner_id", "entrypoint", "session_id")
-                },
-            },
-            "created_at": {"type": "string", "minLength": 1},
-            "last_active_at": {"type": "string", "minLength": 1},
-            "assistant_state": {
-                "type": "object",
-                "properties": {
-                    "requests": {
-                        "type": "array",
-                        "items": {
-                            "type": "object",
-                            "properties": {"dispatches": {"type": "array", "items": {"type": "object"}}},
-                        },
-                    }
-                },
-            },
-            "transcript_manifest": {"type": "object"},
-        },
-        "additionalProperties": True,
-    },
 }
 
 
@@ -287,7 +240,7 @@ def schema_for(kind: EntityKind) -> dict[str, Any]:
         "required": ["schema_version", "entity_type", "id", "revision", "data"],
         "properties": {
             **_COMMON_PROPERTIES,
-            "schema_version": {"const": schema_version_for(kind)},
+            "schema_version": {"const": SCHEMA_VERSION},
             "entity_type": {"const": kind.value},
             "data": _DATA_SCHEMAS[kind],
         },
@@ -318,8 +271,8 @@ def version_of(document: dict[str, Any]) -> int:
 
 
 def _object_items(validator, schema, instance, parent_schema):
-    # Histories are arrays of opaque JSON objects. For that exact schema,
-    # checking types needs no per-message validator allocation. Every richer
+    # Provenance arrays contain opaque JSON objects. For that exact schema,
+    # checking types needs no per-item validator allocation. Every richer
     # schema and every invalid value uses the standard validator and diagnostics.
     if schema == {"type": "object"} and isinstance(instance, list) and all(isinstance(item, dict) for item in instance):
         return
@@ -384,9 +337,7 @@ def validate_v2(document: dict[str, Any], ref: EntityRef) -> PersistenceDto:
     )
     if ref.kind is EntityKind.PROJECT:
         return ProjectDto(envelope)
-    if ref.kind is EntityKind.VARIANT:
-        return VariantDto(envelope)
-    return SessionDto(envelope)
+    return VariantDto(envelope)
 
 
 def serialize_document(document: dict[str, Any]) -> bytes:
@@ -473,32 +424,6 @@ def _validate_semantics(ref: EntityRef, data: dict[str, Any]) -> None:
                     pointer=f"/data/entries/{index}/entry_key/namespace",
                 )
         return
-
-    owner = data["owner"]
-    if owner["session_id"] != ref.identity.value or any(
-        owner.get(key) != data[key] for key in ("project_id", "variant_id")
-    ):
-        raise SchemaValidationError(
-            "SESSION_OWNER_MISMATCH", "Session scope does not match its saved owner.", pointer="/data/owner"
-        )
-    project_id = data["project_id"]
-    variant_id = data["variant_id"]
-    for key, value in (("project_id", project_id), ("variant_id", variant_id)):
-        if value is not None:
-            try:
-                OpaqueId(value)
-            except ValueError as exc:
-                raise SchemaValidationError(
-                    f"INVALID_{key.upper()}",
-                    str(exc),
-                    pointer=f"/data/{key}",
-                ) from exc
-    if variant_id is not None and project_id is None:
-        raise SchemaValidationError(
-            "BROKEN_SESSION_REFERENCE",
-            "A Session variant reference requires a Project reference.",
-            pointer="/data/variant_id",
-        )
 
 
 def _validate_paratranz_binding(data: dict[str, Any]) -> None:

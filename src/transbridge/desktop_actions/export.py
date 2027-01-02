@@ -3,8 +3,8 @@
 
 from dataclasses import dataclass
 from pathlib import Path
+from threading import RLock
 
-from transbridge.application.assistant_requests.models import RequestError
 from transbridge.application.contracts import DomainError, RequestContext
 from transbridge.application.io import FormatId
 from transbridge.application.io.json_export import (
@@ -19,18 +19,19 @@ from transbridge.application.io.write_back import publication_receipt
 from transbridge.application.mod_tasks.paths import absolute_path
 from transbridge.application.mod_tasks.types import Action, Result, TaskError
 from transbridge.application.security import diagnostic_exception_text
-from transbridge.smart_assistant.tools.file_undo_capture import authorize_file_outputs, capture_file_command
-from transbridge.smart_assistant.tools.text_encoding import effective_text_encodings
-from transbridge.smart_assistant.tools.write_back_preparation import (
+
+from .execution.file_output_access import authorize_file_outputs
+from .execution.text_encoding import effective_text_encodings
+from .execution.write_back_preparation import (
     capture_write_sources,
     prepare_write_back,
     project_plugin_sources,
     registered_plugin,
     write_preflight_service,
 )
-
 from .paths import file_request
 
+_PUBLICATION_LOCK = RLock()
 _PATH = {"type": "string", "minLength": 1}
 _OUTPUTS = {
     "source_keys": {
@@ -157,12 +158,16 @@ class _Publication:
             raise TaskError("WRITE_SOURCE_CHANGED", "来源或工程版本已变化，已停止后续导出。")
         self.run.check()
 
-    def publish(self, ctx, paths, workload):
+    def publish(self, paths, workload):
         self.run.check()
         if not self.active():
             raise TaskError("WRITE_SOURCE_CHANGED", "当前工程内容已变化，已停止后续导出。")
         self.run.progress("正在写出、回读校验并保存文件")
-        return capture_file_command(ctx, paths, lambda: workload(self))
+        # Competing windows may target the same output and backup files.
+        with _PUBLICATION_LOCK:
+            self.run.check()
+            authorize_file_outputs(self.ref, paths)
+            return workload(self)
 
 
 def _native(publication, ctx, params, sources, project):
@@ -170,21 +175,19 @@ def _native(publication, ctx, params, sources, project):
         params,
         ctx,
         sources=sources,
-        remember_plugins=params.get("remember_plugins", False),
-        check_path=absolute_path,
         project=project,
         before_remember=publication.check_reference,
     )
     if not prepared.capture_paths and not prepared.is_batch:
         blocked = prepared.blocked()
         raise TaskError(blocked[0][1], "；".join(f"{key}：{message}" for key, _code, message in blocked))
-    result = publication.publish(ctx, prepared.capture_paths, prepared.workload())
+    result = publication.publish(prepared.capture_paths, prepared.workload())
     return prepared.receipt(result)
 
 
 def _json(publication, ctx, params, sources):
     target = FormatId(params["target"])
-    encodings = effective_text_encodings(ctx, ctx.request_context)
+    encodings = effective_text_encodings(ctx.app_context, ctx.request_context)
     drafts = []
     for source in sources:
         publication.run.check()
@@ -208,13 +211,13 @@ def _json(publication, ctx, params, sources):
                 reference_path=source.reference_path,
             )
         )
-    paths = authorize_file_outputs(ctx, [draft.target_path for draft in drafts])
+    paths = authorize_file_outputs(publication.ref, [draft.target_path for draft in drafts])
     draft = JsonExportDraft(tuple(drafts), target, params.get("output_dir", ""), is_batch=len(drafts) > 1)
     checked = preflight_json_export(draft, write_preflight_service(ctx))
     if not checked.ready:
         blocked = [item for item in checked.checks if not item.passed and not item.warning]
         raise TaskError(blocked[0].code, "；".join(item.message for item in blocked))
-    result = publication.publish(ctx, paths, JsonExportWorkload(checked))
+    result = publication.publish(paths, JsonExportWorkload(checked))
     return publication_receipt(result, [source.key for source in sources], list(map(str, paths)))
 
 
@@ -232,8 +235,6 @@ def execute(run, action, params):
         if action == "export.write_back":
             return Result(_native(publication, ctx, params, sources, project))
         return Result(_json(publication, ctx, params, sources))
-    except RequestError as exc:
-        raise TaskError(exc.code, str(exc)) from exc
     except DomainError as exc:
         raise TaskError(exc.code, exc.message) from exc
     except (OSError, ValueError) as exc:

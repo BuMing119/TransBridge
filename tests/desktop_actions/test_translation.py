@@ -1,5 +1,6 @@
-"""Use two real plugin sources and a controllable local model substitute, without an assistant."""
+"""Use two real plugin sources and a controllable local model substitute."""
 
+from contextlib import closing
 from dataclasses import replace
 from threading import Event
 from types import SimpleNamespace
@@ -10,19 +11,37 @@ import pytest
 from tests.application.projects.test_categorized_upload import _snapshot, project as plugin_fixture
 from transbridge.ai_translator.translation_entry_outcomes import TranslationEntryOutcome
 from transbridge.ai_translator.translator import TranslationResult
+from transbridge.application.contracts import RequestContext
 from transbridge.application.mod_tasks.types import TaskError
+from transbridge.application.preflight.inputs import ORIGINAL_KNOWN
 from transbridge.application.sync.download_task_results import DownloadTaskResults
 from transbridge.application.translation.result_merge import ResultConflictPolicy, ResultEntryChange, ResultEntryState
 from transbridge.config.llm import LLMConfig
 from transbridge.config.task_results import TaskResultPreferences
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
-from transbridge.desktop_actions import translation
+from transbridge.desktop_actions import reports, translation
+from transbridge.desktop_actions.execution.task_manager import TaskManager
+from transbridge.desktop_actions.execution.task_runtime_bridge import task_metadata
+from transbridge.desktop_actions.execution.types import ExecutionContext
 from transbridge.persistence.task_store import TaskStore
-from transbridge.smart_assistant.tools.task_manager import TaskManager
-from transbridge.smart_assistant.tools.translation_task_results import load_task_result, result_view
-from transbridge.smart_assistant.tools.types import ExecutionContext
 
 project = plugin_fixture
+
+
+def test_direct_request_and_desktop_dispatch_keep_the_same_workbench_owner():
+    request = RequestContext("workbench", project_id="p", variant_id="v", session_id="window")
+    scope = task_metadata(request, {"entrypoint": "gui", "session_id": "other"})
+    assert (
+        scope
+        == task_metadata(ExecutionContext(request_context=request), {})
+        == {
+            "owner_id": "workbench",
+            "entrypoint": "workbench",
+            "project_id": "p",
+            "variant_id": "v",
+            "session_id": "window",
+        }
+    )
 
 
 class _Run:
@@ -33,7 +52,11 @@ class _Run:
         self.project_id = active.project_ref.identity.value
         self.variant_id = active.formal_variant_ref.identity.value
         self.request = replace(
-            request, owner_id="codex", session_id="window-one", project_id=self.project_id, variant_id=self.variant_id
+            request,
+            owner_id="workbench",
+            session_id="window-one",
+            project_id=self.project_id,
+            variant_id=self.variant_id,
         )
         self.entered, self.release, self.returned = Event(), Event(), Event()
         self.calls = []
@@ -111,8 +134,9 @@ class _Run:
     def call(self, operation, **params):
         self.call_generation = self.generation
         name = f"translation.{operation}"
-        Draft202012Validator(translation.ACTIONS[name].schema()).validate(params)
-        return translation.execute(self, name, params).data
+        actions = reports if name in reports.ACTIONS else translation
+        Draft202012Validator(actions.ACTIONS[name].schema()).validate(params)
+        return actions.execute(self, name, params).data
 
     def start(self):
         self.keys = (next(iter(self.app.collection)).identity,)
@@ -122,9 +146,8 @@ class _Run:
 
     def finish(self, task_id):
         self.release.set()
-        thread = TaskManager().get_handle(task_id)._thread
-        thread.join(5)
-        assert not thread.is_alive()
+        execution = TaskManager().get_handle(task_id)
+        assert execution.join(execution.ref.run_id, timeout=5)
         return self.call("status", task_id=task_id)
 
 
@@ -155,12 +178,13 @@ def test_pause_reconnect_and_resume_own_job_preserves_concurrent_manual_edit(des
     done = desktop.finish(task_id)
     assert done["status"] == "completed" and done["result"]["merge"]["kept_current_count"] == 1
     assert desktop.texts()[key] == "人工稿"
-    _, record, _ = load_task_result(desktop.execution(), result_id)
-    assert record["origin"] == record["entrypoint"] == record["owner_id"] == "codex"
+    store = desktop.app.task_store.recovery(owner_id="workbench", session_id=desktop.request.session_id)
+    record = store.load(result_id)
+    assert record["origin"] == record["entrypoint"] == record["owner_id"] == "workbench"
     assert record["session_id"] == desktop.request.session_id
     assert record["conflict_policy"] == "keep_current"
     assert desktop.calls[0][1] == desktop.request and desktop.calls[0][2]["config"].provider == "codex"
-    assert result_view(desktop.execution(), result_id)["merge_evidence"][0]["conflicts"]
+    assert desktop.call("merge_history", result_id=result_id, kind="conflicts")["total"] > 0
     desktop.call("merge", result_id=result_id)
     assert desktop.texts()[key] == "人工稿" and len(desktop.calls) == 1
     reviewed = desktop.lifecycle.active.variant.revision
@@ -221,11 +245,23 @@ def test_other_launch_and_variant_cannot_control_load_or_apply(desktop):
     assert desktop.finish(task_id)["status"] == "cancelled"
     for field in ("session_id", "variant_id", "project_id", "owner_id"):
         desktop.request = replace(original, **{field: "different"})
-        with pytest.raises(ValueError):
-            load_task_result(desktop.execution(), result_id)
+        with pytest.raises(TaskError):
+            desktop.call("results", result_id=result_id)
         with pytest.raises(TaskError):
             desktop.call("merge", result_id=result_id)
     assert set(desktop.texts().values()) == {""}
+
+
+def test_missing_original_is_rejected_before_task_or_model_start(desktop):
+    first = next(iter(desktop.app.collection))
+    missing = replace(first, metadata=(*first.metadata, (ORIGINAL_KNOWN, False)))
+    desktop.app.collection = desktop.app.active_slot.collection = TranslationEntryCollection([missing])
+    desktop.keys = (missing.identity,)
+    with pytest.raises(TaskError) as rejected:
+        desktop.call("start", scope="selection")
+    assert rejected.value.code == "SOURCE_INPUT_REQUIRED"
+    assert not desktop.calls
+    assert not TaskManager().list_active()
 
 
 def test_empty_selection_never_expands_to_all_rows(desktop):
@@ -247,7 +283,7 @@ def test_cancel_before_worker_admission_does_not_leave_phantom_preparing_record(
     started = desktop.call("start", scope="source")
     assert desktop.finish(started["task_id"])["status"] == "cancelled"
     assert not desktop.calls
-    assert result_view(desktop.execution())["results"] == []
+    assert desktop.call("history")["rows"] == []
 
 
 def test_terminal_observer_gets_saved_receipt_without_waiting_for_worker_to_exit(desktop):
@@ -255,13 +291,15 @@ def test_terminal_observer_gets_saved_receipt_without_waiting_for_worker_to_exit
     observed = []
     manager = TaskManager()
 
-    def observe(identifier):
-        state = manager.get_status(identifier)
-        if identifier == task_id and state["is_terminal"]:
+    def observe(event):
+        if event.snapshot.ref.job_id != task_id:
+            return
+        state = manager.get_status(task_id)
+        if state["is_terminal"]:
             observed.append(state["result"])
 
-    manager.on_updated(observe)
-    desktop.finish(task_id)
+    with closing(manager.runtime.subscribe(observe)):
+        desktop.finish(task_id)
     assert observed and observed[0]["merge"]["applied_count"] == 1
 
 

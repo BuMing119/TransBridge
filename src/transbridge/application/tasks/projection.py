@@ -1,11 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Read-only JobSnapshot projection for GUI, Agent and MCP entrypoints.
-
-The monitor widget, agent tools and MCP handlers all render the same public
-view produced from one immutable :class:`JobSnapshot`; no entrypoint may mutate
-job state directly.  Controls go through the runtime with an explicit actor
-scope, and buttons are enabled from a capability projection.
-"""
+"""Render immutable job snapshots and route scoped desktop controls through the runtime."""
 
 from __future__ import annotations
 
@@ -24,12 +18,7 @@ MONITOR_ACTIONS = frozenset({"pause", "resume", "cancel", "cleanup", "cleanup_co
 
 
 def job_snapshot_to_view(snapshot: JobSnapshot) -> dict[str, Any]:
-    """Canonical public projection consumed by GUI, Agent and MCP alike.
-
-    The legacy TaskMonitorWidget keys (task_id/status/progress/metadata/
-    created_at) are preserved so the existing card renderer keeps working
-    while the authoritative source becomes the immutable snapshot.
-    """
+    """Provide the shared task status contract for desktop actions."""
     capabilities = snapshot.specification.capabilities
     metadata = {
         "type": snapshot.specification.job_type,
@@ -77,7 +66,7 @@ def job_snapshot_to_view(snapshot: JobSnapshot) -> dict[str, Any]:
 
 
 def job_snapshot_to_public_dict(snapshot: JobSnapshot) -> dict[str, Any]:
-    """JSON-safe schema used by Agent tools and MCP responses (same projection)."""
+    """Return the public job status in JSON-safe form."""
     return job_snapshot_to_view(snapshot)
 
 
@@ -107,11 +96,6 @@ class RuntimeTaskProjection:
 
     def __init__(self, runtime: TaskRuntime) -> None:
         self._runtime = runtime
-        self._request_control = None
-
-    def set_request_control(self, callback) -> None:
-        """Bind the application request admission boundary for monitor controls."""
-        self._request_control = callback
 
     def list(self, actor: OwnerRef) -> tuple[JobSnapshot, ...]:
         return self._runtime.list(actor)
@@ -130,9 +114,7 @@ class RuntimeTaskProjection:
             return ControlActionResult(None, action, False, "unknown_action", "unsupported monitor action")
         try:
             revision = {} if expected_revision is None else {"expected_revision": expected_revision}
-            if self._request_control is not None and action in {"pause", "resume", "cancel"}:
-                snapshot = self._request_control(ref, actor, action, **revision)
-            elif action == "pause":
+            if action == "pause":
                 snapshot = self._runtime.pause(ref, actor, **revision)
             elif action == "resume":
                 snapshot = self._runtime.resume(ref, actor, **revision)

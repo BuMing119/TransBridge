@@ -11,7 +11,7 @@ import pytest
 
 from tests.contracts.io.test_open_translation_file import FORMATS, source_file
 from tests.plugin_fixtures import write_plugin
-from tests.smart_assistant.tools import test_source_import_authority as source_fixtures
+from tests.ui.fixtures import source_project as source_fixtures
 from transbridge.application.io.open_file_options import OpenFileOptions
 from transbridge.application.projects import ProjectSourceRequest
 from transbridge.config.text_encoding import TextEncodings

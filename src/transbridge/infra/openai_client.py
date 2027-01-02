@@ -3,10 +3,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
 import logging
 import threading
-from typing import TYPE_CHECKING
 
 from transbridge.application.security.diagnostic_logging import client_diagnostic_redactor, credential_diagnostics
 from transbridge.infra.llm_call_log import log_provider, observe_text, send_request
@@ -18,21 +16,15 @@ from transbridge.infra.llm_structured_outputs import (
     extract_structured_output_directive,
     raise_if_structured_output_unsupported,
 )
-from transbridge.infra.openai_responses_structured import (
-    build_structured_response_kwargs,
-    consume_structured_response_stream,
-    validate_structured_response,
-)
-
-if TYPE_CHECKING:
-    from transbridge.infra.llm_tool_calling import LlmToolDefinition, LlmTurn
-    from transbridge.infra.llm_usage import SendPermit
-
 from transbridge.infra.llm_transport import (
     DEFAULT_MAX_RETRIES,
     LLMClient,
     create_http_client,
-    reject_structured_output_tool_request,
+)
+from transbridge.infra.openai_responses_structured import (
+    build_structured_response_kwargs,
+    consume_structured_response_stream,
+    validate_structured_response,
 )
 
 logger = logging.getLogger("transbridge.infra.llm_client")
@@ -180,32 +172,6 @@ class OpenAICompatibleClient(OpenAIReasoningProtocolMixin, LLMClient):
 
     def chat_stream(self, messages: list[dict], max_tokens: int, chunk_callback) -> str:
         return self._chat_stream(messages, max_tokens, chunk_callback, reasoning_patch=None)
-
-    def chat_stream_with_tools(
-        self,
-        messages: list[dict],
-        max_tokens: int,
-        tools: Sequence[LlmToolDefinition],
-        chunk_callback: Callable[[str], None],
-        *,
-        usage_callback=None,
-        purpose: str = "execution",
-        send_permit: SendPermit | None = None,
-    ) -> LlmTurn:
-        from transbridge.infra.openai_tool_calling import chat_stream_with_tools
-
-        max_tokens = resolve_output_tokens("openai_compatible", max_tokens)
-        reject_structured_output_tool_request(messages)
-        return chat_stream_with_tools(
-            self,
-            messages,
-            max_tokens,
-            tools,
-            chunk_callback,
-            usage_callback=usage_callback,
-            purpose=purpose,
-            send_permit=send_permit,
-        )
 
     @credential_diagnostics
     @log_provider("openai")

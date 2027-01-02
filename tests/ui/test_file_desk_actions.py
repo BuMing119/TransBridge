@@ -6,11 +6,9 @@ from PyQt6.QtWidgets import QApplication, QDialog, QWidget
 import pytest
 
 from tests.plugin_fixtures import write_plugin
-from tests.smart_assistant.tools import test_source_import_authority as source_fixtures
+from tests.ui.fixtures import source_project as source_fixtures
 from transbridge.application.io.identity import SourceNamespace
 from transbridge.paratranz.project_upload import upload_namespaces
-from transbridge.smart_assistant.tools.tool_parser import _tool_parse_esp
-from transbridge.smart_assistant.tools.types import ExecutionContext
 from transbridge.ui.shell.file_desk_actions import FileDeskActions
 from transbridge.ui.workbench.translation_import_dialog import TranslationImportDialog
 
@@ -21,7 +19,7 @@ project = source_fixtures.project
 def test_plain_plugin_export_continues_only_after_reference_commits(project, monkeypatch, matched):
     source = write_plugin(project.root / "sample.esp", [(0x800, "TestNpc", "Hello")])
     donor = write_plugin(project.root / "translated.esp", [(0x800 if matched else 0x812, "TestNpc", "你好")])
-    parsed = _tool_parse_esp({"path": str(source)}, ExecutionContext(app_context=project.ctx))
+    parsed = source_fixtures.load_plugin(project, source)
     assert parsed.success, parsed.message
     opened, messages = [], []
     host = QWidget()

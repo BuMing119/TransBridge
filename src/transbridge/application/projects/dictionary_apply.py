@@ -78,7 +78,7 @@ def dictionary_library(
     encodings: TextEncodings | None = None,
     variant_identity: tuple[str, str] | None | EllipsisType = ...,
 ) -> DictionaryLibrary:
-    """Use the Project text settings shared by desktop, source import and assistant commands."""
+    """Use the Project text settings shared by desktop, source import and SDK actions."""
     encodings = encodings or context_text_encodings(source)
     game = getattr(source, "game_profile", None) or "skyrimse"
     if variant_identity is ...:

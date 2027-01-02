@@ -51,6 +51,9 @@ def test_help_catalog_covers_all_sections_and_has_valid_cross_links() -> None:
 
     assert DEFAULT_CONTEXT_HELP.search("ESP")[0].topic_id == "plugin"
     assert DEFAULT_CONTEXT_HELP.search("快照")[0].topic_id == "restore-point"
+    assert not DEFAULT_CONTEXT_HELP.search("智能助手")
+    assert not DEFAULT_CONTEXT_HELP.search("Ctrl+Shift+I")
+    assert "智能助手" not in about_info.CAPABILITY_SUMMARY
     codex = DEFAULT_CONTEXT_HELP.search("Codex")[0]
     assert codex.topic_id == "open-in-codex" and "开始页" in codex.entry_hint and "AI 翻译" in codex.entry_hint
     assert any(topic.topic_id == "project-terminology" for topic in DEFAULT_CONTEXT_HELP.search("异译"))
@@ -293,8 +296,8 @@ def test_log_folder_opens_only_the_local_root_and_never_overwrites_a_guide(tmp_p
         QTest.keyClick(help_menu, Qt.Key.Key_Return)
         guide = log_root / "日志说明.txt"
         text = guide.read_text(encoding="utf-8")
-        assert "日志可能包含翻译内容、对话记录和本地文件路径。分享前请确认其中没有不希望公开的信息。" in text
-        assert all(word in text for word in ("assistant", "project", "translation", "export", "14 天", "5 GiB"))
+        assert "日志可能包含翻译内容、模型调用和本地文件路径。分享前请确认其中没有不希望公开的信息。" in text
+        assert all(word in text for word in ("application", "project", "translation", "export", "14 天", "5 GiB"))
         guide.write_text("mine")
         action.trigger()
         assert guide.read_text() == "mine" and len(calls) == 2

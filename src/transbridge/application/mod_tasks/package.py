@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Offline packaging of explicitly selected files for the assistant and Codex."""
+"""Offline packaging of explicitly selected files for the workbench."""
 
 from dataclasses import dataclass
 from pathlib import Path

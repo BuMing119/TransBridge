@@ -39,12 +39,7 @@ class VariantDto:
     envelope: SchemaEnvelope
 
 
-@dataclass(frozen=True, slots=True)
-class SessionDto:
-    envelope: SchemaEnvelope
-
-
-PersistenceDto = ProjectDto | VariantDto | SessionDto
+PersistenceDto = ProjectDto | VariantDto
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,7 +153,6 @@ __all__ = [
     "SCHEMA_VERSION",
     "SchemaEnvelope",
     "SchemaValidationError",
-    "SessionDto",
     "UnsupportedSchemaResult",
     "VariantDto",
 ]
