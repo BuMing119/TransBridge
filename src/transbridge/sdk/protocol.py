@@ -48,7 +48,7 @@ _RESPONSE_KEYS = {"version", "request_id"}
 
 
 class WorkbenchError(Exception):
-    """Public failure. Use a user-facing message, never raw request data or tracebacks."""
+    """Public failure with a stable code and optional correlation IDs."""
 
     def __init__(self, code: str, message: str = "", *, retryable: bool = False, next_step: str = ""):
         self.code = code
@@ -56,6 +56,7 @@ class WorkbenchError(Exception):
         self.retryable = retryable
         self.next_step = next_step
         self.request_id = ""
+        self.operation_id: str | None = None
         super().__init__(f"{code}: {message}" if message else code)
 
 
@@ -75,7 +76,7 @@ def _finite(text: str) -> float:
 
 def _check_size(data: bytes) -> None:
     if len(data) > MAX_FRAME:
-        raise WorkbenchError("FRAME_TOO_LARGE", "消息超过 1 MiB。", next_step="请缩小范围、减少字段或分批读取。")
+        raise WorkbenchError("FRAME_TOO_LARGE", "消息超过 1 MiB。")
 
 
 def _load(data: bytes) -> dict:
@@ -111,7 +112,7 @@ def _version(version: object, *, negotiate: bool = False) -> None:
         or version[0] != VERSION[0]
         or (not negotiate and version[1] > VERSION[1])
     ):
-        raise WorkbenchError("VERSION_MISMATCH", "工作台协议版本不兼容。", next_step="请使用工作台提供的 SDK。")
+        raise WorkbenchError("VERSION_MISMATCH", "工作台协议版本不兼容。")
 
 
 def validate_changes(changes: list) -> None:
@@ -124,7 +125,7 @@ def _check_request(obj: dict) -> None:
     method = obj.get("method")
     _version(obj.get("version"), negotiate=method == "hello")
     if type(method) is not str or method not in METHODS:
-        raise WorkbenchError("UNKNOWN_METHOD", "工作台未提供此操作。", next_step="请先检查 app.info。")
+        raise WorkbenchError("UNKNOWN_METHOD", "工作台未提供此操作。")
     keys = _REQUEST_KEYS
     if method in EFFECT_METHODS:
         keys = keys | {"operation_id"}
@@ -135,7 +136,7 @@ def _check_request(obj: dict) -> None:
     if type(obj["timeout_ms"]) is not int or not 1 <= obj["timeout_ms"] <= MAX_TIMEOUT_MS:
         raise WorkbenchError("INVALID_REQUEST", "请求时限必须是 1 到 30000 毫秒之间的整数。")
     if not PARAMETERS[method](obj["params"]):
-        raise WorkbenchError("INVALID_PARAMS", "操作参数不符合协议。", next_step="请核对字段、类型及数量限制。")
+        raise WorkbenchError("INVALID_PARAMS", "操作参数的字段、类型或数量不符合协议。")
 
 
 def encode_request(
@@ -208,7 +209,7 @@ def decode_response(data: bytes, *, request_id: str) -> dict:
     response = _load(data)
     _version(response.get("version"))
     if not is_id(request_id) or response.get("request_id") != request_id:
-        raise WorkbenchError("INVALID_RESPONSE", "响应与请求不匹配。", next_step="请重新连接并核对操作状态。")
+        raise WorkbenchError("INVALID_RESPONSE", "响应与请求不匹配，操作结果未知。")
     if response.keys() == _RESPONSE_KEYS | {"result"} and type(response["result"]) is dict:
         return response["result"]
     if response.keys() == _RESPONSE_KEYS | {"error"}:

@@ -1,17 +1,21 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Keep a single Codex session bound to the source open in this window."""
+"""One live workbench view with independently revocable script sessions."""
 
 from concurrent.futures import ThreadPoolExecutor
 
 from PyQt6.QtCore import QObject, Qt, pyqtSignal
 
-from transbridge.application.workbench_api import Grant, WorkbenchSession
+from transbridge.application.workbench_api import Grant
 from transbridge.sdk.protocol import WorkbenchError
-from transbridge.ui.project_rows import ProjectRowsCollection
+from transbridge.sdk.window_readiness import WindowIssue
 from transbridge.ui.workbench.external_control import Navigation, ResultView, StateReader, WindowPort
-from transbridge.ui.workbench.external_control.edit_flow import EditFlow
 
+from .workbench_connection import WorkbenchConnection
 from .workbench_dispatch import GuiDispatch
+
+_MAX_AUTO_SESSIONS = 32
+# A parked grant still owns its operation history. Bound retained state as well as live pipe workers.
+_MAX_RETAINED = 128
 
 
 class _Status(QObject):
@@ -37,6 +41,7 @@ class WorkbenchBridge(QObject):
         self._navigation = Navigation(ctx, step2, self._state)
         self._results = ResultView(ctx, step2, self._state, self._navigation)
         self._dispatch = GuiDispatch(self)
+        self._save_failed = save_failed
         self._factory = transport_factory
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="workbench-listener")
         self._changes = _Status()
@@ -44,14 +49,31 @@ class WorkbenchBridge(QObject):
         self._closed = False
         self._status = "未连接"
         self._last_disconnected = None
-        self._session = None
-        self._transport = None
-        self._detach = None
-        self._edits = EditFlow(ctx, self._state, parent, save_failed=save_failed)
+        self._button = None
+        self._connections = {}
+        self._discovery = None
+
+    def enable_discovery(self):
+        """Install the production window endpoint. The workspace must be initialized to use it."""
+        if self._closed or self._discovery is not None or self._factory is not None:
+            return
+        from .codex_launch import refresh_initialized_workspace
+        from .workbench_discovery import WindowDiscovery
+
+        self._worker.submit(refresh_initialized_workspace)
+        self._discovery = WindowDiscovery(
+            self._state,
+            self._dispatch,
+            self._worker,
+            open_session=self._open_auto,
+            retire=self._retire,
+            control=self._control,
+        )
 
     @property
     def active(self):
-        return self._session is not None
+        """The launcher follows only the handoff initiated from its own button."""
+        return self._button is not None
 
     @property
     def status(self):
@@ -62,30 +84,64 @@ class WorkbenchBridge(QObject):
         self.status_changed.emit(self.status)
 
     def _receive_status(self, identifier, status):
-        if not self.active:
-            if not self._closed and identifier == self._last_disconnected and status.startswith("已撤权"):
-                self._set_status(status)
-            return
-        if self._session.grant.id != identifier:
-            return
+        is_button = identifier == self._button
         if status.startswith("连接失败"):
-            self.disconnect()
-        self._set_status(status)
+            self._retire(identifier)
+        if is_button or (not self.active and identifier == self._last_disconnected and status.startswith("已撤权")):
+            self._set_status(status)
 
     def describe(self):
         return self._state.describe()
 
-    def start(self):
-        if self._closed:
-            raise WorkbenchError("UNAVAILABLE", "工作台已关闭，请重新打开工程。")
+    def _check_ready(self):
+        if self._closed or getattr(self.parent(), "close_pending", False):
+            raise WorkbenchError("UNAVAILABLE", "工作台正在关闭。")
         if error := self.describe()["error"]:
-            raise WorkbenchError("UNAVAILABLE", error)
+            pending = error in (WindowIssue.PROJECT_LOADING, WindowIssue.VIEW_PENDING)
+            raise WorkbenchError("UNAVAILABLE", error, retryable=pending)
+
+    def start(self):
+        self._check_ready()
         self.disconnect()
-        grant = Grant(
-            self._state.binding(),
-            self._state.freeze_selection(),
-            result_view=isinstance(self._ctx.collection, ProjectRowsCollection),
-        )
+        grant, _ = self._open(button=True)
+        self._set_status("正在准备连接" if self._factory is None else "等待连接")
+        return grant.id
+
+    def _reserve_listener(self, *, new):
+        sessions = []
+        for identifier, connection in tuple(self._connections.items()):
+            if connection.slot is None:
+                continue
+            if connection.slot.retire():
+                self._retire(identifier)
+            else:
+                sessions.append(connection)
+        if new and len(sessions) >= _MAX_RETAINED:
+            raise WorkbenchError("LIMIT_EXCEEDED", "当前窗口保留的会话记录已达到上限。")
+        live = [connection for connection in sessions if not connection.slot.parked]
+        if len(live) >= _MAX_AUTO_SESSIONS and not any(connection.park(self._worker) for connection in live):
+            raise WorkbenchError("LIMIT_EXCEEDED", "当前窗口的连接均在使用中。", retryable=True)
+
+    def _open_auto(self):
+        self._check_ready()
+        self._reserve_listener(new=True)
+        return self._open(button=False)
+
+    def _control(self, action, identifier):
+        connection = self._connections.get(identifier)
+        if connection is None or connection.slot is None:
+            raise WorkbenchError("BINDING_EXPIRED", "会话不存在或已失效。")
+        if action == "abandon":
+            if not connection.slot.retire(failed=True):
+                raise WorkbenchError("BUSY", "会话已在使用。")
+            self._retire(identifier)
+            return None
+        if connection.slot.parked:
+            self._reserve_listener(new=False)
+        return connection.wake(self._worker)
+
+    def _open(self, *, button):
+        grant = Grant(self._state.binding(), self._state.freeze_selection(), window_bound=True)
         port = WindowPort(
             grant,
             ctx=self._ctx,
@@ -99,44 +155,42 @@ class WorkbenchBridge(QObject):
         def notify(status):
             changes.changed.emit(grant.id, status)
 
-        self._session = WorkbenchSession(grant, port, self._edits, notify, tasks=getattr(self._ctx, "mod_tasks", None))
-        self._detach = self._state.observe(self.disconnect)
-        if self._factory is None:
-            from transbridge.infra.workbench_ipc.listener import Listener
+        connection = WorkbenchConnection(
+            port,
+            self.parent(),
+            save_failed=self._save_failed,
+            notify=notify,
+            revoke=lambda: self._retire(grant.id),
+            window_id=None if button else self._discovery.id,
+        )
+        self._connections[grant.id] = connection
+        if button:
+            self._button = grant.id
+        try:
+            return grant, connection.start(self._worker, self._factory)
+        except Exception:
+            self._retire(grant.id)
+            raise
 
-            self._transport = Listener(self._session, notify)
-            self._worker.submit(self._transport.start)
-            self._set_status("正在准备连接")
-        else:
-            session = self._session
-            self._transport = self._factory(grant.id, session.handle, session.connected, session.disconnected)
-            self._transport.start()
-            self._set_status("等待连接")
-        return grant.id
+    def _retire(self, identifier):
+        if (connection := self._connections.pop(identifier, None)) is None:
+            return
+        connection.close(self._worker, synchronous=self._factory is not None)
+        if self._button == identifier:
+            self._button = None
+            self._last_disconnected = identifier
+            self._set_status("已断开")
 
     def disconnect(self):
-        if not self.active:
-            return
-        session, self._session = self._session, None
-        self._last_disconnected = session.grant.id
-        session.close()
-        self._detach()
-        self._detach = None
-        self._results.disown()
-        self._edits.revoke(session.grant.id)
-        if (tasks := getattr(self._ctx, "mod_tasks", None)) is not None:
-            tasks.revoke(session.grant.id)
-        if self._factory is None:
-            self._worker.submit(self._transport.close)
-        else:
-            self._transport.close()
-        self._transport = None
-        self._set_status("已断开")
+        if self.active:
+            self._retire(self._button)
 
     def close(self):
         if self._closed:
             return
         self._closed = True
-        self.disconnect()
-        self._edits.close()
+        if self._discovery is not None:
+            self._discovery.close()
+        for identifier in tuple(self._connections):
+            self._retire(identifier)
         self._worker.shutdown(wait=False)

@@ -45,7 +45,7 @@ def build_proposals(before: Mapping[str, EntrySnapshot], changes: Sequence[dict]
         ref = change["ref"]
         row = before.get(ref)
         if row is None:
-            raise WorkbenchError("SCOPE_DENIED", "请使用 for_edit=True 重新读取要修改的词条。")
+            raise WorkbenchError("SCOPE_DENIED", "词条不在本次可编辑的读取范围内。")
         if row.entry_key in seen:
             raise WorkbenchError("DUPLICATE_TARGET", "同一批次不能重复修改同一词条。")
         seen.add(row.entry_key)

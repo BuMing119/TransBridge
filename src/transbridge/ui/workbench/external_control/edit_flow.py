@@ -31,15 +31,18 @@ class EditFlow(QObject):
         self._worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="workbench-edits")
         self._closed = False
         self._grant: tuple[str, WindowBinding] | None = None
+        self._last_source_grant = None
 
     def _bind(self, grant_id):
         binding = self._state.binding()
-        if self._closed or not binding.available:
-            raise WorkbenchError("BINDING_EXPIRED", "请在原工程、翻译版本及来源中核对操作。")
+        if self._closed:
+            raise WorkbenchError("BINDING_EXPIRED", "工作台已关闭。")
+        if not binding.available:
+            raise WorkbenchError("UNAVAILABLE", "当前工程视图不可用。")
         if self._grant is None:
             self._grant = (grant_id, binding)
         elif self._grant != (grant_id, binding):
-            raise WorkbenchError("BINDING_EXPIRED", "请在原工作台重新连接。")
+            raise WorkbenchError("TARGET_CHANGED", "当前工作台目标与操作目标不一致。")
         return self._grant
 
     def apply(self, grant_id, operation_id, before, params, check, *, request_check=None):
@@ -65,8 +68,11 @@ class EditFlow(QObject):
 
         def guard():
             # Also runs under the project lifecycle lock. Never read Qt or storage here.
-            if self._closed or self._grant is not grant:
+            if self._closed:
                 raise WorkbenchError("BINDING_EXPIRED", "工作台连接已失效。")
+            if self._grant is not grant:
+                check()
+                raise WorkbenchError("TARGET_CHANGED", "工作台目标已变化。")
             validate()
 
         try:
@@ -84,7 +90,7 @@ class EditFlow(QObject):
         def on_ui(callback):
             def guarded():
                 if self._state.binding() != binding:
-                    raise WorkbenchError("BINDING_EXPIRED", "工程、版本或来源已切换，请重新核对。")
+                    raise WorkbenchError("TARGET_CHANGED", "工程、翻译版本或来源已切换。")
                 return callback()
 
             return self._dispatch.call(guarded, check)
@@ -115,7 +121,11 @@ class EditFlow(QObject):
         ):
             raise WorkbenchError("OPERATION_NOT_FOUND", "本次连接下找不到目标操作。")
         if method == "history.cancel":
-            raise WorkbenchError("OPERATION_CONFLICT", "译文修改无法取消，已生效的修改可用 history.undo 撤销。")
+            raise WorkbenchError("OPERATION_CONFLICT", "译文修改不支持取消。")
+        if "start_request_id" in params and record.status == "committing":
+            # A staged command without a recorded receipt has no undo evidence.
+            # A read-only recovery must not turn it into a confirmed success.
+            raise WorkbenchError("RECEIPT_PENDING", "提交回执尚未登记。")
         record = reconcile(self._store, self._commands, record, save_failed=on_ui(self._save_failed))
         if not replay and method == "history.undo":
             return undo(self._store, commit, record, grant_id=grant_id, operation_id=operation_id, check=check)
@@ -129,10 +139,17 @@ class EditFlow(QObject):
             _logger.error("Could not record workbench disconnection (%s)", type(exc).__name__)
 
     def revoke(self, grant_id):
-        if self._grant is None or self._grant[0] != grant_id:
+        if self._last_source_grant != grant_id and (self._grant is None or self._grant[0] != grant_id):
             return
+        self._last_source_grant = None
         self._grant = None
         self._worker.submit(self._record_revocation, grant_id)
+
+    def release_source(self, grant_id):
+        """Invalidate in-flight commits. Keep source-qualified receipts until the launch ends."""
+        if self._grant is not None and self._grant[0] == grant_id:
+            self._last_source_grant = grant_id
+            self._grant = None
 
     def close(self):
         if self._closed:
@@ -140,4 +157,6 @@ class EditFlow(QObject):
         self._closed = True
         if self._grant is not None:
             self.revoke(self._grant[0])
+        elif self._last_source_grant is not None:
+            self.revoke(self._last_source_grant)
         self._worker.shutdown(wait=False)

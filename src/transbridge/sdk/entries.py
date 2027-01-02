@@ -43,7 +43,7 @@ class Scan(Iterator[Record]):
 
     def __next__(self) -> Record:
         if self._failed:
-            raise WorkbenchError("READ_STALE", "上次分页读取未完成，请丢弃该轮结果并重新扫描。")
+            raise WorkbenchError("READ_STALE", "本轮分页读取未完成，结果已失效。")
         while not self._closed:
             if (row := next(self._rows, None)) is not None:
                 return row

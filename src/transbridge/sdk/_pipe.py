@@ -108,8 +108,10 @@ class PipeFrames:
         self.wait(operation)
         return operation.getbuffer()
 
-    def authenticate(self, secret: bytes, *, server: bool) -> None:
+    def authenticate(self, secret: bytes, *, server: bool, deadline: float | None = None) -> None:
         self.deadline = monotonic() + AUTH_TIMEOUT
+        if deadline is not None:
+            self.deadline = min(self.deadline, deadline)
         try:
             if server:
                 deliver_challenge(self, secret)
@@ -146,8 +148,9 @@ class PipeClient:
             self._frames.close()
 
 
-def _open(name: str) -> int:
-    deadline = monotonic() + 2.0
+def _open(name: str, deadline: float | None = None) -> int:
+    limit = monotonic() + 2.0
+    deadline = limit if deadline is None else min(limit, deadline)
     # SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS prevents server impersonation.
     flags = _winapi.FILE_FLAG_OVERLAPPED | 0x00100000
     while True:
@@ -162,12 +165,12 @@ def _open(name: str) -> int:
             _winapi.WaitNamedPipe(name, remaining)
 
 
-def connect_pipe(launch_id: str, secret: bytes) -> PipeClient:
+def connect_pipe(launch_id: str, secret: bytes, *, deadline: float | None = None) -> PipeClient:
     validate_secret(secret)
     name = pipe_name(launch_id)
     if os.name != "nt":
         raise OSError("Windows named pipes required")
-    handle = _open(name)
+    handle = _open(name, deadline)
     try:
         _winapi.SetNamedPipeHandleState(handle, _winapi.PIPE_READMODE_MESSAGE, None, None)
         frames = PipeFrames(handle)
@@ -175,7 +178,7 @@ def connect_pipe(launch_id: str, secret: bytes) -> PipeClient:
         _winapi.CloseHandle(handle)
         raise
     try:
-        frames.authenticate(secret, server=False)
+        frames.authenticate(secret, server=False, deadline=deadline)
         return PipeClient(frames)
     except BaseException:
         frames.close()

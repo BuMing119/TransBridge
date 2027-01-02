@@ -26,9 +26,9 @@ class Inspection:
         for edit in edits:
             key = edit.before.entry_key
             if key in self.editing:
-                raise WorkbenchError("ENTRY_EDITING", "请先处理正在编辑的词条，再重新核对整批修改。")
+                raise WorkbenchError("ENTRY_EDITING", "目标词条正在编辑或有待恢复的草稿。")
             if key in self.conflicts or self.current.get(key) != edit.before:
-                raise WorkbenchError("ENTRY_CONFLICT", "词条已变化或移除，请重新核对整批修改。")
+                raise WorkbenchError("ENTRY_CONFLICT", "词条已变化或移除。")
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,7 +55,7 @@ def edit_keys(edits: tuple[EntryEdit, ...]) -> tuple[EntryKey, ...]:
         raise WorkbenchError("DUPLICATE_TARGET", "同一批次不能重复修改同一词条。")
     for edit in edits:
         if not edit.changed or not isinstance(edit.translation, str):
-            raise WorkbenchError("INVALID_EDIT", "请只提交有实际差异的译文或阶段。")
+            raise WorkbenchError("INVALID_EDIT", "修改缺少有效的译文或阶段差异。")
         try:
             validate_stage(edit.stage)
         except ValueError as exc:
@@ -78,7 +78,7 @@ def commit_edits(
     """
     states = changed_entry_states(edits)
     if not operation_id or len(states) != len(edits) or not states:
-        raise WorkbenchError("INVALID_EDIT", "修改内容不完整，请重新核对。")
+        raise WorkbenchError("INVALID_EDIT", "修改内容不完整。")
     denied = None
     published = False
     receipt = None
@@ -123,7 +123,7 @@ def commit_edits(
         )
     except Exception as exc:
         if not published:
-            raise WorkbenchError("COMMIT_UNKNOWN", "未收到工程回执，请在原工程核对操作记录，勿重新提交。") from exc
+            raise WorkbenchError("COMMIT_UNKNOWN", "未收到工程回执，提交结果未知。") from exc
         _logger.warning("External edit published but its reply failed (%s)", type(exc).__name__)
     if published:
         if receipt is None or not receipt.is_success or receipt.value is None:
@@ -133,5 +133,5 @@ def commit_edits(
     if denied is not None:
         raise denied
     if any(d.category is ErrorCategory.CONFLICT for d in result.diagnostics):
-        raise WorkbenchError("ENTRY_CONFLICT", "工程版本或词条已变化，请重新核对整批修改。")
-    raise WorkbenchError("COMMIT_UNKNOWN", "无法确认本批修改，请在原工程核对操作记录，勿重新提交。")
+        raise WorkbenchError("ENTRY_CONFLICT", "工程版本或词条已变化。")
+    raise WorkbenchError("COMMIT_UNKNOWN", "无法确认本批修改的提交结果。")

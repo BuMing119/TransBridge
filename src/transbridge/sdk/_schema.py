@@ -10,7 +10,19 @@ MAX_CHANGES = 200
 MAX_TIMEOUT_MS = 30_000
 MAX_TASK_BYTES = 256 * 1024
 MAX_TASK_DEPTH = 12
-ENTRY_FIELDS = frozenset({"original", "translation", "stage", "editing", "id", "key", "context", "revision", "labels"})
+ENTRY_FIELDS = frozenset({
+    "original",
+    "original_known",
+    "translation",
+    "stage",
+    "editing",
+    "id",
+    "key",
+    "identity",
+    "context",
+    "revision",
+    "labels",
+})
 
 type Check = Callable[[object], bool]
 
@@ -117,9 +129,9 @@ _queries = {
     "terminology.lookup": _shape({"term": _text}),
     "dialogue.context": _shape({"ref": is_id}),
     "events.changes_since": _shape({"cursor": _index, "timeout_ms": lambda n: _index(n) and n <= MAX_TIMEOUT_MS}),
-    "history.status": _shape({"id": is_id}),
+    "history.status": _shape({"id": is_id}, {"start_request_id": is_id}),
     "tasks.actions": _shape({}),
-    "tasks.status": _shape({"id": is_id}),
+    "tasks.status": _shape({"id": is_id}, {"start_request_id": is_id}),
 }
 
 _effects = {
@@ -153,7 +165,7 @@ _effects = {
     }),
     "history.cancel": _shape({"id": is_id}),
     "history.undo": _shape({"id": is_id}),
-    "tasks.start": _shape({"action": _action, "params": _task_params}),
+    "tasks.start": _shape({"action": _action, "params": _task_params}, {"expected_target": is_id}),
     "tasks.cancel": _shape({"id": is_id}),
 }
 PARAMETERS = _queries | _effects

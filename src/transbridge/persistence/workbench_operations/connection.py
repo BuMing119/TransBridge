@@ -64,10 +64,10 @@ def transaction(
                 db.execute(f"PRAGMA application_id={_APPLICATION_ID}")
                 db.execute("PRAGMA user_version=1")
             elif (application_id, version) != (_APPLICATION_ID, 1):
-                raise WorkbenchError("OPERATION_STORAGE", "操作记录格式不兼容，请核对本机数据目录和应用版本。")
+                raise WorkbenchError("OPERATION_STORAGE", "操作记录格式不兼容。")
             yield db
             # A large entry can take the request over budget even after acquiring the lock.
             if check is not None:
                 check()
     except (sqlite3.Error, OSError, TypeError, ValueError, KeyError) as exc:
-        raise WorkbenchError("OPERATION_STORAGE", "无法读写本机操作记录，请检查数据目录或核对记录完整性。") from exc
+        raise WorkbenchError("OPERATION_STORAGE", "无法读写本机操作记录。") from exc

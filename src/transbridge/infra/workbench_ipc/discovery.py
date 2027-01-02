@@ -6,7 +6,7 @@ from ctypes import wintypes
 from pathlib import Path
 
 from transbridge.sdk import _credentials, _discovery
-from transbridge.sdk._pipe import validate_secret
+from transbridge.sdk._pipe import validate_launch_id, validate_secret
 from transbridge.sdk._pipe_security import SecurityAttributes, current_user_sid, security_attributes
 
 
@@ -43,23 +43,35 @@ def _store(launch_id: str, secret: bytes) -> None:
         raise ctypes.WinError(ctypes.get_last_error())
 
 
-def publish(launch_id: str, secret: bytes) -> None:
+def publish(launch_id: str, secret: bytes, *, window: bool = False, owner: str | None = None) -> None:
     """Reserve this launch exclusively. A failed publication leaves no usable record."""
     validate_secret(secret)
-    path = _discovery.record_path(launch_id)
+    if owner is not None:
+        validate_launch_id(owner)
+    path = _discovery.record_path(launch_id, window=window)
     data = _discovery.record(launch_id)
     _create_private_directory(path.parent)
+    pending = path.with_suffix(".pending")
     try:
-        with path.open("xb") as stream:
+        if owner is not None:
+            # Keep the wake route beside this launch, out of the shared workspace.
+            with path.with_name("window").open("xb") as stream:
+                stream.write(owner.encode("ascii"))
+        # Discovery can run concurrently with startup. Never advertise a partial JSON frame.
+        with pending.open("xb") as stream:
             stream.write(data)
+        pending.rename(path)
         _store(launch_id, secret)
     except BaseException:
+        if owner is not None:
+            path.with_name("window").unlink(missing_ok=True)
+        pending.unlink(missing_ok=True)
         path.unlink(missing_ok=True)
         path.parent.rmdir()
         raise
 
 
-def revoke(launch_id: str) -> None:
+def revoke(launch_id: str, *, window: bool = False) -> None:
     """Retire the credential even if the discovery file has already disappeared."""
     name = _credentials.target(launch_id)
     try:
@@ -70,8 +82,10 @@ def revoke(launch_id: str) -> None:
             if ctypes.get_last_error() != _credentials.ERROR_NOT_FOUND:
                 raise ctypes.WinError(ctypes.get_last_error())
     finally:
-        path = _discovery.record_path(launch_id)
+        path = _discovery.record_path(launch_id, window=window)
         path.unlink(missing_ok=True)
+        if not window:
+            path.with_name("window").unlink(missing_ok=True)
         try:
             path.parent.rmdir()
         except FileNotFoundError:

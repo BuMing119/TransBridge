@@ -26,7 +26,9 @@ class ProjectCreationOperation:
     def __init__(self, host) -> None:
         self._host = host
 
-    def start(self, operation, message, on_result, on_error, *, has_sources: bool, preview_token: str) -> bool:
+    def start(
+        self, operation, message, on_result, on_error, *, has_sources: bool, preview_token: str | None, interactive=True
+    ) -> bool:
         host = self._host
         context = host.context
         token = None
@@ -45,7 +47,8 @@ class ProjectCreationOperation:
         def run():
             nonlocal committed
             if context.authoritative_projection_diverged():
-                host.project_commands.discard_create(preview_token, host.runtime_context)
+                if preview_token is not None:
+                    host.project_commands.discard_create(preview_token, host.runtime_context)
                 return CreatedProjectView(
                     OperationResult.failed(
                         DomainError(
@@ -103,7 +106,8 @@ class ProjectCreationOperation:
             release()
             refresh = getattr(getattr(host, "project_coordinator", None), "refresh_created_project", None)
             identity = committed.value["project_id"], committed.value["variant_id"]
-            if refresh is None or not refresh(identity, lambda _: on_result(committed), unavailable):
+            options = {} if interactive else {"interactive": False}
+            if refresh is None or not refresh(identity, lambda _: on_result(committed), unavailable, **options):
                 unavailable()
 
         def received(bundle):

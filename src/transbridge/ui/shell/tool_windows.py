@@ -353,7 +353,7 @@ class ToolWindows:
             panel.prefill_new_archive(new_archive)
         panel.exec()
 
-    def _open_codex(self) -> None:
+    def open_codex(self) -> None:
         from transbridge.ui.coordinators.codex_launcher import CodexLauncher
 
         if self._codex_launcher is None:
@@ -380,11 +380,7 @@ class ToolWindows:
                 session_projection=self._host.session_projection,
                 runtime_context=self._host.runtime_context,
                 theme_view=getattr(self._host, "theme_view", None),
-                navigation=assistant_navigation(
-                    self._host,
-                    lambda: self.show_ui_settings("ai_service"),
-                    open_codex=self._open_codex if getattr(self._host, "workbench_bridge", None) is not None else None,
-                ),
+                navigation=assistant_navigation(self._host, lambda: self.show_ui_settings("ai_service")),
             )
             icon_getter = getattr(self._host, "windowIcon", None)
             application = QApplication.instance()

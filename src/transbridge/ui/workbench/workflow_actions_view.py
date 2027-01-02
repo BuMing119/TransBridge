@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from PyQt6.QtCore import QRectF, QSize, Qt, pyqtSignal
 from PyQt6.QtGui import QFont, QFontMetrics, QIcon, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import QApplication, QHBoxLayout, QLabel, QMenu, QPushButton, QToolButton, QWidget
@@ -16,6 +18,7 @@ from transbridge.ui.foundation.components import (
     reserve_text_width,
 )
 from transbridge.ui.shell.action_catalog import IntentId
+from transbridge.ui.shell.open_in_codex import open_in_codex_button
 from transbridge.ui.workbench.filter_flow_layout import FilterFlowLayout
 from transbridge.ui.workbench.stage_row_palette import is_dark_theme_snapshot, stage_palette_for_scheme
 from transbridge.ui.workbench.workflow_presenter import (
@@ -128,7 +131,14 @@ class WorkflowActionsView(QWidget):
 
     intent_requested = pyqtSignal(str)
 
-    def __init__(self, parent=None, *, separate_status: bool = False) -> None:
+    def __init__(
+        self,
+        parent=None,
+        *,
+        separate_status: bool = False,
+        open_codex: Callable[[], None] | None = None,
+        locale_service=None,
+    ) -> None:
         super().__init__(parent)
         self.setObjectName("tbWorkflowActions")
         layout = QHBoxLayout(self)
@@ -159,6 +169,8 @@ class WorkflowActionsView(QWidget):
         self._ai_button.clicked.connect(lambda: self.intent_requested.emit(IntentId.TRANSLATION_AI.value))
         layout.addWidget(self._ai_button)
         self._buttons[IntentId.TRANSLATION_AI] = self._ai_button
+        if open_codex is not None:
+            layout.addWidget(open_in_codex_button(open_codex, locale_service, name="openInCodex"))
         export_button = QPushButton("导出文件")
         ComponentStyle.apply_static(export_button, ComponentKind.BUTTON)
         export_button.clicked.connect(lambda: self.intent_requested.emit(IntentId.PUBLISH_WRITE.value))

@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Find exactly one named launch, independently of the script's working directory."""
+"""Separate discoverable windows from explicitly named, private script sessions."""
 
 import ctypes
 from ctypes import wintypes
@@ -52,12 +52,11 @@ def _require_local_volume(root: Path) -> None:
         raise PermissionError("Workbench discovery requires Windows access control lists")
 
 
-def record_path(launch_id: str) -> Path:
-    validate_launch_id(launch_id)
+def _directory(*parts: str) -> Path:
     root = _local_data()
     _require_local_volume(root)
     path = root
-    for name in ("TransBridge", "workbench-api", launch_id, "endpoint.json"):
+    for name in ("TransBridge", *parts):
         path /= name
         try:
             attributes = path.lstat().st_file_attributes
@@ -68,13 +67,34 @@ def record_path(launch_id: str) -> Path:
     return path
 
 
+def window_ids() -> list[str]:
+    directory = _directory("workbench-windows")
+    try:
+        names = os.listdir(directory)
+    except FileNotFoundError:
+        return []
+    identifiers = []
+    for name in names:
+        try:
+            validate_launch_id(name)
+        except ValueError:
+            continue
+        identifiers.append(name)
+    return sorted(identifiers)
+
+
+def record_path(launch_id: str, *, window: bool = False) -> Path:
+    validate_launch_id(launch_id)
+    return _directory("workbench-windows" if window else "workbench-api", launch_id, "endpoint.json")
+
+
 def record(launch_id: str) -> bytes:
     return json.dumps({"endpoint": pipe_name(launch_id), "protocol": VERSION[0]}).encode("ascii")
 
 
-def resolve(launch_id: str) -> bytes:
+def resolve(launch_id: str, *, window: bool = False) -> bytes:
     """Verify the exact endpoint and protocol before retrieving this launch's credential."""
-    with record_path(launch_id).open("rb") as stream:
+    with record_path(launch_id, window=window).open("rb") as stream:
         data = stream.read(1024)
     if data != record(launch_id):
         raise ValueError("Invalid or incompatible workbench discovery record")

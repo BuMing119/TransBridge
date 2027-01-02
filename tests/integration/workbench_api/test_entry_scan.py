@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.ui.fixtures.current_editing import current_project_factory
 from transbridge.application.io import EntryKey, SourceNamespace
 from transbridge.application.io.contracts import FormatId
 from transbridge.application.projects.storage_contracts import ExtractedSource, StoredEntry
@@ -19,8 +20,10 @@ from transbridge.persistence.v2.ids import ProjectId, VariantId
 from transbridge.persistence.v2.variant import VariantEntryState
 from transbridge.sdk.protocol import MAX_FRAME, WorkbenchError, encode_response
 from transbridge.ui.project_rows import ProjectRowsCollection
-from transbridge.ui.workbench.external_control.entry_reader import freeze_reader
+from transbridge.ui.saved_translation_slots import saved_translation_slots
+from transbridge.ui.workbench.external_control.entry_reader import freeze_reader, readiness_error
 
+__all__ = ["current_project_factory"]
 pytestmark = pytest.mark.integration
 _NAMESPACE = SourceNamespace("source:active")
 _FIELDS = ("original", "translation", "stage", "editing")
@@ -232,7 +235,7 @@ def test_reference_and_active_cursor_budgets_are_hard_limits(project, monkeypatc
     assert api.resolve(first["rows"][0]["ref"]) == keys[0]
 
 
-def test_unpaged_reader_freezes_small_registered_sources_only(project):
+def test_unversioned_reader_freezes_small_registered_sources_only(project):
     ctx, _keys, _store = project
     ctx.active_slot.source_namespace = "source:other"
     with pytest.raises(WorkbenchError, match="BINDING_EXPIRED"):
@@ -250,6 +253,79 @@ def test_unpaged_reader_freezes_small_registered_sources_only(project):
     ctx.collection = [_entry(i) for i in range(201)]
     with pytest.raises(WorkbenchError, match="QUERY_PENDING"):
         freeze_reader(ctx)
+
+
+def test_new_source_scans_lazily_and_resolves_exact_refs_without_reopening(current_project_factory, monkeypatch):
+    entries = [_entry(0, "alpha"), _entry(1, "beta"), *(_entry(i) for i in range(2, 407))]
+    keys = [entry.identity for entry in entries]
+    project = current_project_factory(
+        entries,
+        source_namespace=_NAMESPACE.value,
+        labels={keys[1]: ("review",), keys[-1]: ("review",)},
+        label_library={"review": {"name": "Review"}},
+    )
+    ctx = project.context
+    gui_thread = get_ident()
+    captured = []
+    snapshot = TranslationEntry.snapshot
+
+    def observe(entry):
+        assert get_ident() != gui_thread
+        captured.append(entry.identity)
+        return snapshot(entry)
+
+    monkeypatch.setattr(TranslationEntry, "snapshot", observe)
+    monkeypatch.setattr(type(ctx), "entry_labels", property(lambda _: pytest.fail("unexpected full label projection")))
+    assert readiness_error(ctx.collection) == ""
+    reader = freeze_reader(ctx)
+    api = Queries()
+    with ThreadPoolExecutor(max_workers=1) as script:
+        page = script.submit(api.scan, reader, None, 1, fields=(*_FIELDS, "labels"), page_size=200).result(5)
+        assert captured == keys[:200]
+        rows = list(page["rows"])
+        while page["cursor"]:
+            page = script.submit(api.next, page["cursor"], 1).result(5)
+            rows.extend(page["rows"])
+        assert [api.resolve(row["ref"]) for row in rows] == captured == keys
+        assert [row["labels"] for row in (rows[0], rows[1], rows[-1])] == [[], ["review"], ["review"]]
+        refs = [rows[i]["ref"] for i in (-1, 1, 0)]
+        result = script.submit(api.read, freeze_reader(ctx), refs, fields=_FIELDS).result(5)
+        assert [row["original"] for row in result["rows"]] == ["same text", "beta", "alpha"]
+        assert captured[len(keys) :] == [keys[-1], keys[1], keys[0]]
+
+
+def test_new_source_rejects_late_pages_after_an_in_place_edit(current_project_factory):
+    entries = [_entry(i) for i in range(2, 205)]
+    ctx = current_project_factory(entries, source_namespace=_NAMESPACE.value).context
+    api = Queries()
+    reader = freeze_reader(ctx)
+    page = api.scan(reader, None, 1, fields=_FIELDS, page_size=1)
+    with pytest.warns(DeprecationWarning):
+        entries[-1].translation = "manual edit"
+    assert not reader.current()
+    with pytest.raises(WorkbenchError, match="READ_STALE"):
+        api.next(page["cursor"], 1)
+    ctx.active_slot.source_namespace = "source:other"
+    with pytest.raises(WorkbenchError, match="BINDING_EXPIRED"):
+        api.scan(freeze_reader(ctx), None, 2, fields=_FIELDS)
+
+
+def test_original_known_distinguishes_saved_placeholders_and_preserves_empty_source_text():
+    known = EntryKey(_NAMESPACE, "empty", "")
+    missing = EntryKey(_NAMESPACE, "missing")
+    ((_, slot),) = saved_translation_slots(None, (), states=((known, {}), (missing, {})))
+    slot.collection.add(_entry(2, ""))
+    reader = freeze_reader(SimpleNamespace(collection=slot.collection, active_slot=slot, entry_labels={}))
+    api = Queries()
+    page = api.scan(reader, None, 1, fields=("original", "original_known"), page_size=1)
+    rows = list(page["rows"])
+    while page["cursor"]:
+        page = api.next(page["cursor"], 1)
+        rows.extend(page["rows"])
+    assert [(row["original"], row["original_known"]) for row in rows] == [("", True), ("", False), ("", True)]
+    ref = rows[1]["ref"]
+    assert api.read(reader, [ref], fields=("original_known",))["rows"] == [{"ref": ref, "original_known": False}]
+    assert api.read(reader, [ref], fields=("original",))["rows"] == [{"ref": ref, "original": ""}]
 
 
 def test_scope_and_fields_must_cover_the_actual_approval_basis(project):

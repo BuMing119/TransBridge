@@ -51,6 +51,8 @@ class WorkbenchWidget(QWidget):
         parent=None,
         *,
         theme_view: ThemeView | None = None,
+        open_codex=None,
+        locale_service=None,
         terminology_profile_factory=None,
         project_directory_provider=None,
     ):
@@ -69,9 +71,9 @@ class WorkbenchWidget(QWidget):
         self._pending_ai_recovery = None
         self.ai_tasks.recovery_requested.connect(self._request_ai_recovery)
         self._workflow_presenter = WorkbenchWorkflowPresenter()
-        self._init_ui()
+        self._init_ui(open_codex=open_codex, locale_service=locale_service)
 
-    def _init_ui(self):
+    def _init_ui(self, *, open_codex, locale_service):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 10, 12, 10)
         layout.setSpacing(8)
@@ -103,7 +105,9 @@ class WorkbenchWidget(QWidget):
         self._remote_target = RemoteTargetView(self._ctx, self, compact=True)
         project_row.addWidget(self._remote_target, 0)
 
-        self._workflow_actions = WorkflowActionsView(context_card, separate_status=True)
+        self._workflow_actions = WorkflowActionsView(
+            context_card, separate_status=True, open_codex=open_codex, locale_service=locale_service
+        )
         self._workflow_actions.set_management_menu(self._build_collection_menu())
         self._collection_bar = self._build_collection_bar()
         content_row.addWidget(self._collection_bar, 1)
@@ -342,7 +346,9 @@ class WorkbenchWidget(QWidget):
 
         self._collection_combo = ElidedComboBox()
         self._collection_combo.setAccessibleName("当前翻译内容")
-        self._collection_combo.setMinimumWidth(180)
+        # Leave room for all file actions on narrow windows. The combo elides
+        # its text and retains the full source name in its tooltip.
+        self._collection_combo.setMinimumWidth(100)
         self._collection_combo.setMinimumContentsLength(16)
         self._collection_combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         ComponentStyle.apply_static(self._collection_combo, ComponentKind.INPUT)

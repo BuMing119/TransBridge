@@ -36,9 +36,9 @@ def opened(tmp_path, monkeypatch):
     with _workbench(root, app) as (host, coordinator, services):
         preview = host.workbench.preview
         reader = StateReader(host.context, preview)
-        assert reader.describe()["error"]
+        assert reader.describe()["error"] == "" and not reader.describe()["project_id"]
         failures = _begin_open(host, coordinator, database)
-        assert not reader.binding().available
+        assert reader.describe()["error"] and not reader.binding().available
         _wait_until(app, lambda: host.project_open_worker is None)
         assert not failures
         _wait_until(app, reader.ready)

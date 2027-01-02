@@ -30,5 +30,5 @@ def connect(launch_id: str | None = None) -> Client:
     """Connect to the named launch or the one explicitly supplied by the script launcher."""
     identifier = _launch_id if launch_id is None else launch_id
     if not identifier:
-        raise WorkbenchError("MISSING_LAUNCH", "请使用本次工作台提供的 --launch 命令或显式指定 launch_id。")
+        raise WorkbenchError("MISSING_LAUNCH", "缺少 launch_id。")
     return open_client(identifier)

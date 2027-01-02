@@ -122,7 +122,7 @@ class StartCenterWidget(QWidget):
     return_to_landing_requested = pyqtSignal()
     delete_project_requested = pyqtSignal(str, str)
 
-    def __init__(self, parent=None) -> None:
+    def __init__(self, parent=None, *, open_codex=None) -> None:
         super().__init__(parent)
         locale = getattr(getattr(parent, "ui_foundation", None), "locale", None)
         self.gettext = getattr(locale, "gettext", str)
@@ -130,7 +130,7 @@ class StartCenterWidget(QWidget):
         self._state_revision = -1
         self._draft_revision = -1
         self._pages = QStackedWidget(self)
-        self._landing_page = self._build_landing_page()
+        self._landing_page = self._build_landing_page(open_codex=open_codex, locale_service=locale)
         self._draft_page = self._build_draft_page()
         self._pages.addWidget(self._landing_page)
         self._pages.addWidget(self._draft_page)
@@ -138,8 +138,8 @@ class StartCenterWidget(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self._pages)
 
-    def _build_landing_page(self) -> QWidget:
-        page = StartCenterLanding(self)
+    def _build_landing_page(self, *, open_codex, locale_service) -> QWidget:
+        page = StartCenterLanding(self, open_codex=open_codex, locale_service=locale_service)
         page.choose_plugin_requested.connect(self.choose_plugin_requested)
         page.open_project_requested.connect(self.open_project_requested)
         page.open_recent_requested.connect(self.open_recent_requested)

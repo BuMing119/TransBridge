@@ -306,9 +306,12 @@ class MainWindow(QMainWindow):
         self._mode_tabs = WorkspaceShell(self, theme_view=self._theme_view)
         self._mode_tabs.intent_requested.connect(self._intent_composition.dispatch)
 
+        open_codex = self._tool_windows.open_codex if os.name == "nt" else None
         self._workbench = WorkbenchWidget(
             self._ctx,
             theme_view=self._theme_view,
+            open_codex=open_codex,
+            locale_service=getattr(self._ui_foundation, "locale", None),
             terminology_profile_factory=self._terminology_profile_factory,
             project_directory_provider=lambda: project_directory(self._ctx, self._app_runtime, self._runtime_context),
         )
@@ -338,7 +341,7 @@ class MainWindow(QMainWindow):
 
         self._mode_tabs.addTab(self._workbench, "工作台")
         self._mode_tabs.addTab(self._pt_widget, "ParaTranz 管理")
-        self._start_center = StartCenterWidget(self)
+        self._start_center = StartCenterWidget(self, open_codex=open_codex)
         self._mode_tabs.addTab(self._start_center, "开始")
         self.nexus_widget = NexusWidget(self)
         self.nexus_widget.back_requested.connect(

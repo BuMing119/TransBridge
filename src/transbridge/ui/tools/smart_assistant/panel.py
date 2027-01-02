@@ -81,7 +81,7 @@ class SmartAssistantPanel(QDockWidget):
         self._disposed = False
         self._initial_focus_applied = False
         self._taskbar_identity_applied = False
-        self._header = AssistantPanelHeader(theme=self._theme, open_codex=self._navigation.pop("open_codex", None))
+        self._header = AssistantPanelHeader(theme=self._theme)
         open_settings = self._navigation.get("open_settings")
         if callable(open_settings):
             self._header.settings_requested.connect(open_settings)

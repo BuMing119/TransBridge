@@ -1,7 +1,9 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Open Codex once the local workspace and the listener are both ready."""
 
-from PyQt6.QtCore import QObject, Qt, QUrl, pyqtSlot
+from time import monotonic
+
+from PyQt6.QtCore import QObject, Qt, QTimer, QUrl, pyqtSlot
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import QMessageBox
 
@@ -20,14 +22,27 @@ class CodexLauncher(QObject):
         self._worker = None
         self._pending: CodexLaunch | None = None
         self._warning: QMessageBox | None = None
+        self._ready_timer = QTimer(self)
+        self._ready_timer.setSingleShot(True)
+        self._ready_timer.timeout.connect(self._try_open)
+        self._deadline = 0.0
 
     def open(self):
-        if self._worker is not None or self._pending is not None:
+        if self._ready_timer.isActive() or self._worker is not None or self._pending is not None:
             return
         self._clear_warning()
+        self._deadline = monotonic() + 10
+        self._try_open()
+
+    def _try_open(self):
+        if getattr(self.parent(), "close_pending", False):
+            return
         try:
             launch_id = self._bridge.start()
         except WorkbenchError as error:
+            if error.retryable and monotonic() < self._deadline:
+                self._ready_timer.start(100)
+                return
             self._warn(error.message)
             return
         project = self._bridge.describe()
@@ -36,7 +51,9 @@ class CodexLauncher(QObject):
             project["project_id"],
             launch_id,
             project["project"],
-            prompt_template_for(self._locale_service),
+            prompt_template_for(self._locale_service, has_project=bool(project["project_id"])),
+            variant=project["variant"],
+            source=project["source"],
             route_http_errors=False,
             report_api_status=False,
         )
@@ -71,8 +88,9 @@ class CodexLauncher(QObject):
         handoff, self._pending = self._pending, None
         if not QDesktopServices.openUrl(QUrl.fromEncoded(handoff.url.encode("ascii"))):
             self._warn(
-                "无法打开 Codex。请检查是否已安装桌面客户端，或在 Codex 中打开以下目录并运行命令。\n\n"
-                f"{handoff.directory}\n\n{handoff.command}"
+                "无法打开 Codex。请检查是否已安装桌面客户端，或在 Codex 中打开以下目录，"
+                "新建对话并发送下方消息。\n\n"
+                f"{handoff.directory}\n\n{handoff.prompt}"
             )
 
     def _clear_warning(self):

@@ -8,6 +8,7 @@ from threading import Event
 from transbridge.sdk.protocol import WorkbenchError
 
 from .ports import WorkbenchPort
+from .read_wait import read_when_ready
 
 
 @dataclass(slots=True)
@@ -71,7 +72,7 @@ class ViewOperations:
                 raise WorkbenchError("OPERATION_CONFLICT", "结果分片已存在，内容与本次不同。")
             return
         if sum(len(items) for blocks in self._batches.values() for items in blocks.values()) + len(keys) > 100_000:
-            raise WorkbenchError("LIMIT_EXCEEDED", "暂存结果过多，请缩小范围。")
+            raise WorkbenchError("LIMIT_EXCEEDED", "暂存结果超过 100000 条。")
         parts[index] = keys
 
     def _targets(self, method, params, context):
@@ -85,7 +86,7 @@ class ViewOperations:
                 raise WorkbenchError("INCOMPLETE_RESULTS", "结果分片不完整，原视图已保留。")
             context.check_results(())
             if self._revisions[batch] != context.analysis_revision:
-                raise WorkbenchError("READ_STALE", "结果分片已过期，请重新分析。")
+                raise WorkbenchError("READ_STALE", "结果分片已过期。")
             del self._revisions[batch]
             self._published[batch] = self._batches.pop(batch)
             return frozenset(key for keys in parts.values() for key in keys)
@@ -110,7 +111,14 @@ class ViewOperations:
         def run():
             guarded()
             revision = self._port.change_view(method, params, keys, guarded, read_revision=read_revision)
-            return self._port.snapshot(guarded, expected_view=revision)
+
+            def receipt():
+                state = self._port.snapshot(guarded, expected_view=revision)
+                if state.get("ready") is False:
+                    raise WorkbenchError("QUERY_PENDING", "工作台正在更新视图。", retryable=True)
+                return state
+
+            return read_when_ready(receipt, guarded)
 
         if method == "workbench.stage_results":
             self._stage(params, context)

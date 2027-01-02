@@ -22,7 +22,7 @@ class Capture:
 
     def scope_for(self, session: Session) -> str:
         if self._session is not session:
-            raise WorkbenchError("SCOPE_DENIED", "请使用当前连接已读取的目标。")
+            raise WorkbenchError("SCOPE_DENIED", "该范围不属于本次连接。")
         return self.scope_id
 
     def entries(self, *, fields: Iterable[str] = DEFAULT_FIELDS, page_size: int = 50) -> Iterator[Record]:

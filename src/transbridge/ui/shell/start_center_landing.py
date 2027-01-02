@@ -22,6 +22,7 @@ from transbridge import __version__
 from transbridge.ui.foundation.components import ComponentKind, ComponentStyle, SemanticState, ThemedCard
 from transbridge.ui.foundation.tabler_icons import tabler_icon, tabler_pixmap
 
+from .open_in_codex import open_in_codex_button
 from .start_center_projects import StartCenterProjectsPanel
 from .start_creation_panel import StartCreationPanel
 from .start_current_project import StartCurrentProject
@@ -43,7 +44,7 @@ class StartCenterLanding(QWidget):
     task_center_requested = pyqtSignal()
     delete_project_requested = pyqtSignal(str, str)
 
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(self, parent: QWidget | None = None, *, open_codex=None, locale_service=None) -> None:
         super().__init__(parent)
         self.setObjectName("startCenterLanding")
         self._state_revision = -1
@@ -72,7 +73,7 @@ class StartCenterLanding(QWidget):
         layout = QVBoxLayout(self._content)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(18)
-        layout.addLayout(self._build_header())
+        layout.addLayout(self._build_header(open_codex=open_codex, locale_service=locale_service))
         self._body_layout = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         library = QVBoxLayout()
         library.setSpacing(18)
@@ -133,7 +134,7 @@ class StartCenterLanding(QWidget):
         button.clicked.connect(signal)
         return button
 
-    def _build_header(self):
+    def _build_header(self, *, open_codex, locale_service):
         self._header = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         self._header.setSpacing(12)
         brand = QHBoxLayout()
@@ -155,6 +156,10 @@ class StartCenterLanding(QWidget):
         actions.setSpacing(8)
         self._header_open = self._button("打开已有工程…", self._content, self.open_project_requested)
         actions.addWidget(self._header_open)
+        self._codex_button = None
+        if open_codex is not None:
+            self._codex_button = open_in_codex_button(open_codex, locale_service, name="startOpenInCodex")
+            actions.addWidget(self._codex_button)
         self._theme_button = self._button("", self._content, self.toggle_theme_requested)
         self._theme_button.setFixedWidth(36)
         actions.addWidget(self._theme_button)
@@ -225,6 +230,8 @@ class StartCenterLanding(QWidget):
 
     def _apply_enabled(self):
         enabled = not self._restoring and not self._opening
+        if self._codex_button is not None:
+            self._codex_button.setEnabled(enabled)
         self.choose_plugin_button.setEnabled(self._creation_available and enabled)
         self._task_panel.set_creation_available(self._creation_available and enabled, self._creation_reason)
         for button in (
@@ -255,7 +262,8 @@ class StartCenterLanding(QWidget):
         return super().eventFilter(watched, event)
 
     def _reflow(self, width: int):
-        narrow = width < 500
+        extra_width = self._codex_button.sizeHint().width() if self._codex_button is not None else 0
+        narrow = width < 500 + extra_width
         self._current.set_compact(width < 440)
         self._header.setDirection(QBoxLayout.Direction.TopToBottom if narrow else QBoxLayout.Direction.LeftToRight)
         self._is_compact = width < 740

@@ -36,9 +36,9 @@ def _prepare(source: RangeResult, bookmark: ViewBookmark, scope: ResultScope | N
     if scope is not None:
         rows = source.rows
         if any(key not in rows.key_positions for key in scope.keys):
-            return WorkbenchError("ENTRY_CONFLICT", "部分结果已不在当前来源，请重新读取。")
+            return WorkbenchError("ENTRY_CONFLICT", "部分结果已不在当前来源。")
         if not rows.ambiguous_keys.isdisjoint(scope.keys):
-            return WorkbenchError("ENTRY_CONFLICT", "词条身份有歧义，请核对来源。")
+            return WorkbenchError("ENTRY_CONFLICT", "来源中的词条身份有歧义。")
         result = query_resident_rows(source, FilterState(), bookmark.sort, cancel, scope=scope)
         return PreparedView(result) if result is not None else None
     if bookmark.filters == FilterState() and bookmark.sort == (None, False):
@@ -85,7 +85,7 @@ class ResultRequest:
         worker.start()
 
     def _failed(self, _error):
-        self._results.append(WorkbenchError("QUERY_FAILED", "准备结果失败，请重新读取后再试。"))
+        self._results.append(WorkbenchError("QUERY_FAILED", "准备结果失败。"))
 
     def cancel(self):
         self._cancel.set()

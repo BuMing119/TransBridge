@@ -30,14 +30,14 @@ def _replay(
     if row is None:
         return None
     if request is not None and row["request"] != request:
-        raise WorkbenchError("OPERATION_CONFLICT", "操作 ID 已用于其他请求，请核对原操作。")
+        raise WorkbenchError("OPERATION_CONFLICT", "操作 ID 已用于其他请求。")
     return decode_record(row)
 
 
 def _current(db: sqlite3.Connection, record: OperationRecord) -> OperationRecord:
     current = _replay(db, record.grant_id, record.operation_id)
     if current != record:
-        raise WorkbenchError("OPERATION_CONFLICT", "操作记录已变化，请重新查询结果。")
+        raise WorkbenchError("OPERATION_CONFLICT", "操作记录已变化。")
     return current
 
 
@@ -52,7 +52,7 @@ def _save_decision(db: sqlite3.Connection, result: OperationRecord) -> Operation
         (*decision_values(result), result.project_operation_id, result.revision - 1),
     )
     if cursor.rowcount != 1:
-        raise WorkbenchError("OPERATION_CONFLICT", "操作记录已变化，请重新查询结果。")
+        raise WorkbenchError("OPERATION_CONFLICT", "操作记录已变化。")
     return result
 
 
@@ -74,7 +74,7 @@ def _insert(db: sqlite3.Connection, record: OperationRecord, canonical: str) -> 
             ),
         )
     except sqlite3.IntegrityError as exc:
-        raise WorkbenchError("OPERATION_CONFLICT", "操作已登记，请核对历史记录。") from exc
+        raise WorkbenchError("OPERATION_CONFLICT", "操作已登记。") from exc
     db.execute(
         "INSERT INTO request VALUES (?,?,?,?)", (record.grant_id, record.operation_id, canonical, record.operation_id)
     )

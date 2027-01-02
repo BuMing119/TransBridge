@@ -8,7 +8,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import QPoint, Qt, QTimer
 from PyQt6.QtGui import QPalette
-from PyQt6.QtWidgets import QApplication, QInputDialog, QMainWindow, QMenu, QWidget
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QInputDialog, QMainWindow, QMenu, QPushButton, QWidget
 import pytest
 
 from transbridge.application.projections import ProjectionSnapshot, ProjectionStore
@@ -20,6 +21,7 @@ from transbridge.ui.foundation.builtins import create_builtin_registry
 from transbridge.ui.foundation.theme_service import ThemeService
 from transbridge.ui.main_window import MainWindow
 from transbridge.ui.shell.action_catalog import IntentId
+from transbridge.ui.shell.tool_windows import ToolWindows
 from transbridge.ui.tools.ai_translator.task_registry import AiTaskRegistry
 from transbridge.ui.workbench.project_configuration_view import ProjectConfigurationView
 from transbridge.ui.workbench.remote_target_view import RemoteTargetView
@@ -61,7 +63,8 @@ def test_themed_context_keeps_project_save_and_content_readable(monkeypatch, wid
     service = ThemeService(_APP, create_builtin_registry(), preferences)
     service.start()
     theme_view = ThemeView(service)
-    widget = WorkbenchWidget(context, theme_view=theme_view)
+    launches = []
+    widget = WorkbenchWidget(context, theme_view=theme_view, open_codex=lambda: launches.append(context.project_name))
     try:
         widget.project_bar.refresh()
         widget.resize(width, 700)
@@ -85,6 +88,14 @@ def test_themed_context_keeps_project_save_and_content_readable(monkeypatch, wid
             actions = widget._workflow_actions
             assert abs(widget._collection_combo.mapTo(widget, QPoint()).y() - actions.mapTo(widget, QPoint()).y()) <= 3
             assert widget.rect().contains(actions.mapTo(widget, actions.rect().bottomRight()))
+        (codex,) = widget.findChildren(QPushButton, "openInCodex")
+        assert actions.layout().indexOf(codex) == actions.layout().indexOf(actions._ai_button) + 1
+        assert codex.isVisible() and codex.isEnabled() and not actions._ai_button.isEnabled()
+        assert codex.accessibleName() == codex.text() == "在 Codex 中打开"
+        assert actions.rect().contains(codex.geometry())
+        assert codex.focusPolicy() & Qt.FocusPolicy.TabFocus
+        QTest.keyClick(codex, Qt.Key.Key_Space)
+        assert launches == [project_name]
     finally:
         widget.close()
         theme_view.close()
@@ -93,6 +104,22 @@ def test_themed_context_keeps_project_save_and_content_readable(monkeypatch, wid
         store.close()
         _APP.setStyleSheet(original_style)
         _APP.setPalette(original_palette)
+
+
+def test_codex_button_requires_a_launcher_and_uses_the_ui_locale(monkeypatch):
+    monkeypatch.setattr(context_module.ParatranzConfig, "create_or_load", lambda: SimpleNamespace(token=""))
+    locale = SimpleNamespace(snapshot=SimpleNamespace(active_locale="en-US"), gettext=lambda text: text)
+    unsupported = WorkbenchWidget(context_module.AppContext())
+    supported = WorkbenchWidget(context_module.AppContext(), locale_service=locale, open_codex=lambda: None)
+    try:
+        assert unsupported.findChild(QPushButton, "openInCodex") is None
+        button = supported.findChild(QPushButton, "openInCodex")
+        assert button.text() == "Open in Codex"
+        assert button.toolTip() == button.accessibleDescription()
+        assert "new chat" in button.toolTip()
+    finally:
+        unsupported.close()
+        supported.close()
 
 
 def test_project_name_menu_exposes_history_and_configuration(monkeypatch):
@@ -227,6 +254,8 @@ def test_cancelled_snapshot_dialog_does_not_reopen(monkeypatch, signal_name, int
     monkeypatch.setattr(QInputDialog, "getText", cancel)
     window = own_window(QMainWindow())
     window._ctx = context_module.AppContext()
+    window._ui_foundation = None
+    window._tool_windows = ToolWindows(window)
     window._theme_view = window._terminology_profile_factory = None
     window._app_runtime = window._runtime_context = None
     window._workers = []

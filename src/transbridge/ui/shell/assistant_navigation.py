@@ -27,9 +27,8 @@ def locate_assistant_entries(host, context, entry_ids):
     host.activateWindow()
 
 
-def assistant_navigation(host, open_settings, *, open_codex=None):
+def assistant_navigation(host, open_settings):
     return {
-        **({"open_codex": open_codex} if open_codex is not None else {}),
         "open_settings": open_settings,
         "open_project": lambda: host.project_coordinator.open_project(),
         "switch_project": lambda context, on_finished: switch_assistant_project(host, context, on_finished),

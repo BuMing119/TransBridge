@@ -22,6 +22,7 @@ from transbridge.bootstrap.nexus_queries import build_nexus_status
 from transbridge.config.storage_access import storage_access
 from transbridge.config.storage_location import StorageLocationError
 from transbridge.paratranz.config_manager import ParatranzConfig
+from transbridge.sdk._startup import running_window
 
 from .context import AppContext
 from .foundation.runtime import GuiFoundation
@@ -171,7 +172,7 @@ def main(
 
     app = QApplication.instance() or QApplication(sys.argv)
     try:
-        with storage_access():
+        with running_window(), storage_access():
             code, destination = _run_window(app, runtime, initial_project_path, initial_import_path)
     except StorageLocationError as exc:
         QMessageBox.critical(None, "无法打开数据文件夹", str(exc))
@@ -233,6 +234,8 @@ def _run_logged_window(app, runtime, initial_project_path, initial_import_path):
             initial_import_path=initial_import_path,
         )
         window.show()
+        if (bridge := getattr(window, "workbench_bridge", None)) is not None:
+            bridge.enable_discovery()
         hang_watchdog = UiHangWatchdog(Path(ParatranzConfig.get_data_dir()) / "log" / "ui-hangs", app)
         app.aboutToQuit.connect(hang_watchdog.close)
         hang_watchdog.start()

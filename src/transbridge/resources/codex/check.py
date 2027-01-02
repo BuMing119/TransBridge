@@ -7,4 +7,5 @@ from transbridge import sdk as tb
 
 with tb.connect() as app:
     state = app.context.snapshot()
-    print(json.dumps({key: state[key] for key in ("project", "variant", "source", "selected_count", "editable")}))
+    fields = ("project_id", "project", "variant_id", "variant", "source_id", "source", "selected_count", "editable")
+    print(json.dumps({key: state.get(key) for key in fields}))

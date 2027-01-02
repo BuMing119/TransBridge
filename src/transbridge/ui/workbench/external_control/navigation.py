@@ -38,11 +38,11 @@ class FilterRequest:
 
     def ready(self) -> bool:
         if self._reader.binding() != self._binding:
-            raise WorkbenchError("BINDING_EXPIRED", "工程、版本或来源已切换，请重新连接。")
+            raise WorkbenchError("BINDING_EXPIRED", "原目标已失效，工程、版本或来源已切换。")
         if self._reader.intent_revision() != self._intent:
-            raise WorkbenchError("VIEW_CHANGED", "用户已调整视图，请重新读取工作台状态。")
+            raise WorkbenchError("VIEW_CHANGED", "工作台视图已改变。")
         if self._reader.revision() != self._revision:
-            raise WorkbenchError("READ_STALE", "筛选期间工作台内容已变化，请重新读取。")
+            raise WorkbenchError("READ_STALE", "筛选期间工作台内容已变化。")
         return self._installed.is_set() and self._reader.ready()
 
 
@@ -55,20 +55,20 @@ class Navigation:
 
     def check_idle(self) -> None:
         if self._reader.editing():
-            raise WorkbenchError("ENTRY_EDITING", "工作台有正在编辑或待恢复的草稿，请先完成编辑。")
+            raise WorkbenchError("ENTRY_EDITING", "工作台有正在编辑或待恢复的草稿。")
         if self._surface.filters_view.search_timer.isActive():
-            raise WorkbenchError("VIEW_CHANGED", "用户正在修改筛选，请重新读取工作台状态。")
+            raise WorkbenchError("VIEW_CHANGED", "用户正在修改筛选。")
         if not self._reader.ready():
-            raise WorkbenchError("QUERY_PENDING", "请等待工作台筛选完成。", retryable=True)
+            raise WorkbenchError("QUERY_PENDING", "工作台筛选尚未完成。", retryable=True)
 
     def _rows(self, keys: tuple[EntryKey, ...]) -> tuple[int, ...]:
         self.check_idle()
         try:
             return self._surface.row_selection.rows_for_keys(keys)
         except InvalidRowIdentity as exc:
-            raise WorkbenchError("ENTRY_CONFLICT", "词条身份不完整或有歧义，请重新读取。") from exc
+            raise WorkbenchError("ENTRY_CONFLICT", "词条身份不完整或有歧义。") from exc
         except LookupError as exc:
-            raise WorkbenchError("ENTRY_OUTSIDE_FILTER", "词条不在当前筛选结果中，请先调整筛选。") from exc
+            raise WorkbenchError("ENTRY_OUTSIDE_FILTER", "词条不在当前筛选结果中。") from exc
         except ValueError as exc:
             raise WorkbenchError("VIEW_CHANGED", "无法在当前工作台核对完整的词条身份。") from exc
 
@@ -82,17 +82,17 @@ class Navigation:
         (row,) = self._rows((key,))
         self._surface.table.focus_row(row, select=select)
         if self._reader.focus() != key:
-            raise WorkbenchError("VIEW_CHANGED", "工作台未能定位目标词条，请重新读取当前视图。")
+            raise WorkbenchError("VIEW_CHANGED", "工作台未能定位目标词条。")
 
     def filter(self, **options) -> FilterRequest:
         self.check_idle()
         if "search_query" in options:
             length = len(options["search_query"].encode("utf-16-le")) // 2
             if any(length > field.maxLength() for field in _search_fields(self._surface.filters_view)):
-                raise WorkbenchError("INVALID_PARAMS", "搜索内容超过输入框长度限制，请缩短搜索条件。")
+                raise WorkbenchError("INVALID_PARAMS", "搜索内容超过输入框长度限制。")
         try:
             state = updated_filter_state(self._ctx.filter_state, options, self._ctx.label_library)
         except ValueError as exc:
-            raise WorkbenchError("INVALID_PARAMS", "请核对筛选字段、阶段、分类及标签是否有效且唯一。") from exc
+            raise WorkbenchError("INVALID_PARAMS", "筛选字段、阶段、分类或标签无效或不唯一。") from exc
         self._ctx.filter_state = state
         return FilterRequest(self._step2, self._reader)

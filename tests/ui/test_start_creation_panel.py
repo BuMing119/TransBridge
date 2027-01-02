@@ -1,13 +1,38 @@
+import os
+
 from PyQt6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
 from PyQt6.QtGui import QDragEnterEvent, QDropEvent
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QLabel
+from PyQt6.QtWidgets import QApplication, QLabel, QPushButton
 import pytest
 
 from tests.plugin_fixtures import write_plugin
 from tests.ui.responsive_layout_support import themed_layout_app as themed_layout_app
 from tests.ui.test_file_desk_integration import desk_window as desk_window
+from transbridge.ui.coordinators.codex_launcher import CodexLauncher
 from transbridge.ui.shell.start_creation_panel import StartCreationPanel
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows desktop launcher")
+@pytest.mark.parametrize("desk_window", ["standard"], indirect=True)
+@pytest.mark.usefixtures("desk_window")
+def test_one_visible_codex_action_uses_the_same_launcher_across_pages(request, monkeypatch):
+    window = request.getfixturevalue("desk_window")
+    launches = []
+    monkeypatch.setattr(CodexLauncher, "open", lambda launcher: launches.append(launcher))
+    assert not window.context.active_project_id
+    for page in (window.start_center, window.workbench, window.start_center):
+        window.mode_tabs.setCurrentWidget(page)
+        QApplication.processEvents()
+        (button,) = [
+            item for item in window.findChildren(QPushButton) if item.text() == "在 Codex 中打开" and item.isVisible()
+        ]
+        assert page.isAncestorOf(button) and button.isEnabled()
+        button.setFocus()
+        QTest.keyClick(button, Qt.Key.Key_Space)
+    assert len(launches) == 3 and all(launcher is launches[0] for launcher in launches)
+    assert launches[0].parent() is window
+    assert window.tool_windows.assistant_panel is None
 
 
 @pytest.mark.parametrize("desk_window", ["standard"], indirect=True)

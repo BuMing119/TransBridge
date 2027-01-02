@@ -157,18 +157,20 @@ def _commit(store, commit, record: OperationRecord, check: Callable[[], None]) -
     except WorkbenchError as error:
         if error.code in {"ENTRY_CONFLICT", "ENTRY_EDITING", "WORKBENCH_NOT_EDITABLE", "READ_STALE"}:
             store.update(record, "rejected")
-        elif error.code in {"BINDING_EXPIRED", "SCOPE_DENIED", "TIMEOUT"}:
+        elif error.code in {"BINDING_EXPIRED", "TARGET_CHANGED", "SOURCE_CHANGED", "SCOPE_DENIED", "TIMEOUT"}:
+            # The publication guard refused the commit. Once published, commit_edits
+            # returns a CommitResult even if the notification or receipt fails.
             store.update(record, "cancelled")
         else:
             store.update(record, "unknown")
         raise
     except Exception as exc:
         store.update(record, "unknown")
-        raise WorkbenchError("COMMIT_UNKNOWN", "提交结果待核对，请用原操作 ID 查询状态。") from exc
+        raise WorkbenchError("COMMIT_UNKNOWN", "提交结果未知。") from exc
     try:
         staged = store.update(record, "staged")
     except Exception as exc:
-        raise WorkbenchError("RECEIPT_PENDING", "修改已提交，回执未登记。请用原操作 ID 查询状态，勿重复提交。") from exc
+        raise WorkbenchError("RECEIPT_PENDING", "修改已提交，回执未登记。") from exc
     if result.projection_failed:
-        raise WorkbenchError("PROJECTION_FAILED", "修改已提交，请重新加载工作台核对。")
+        raise WorkbenchError("PROJECTION_FAILED", "修改已提交，工作台视图未刷新。")
     return staged

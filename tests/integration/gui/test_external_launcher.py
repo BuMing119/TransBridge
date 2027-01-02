@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Open Codex directly from the real assistant header on Windows."""
+"""Open Codex directly from the workbench on Windows, with no assistant loaded."""
 
 import os
 from pathlib import Path
@@ -8,16 +8,15 @@ from threading import Event, current_thread
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
-from PyQt6.QtCore import QSettings, Qt
+from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox, QPushButton
+from PyQt6.QtWidgets import QApplication, QDialog, QPushButton
 import pytest
 
 from tests.ui.test_project_creation_reuse import _until, shared_plugin_window as window_fixture
 from transbridge.config.llm import LLMConfig
 from transbridge.ui.coordinators import codex_launch
-from transbridge.ui.tools.smart_assistant.panel_header import AssistantPanelHeader
 
 shared_plugin_window = window_fixture
 pytestmark = [pytest.mark.integration, pytest.mark.skipif(os.name != "nt", reason="Windows desktop launcher")]
@@ -33,10 +32,6 @@ def desktop(tmp_path, monkeypatch, request):
     monkeypatch.setattr(codex_launch, "documents_directory", lambda: documents)
     monkeypatch.setattr("transbridge.config.paths.default_data_path", lambda: tmp_path / "settings")
     monkeypatch.setattr(LLMConfig, "load_from_file", lambda *args, **kwargs: LLMConfig())
-    monkeypatch.setattr("transbridge.ui.tools.smart_assistant.panel.set_window_app_user_model_id", lambda *_: False)
-    monkeypatch.setattr("transbridge.ui.tools.smart_assistant.panel.SmartAssistantPanel._init_skills", lambda _: None)
-    settings = QSettings(str(tmp_path / "ui.ini"), QSettings.Format.IniFormat)
-    monkeypatch.setattr("transbridge.ui.tools.smart_assistant.chat_widget.QSettings", lambda *_: settings)
     if installed:
         monkeypatch.setattr(sys, "frozen", True, raising=False)
         runtime = tmp_path / "安装目录" / "_internal" / "automation" / "python.exe"
@@ -70,15 +65,9 @@ def desktop(tmp_path, monkeypatch, request):
 
 
 def _codex_button(window):
-    action = window.operation_menu.smart_assistant
-    assert action.isEnabled()
-    action.trigger()
-    panel = window.tool_windows.assistant_panel
-    _until(lambda: panel.isVisible() and panel.chat.session_ready)
-    header = panel.findChild(AssistantPanelHeader)
-    assert header.isVisible() and not header.model_configured
-    (button,) = [item for item in header.findChildren(QPushButton) if item.text() == "在 Codex 中打开"]
-    assert button.isVisible() and button.isEnabled() and button.focusPolicy() & Qt.FocusPolicy.TabFocus
+    assert window.tool_windows.assistant_panel is None
+    (button,) = window.workbench.findChildren(QPushButton, "openInCodex")
+    assert button.isEnabled() and button.focusPolicy() & Qt.FocusPolicy.TabFocus
     return button
 
 
@@ -95,19 +84,23 @@ def _handoff(url):
 
 
 @pytest.mark.parametrize("shared_plugin_window", [False], indirect=True)
-def test_missing_project_explained_without_launching(shared_plugin_window, desktop):
+def test_start_page_launches_a_window_without_selecting_any_project(shared_plugin_window, desktop):
     window = shared_plugin_window.window
-    button = _codex_button(window)
+    button = window.start_center.findChild(QPushButton, "startOpenInCodex")
+    _until(button.isVisible)
+    assert button.isEnabled() and button.focusPolicy() & Qt.FocusPolicy.TabFocus
+    assert not _codex_button(window).isVisible()
     before = _dialogs()
-    button.click()
-    _until(lambda: _dialogs() - before)
-    (message,) = _dialogs() - before
-    try:
-        assert isinstance(message, QMessageBox) and "请先打开" in message.text()
-        assert not window.workbench_bridge.active
-        assert not desktop.listeners and not desktop.urls
-    finally:
-        message.close()
+    button.setFocus()
+    QTest.keyClick(button, Qt.Key.Key_Space)
+    _until(lambda: bool(desktop.urls))
+    assert _dialogs() == before and window.tool_windows.assistant_panel is None
+    assert window.workbench_bridge.active and not window.context.active_project_id
+    (listener,) = desktop.listeners
+    directory, prompt = _handoff(desktop.urls[0])
+    assert f"--launch {listener.grant.id}" in prompt
+    assert "未打开工程" in prompt and "knowledge" not in prompt
+    assert not (directory / "knowledge").exists()
 
 
 def test_codex_button_uses_ui_catalog_instead_of_translation_target(shared_plugin_window, desktop, monkeypatch):
@@ -119,7 +112,7 @@ def test_codex_button_uses_ui_catalog_instead_of_translation_target(shared_plugi
 
     def gettext(message):
         lookups.append((current_thread(), message))
-        return "Lisez {guide} avant de vous connecter à TransBridge."
+        return "Lisez {guide} avant de vous connecter à TransBridge.\n{project} {variant} {source} {knowledge}"
 
     locale = SimpleNamespace(snapshot=SimpleNamespace(active_locale="fr-FR"), gettext=gettext)
     with monkeypatch.context() as patch:
@@ -141,8 +134,12 @@ def test_one_key_opens_codex_without_dialog_and_reopening_replaces_session(share
     bridge = window.workbench_bridge
     _until(lambda: not bridge.describe()["error"])
     table = window.workbench.preview.workbench_surface.table
-    table.selectRow(0)
+    if getattr(sys, "frozen", False):
+        table.selectRow(0)
+    else:
+        table.clearSelection()
     button = _codex_button(window)
+    assert button.isVisible()
     before = _dialogs()
     assert not bridge.active and not desktop.listeners and not desktop.urls
 
@@ -154,8 +151,10 @@ def test_one_key_opens_codex_without_dialog_and_reopening_replaces_session(share
     assert _dialogs() == before
     assert tuple(first.grant.launch) == window.workbench.preview.selected_row_entry_keys()
     assert bridge.active and bridge.status == "等待连接"
-    assert directory == desktop.documents / "TransBridge" / "Codex" / f"TransBridge-{window.context.project_name}"
+    assert directory == desktop.documents / "TransBridge" / "Codex" / "TransBridge 工作台"
     assert directory.is_dir()
+    assert window.tool_windows.assistant_panel is None
+    assert all(bridge.describe()[field] in prompt for field in ("project", "variant", "source"))
     assert f"--launch {first.grant.id}" in prompt
     assert "Project A translation" not in prompt and "Original" not in prompt
     if getattr(sys, "frozen", False):

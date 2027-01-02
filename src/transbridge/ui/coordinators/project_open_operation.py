@@ -79,6 +79,8 @@ class ProjectOpenOperation(QObject):
         refresh_identity=None,
         allow_reload=True,
         prior_notes=(),
+        interactive=True,
+        before_activate=None,
     ) -> bool:
         host = self.host
         if host.project_open_worker is not None or (
@@ -92,6 +94,7 @@ class ProjectOpenOperation(QObject):
         if getattr(host, "close_pending", False):
             return False
         self.success_verb = success_verb
+        self._interactive = interactive
         self.show_error_dialog = show_error_dialog
         self.on_success = on_success
         self.on_failure = on_failure
@@ -154,14 +157,19 @@ class ProjectOpenOperation(QObject):
             if self.token is not None:
                 records = getattr(prepared.value, "records", None)
                 reader = getattr(records, "paged_read", None)
-                options.update(
-                    prepare_view=(
-                        (lambda candidate: _prepare_workbench_view(prepared.value.hydrations, candidate))
+
+                def prepare_view(candidate):
+                    view = (
+                        _prepare_workbench_view(prepared.value.hydrations, candidate)
                         if reader is None
-                        else (lambda candidate: _prepare_paged_workbench_view(reader, candidate))
-                    ),
-                    expected_active_signature=expected,
-                )
+                        else _prepare_paged_workbench_view(reader, candidate)
+                    )
+                    # The lifecycle can still release the candidate and leases here.
+                    if before_activate is not None:
+                        before_activate()
+                    return view
+
+                options.update(prepare_view=prepare_view, expected_active_signature=expected)
             opened = host.current_project_opener.activate(prepared.value, execution_context, **options)
             if not opened.is_success or opened.value is None or opened.value.get("recovery") is not None:
                 return OpenedProjectView(opened)
@@ -189,8 +197,8 @@ class ProjectOpenOperation(QObject):
             logger.exception("Could not start the project-open worker")
             self.error = str(exc)
             self._finished()
-            # Committed refreshes own their completion, including startup errors.
-            return self._authority_committed
+            # Committed refreshes and non-interactive callers own their completion, even on startup errors.
+            return self._authority_committed or not self._interactive
         return True
 
     def refresh(self, identity, *, request_context, **options):
@@ -231,6 +239,7 @@ class ProjectOpenOperation(QObject):
             on_success=self.on_success,
             on_failure=self.on_failure,
             prior_notes=notes,
+            interactive=self._interactive,
         )
         return True
 
@@ -280,6 +289,7 @@ class ProjectOpenOperation(QObject):
                 allow_reload=False,
                 success_verb=None,
                 show_error_dialog=False,
+                interactive=self._interactive,
             )
         ):
             return
@@ -289,7 +299,10 @@ class ProjectOpenOperation(QObject):
     def _finished(self):
         worker = self.worker
         if self._superseded() or self.host.project_open_worker is not worker:
+            notify = None if self._interactive else self.on_failure
             self._discard_superseded()
+            if notify is not None:
+                notify("PROJECT_CHANGED", "工程切换已被其他操作取代。")
             return
         opened = None
         failure = None
@@ -370,11 +383,21 @@ class ProjectOpenOperation(QObject):
                 return
             if self._authority_committed:
                 status = "来源已更新" if self._source_token is not None else "工程已切换"
-                failure = (failure[0], f"{status}，但无法显示最新内容。请重新打开工程。")
+                advice = "请重新打开工程。" if self._interactive else ""
+                failure = (failure[0], f"{status}，但无法显示最新内容。{advice}")
+            elif not self._interactive:
+                from .workbench_project_ops import navigation_failure
+
+                failure = (failure[0], navigation_failure(failure[0], "无法确认工程切换结果。"))
             self._show_failure(*failure)
-        elif opened is not None and not getattr(self.host, "close_pending", False):
+        elif getattr(self.host, "close_pending", False):
+            self._show_failure("BINDING_EXPIRED", "窗口正在关闭，无法确认工程切换结果。")
+        elif opened is not None:
             if recovery is not None:
-                self.show_recovery(recovery, on_failure=self.on_failure)
+                if self._interactive:
+                    self.show_recovery(recovery, on_failure=self.on_failure)
+                else:
+                    self._show_failure("PROJECT_SOURCE_RECOVERY_AVAILABLE", "工程需要恢复，尚未作为可编辑工程打开。")
             else:
                 if self.success_verb:
                     self.host.show_message("\n".join((f"项目「{opened['name']}」{self.success_verb}", *notes)))
@@ -382,6 +405,10 @@ class ProjectOpenOperation(QObject):
                     self.on_success(opened)
 
     def _show_failure(self, code, message):
+        if not self._interactive:
+            if self.on_failure is not None:
+                self.on_failure(code, message)
+            return
         if getattr(self.host, "close_pending", False):
             return
         if self.show_error_dialog:
@@ -438,5 +465,8 @@ def _prepare_replaced_source_view(prepared, projection, identity, committed, sou
     view = _prepare_paged_workbench_view(reader, snapshot)
     if source_key in dict(view.slots):
         view = replace(view, state=replace(view.state, initial_source_key=source_key))
-    result = OperationResult.completed({"name": prepared.name, "view_payload": view}, run_id=context.run_id)
+    result = OperationResult.completed(
+        {"name": prepared.name, "view_payload": view, "project_id": identity[0], "variant_id": identity[1]},
+        run_id=context.run_id,
+    )
     return OpenedProjectView(result, snapshot, view.state)

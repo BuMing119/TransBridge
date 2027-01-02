@@ -54,7 +54,7 @@ class WorkbenchCommit:
     def inspect(self, keys: Iterable[EntryKey]) -> Inspection:
         keys = tuple(dict.fromkeys(keys))
         if len(keys) > MAX_CHANGES:
-            raise WorkbenchError("LIMIT_EXCEEDED", "请分批核对词条。")
+            raise WorkbenchError("LIMIT_EXCEEDED", f"单批最多检查 {MAX_CHANGES} 条词条。")
         _, observe = self._prepare(keys)
         return self._on_ui(observe)
 
@@ -101,7 +101,7 @@ class WorkbenchCommit:
             or ctx.project_commands is None
             or ctx.runtime_context is None
         ):
-            raise WorkbenchError("WORKBENCH_NOT_EDITABLE", "请等待原工程和翻译版本加载完成后再核对。")
+            raise WorkbenchError("WORKBENCH_NOT_EDITABLE", "当前工程版本不可编辑。")
         project, variant = ctx.active_version_identity
         target = CommitTarget(
             ctx.project_commands,
@@ -119,19 +119,19 @@ class WorkbenchCommit:
             projection = EntryProjectionUpdate.from_snapshot(capture.snapshot, keys=keys)
             paged = _inspect_rows(projection, capture.read(keys)) if capture.read is not None else None
         except ProjectStorageConflict as exc:
-            raise WorkbenchError("ENTRY_CONFLICT", "工程存储版本已变化，请重新载入后核对词条。") from exc
+            raise WorkbenchError("ENTRY_CONFLICT", "工程存储版本已变化。") from exc
         except (OSError, ProjectStoreError, ValueError) as exc:
-            raise WorkbenchError("WORKBENCH_NOT_EDITABLE", "无法读取原版本，请重新载入后核对词条。") from exc
+            raise WorkbenchError("WORKBENCH_NOT_EDITABLE", "无法读取原工程版本。") from exc
 
         def observe():
             if self._state.binding() != capture.binding:
-                raise WorkbenchError("BINDING_EXPIRED", "工程、翻译版本或来源已切换，请返回原工程重新核对。")
+                raise WorkbenchError("TARGET_CHANGED", "工程、翻译版本或来源已切换。")
             if (
                 not self._state.editable()
                 or self._ctx.editable_projection() is not capture.snapshot
                 or self._state.revision() != capture.revision
             ):
-                raise WorkbenchError("ENTRY_CONFLICT", "工作副本已变化，请重新核对整批修改。")
+                raise WorkbenchError("ENTRY_CONFLICT", "工作副本已变化。")
             # Paged rows are detached and immutable at a fixed revision. An
             # in-memory collection may also contain uncommitted legacy edits.
             rows = paged or _inspect_rows(projection, (self._ctx.collection.get(key) for key in keys))

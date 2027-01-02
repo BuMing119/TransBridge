@@ -130,7 +130,7 @@ def test_script_can_read_and_edit_outside_initial_filter_without_selection(tmp_p
 
         def apply():
             with loopback.connect(launch) as app:
-                assert app.info.scope == "source" and app.info.can_edit
+                assert app.info.scope == "window" and app.info.can_edit
                 assert set(app.info.capabilities) == {m for m in METHODS if not m.startswith("tasks.")}
                 state = app.context.snapshot()
                 assert state.selected_count == 0 and state.count == 2
@@ -199,7 +199,16 @@ def test_read_launch_selection_after_reselection_and_unsaved_edit(tmp_path, monk
         other = next(key for key in host.context.slots if key != source)
         host.context.activate_slot(other)
         host.context.activate_slot(source)
-        assert not bridge.active
+        assert bridge.active
+
+        def verify_round_trip():
+            with loopback.connect(launch) as app:
+                with pytest.raises(tb.WorkbenchError, match="TARGET_CHANGED"):
+                    app.context.capture_selection(at="launch")
+                assert app.context.snapshot().source_key == source
+                assert app.context.capture_selection(at="launch").count == 0
+
+        run_script(qapp, verify_round_trip)
 
 
 def test_edit_invalidates_a_scan_and_revocation_prevents_another_page(tmp_path, monkeypatch):

@@ -2,8 +2,9 @@
 
 from dataclasses import replace
 
-from PyQt6.QtCore import QPoint
-from PyQt6.QtWidgets import QBoxLayout, QLabel
+from PyQt6.QtCore import QPoint, Qt
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QBoxLayout, QLabel, QPushButton
 import pytest
 
 from tests.ui.responsive_layout_support import settle_layout, themed_layout_app as themed_layout_app
@@ -42,6 +43,36 @@ def test_short_start_center_keeps_window_size_and_bottom_actions_reachable(layou
         button = view._task_center_button
         rectangle = button.rect().translated(button.mapTo(scroll.viewport(), QPoint()))
         assert scroll.viewport().rect().contains(rectangle)
+    finally:
+        view.close()
+
+
+def test_start_page_codex_button_is_reachable_without_a_project(layout_app):
+    launches = []
+    view = StartCenterWidget(open_codex=lambda: launches.append(True))
+    view.render(StartCenterViewState(StartDestinationState.RESTORING_LAST, revision=1))
+    view.show()
+    try:
+        (button,) = view.findChildren(QPushButton, "startOpenInCodex")
+        assert not button.isEnabled()
+        view.render(StartCenterViewState(StartDestinationState.START_CENTER_EMPTY, revision=2))
+        view.set_creation_available(False, "建项服务不可用")
+        assert button.isEnabled() and button.focusPolicy() & Qt.FocusPolicy.TabFocus
+        assert button.accessibleName() == button.text() == "在 Codex 中打开"
+        scroll = view._landing_page._scroll_area
+        for width in (960, 600, 440, 720):
+            view.resize(width, 600)
+            settle_layout(layout_app)
+            assert scroll.horizontalScrollBar().maximum() == 0
+            assert button.isVisible()
+            rectangle = button.rect().translated(button.mapTo(scroll.viewport(), QPoint()))
+            assert scroll.viewport().rect().contains(rectangle)
+        view.set_project_opening("打开工程")
+        assert not button.isEnabled()
+        view.set_project_opening(None)
+        button.setFocus()
+        QTest.keyClick(button, Qt.Key.Key_Space)
+        assert launches == [True]
     finally:
         view.close()
 

@@ -55,7 +55,7 @@ class OperationRecord:
         conflicts: tuple[str, ...] | None,
     ) -> OperationRecord:
         if status not in _TRANSITIONS.get(self.status, ()):
-            raise WorkbenchError("OPERATION_CONFLICT", "操作状态已变化，请重新查询结果。")
+            raise WorkbenchError("OPERATION_CONFLICT", "操作状态已变化。")
         evidence = self.after
         if status in _RECEIPTS:
             expected = {item.key: item.after for item in self.approved}
@@ -65,7 +65,7 @@ class OperationRecord:
                 or (status != "superseded" and len(evidence) != len(expected))
                 or any(expected.get(row.entry_key) != row for row in evidence)
             ):
-                raise WorkbenchError("ENTRY_CONFLICT", "回执与提交内容不一致，请核对工程。")
+                raise WorkbenchError("ENTRY_CONFLICT", "回执与提交内容不一致。")
         elif after is not None:
             raise WorkbenchError("OPERATION_CONFLICT", "当前状态不能登记提交结果。")
         return replace(

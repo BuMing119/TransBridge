@@ -51,6 +51,8 @@ def test_help_catalog_covers_all_sections_and_has_valid_cross_links() -> None:
 
     assert DEFAULT_CONTEXT_HELP.search("ESP")[0].topic_id == "plugin"
     assert DEFAULT_CONTEXT_HELP.search("快照")[0].topic_id == "restore-point"
+    codex = DEFAULT_CONTEXT_HELP.search("Codex")[0]
+    assert codex.topic_id == "open-in-codex" and "开始页" in codex.entry_hint and "AI 翻译" in codex.entry_hint
     assert any(topic.topic_id == "project-terminology" for topic in DEFAULT_CONTEXT_HELP.search("异译"))
 
 

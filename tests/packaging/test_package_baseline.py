@@ -106,6 +106,15 @@ def test_build_version_is_supplied_from_pyproject() -> None:
     assert 'copy_metadata("transbridge")' in spec
 
 
+def test_workbench_guides_are_included_in_the_desktop_bundle() -> None:
+    spec = (ROOT / "transbridge.spec").read_text(encoding="utf-8")
+    resources = ROOT / "src" / "transbridge" / "resources" / "codex"
+    assert '"transbridge/resources/codex"' in spec
+    for name in ("AGENTS.template.md", "API.md", "check.py"):
+        assert (resources / name).is_file()
+        assert f'"{name}"' in spec
+
+
 def test_embedding_model_catalog_is_bundled_as_editable_package_data() -> None:
     spec = (ROOT / "transbridge.spec").read_text(encoding="utf-8")
     build = (ROOT / "build.bat").read_text(encoding="utf-8")

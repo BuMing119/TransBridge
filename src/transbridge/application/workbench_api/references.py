@@ -39,7 +39,7 @@ def _dialogue_entry(item: EntrySnapshot) -> TranslationEntry:
 
 
 def _stale() -> WorkbenchError:
-    return WorkbenchError("READ_STALE", "参考资料在读取期间已变更。", retryable=True, next_step="请重新查询。")
+    return WorkbenchError("READ_STALE", "参考资料在读取期间已变更。", retryable=True)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -71,7 +71,7 @@ class References:
             if latest.snapshot_identity != ref.snapshot_identity or latest.decisions != frozen.decisions:
                 raise _stale()
         except TerminologyRunSnapshotError as exc:
-            raise WorkbenchError("REFERENCE_UNAVAILABLE", "无法读取有效术语，请检查当前版本的术语方案。") from exc
+            raise WorkbenchError("REFERENCE_UNAVAILABLE", "无法读取当前版本的有效术语。") from exc
 
         result = {"version": ref.version_id, "rows": []}
         if ref.status is not EffectiveSnapshotStatus.READY:

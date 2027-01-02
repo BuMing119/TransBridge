@@ -218,6 +218,26 @@ class ProjectCoordinator:
             request_context=context,
         )
 
+    def open_workbench_project(self, project_id, variant_id, *, check, on_success, on_failure) -> bool:
+        """Use an exact local identity, leaving all save decisions to the requesting window."""
+        from .workbench_project_ops import activation_guard, prepare_local_project
+
+        context = replace(self._host.runtime_context, project_id=project_id, variant_id=variant_id)
+        opener = self._host.current_project_opener
+        catalog = self._host.context.project_catalog
+        diverged = self._host.context.authoritative_projection_diverged
+        return self._start_current_project_open(
+            lambda: prepare_local_project(opener, catalog, context, check, diverged),
+            dirty_decision=None,
+            success_verb=None,
+            interactive=False,
+            show_error_dialog=False,
+            request_context=context,
+            before_activate=lambda: activation_guard(check),
+            on_success=on_success,
+            on_failure=on_failure,
+        )
+
     def _start_current_project_open(
         self,
         prepare,
@@ -249,7 +269,7 @@ class ProjectCoordinator:
             self._project_open = ProjectOpenOperation(self._host, self._restore_plugin_sources, self.open_project_path)
         return self._project_open
 
-    def refresh_created_project(self, identity, on_success, on_failure):
+    def refresh_created_project(self, identity, on_success, on_failure, *, interactive=True):
         host = self._host
         if (
             host.context.active_version_identity != identity
@@ -265,6 +285,7 @@ class ProjectCoordinator:
             on_failure=on_failure,
             show_error_dialog=False,
             allow_reload=False,
+            interactive=interactive,
         )
 
     def refresh_committed_sources(self, token, context, *, view_token=None, on_finished=None) -> bool:

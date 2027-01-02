@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Project workspaces use the Windows Documents folder and survive repeated launches."""
+"""One workspace survives repeated launches without mixing project-specific contents."""
 
 from concurrent.futures import ThreadPoolExecutor
 import os
@@ -11,7 +11,15 @@ from uuid import uuid4
 from PyQt6.QtCore import QSettings
 import pytest
 
+from transbridge.filesystem_paths import extended_path
 from transbridge.ui.coordinators import codex_launch
+from transbridge.ui.coordinators.codex_guides import install_instructions
+from transbridge.ui.coordinators.codex_workspace import (
+    ensure_project_knowledge,
+    initialized_workspace,
+    project_knowledge_path,
+    project_workspace,
+)
 
 
 @pytest.fixture
@@ -43,39 +51,205 @@ def _record_old_workspace(tmp_path, projects, project_id, name):
     return previous
 
 
-def test_existing_workspace_is_renamed_in_place_once_and_keeps_user_material(tmp_path, projects):
-    previous = _record_old_workspace(tmp_path, projects, "A", "超越天际")
+def _references(directory, project_id):
+    return directory / "knowledge" / f"project-{project_id.encode().hex()}"
+
+
+def test_preinstalled_instructions_do_not_grant_access_or_block_first_launch(projects):
+    with project_workspace(None) as setup:
+        install_instructions(setup.directory)
+        instructions = setup.directory / "AGENTS.md"
+        original = instructions.read_bytes()
+    assert initialized_workspace() is None
+    assert codex_launch.refresh_initialized_workspace() is None
+    assert not (setup.directory / "guides").exists()
+    workspace = _open(None, None)
+    assert initialized_workspace() == workspace == instructions.parent
+    assert instructions.read_bytes() == original
+    assert (workspace / "guides" / "CONNECT.md").is_file()
+
+
+def test_discovery_requires_a_successful_launch_and_never_initializes_on_its_own(tmp_path, projects, monkeypatch):
+    assert initialized_workspace() is None
+    assert codex_launch.refresh_initialized_workspace() is None
+    assert not list(tmp_path.iterdir())
+    ensure_project_knowledge("A")
+    workspace = projects / "TransBridge 工作台"
+    assert initialized_workspace() is None
+
+    def fail(*args):
+        raise OSError("no space")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(codex_launch, "_install_guide", fail)
+        with pytest.raises(OSError, match="no space"):
+            _open(None, None)
+    assert initialized_workspace() is None
+    assert codex_launch.refresh_initialized_workspace() is None
+    assert _open(None, None) == workspace
+    known = {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*")}
+    assert initialized_workspace() == workspace
+    assert known == {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*")}
+
+
+def test_refresh_repairs_missing_guides_without_launching_or_migrating_projects(projects, tmp_path, monkeypatch):
+    workspace = _open(None, None)
+    paths = [workspace / name for name in ("guides/CONNECT.md", "AGENTS.md", "guides/sdk-1/check.py")]
+    original = {path: path.read_bytes() for path in paths}
+    for path in paths:
+        path.unlink()
+    (workspace / "scripts").rmdir()
+    assert initialized_workspace() is None
+    assert codex_launch.refresh_initialized_workspace() == workspace == initialized_workspace()
+    assert all(path.read_bytes() == content for path, content in original.items())
+    assert (workspace / "scripts").is_dir() and not (workspace / "knowledge").exists()
+    moved = tmp_path / "new python.exe"
+    monkeypatch.setattr(codex_launch, "_interpreter", lambda: moved)
+    assert codex_launch.refresh_initialized_workspace() == workspace
+    assert str(moved) in paths[0].read_text(encoding="utf-8")
+    known = {path: path.stat().st_mtime_ns for path in workspace.rglob("*")}
+    assert codex_launch.refresh_initialized_workspace() == workspace
+    assert {path: path.stat().st_mtime_ns for path in workspace.rglob("*")} == known
+
+
+def test_refresh_keeps_custom_guides_and_skips_occupied_versions(projects):
+    workspace = _open(None, None)
+    root = workspace / "guides"
+    (root / "sdk-1/API.md").unlink()
+    (root / "sdk-1/check.py").write_bytes(b"edited")
+    (workspace / "AGENTS.md").write_bytes(b"personal")
+    for index in range(2, 101):
+        (root / f"sdk-{index}").write_bytes(b"other")
+    assert codex_launch.refresh_initialized_workspace() == workspace
+    assert "guides/sdk-101/API.md" in (root / "CONNECT.md").read_text(encoding="utf-8")
+    assert not (root / "sdk-1/API.md").exists()
+    assert (root / "sdk-1/check.py").read_bytes() == b"edited"
+    assert (root / "sdk-2").read_bytes() == b"other"
+    assert (workspace / "AGENTS.md").read_bytes() == b"personal"
+    (root / "CONNECT.md").write_bytes(b"personal")
+    (root / "sdk-101/API.md").write_bytes(b"edited")
+    assert codex_launch.refresh_initialized_workspace() == workspace
+    assert (root / "CONNECT.md").read_bytes() == b"personal"
+    assert (root / "sdk-102/API.md").is_file()
+
+
+@pytest.mark.parametrize("file", ["AGENTS.md", "guides/CONNECT.md"])
+def test_link_substitution_blocks_discovery_and_preserves_outside_file(tmp_path, projects, file):
+    workspace = _open(None, None)
+    outside = tmp_path / "outside.md"
+    outside.write_bytes(b"private")
+    path = workspace / file
+    path.rename(path.with_suffix(".backup"))
+    assert initialized_workspace() is None
+    path.hardlink_to(outside)
+    assert initialized_workspace() is None
+    assert codex_launch.refresh_initialized_workspace() is None
+    with pytest.raises(ValueError, match="链接"):
+        _open("A", "A")
+    assert path.samefile(outside) and outside.read_bytes() == b"private"
+
+
+def test_empty_launch_then_switch_resolves_only_the_requested_project(tmp_path, projects):
+    previous = _record_old_workspace(tmp_path, projects, "A", "TransBridge-Skyrim")
+    (previous / "notes.md").write_bytes(b"keep")
+    workspace = _open(None, None)
+    shared = {path: path.read_bytes() for path in workspace.rglob("*") if path.is_file()}
+    assert not (workspace / "knowledge").exists()
+    for missing in ("", " "):
+        with pytest.raises(ValueError, match="缺少标识"):
+            ensure_project_knowledge(missing)
+    assert not (workspace / "knowledge").exists()
+    folder = ensure_project_knowledge("A")
+    assert folder == str(_references(workspace, "A").relative_to(workspace))
+    copy = workspace / folder / "legacy/notes.md"
+    assert copy.read_bytes() == b"keep"
+    copy.write_bytes(b"edited")
+    second = ensure_project_knowledge("a")
+    assert second != folder and not list((workspace / second).iterdir())
+    assert ensure_project_knowledge("A") == folder
+    assert copy.read_bytes() == b"edited"
+    assert (previous / "notes.md").read_bytes() == b"keep"
+    assert {path: path.read_bytes() for path in workspace.rglob("*") if path.is_file()} == {**shared, copy: b"edited"}
+
+
+def test_read_only_lookup_never_allocates_or_migrates_a_folder(tmp_path, projects):
+    assert project_knowledge_path("A") is None
+    assert not projects.parent.exists() and not (tmp_path / "local").exists()
+    old = _record_old_workspace(tmp_path, projects, "A", "A")
+    (old / "data.md").write_bytes(b"private")
+    workspace = _open(None, None)
+    assert project_knowledge_path("A") is None
+    assert not (workspace / "knowledge").exists()
+    other = ensure_project_knowledge("B")
+    known = {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*")}
+    assert project_knowledge_path("A") is None
+    assert project_knowledge_path("") is None
+    assert project_knowledge_path("B") == other
+    assert {path: path.stat().st_mtime_ns for path in tmp_path.rglob("*")} == known
+    actual = ensure_project_knowledge("A")
+    assert project_knowledge_path("A") == actual
+    assert (workspace / actual / "legacy/data.md").read_bytes() == b"private"
+
+
+def test_reference_lookup_rejects_replaced_knowledge_parent(tmp_path, projects):
+    directory = _open("A", "A")
+    root = directory / "knowledge"
+    moved = root.rename(tmp_path / "outside")
+    if os.name == "nt":
+        import _winapi
+
+        _winapi.CreateJunction(str(moved), str(root))
+    else:
+        root.symlink_to(moved, target_is_directory=True)
+    try:
+        with pytest.raises(ValueError, match="链接"):
+            project_knowledge_path("A")
+        with pytest.raises(ValueError, match="链接"):
+            ensure_project_knowledge("B")
+        assert len(list(moved.iterdir())) == 1
+    finally:
+        if root.is_junction():
+            root.rmdir()
+        elif root.is_symlink():
+            root.unlink()
+
+
+@pytest.mark.parametrize("old_name", ["超越天际", "TransBridge-超越天际 (2)"])
+def test_existing_workspace_is_copied_once_and_keeps_user_material(tmp_path, projects, old_name):
+    previous = _record_old_workspace(tmp_path, projects, "A", old_name)
     before = previous.stat()
-    files = ("scripts/检查.py", "knowledge/设定.md", "guides/sdk-1/API.md")
+    files = ("scripts/检查.py", "knowledge/设定.md", "guides/sdk-1/API.md", "AGENTS.md")
     for relative in files:
         path = previous / relative
-        path.parent.mkdir(parents=True)
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("个人资料", encoding="utf-8")
 
     directory = _open("A", "超越天际")
-    assert directory == projects / "TransBridge-超越天际"
-    assert not previous.exists()
-    assert os.path.samestat(before, directory.stat())
-    assert all((directory / relative).read_text(encoding="utf-8") == "个人资料" for relative in files)
+    assert directory == projects / "TransBridge 工作台"
+    assert os.path.samestat(before, previous.stat())
+    copied = _references(directory, "A") / "legacy"
+    assert all((copied / relative).read_text(encoding="utf-8") == "个人资料" for relative in files)
+    assert (directory / "AGENTS.md").read_text(encoding="utf-8").isascii()
+    assert not list((directory / "scripts").iterdir())
+    (copied / "AGENTS.md").write_bytes(b"edited")
     settings = QSettings(str(_legacy(tmp_path, "A").parent / "workspaces.ini"), QSettings.Format.IniFormat)
-    assert settings.value(b"A".hex()) == [directory.name, f"{before.st_dev}:{before.st_ino}"]
+    assert settings.value(b"A".hex()) == [previous.name, f"{before.st_dev}:{before.st_ino}"]
     assert _open("A", "工程改名") == directory
-    assert list(projects.iterdir()) == [directory]
+    assert (copied / "AGENTS.md").read_bytes() == b"edited"
+    assert (previous / "AGENTS.md").read_text(encoding="utf-8") == "个人资料"
+    assert set(projects.iterdir()) == {directory, previous}
 
 
-def test_renaming_existing_workspace_avoids_occupied_target_and_retains_suffix(tmp_path, projects):
-    previous = _record_old_workspace(tmp_path, projects, "A", "Skyrim")
-    (previous / "我的资料").write_bytes(b"keep")
-    occupied = projects / "TransBridge-Skyrim"
-    occupied.mkdir()
-    (occupied / "其他资料").write_bytes(b"unrelated")
-    directory = _open("A", "Skyrim")
-    assert directory == projects / "TransBridge-Skyrim (2)"
-    assert not previous.exists()
-    assert (directory / "我的资料").read_bytes() == b"keep"
-    assert (occupied / "其他资料").read_bytes() == b"unrelated"
-    assert not (occupied / "scripts").exists()
-    assert _open("A", "Skyrim") == directory
+def test_prefer_registered_documents_over_stale_appdata_and_keep_both(tmp_path, projects):
+    old = _legacy(tmp_path, "A")
+    old.mkdir(parents=True)
+    (old / "notes.md").write_bytes(b"old")
+    previous = _record_old_workspace(tmp_path, projects, "A", "TransBridge-Skyrim")
+    (previous / "notes.md").write_bytes(b"current")
+    directory = _open("A", "New name")
+    assert (_references(directory, "A") / "legacy/notes.md").read_bytes() == b"current"
+    assert (old / "notes.md").read_bytes() == b"old"
+    assert (previous / "notes.md").read_bytes() == b"current"
 
 
 def test_unrelated_replacement_of_old_workspace_is_not_renamed(tmp_path, projects):
@@ -85,15 +259,22 @@ def test_unrelated_replacement_of_old_workspace_is_not_renamed(tmp_path, project
     note = previous / "外部文件"
     note.write_bytes(b"unrelated")
     directory = _open("A", "超越天际")
-    assert directory == projects / "TransBridge-超越天际"
+    assert directory == projects / "TransBridge 工作台"
     assert backup.is_dir() and not list(backup.iterdir())
     assert list(previous.iterdir()) == [note] and note.read_bytes() == b"unrelated"
-    assert not (directory / note.name).exists()
+    assert not list(directory.rglob(note.name))
 
 
-def test_project_name_with_existing_prefix_is_not_prefixed_twice(projects):
-    assert _open("A", "TransBridge-超越天际") == projects / "TransBridge-超越天际"
-    assert _open("B", "超越天际") == projects / "TransBridge-超越天际 (2)"
+def test_colliding_legacy_scripts_and_material_are_never_combined(tmp_path, projects):
+    for key in ("A", "B"):
+        previous = _record_old_workspace(tmp_path, projects, key, f"TransBridge-{key}")
+        (previous / "scripts").mkdir()
+        (previous / "scripts/shared.py").write_text(key)
+        directory = _open(key, "同名")
+        (directory / "scripts/shared.py").touch()
+    assert (directory / "scripts/shared.py").read_text() == ""
+    for key in ("A", "B"):
+        assert (_references(directory, key) / "legacy/scripts/shared.py").read_text() == key
 
 
 def test_interrupted_rename_recovers_only_the_original_directory(tmp_path, projects):
@@ -101,39 +282,38 @@ def test_interrupted_rename_recovers_only_the_original_directory(tmp_path, proje
     (projects / "TransBridge-超越天际").mkdir()
     renamed = previous.rename(projects / "TransBridge-超越天际 (2)")
     (renamed / "notes.md").write_bytes(b"keep")
-    assert _open("A", "超越天际") == renamed
-    settings = QSettings(str(_legacy(tmp_path, "A").parent / "workspaces.ini"), QSettings.Format.IniFormat)
-    assert settings.value(b"A".hex())[0] == renamed.name
+    directory = _open("A", "超越天际")
+    assert (_references(directory, "A") / "legacy/notes.md").read_bytes() == b"keep"
     assert (renamed / "notes.md").read_bytes() == b"keep"
 
 
-def test_failed_rename_does_not_replace_the_old_record_or_create_a_blank_workspace(tmp_path, projects, monkeypatch):
+def test_staging_failure_leaves_the_original_and_no_partial_material(tmp_path, projects, monkeypatch):
     previous = _record_old_workspace(tmp_path, projects, "A", "超越天际")
-    original = type(previous).rename
+    (previous / "notes.md").write_bytes(b"keep")
 
-    def blocked(path, destination):
-        if path == previous:
-            raise PermissionError("busy")
-        return original(path, destination)
+    def blocked(reader, writer):
+        writer.write(b"partial")
+        raise PermissionError("busy")
 
     with monkeypatch.context() as patch:
-        patch.setattr(type(previous), "rename", blocked)
-        with pytest.raises(ValueError, match="占用.*Codex") as raised:
+        patch.setattr("transbridge.ui.coordinators.codex_migration.shutil.copyfileobj", blocked)
+        with pytest.raises(PermissionError, match="busy"):
             _open("A", "超越天际")
-    assert isinstance(raised.value.__cause__, PermissionError)
-    assert list(projects.iterdir()) == [previous]
-    assert _open("A", "超越天际") == projects / "TransBridge-超越天际"
-    assert not previous.exists()
+    assert list(projects.rglob("notes.md")) == [previous / "notes.md"]
+    assert (_references(_open("A", "超越天际"), "A") / "legacy/notes.md").read_bytes() == b"keep"
+    assert (previous / "notes.md").read_bytes() == b"keep"
 
 
-def test_each_project_keeps_its_workspace_after_name_collisions_and_renaming(projects):
+def test_projects_keep_reference_folders_after_name_collisions_and_renaming(projects):
     original = _open("A", "超越天际")
-    assert original == projects / "TransBridge-超越天际"
-    duplicate = _open("B", "超越天际")
-    assert duplicate == projects / "TransBridge-超越天际 (2)"
-    assert _open("C", "超越天际") == projects / "TransBridge-超越天际 (3)"
-    assert _open("B", "新的工程名") == duplicate
-    assert _open("A", "超越天际") == original
+    assert original == projects / "TransBridge 工作台"
+    for project_id in ("A", "a", "C"):
+        assert _open(project_id, "超越天际") == original
+        (_references(original, project_id) / "notes.md").write_text(project_id)
+    for project_id in ("A", "a", "C"):
+        assert _open(project_id, "新的工程名") == original
+        assert (_references(original, project_id) / "notes.md").read_text() == project_id
+    assert len(list((original / "knowledge").iterdir())) == 3
 
 
 def test_another_process_reuses_the_saved_directory_for_the_same_project(projects):
@@ -142,23 +322,29 @@ def test_another_process_reuses_the_saved_directory_for_the_same_project(project
 from pathlib import Path
 import sys
 from transbridge.ui.coordinators import codex_launch
+from transbridge.ui.coordinators.codex_workspace import initialized_workspace
 
 expected = Path(sys.argv[1])
 codex_launch.documents_directory = lambda: expected.parents[2]
+assert initialized_workspace() == expected
 result = codex_launch.prepare_launch("A", "1" * 32, "新名称")
 assert result.directory == expected
 """
     subprocess.run([sys.executable, "-IB", "-c", script, str(directory)], check=True, timeout=20)
 
 
-def test_unrelated_folder_and_file_cannot_be_claimed_even_with_different_case(projects):
-    occupied = projects / "TransBridge-Skyrim"
-    occupied.mkdir(parents=True)
+def test_unrelated_reference_folder_and_file_are_never_claimed(projects):
+    directory = _open("first", "Skyrim")
+    occupied = _references(directory, "second")
+    occupied.mkdir()
     note = occupied / "说明.md"
     note.write_text("原始资料", encoding="utf-8")
-    other = projects / "TRANSBRIDGE-SKYRIM (2)"
+    other = occupied.with_name(f"{occupied.name.upper()} (2)")
     other.write_bytes(b"untouched")
-    assert _open("first", "skyrim") == projects / "TransBridge-skyrim (3)"
+    assert _open("second", "skyrim") == directory
+    assert _open("second", "Skyrim") == directory
+    assert occupied.with_name(f"{occupied.name} (3)").is_dir()
+    assert len(list((directory / "knowledge").iterdir())) == 4
     assert list(occupied.iterdir()) == [note] and note.read_text(encoding="utf-8") == "原始资料"
     assert other.read_bytes() == b"untouched"
 
@@ -167,22 +353,62 @@ def test_replacing_a_workspace_with_an_unrelated_folder_does_not_grant_access(pr
     directory = _open("A", "超越天际")
     backup = directory.rename(projects / "原工作区备份")
     directory.mkdir()
-    assert _open("A", "超越天际") == projects / "TransBridge-超越天际 (2)"
+    assert project_knowledge_path("A") is None
+    assert initialized_workspace() is None
+    assert codex_launch.refresh_initialized_workspace() is None
+    with pytest.raises(ValueError, match="占用"):
+        _open("A", "超越天际")
     assert not list(directory.iterdir())
     assert (backup / "scripts").is_dir()
 
 
+def test_replacing_a_reference_folder_does_not_mix_user_material(projects):
+    workspace = _open("A", "A")
+    directory = _references(workspace, "A")
+    previous = directory.rename(workspace / "knowledge" / "old")
+    directory.mkdir()
+    (directory / "other.md").write_bytes(b"private")
+    assert project_knowledge_path("A") is None
+    launch = codex_launch.prepare_launch("A", uuid4().hex, "A")
+    fresh = directory.with_name(f"{directory.name} (2)")
+    assert str(fresh.relative_to(workspace)) in launch.prompt
+    assert project_knowledge_path("A") == str(fresh.relative_to(workspace))
+    assert not list(fresh.iterdir()) and not list(previous.iterdir())
+    assert (directory / "other.md").read_bytes() == b"private"
+
+
+def test_mismatched_reference_record_cannot_select_another_project(projects, tmp_path):
+    _open("A", "A")
+    _open("B", "B")
+    settings = QSettings(str(_legacy(tmp_path, "A").parent / "workspaces.ini"), QSettings.Format.IniFormat)
+    settings.setValue(f"knowledge/{b'A'.hex()}", settings.value(f"knowledge/{b'B'.hex()}"))
+    settings.sync()
+    with pytest.raises(ValueError, match="工程标识不符"):
+        _open("A", "A")
+    with pytest.raises(ValueError, match="工程标识不符"):
+        project_knowledge_path("A")
+
+
 @pytest.mark.parametrize("name", ["..", "CON.txt", 'A:B/..\\C*?"<>|\x01.  ', "超越天际🏔" * 100])
-def test_workspace_is_one_valid_windows_component(projects, name):
-    directory = _open("project", name)
-    assert directory.resolve().parent == projects.resolve()
-    assert directory.name.startswith("TransBridge-")
-    assert directory.name and directory.name == directory.name.rstrip(" .")
-    assert directory.name.partition(".")[0].casefold() != "con"
-    assert all(ord(char) >= 32 and char not in '<>:"/\\|?*' for char in directory.name)
-    assert len(directory.name.encode("utf-16-le")) <= 510
-    assert (directory / "scripts").is_dir()
-    assert _open("project", name) == directory
+def test_untrusted_names_do_not_change_paths(projects, name):
+    directory = _open("../project:CON", name)
+    assert directory == projects / "TransBridge 工作台"
+    references = _references(directory, "../project:CON")
+    assert references.is_dir() and references.resolve().parent == (directory / "knowledge").resolve()
+    assert _open("../project:CON", name) == directory
+
+
+def test_long_project_reference_path_remains_reusable(tmp_path, projects, monkeypatch):
+    documents = tmp_path / ("folder" * 22)
+    monkeypatch.setattr(codex_launch, "documents_directory", lambda: documents)
+    project_id = "x" * 64
+    workspace = _open(project_id, "project")
+    assert workspace == documents / "TransBridge" / "Codex" / "TransBridge 工作台"
+    references = _references(workspace, project_id)
+    assert len(str(references)) > 260
+    assert extended_path(references).is_dir()
+    assert _open(project_id, "renamed") == workspace
+    assert [path.name for path in extended_path(workspace / "knowledge", force=True).iterdir()] == [references.name]
 
 
 def test_first_open_copies_old_material_once_and_preserves_user_edits(projects, tmp_path):
@@ -193,13 +419,13 @@ def test_first_open_copies_old_material_once_and_preserves_user_edits(projects, 
         path.parent.mkdir(parents=True)
         path.write_text("个人内容", encoding="utf-8")
 
-    directory = _open("id-旧", "超越天际")
-    assert directory == projects / "TransBridge-超越天际"
+    workspace = _open("id-旧", "超越天际")
+    directory = _references(workspace, "id-旧") / "legacy"
     for relative in files:
         assert (directory / relative).read_text(encoding="utf-8") == "个人内容"
         (directory / relative).write_text("已更新", encoding="utf-8")
     (old / "scripts/后来添加.py").touch()
-    assert _open("id-旧", "改名后") == directory
+    assert _open("id-旧", "改名后") == workspace
     assert not (directory / "scripts/后来添加.py").exists()
     for relative in files:
         assert (directory / relative).read_text(encoding="utf-8") == "已更新"
@@ -232,11 +458,11 @@ def test_legacy_directory_link_cannot_copy_external_files_or_prevent_retry(proje
     assert (external / "private.txt").read_bytes() == b"private"
     (old / "knowledge").mkdir(parents=True, exist_ok=True)
     (old / "knowledge/notes.md").write_bytes(b"keep")
-    assert _open("id", "工程") == projects / "TransBridge-工程"
-    assert (projects / "TransBridge-工程/knowledge/notes.md").read_bytes() == b"keep"
+    workspace = _open("id", "工程")
+    assert (_references(workspace, "id") / "legacy/knowledge/notes.md").read_bytes() == b"keep"
 
 
-def test_concurrent_windows_share_only_their_own_project(projects):
+def test_concurrent_windows_share_only_the_root_and_guides(projects):
     ready = Barrier(4, timeout=10)
 
     def launch(project_id):
@@ -245,5 +471,6 @@ def test_concurrent_windows_share_only_their_own_project(projects):
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         a, b, again_a, again_b = pool.map(launch, ("a", "b", "a", "b"))
-    assert (a, b) == (again_a, again_b)
-    assert {a, b} == {projects / "TransBridge-同名", projects / "TransBridge-同名 (2)"}
+    assert a == b == again_a == again_b == projects / "TransBridge 工作台"
+    assert set((a / "knowledge").iterdir()) == {_references(a, "a"), _references(a, "b")}
+    assert set((a / "guides").iterdir()) == {a / "guides/sdk-1", a / "guides/CONNECT.md"}

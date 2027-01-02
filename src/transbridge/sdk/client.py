@@ -9,7 +9,7 @@ from .entries import Entries
 from .operations import History
 from .protocol import WorkbenchError
 from .references import Dialogue, Terminology
-from .session import Session
+from .session import Session, Transport
 from .tasks import Tasks
 from .translation import Translation
 from .workbench import Workbench
@@ -54,18 +54,31 @@ class Client:
         self.close()
 
 
-def open_client(launch_id: str) -> Client:
+def _open_transport(launch_id: str, deadline: float | None = None) -> Transport:
     from ._discovery import resolve
     from ._pipe import connect_pipe
+    from ._reservation import wake
 
     try:
-        transport = connect_pipe(launch_id, resolve(launch_id))
+        secret = resolve(launch_id)
+        options = {} if deadline is None else {"deadline": deadline}
+        try:
+            return connect_pipe(launch_id, secret, **options)
+        except FileNotFoundError:
+            # Only a still-registered automatic grant can have a suspended listener.
+            wake(launch_id, deadline=deadline)
+            return connect_pipe(launch_id, secret, **options)
     except FileNotFoundError:
-        raise WorkbenchError("BINDING_EXPIRED", "找不到本次连接，请从原工作台重新打开 Codex。") from None
+        raise WorkbenchError("BINDING_EXPIRED", "工作台会话已失效。") from None
     except PermissionError:
         raise WorkbenchError("ACCESS_DENIED", "工作台授权已失效或客户端不允许访问。") from None
     except ValueError:
-        raise WorkbenchError("INVALID_LAUNCH", "启动标识或连接信息无效，请从原工作台重新打开 Codex。") from None
+        raise WorkbenchError("INVALID_LAUNCH", "工作台连接信息无效。") from None
+    except TimeoutError:
+        raise WorkbenchError("TIMEOUT", "连接工作台超时。", retryable=True) from None
     except OSError:
-        raise WorkbenchError("UNAVAILABLE", "无法连接本机工作台，请检查客户端权限和窗口状态。") from None
-    return Client(Session(launch_id, transport))
+        raise WorkbenchError("UNAVAILABLE", "工作台连接不可用。") from None
+
+
+def open_client(launch_id: str) -> Client:
+    return Client(Session(launch_id, _open_transport(launch_id), reconnect=_open_transport))

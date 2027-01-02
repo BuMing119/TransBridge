@@ -9,6 +9,7 @@ from itertools import accumulate
 from transbridge.application.io import EntryKey
 from transbridge.application.projects.source_content import source_content_identity
 from transbridge.sdk.protocol import WorkbenchError
+from transbridge.sdk.window_readiness import WindowIssue
 from transbridge.ui.projection_types import active_source_name
 
 from .entry_reader import readiness_error
@@ -26,6 +27,7 @@ class WindowBinding:
     source_id: str | None
     namespace: str | None
     available: bool
+    loading: bool = False
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -67,19 +69,20 @@ class StateReader:
         self._dialogue = dialogue
         self._observer = StateObserver(ctx, step2)
 
+    def registered(self, slot) -> bool:
+        return bool(
+            slot is not None
+            and slot.source_id
+            and slot.source_namespace
+            and any(
+                item.get("source_id") == slot.source_id and source_content_identity(item) == slot.source_namespace
+                for item in self._ctx.project_sources
+            )
+        )
+
     def binding(self) -> WindowBinding:
         ctx = self._ctx
         slot = ctx.active_slot
-        source_id = None if slot is None else slot.source_id
-        namespace = None if slot is None else slot.source_namespace
-        registered = bool(
-            source_id
-            and namespace
-            and any(
-                item.get("source_id") == source_id and source_content_identity(item) == namespace
-                for item in ctx.project_sources
-            )
-        )
         return WindowBinding(
             id(self._preview),
             ctx.project_open_generation,
@@ -87,33 +90,40 @@ class StateReader:
             ctx.active_variant_id,
             ctx.active_key,
             id(slot),
-            source_id,
-            namespace,
-            registered
+            None if slot is None else slot.source_id,
+            None if slot is None else slot.source_namespace,
+            (
+                (self.registered(slot) and ctx.collection is not None)
+                or (slot is None and not ctx.slots and not ctx.project_sources)
+            )
             and ctx.uses_authoritative_projection
             and ctx.active_version_identity is not None
-            and ctx.collection is not None
             and not (ctx.project_opening or ctx.project_installing or ctx.project_view_failed)
             and not self._surface.paging.closed,
+            ctx.project_opening or ctx.project_installing,
         )
 
     def describe(self) -> dict[str, str]:
         ctx = self._ctx
         if ctx.project_opening or ctx.project_installing:
-            error = "工程正在加载，请等待工作台恢复后再连接。"
+            error = WindowIssue.PROJECT_LOADING.value
         elif ctx.project_view_failed:
-            error = "当前工程未能加载，请重新打开工程后再连接。"
+            error = WindowIssue.PROJECT_FAILED.value
+        elif not ctx.active_project_id and not ctx.slots and not self._surface.paging.closed:
+            error = ""
         elif not self.binding().available:
-            error = "请先打开本地翻译工程并选择已登记的翻译来源。"
+            error = WindowIssue.UNAVAILABLE.value
+        elif ctx.active_slot is None:
+            error = ""
         elif not self.ready():
-            error = "请等待工作台筛选和选区准备完成后再连接。"
+            error = WindowIssue.VIEW_PENDING.value
         else:
             error = readiness_error(ctx.collection)
         return {
             "project_id": ctx.active_project_id or "",
             "project": ctx.project_name or "",
             "variant": ctx.active_variant or "",
-            "source": active_source_name(ctx),
+            "source": active_source_name(ctx) if ctx.active_slot is not None else "",
             "error": error,
         }
 
@@ -126,6 +136,7 @@ class StateReader:
             id(collection),
             None if collection is None else collection.collection_revision,
             getattr(collection, "token", None),
+            getattr(getattr(collection, "change_journal", None), "version", None),
         )
 
     def ready(self) -> bool:
@@ -142,8 +153,10 @@ class StateReader:
         )
 
     def _freeze(self, *, selection: bool) -> Sequence[EntryKey]:
+        if self._ctx.active_slot is None and not self._ctx.slots:
+            return ()
         if not self.ready():
-            raise WorkbenchError("QUERY_PENDING", "请等待当前筛选和选区准备完成。", retryable=True)
+            raise WorkbenchError("QUERY_PENDING", WindowIssue.VIEW_PENDING.value, retryable=True)
         surface = self._surface
         table = surface.table
         if surface.paging.collection is None:
@@ -153,7 +166,7 @@ class StateReader:
             order = range(len(keys))
         spans = table.selected_row_spans() if selection else ((0, len(order) - 1),)
         if len(order) != table.rowCount() or (spans and spans[-1][1] >= len(order)):
-            raise WorkbenchError("QUERY_PENDING", "请等待当前表格刷新完成。", retryable=True)
+            raise WorkbenchError("QUERY_PENDING", "表格正在刷新。", retryable=True)
         if not order or not spans:
             return ()
         ends = tuple(accumulate(last - first + 1 for first, last in spans))
@@ -200,7 +213,8 @@ class StateReader:
             "variant_id": binding.variant_id,
             "variant": ctx.active_variant,
             "source_id": binding.source_id,
-            "source": active_source_name(ctx),
+            "source": active_source_name(ctx) if ctx.active_slot is not None else "",
+            "source_key": binding.active_key,
             "dirty": ctx.dirty,
             "editable": self.editable(),
             "ready": self.ready(),
@@ -217,5 +231,8 @@ class StateReader:
     def intent_revision(self) -> int:
         return self._observer.intent_revision()
 
-    def observe(self, callback: Callable[[], None]) -> Callable[[], None]:
-        return self._observer.observe(self.binding, callback)
+    def observe(self, callback: Callable[[], None], *, matches=None) -> Callable[[], None]:
+        return self._observer.observe(self.binding if matches is None else matches, callback)
+
+    def observe_window(self, changed, closed):
+        return self._observer.observe(self.binding, closed, changed=changed)

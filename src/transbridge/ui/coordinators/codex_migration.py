@@ -19,12 +19,9 @@ def _is_directory(path: Path) -> bool:
     return False
 
 
-def copy_legacy_workspace(root: Path, project_id: str, destination: Path) -> None:
-    """Preserve the original directory, including user-edited guides and custom files."""
-    segment = project_id.encode().hex()
-    if not segment or len(segment) > 240:
-        return
-    source = extended_path(root / "Codex" / f"project-{segment}", force=True)
+def copy_legacy_workspace(source: Path, destination: Path) -> None:
+    """Keep the original tree intact. Only publish the copy with its project folder."""
+    source = extended_path(source, force=True)
     # Check ancestors top-down before inspecting anything inside a potential junction.
     for folder in (*reversed(source.parents), source):
         try:
@@ -33,9 +30,10 @@ def copy_legacy_workspace(root: Path, project_id: str, destination: Path) -> Non
         except FileNotFoundError:
             return
 
-    destination = extended_path(destination.resolve(strict=True), force=True)
+    destination = extended_path(destination, force=True)
     if destination.is_relative_to(source) or source.is_relative_to(destination):
         raise ValueError("新旧工作区路径重叠，请检查文档目录的位置。")
+    destination.mkdir()
     pending = [(source, destination)]
     while pending:
         current, target = pending.pop()

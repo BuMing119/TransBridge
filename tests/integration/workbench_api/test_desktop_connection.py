@@ -16,7 +16,7 @@ from tests.integration.gui.test_project_paged_workbench import (
     _wait_until,
     _workbench,
 )
-from tests.integration.workbench_api.test_workbench_scripts import _edit, run_script
+from tests.integration.workbench_api.test_workbench_scripts import _edit, _sample_project, run_script
 from transbridge.infra.workbench_ipc.discovery import revoke
 from transbridge.sdk import _credentials, _discovery
 from transbridge.ui.coordinators import codex_launch
@@ -88,6 +88,72 @@ def _retired(launch):
     return False
 
 
+def test_two_live_windows_share_workspace_files_and_keep_operations_separate(tmp_path, monkeypatch):
+    _require_logon_credentials()
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "local"))
+    monkeypatch.setattr(codex_launch, "documents_directory", lambda: tmp_path / "docs")
+    app = _application(monkeypatch)
+    roots = tmp_path / "data-a", tmp_path / "data-b"
+    databases = _create_batch_project(roots[0], tmp_path)[0], _sample_project(tmp_path, roots[1])
+    with _workbench(roots[0], app) as first, _workbench(roots[1], app) as second:
+        bridges, launches, handoffs, edited = [], [], [], []
+        try:
+            for (host, coordinator, _), database in zip((first, second), databases, strict=True):
+                failures = _begin_open(host, coordinator, database)
+                _wait_until(app, lambda: host.project_open_worker is None)
+                assert not failures
+                preview = host.workbench.preview
+                _wait_until(app, lambda: preview.workbench_surface.paging.query_ready)
+                preview.workbench_surface.table.select_rows((0, 1, 2))
+                edited.append(preview.selected_row_entry_keys()[1])
+                bridge = WorkbenchBridge(host.context, preview, host.workbench)
+                bridges.append(bridge)
+                launch = bridge.start()
+                launches.append(launch)
+                _wait_until(app, lambda: bridge.status == "等待连接" or not bridge.active)
+                assert bridge.active
+                details = bridge.describe()
+                handoffs.append(
+                    codex_launch.prepare_launch(
+                        details["project_id"],
+                        launch,
+                        details["project"],
+                        variant=details["variant"],
+                        source=details["source"],
+                    )
+                )
+            a, b = launches
+            workspace = handoffs[0].directory
+            assert workspace == handoffs[1].directory and a != b
+            assert b not in handoffs[0].url and a not in handoffs[1].url
+            assert len(list((workspace / "knowledge").iterdir())) == 2
+            script = workspace / "scripts/shared.py"
+            script.write_text(_SCRIPT, encoding="utf-8")
+
+            def execute(launch, operation):
+                return run_script(app, _run_in_process, script, launch, operation, timeout=25)
+
+            assert execute(a, "apply")["rows"][1] == ["Original 001", ""]
+            assert execute(b, "undo") == {"error": "OPERATION_NOT_FOUND"}
+            assert execute(b, "apply")["rows"][1] == ["Dwemer ruins", ""]
+            assert execute(a, "undo")["rows"][1] == ["Original 001", "跨进程修改"]
+            assert first[0].context.collection.snapshot(edited[0]).translation == ""
+            assert second[0].context.collection.snapshot(edited[1]).translation == "跨进程修改"
+            bridges[0].disconnect()
+            _wait_until(app, lambda: _retired(a))
+            assert execute(a, "apply") == {"error": "BINDING_EXPIRED"}
+            assert execute(b, "undo")["rows"][1] == ["Dwemer ruins", "跨进程修改"]
+        finally:
+            for bridge in bridges:
+                bridge.close()
+            for launch in launches:
+                try:
+                    _wait_until(app, lambda: _retired(launch))
+                except AssertionError:
+                    revoke(launch)
+                    raise
+
+
 def test_isolated_sdk_edits_and_undo_across_connections_until_explicit_disconnect(tmp_path, monkeypatch, caplog):
     _require_logon_credentials()
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
@@ -121,12 +187,16 @@ def test_isolated_sdk_edits_and_undo_across_connections_until_explicit_disconnec
             assert bridge.active and bridge.status == "等待连接", bridge.status
             assert "已连接" not in statuses
             details = bridge.describe()
-            handoff = codex_launch.prepare_launch(details["project_id"], launch, details["project"])
-            assert handoff.directory == documents / "TransBridge" / "Codex" / f"TransBridge-{details['project']}"
+            handoff = codex_launch.prepare_launch(
+                details["project_id"], launch, details["project"], variant=details["variant"], source=details["source"]
+            )
+            assert handoff.directory == documents / "TransBridge" / "Codex" / "TransBridge 工作台"
             check = handoff.directory / "guides" / "sdk-1" / "check.py"
             assert str(check.relative_to(handoff.directory)) in handoff.command
             assert run_script(app, _run_in_process, check, launch, timeout=25) == {
-                **{key: details[key] for key in ("project", "variant", "source")},
+                **{key: details[key] for key in ("project_id", "project", "variant", "source")},
+                "variant_id": host.context.active_variant_id,
+                "source_id": host.context.active_slot.source_id,
                 "selected_count": 3,
                 "editable": True,
             }

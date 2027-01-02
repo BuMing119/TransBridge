@@ -45,11 +45,13 @@ class WorkbenchSession:
         notify: Callable[[str], None],
         *,
         tasks: TaskPort | None = None,
+        on_use: Callable[[], None] | None = None,
     ):
         self.grant = grant
         self.port = port
         self.edits = edits
         self._tasks = tasks
+        self._on_use = on_use
         self._notify = notify
         self._context = LiveContext(port)
         self._capabilities = METHODS
@@ -62,6 +64,8 @@ class WorkbenchSession:
         self._ready = False
         self._authenticated = False
         self._views = ViewOperations(port)
+        self._epoch = grant.epoch
+        self._observed_target = None
         self._requests = {}
         self._stored_bytes = 0
         self._delivered = 0
@@ -71,6 +75,7 @@ class WorkbenchSession:
         self._notify("正在连接")
 
     def disconnected(self):
+        self._observed_target = None
         self._authenticated = False
         self._ready = False
         self._views.disconnected()
@@ -84,7 +89,8 @@ class WorkbenchSession:
     def _hello(self, check):
         if self._ready:
             raise WorkbenchError("ALREADY_CONNECTED", "本次连接已经完成握手。")
-        self.port.verify(check)
+        if not self.grant.window_bound:
+            self.port.verify(check)
         self._ready = True
         self._notify("已连接")
         task_limits = {"max_task_bytes": MAX_TASK_BYTES, "max_task_depth": MAX_TASK_DEPTH}
@@ -93,7 +99,7 @@ class WorkbenchSession:
             "app_version": __version__,
             "capabilities": sorted(self._capabilities),
             "fields": sorted(ENTRY_FIELDS),
-            "scope": "source",
+            "scope": "window" if self.grant.window_bound else "source",
             "can_edit": self.edits is not None,
             "limits": {
                 **Queries.limits,
@@ -109,25 +115,53 @@ class WorkbenchSession:
             },
         }
 
-    def _reserve(self, identifier, method, params, size):
+    def _reserve(self, identifier, method, params, size, request_id):
         if method == "tasks.start":
             # Preserve the JSON types of action arguments (True == 1 in Python) and detach from the task runner.
             params = json.dumps(params, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        elif method not in TASK_METHODS:
+            params = self._epoch, params
         if identifier in self._requests:
-            if self._requests[identifier] != (method, params):
-                raise WorkbenchError("OPERATION_CONFLICT", "操作 ID 已用于其他请求，请核对原操作。")
+            if self._requests[identifier][:2] != (method, params):
+                raise WorkbenchError("OPERATION_CONFLICT", "操作 ID 已用于其他请求。")
             return False
         if len(self._requests) >= _MAX_OPERATIONS or self._stored_bytes + size > _MAX_REQUEST_BYTES:
-            raise WorkbenchError("LIMIT_EXCEEDED", "本次授权的操作记录已满，请先核对已有操作。")
-        self._requests[identifier] = (method, params)
+            raise WorkbenchError("LIMIT_EXCEEDED", "本次授权的操作记录已满。")
+        self._requests[identifier] = (method, params, request_id)
         self._stored_bytes += size
         return True
 
-    def _operation(self, method, params, identifier, size, check):
-        self.port.verify(check)
-        first = identifier is not None and self._reserve(identifier, method, params, size)
+    def _verify_receipt_request(self, method, params):
+        # A lost reply might have rejected reuse of another operation's ID.
+        # A new script connection can verify only the request that reserved it.
+        original = self._requests.get(params["id"])
+        if original is None or original[2] != params["start_request_id"]:
+            raise WorkbenchError("UNCONFIRMED_START", "操作回执与原始请求不匹配。")
+        original_method, request, _ = original
+        if method == "tasks.status" and original_method == "tasks.start":
+            return
+        if method == "history.status" and original_method in {"translation.apply", "history.undo"}:
+            if request[0] != self._epoch:
+                raise WorkbenchError("TARGET_CHANGED", "操作回执属于之前的工作台目标。")
+            return
+        raise WorkbenchError("UNCONFIRMED_START", "操作回执与原始请求不匹配。")
+
+    def _operation(self, method, params, identifier, size, check, request_id):
+        if method not in ("tasks.status", "tasks.cancel"):
+            self.port.verify(check)
+        first = identifier is not None and self._reserve(identifier, method, params, size, request_id)
         if method in TASK_METHODS:
-            return self._tasks.handle(self.grant.id, method, params, identifier, self.grant.check, check)
+            if method == "tasks.status" and "start_request_id" in params:
+                params = {"id": params["id"]}
+            if method == "tasks.start" and not first:
+                # The original targets may have expired. Never resolve a retry against another view.
+                method, params, identifier = "tasks.status", {"id": identifier}, None
+            options = {}
+            if method == "tasks.start" and ("refs" in params["params"] or "scope" in params["params"]):
+                options["keys"] = self._task_keys(params["params"], check)
+            return self._tasks.handle(
+                self.grant.owner_id, method, params, identifier, self.grant.check, check, **options
+            )
         queries = self._context.queries
         if method.startswith("workbench."):
             return self._views.submit(identifier, method, params, self._context, check)
@@ -139,27 +173,73 @@ class WorkbenchSession:
             raise WorkbenchError("OPERATION_NOT_FOUND", "本次连接下找不到目标操作。")
         if method == "translation.apply":
             before = queries.before(params["scope_id"]) if first else {}
-            return self.edits.apply(self.grant.id, identifier, before, params, self.grant.check, request_check=check)
-        return self.edits.command(self.grant.id, identifier, method, params, self.grant.check, request_check=check)
+            return self.edits.apply(
+                self.grant.owner_id, identifier, before, params, self.grant.check, request_check=check
+            )
+        return self.edits.command(
+            self.grant.owner_id, identifier, method, params, self.grant.check, request_check=check
+        )
+
+    def _task_keys(self, args, check):
+        if "refs" in args:
+            refs = args["refs"]
+            if not isinstance(refs, list) or not refs or "scope" in args or not all(isinstance(r, str) for r in refs):
+                raise WorkbenchError("INVALID_ARGUMENT", "词条引用列表必须非空且不能与范围参数同时指定。")
+            return tuple(self._context.queries.resolve(ref) for ref in refs)
+        scope = args["scope"]
+        if scope in ("selection", "launch", "filtered"):
+            return tuple(self.port.keys(scope, check, wait_for_query=True))
+        return None
+
+    def _sync_source(self, epoch):
+        if self._epoch != epoch:
+            self._context.disconnect()
+            self._views.disconnected()
+            self._views.close()
+            self._views = ViewOperations(self.port)
+            self._epoch = epoch
 
     def _dispatch(self, request, size, check):
         if not self._authenticated or request["grant_id"] != self.grant.id:
-            raise WorkbenchError("BINDING_EXPIRED", "请使用本次授权对应的工作台连接。")
+            raise WorkbenchError("BINDING_EXPIRED", "当前连接与工作台授权不匹配。")
         method, params = request["method"], request["params"]
         if method == "hello":
             return self._hello(check)
         if not self._ready:
-            raise WorkbenchError("HANDSHAKE_REQUIRED", "请先协商协议和权限。")
+            raise WorkbenchError("HANDSHAKE_REQUIRED", "连接尚未完成协议握手。")
+        if self._on_use is not None and method != "context.snapshot":
+            self._on_use()
+            self._on_use = None
         if method not in self._capabilities or (params.get("for_edit") and self.edits is None):
-            raise WorkbenchError("SCOPE_DENIED", "当前工作台不支持此操作，请核对可用功能。")
+            raise WorkbenchError("SCOPE_DENIED", "当前工作台不支持此操作。")
         if method == "context.snapshot":
-            return self._context.snapshot(check)
+            target = self.grant.target_id
+            data = self._context.snapshot(check)
+            if self.grant.window_bound:
+                data["target_id"] = target
+            return data
+        receipt_lookup = method in ("tasks.status", "history.status") and "start_request_id" in params
+        if receipt_lookup:
+            self._verify_receipt_request(method, params)
+        if method not in TASK_METHODS and self.grant.window_bound:
+            if (
+                not receipt_lookup
+                and self.grant.owner_id != self.grant.id
+                and self._observed_target != self.grant.target_id
+            ):
+                raise WorkbenchError("TARGET_CHANGED", "工作台目标已改变，当前连接尚未读取新目标的快照。")
+            if not self.grant.binding.project_id:
+                raise WorkbenchError("PROJECT_REQUIRED", "当前窗口未打开本地工程。")
+            if not self.grant.binding.available:
+                raise WorkbenchError("UNAVAILABLE", "当前工程视图不可用。")
+            if not self.grant.binding.source_id and method.startswith(("entries.", "terminology.", "dialogue.")):
+                raise WorkbenchError("SOURCE_REQUIRED", "当前工程未打开来源。")
         if method in ("context.capture_selection", "context.capture_filtered"):
             return self._context.capture(params, check)
         if method == "events.changes_since":
             return self._context.changes(params["cursor"], params["timeout_ms"], check)
         if method in TASK_METHODS or method.startswith(("workbench.", "history.", "translation.")):
-            return self._operation(method, params, request.get("operation_id"), size, check)
+            return self._operation(method, params, request.get("operation_id"), size, check, request["request_id"])
         try:
             return self._context.read(method, params, check)
         except WorkbenchError:
@@ -173,17 +253,35 @@ class WorkbenchSession:
             request = decode_request(payload)
             request_id = request["request_id"]
             deadline = monotonic() + request["timeout_ms"] / 1000
+            epoch = self.grant.epoch
+            owner = self.grant.owner_id
+            follows_task = request["method"] in ("tasks.status", "tasks.cancel") or (
+                request["method"] == "hello" and self.grant.window_bound
+            )
 
             def check():
-                self.grant.check()
+                if follows_task:
+                    self.grant.check()
+                else:
+                    self.grant.check_source(epoch)
                 if monotonic() >= deadline:
-                    raise WorkbenchError("TIMEOUT", "请求已超时，请核对状态后再操作。")
+                    raise WorkbenchError("TIMEOUT", "请求已超时，未确认执行结果。")
 
             check()
+            self._sync_source(epoch)
             result = self._dispatch(request, len(payload), check)
+            if request["method"] == "tasks.start":
+                # An accepted switch may already have advanced the target before its receipt is encoded.
+                follows_task = True
             try:
                 response = encode_response(request_id, result)
                 check()
+                if follows_task and request["method"] != "hello" and owner != self.grant.owner_id:
+                    # A queued status result can outlive its owner during JSON serialization.
+                    # Only the navigation command may deliver its receipt into the new visit.
+                    self._tasks.verify_receipt(result)
+                if request["method"] == "context.snapshot" and self.grant.window_bound:
+                    self._observed_target = result["target_id"]
             except WorkbenchError:
                 if request["method"] in ("entries.scan", "entries.next", "entries.read"):
                     self._context.invalidate_read()
@@ -193,12 +291,12 @@ class WorkbenchSession:
                 self._delivered += len(response)
                 if self._delivered > _MAX_DELIVERED:
                     self._context.queries.clear()
-                    raise WorkbenchError("LIMIT_EXCEEDED", "本次连接的读取量已满，请从原工作台重新打开 Codex。")
+                    raise WorkbenchError("LIMIT_EXCEEDED", "本次连接的读取量已达上限。")
             return response
         except WorkbenchError as error:
             return encode_response(request_id or error.request_id, error=error)
         except Exception as exc:
             # Even the exception message or EntryKey can contain project text.
             _LOG.error("Workbench API request failed (%s)", type(exc).__name__)
-            error = WorkbenchError("INTERNAL_ERROR", "请求未正常完成，请在工作台核对状态。")
+            error = WorkbenchError("INTERNAL_ERROR", "请求异常，执行结果未知。")
             return encode_response(request_id, error=error)
