@@ -37,11 +37,35 @@ ACTIONS = {
     ),
     "nexus.migrate": Action(
         "After the user confirms a ready preview, use its task ID to back up and update all translation variants. "
-        "No automatic translation or publication follows. Refreshing ends the previous workbench connection.",
+        "No automatic translation or publication follows. After refresh, recheck the project in this "
+        "window and use nexus.migration_status. Never repeat the migration to recover a missing receipt.",
         {"preview_task_id": _TEXT, "confirmed": _CONFIRMED},
         ("preview_task_id", "confirmed"),
     ),
+    "nexus.migration_status": Action(
+        "After refresh, check the migration that installed this project's current translation variant in "
+        "this window. An unavailable status does not mean the migration failed. Never retry automatically.",
+        {},
+        write=False,
+    ),
 }
+
+
+@dataclass(frozen=True, slots=True)
+class CommittedMigration:
+    """Public outcome only, with no dependency on the preview or submitting session."""
+
+    variant_count: int
+    backup_path: str | None
+
+    def result(self, *, refreshed: bool) -> Result:
+        return Result({
+            "status": "committed",
+            "backup_path": str(self.backup_path) if self.backup_path else None,
+            "variant_count": self.variant_count,
+            "refreshed": refreshed,
+            "next": "可继续补译与复核。" if refreshed else "已提交。请重新打开工程刷新工作台，无需再次迁移。",
+        })
 
 
 @dataclass(slots=True)
@@ -63,19 +87,20 @@ class _Pending:
         if self.released:
             raise TaskError("MIGRATION_STALE", "此预览已使用或已过期，请重新预览。")
 
-        def verify(view):
+        def verify_and_count(view) -> int:
             self.scope.check(run, view)
             if view.dirty:
                 raise TaskError("MIGRATION_STALE", "预览后有新的未保存修改，请重新预览。")
+            return self.preview.variant_count
 
-        # Beginning the refresh revokes the old workbench grant. Only this claimed,
+        # Beginning the refresh retires the old project visit. Only this claimed,
         # owner-bound transaction may finish after that point.
         def publish():
             return self.service.commit(self.preview.token, self.request, cancelled=run.migration_cancelled)
 
         try:
             run.progress("正在备份工程并迁移所有翻译版本…")
-            return run.migration.commit(run, publish, before_begin=verify)
+            return run.migration.commit(run, publish, before_begin=verify_and_count)
         finally:
             self.discard()
 
@@ -137,13 +162,7 @@ def _migrate(run, params):
     run.consume(preview_id, "nexus.preview_migration")
     result, refreshed = pending.commit(run)
     committed = _value(result, "迁移未完成，请检查工程和源文件是否有修改，并重新预览。")
-    return Result({
-        "status": "committed",
-        "backup_path": str(committed.backup_path),
-        "variant_count": pending.preview.variant_count,
-        "refreshed": refreshed,
-        "next": "可继续补译与复核。" if refreshed else "已提交。请重新打开工程刷新工作台，无需再次迁移。",
-    })
+    return CommittedMigration(pending.preview.variant_count, committed.backup_path).result(refreshed=refreshed)
 
 
 def execute(run, action: str, params: dict) -> Result:
@@ -153,6 +172,9 @@ def execute(run, action: str, params: dict) -> Result:
             return _preview(run, params)
         if action == "nexus.migrate":
             return _migrate(run, params)
+        if action == "nexus.migration_status":
+            installed = run.migration.status(run)
+            return installed.result(refreshed=True) if installed else Result({"status": "unavailable"})
     except NexusError as exc:
         run.check()
         raise TaskError("MIGRATION_INPUT", str(exc)) from exc

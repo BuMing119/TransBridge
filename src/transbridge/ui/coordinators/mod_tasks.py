@@ -16,6 +16,7 @@ from transbridge.sdk.protocol import WorkbenchError
 
 from .mod_migration import ModMigration
 from .workbench_dispatch import GuiDispatch
+from .workbench_navigation import admit_on_window
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,7 +85,7 @@ class _Run:
             return True
 
     def migration_cancelled(self):
-        # begin_project_open deliberately retires the old Codex grant. The in-flight
+        # begin_project_open deliberately retires the old project visit. The in-flight
         # commit retains its own account and assistant guards while installing the new view.
         if self._desktop.closing or (self._execution is not None and self._job.stopped.is_set()):
             return True
@@ -108,6 +109,9 @@ class _Run:
     def ui(self, callback):
         self.check()
         return self._desktop.dispatch.call(lambda: callback(self._desktop.context), lambda: self._verify(poll=True))
+
+    def admit(self, attempt):
+        return admit_on_window(self._desktop.dispatch, self.check, self._job.stopped, attempt)
 
     def commit(self, operation):
         """Keep short local mutations within the assistant request's existing commit guard."""
@@ -138,6 +142,7 @@ class ModTasks:
         self.queue = TaskQueue()
         self.dispatch = GuiDispatch(window)
         self.migration = ModMigration(window, lambda callback: self.dispatch.call(callback, lambda: None))
+        ctx.project_installed.connect(self.migration.clear)
         self._capture()
         for signal in (
             ctx.project_changed,
@@ -159,6 +164,7 @@ class ModTasks:
             ctx.project_opening or ctx.project_installing or ctx.project_view_failed,
         )
         if previous != self.project:
+            self.migration.clear()
             self.queue.discard_previews(self.project.identity, self.project.opened)
 
     def _scope(self, owner, action):

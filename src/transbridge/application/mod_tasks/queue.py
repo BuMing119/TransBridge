@@ -6,7 +6,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import json
 import logging
-from threading import Event, Lock
+from threading import Condition, Event, Lock
+from time import monotonic
 
 from . import catalog
 from .types import Result, TaskError
@@ -14,6 +15,7 @@ from .types import Result, TaskError
 _LOG = logging.getLogger(__name__)
 _MAX_HISTORY = 64
 _MAX_PENDING = 8
+_ADMISSION_SECONDS = 2.0
 _MAX_PREVIEWS = 4
 _MAX_RESULT_BYTES = 768 * 1024
 
@@ -24,6 +26,7 @@ class Scope:
     project: tuple[str, str] | None
     opened: int
     generation: int | None
+    epoch: int | None = None
 
 
 @dataclass(slots=True)
@@ -65,58 +68,67 @@ class TaskQueue:
         self._jobs: dict[tuple[tuple[str, str], str], Job] = {}
         # The SDK session bounds and checks the original operation payload for each ID.
         self._expired: set[tuple[tuple[str, str], str]] = set()
-        self._lock = Lock()
+        self._lock = Condition(Lock())
         self._closed = False
         self._draining = False
         self._tail = None
 
     def _remove(self, key, *, expire=False):
         job = self._jobs.pop(key)
+        self._lock.notify_all()
         if expire and job.scope.owner[0] == "codex":
             self._expired.add(key)
         job.stopped.set()
         if job.result and job.result.cleanup:
             self._tail = self._pool.submit(_release, job.result)
 
-    def start(self, job: Job, params: dict, factory: Callable, check: Callable) -> dict:
-        catalog.validate(job.action, params)
+    def start(self, job: Job, params: dict, factory: Callable, check: Callable, *, operations=catalog) -> dict:
+        operations.validate(job.action, params)
         key = job.scope.owner, job.id
+        deadline = monotonic() + _ADMISSION_SECONDS
         with self._lock:
-            check()
-            if self._closed or self._draining:
-                raise TaskError("BINDING_EXPIRED", "工作台正在关闭。")
-            if key in self._expired:
-                raise TaskError("TASK_EXPIRED", "操作记录已过期，请先核对执行结果，避免重复执行。")
-            if current := self._jobs.get(key):
-                if current.scope != job.scope or current.action != job.action:
-                    raise TaskError("OPERATION_CONFLICT", "原任务的账号、工程或操作与当前不一致。")
-                return current.snapshot()
-            if sum(item.status == "running" for item in self._jobs.values()) >= _MAX_PENDING:
-                raise TaskError("BUSY", "请等待已有任务完成后再试。")
+            while True:
+                check()
+                if self._closed or self._draining:
+                    raise TaskError("BINDING_EXPIRED", "工作台正在关闭。")
+                if key in self._expired:
+                    raise TaskError("TASK_EXPIRED", "操作记录已过期，未重复执行。")
+                if current := self._jobs.get(key):
+                    if current.scope != job.scope or current.action != job.action:
+                        raise TaskError("OPERATION_CONFLICT", "原任务的账号、工程或操作与当前不一致。")
+                    return current.snapshot()
+                if sum(item.status == "running" for item in self._jobs.values()) < _MAX_PENDING:
+                    break
+                # Only the SDK's transport worker can wait for admission. Never block Qt.
+                remaining = deadline - monotonic()
+                if job.scope.owner[0] != "codex" or remaining <= 0:
+                    raise TaskError("BUSY", "任务队列已满，本次任务未入队。")
+                self._lock.wait(min(remaining, 0.1))
             if len(self._jobs) >= _MAX_HISTORY:
                 oldest = next(key for key, item in self._jobs.items() if item.status != "running")
                 self._remove(oldest, expire=True)
             self._jobs[key] = job
-            self._tail = self._pool.submit(self._work, job, params, factory)
+            self._tail = self._pool.submit(self._work, job, params, factory, operations)
             return job.snapshot()
 
-    def _work(self, job, params, factory):
+    def _work(self, job, params, factory, operations):
         result = None
         failure = None
         try:
             run = factory(job)
             run.check()
             self.progress(job, "正在执行")
-            result = catalog.execute(run, job.action, params)
+            result = operations.execute(run, job.action, params)
             data = json.dumps(result.data, ensure_ascii=False, allow_nan=False).encode("utf-8")
             if len(data) > _MAX_RESULT_BYTES:
-                raise TaskError("LIMIT_EXCEEDED", "结果过大，请缩小范围后再查询。已执行的操作请先核对。")
+                raise TaskError("LIMIT_EXCEEDED", "任务结果超出传输上限，已执行的操作未回滚。")
         except TaskError as exc:
             failure = {"code": exc.code, "message": exc.message[:1024]}
         except Exception as exc:
             _LOG.error("Mod task %s failed (%s)", job.action, type(exc).__name__)
-            failure = {"code": "TASK_FAILED", "message": "操作未能正常完成，请核对文件和工作台记录后再试。"}
+            failure = {"code": "TASK_FAILED", "message": "操作异常，未确认执行结果。"}
         with self._lock:
+            self._lock.notify_all()
             if failure:
                 job.error = failure
                 job.status = "cancelled" if job.stopped.is_set() or failure["code"] == "CANCELLED" else "failed"
@@ -143,12 +155,12 @@ class TaskQueue:
                 raise TaskError("TASK_NOT_FOUND", "当前会话找不到这项任务，记录可能已过期。")
             account_changed = job.scope.generation is not None and job.scope.generation != scope.generation
             project_changed = job.scope.project != scope.project or (
-                job.scope.opened != scope.opened and job.action != "nexus.migrate"
+                job.scope.opened != scope.opened and job.action != "nexus.migrate" and job.scope.epoch is None
             )
             if (account_changed or project_changed) and not follow:
                 if account_changed:
-                    raise TaskError("ACCOUNT_CHANGED", "账号已切换，请重新查询。")
-                raise TaskError("PROJECT_CHANGED", "工程或翻译版本已变化，请重新查询。")
+                    raise TaskError("ACCOUNT_CHANGED", "账号已切换。")
+                raise TaskError("PROJECT_CHANGED", "工程或翻译版本已变化。")
             if cancel and job.status == "running":
                 job.stopped.set()
                 job.progress = "已请求取消，正在等待任务结束"
@@ -173,13 +185,14 @@ class TaskQueue:
                 or job.action not in allowed
                 or job.scope.project != scope.project
                 or job.scope.opened != scope.opened
+                or job.scope.epoch != scope.epoch
                 or (job.scope.generation is not None and job.scope.generation != scope.generation)
                 or job.status != "completed"
                 or job.result is None
             ):
-                raise TaskError("TASK_NOT_FOUND", "请先在当前会话、工程和账号中完成上一步操作。")
+                raise TaskError("TASK_NOT_FOUND", "当前会话、工程和账号下没有可用的前置任务结果。")
             if job.consumed:
-                raise TaskError("TASK_CONSUMED", "该预览已使用，请先核对执行记录，避免重复提交。")
+                raise TaskError("TASK_CONSUMED", "该预览已使用，未重复提交。")
             job.consumed = consume
             # Keep the analysis alive while the client reads successive pages of a large review.
             key = scope.owner, identifier

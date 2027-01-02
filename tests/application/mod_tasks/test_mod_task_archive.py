@@ -1,18 +1,30 @@
 """Exercise the Codex archive actions with local files only."""
 
+from dataclasses import replace
 import json
+import os
 from pathlib import Path
+from time import monotonic, sleep
 from zipfile import ZipFile
 
 import pytest
 
+from transbridge.application.mod_tasks import archive as archive_actions, catalog
 from transbridge.application.mod_tasks.archive import ACTIONS, execute
 from transbridge.application.mod_tasks.paths import absolute_path
+from transbridge.application.mod_tasks.queue import Job, Scope, TaskQueue
 from transbridge.application.mod_tasks.types import TaskError
 
 
 class _Run:
     stopped = False
+
+    def __init__(self):
+        self.results = {}
+
+    def previous(self, task_id, *allowed):
+        assert f"archive.{task_id}" in allowed
+        return self.results[task_id]
 
     def check(self):
         if self.stopped:
@@ -27,6 +39,7 @@ class _Run:
     def call(self, operation, **params):
         params = {name: str(value) if isinstance(value, Path) else value for name, value in params.items()}
         result = execute(self, f"archive.{operation}", params)
+        self.results[operation] = result
         return json.loads(json.dumps(result.data))
 
 
@@ -52,6 +65,23 @@ def test_round_trip_and_compare_extracted_trees(tmp_path, fmt):
     assert diff["added"] == ["added.txt"] and diff["removed"] == ["removed.txt"]
     assert diff["changed"] == diff["hash_reprocessed"] == ["textures.bsa"]
     assert diff["unchanged"] == ["fomod/ModuleConfig.xml"] and not diff["truncated"]
+    for key in ("changed", "hash_reprocessed", "hash_reused", "removed", "unchanged"):
+        assert run.call("page", task_id="diff", category=key)["rows"] == diff[key]
+
+
+def test_pack_infers_7z_but_rejects_mismatched_or_unknown_formats(tmp_path):
+    run = _Run()
+    root = tmp_path / "source"
+    root.mkdir()
+    (root / "sample").write_bytes(b"test")
+    path = tmp_path / "example.7Z"
+    run.call("pack", src_dir=root, archive_path=path)
+    assert path.read_bytes().startswith(b"7z")
+    for name, options in (("bad.7z", {"fmt": "zip"}), ("bad.rar", {}), ("missing", {})):
+        target = tmp_path / name
+        with pytest.raises(TaskError) as error:
+            run.call("pack", src_dir=root, archive_path=target, **options)
+        assert error.value.code == "ARCHIVE_FORMAT_MISMATCH" and not target.exists()
 
 
 def test_filter_honors_installer_image_references_and_rules(tmp_path):
@@ -84,10 +114,74 @@ def test_preview_preserves_totals_without_returning_unbounded_lists(tmp_path):
         (new / name).touch()
     diff = run.call("diff", old_dir=old, new_dir=new)
     preview = run.call("filter", files=names)
-    for result, key in [(diff, "added"), (preview, "kept")]:
+    (new / names[-1]).unlink()
+    for task_id, result, key in [("diff", diff, "added"), ("filter", preview, "kept")]:
         assert result["truncated"] and result["summary"][key] == len(names)
         assert 0 < len(result[key]) < len(names)
         assert result[key] == names[: len(result[key])]
+        params = dict(task_id=task_id, category=key)
+        first = run.call("page", **params, limit=200)
+        assert first == {"rows": names[:200], "total": 250, "next_offset": 200}
+        last = run.call("page", **params, offset=first["next_offset"])
+        assert last == {"rows": names[200:], "total": 250, "next_offset": None}
+        assert run.call("page", **params, offset=250) == {"rows": [], "total": 250, "next_offset": None}
+
+
+def test_long_unicode_names_are_paged_whole_without_exceeding_response_budget():
+    run = _Run()
+    prefix = ("图" * 200 + "/") * 5
+    names = [f"{prefix}{index}.dds" for index in range(200)]
+    preview = run.call("filter", files=names)
+    assert preview["truncated"] and preview["stripped"] == names[:4]
+    params = dict(task_id="filter", category="stripped", limit=200)
+    first = run.call("page", **params)
+    assert 0 < first["next_offset"] < 200
+    last = run.call("page", **params, offset=first["next_offset"])
+    assert first["rows"] + last["rows"] == names and last["next_offset"] is None
+    with pytest.raises(TaskError) as error:
+        run.call("page", task_id="filter", category="added")
+    assert error.value.code == "INVALID_ARGUMENT"
+
+
+@pytest.mark.parametrize(
+    "bad", [{"limit": 0}, {"limit": 201}, {"offset": -1}, {"category": "summary"}, {"task_id": ""}]
+)
+def test_page_parameters_checked_by_catalog(bad):
+    assert not ACTIONS["archive.page"].write
+    with pytest.raises(TaskError) as error:
+        catalog.validate("archive.page", {"task_id": "id", "category": "removed", **bad})
+    assert error.value.code == "INVALID_ARGUMENT"
+
+
+def test_archive_page_uses_only_current_live_preview(monkeypatch):
+    monkeypatch.setattr("transbridge.application.mod_tasks.queue._MAX_PREVIEWS", 1)
+    queue = TaskQueue()
+    scope = Scope(("codex", "one"), ("project", "version"), 5, None, 2)
+
+    def submit(identifier, action, params, owner=scope):
+        run = _Run()
+        run.previous = lambda task_id, *allowed: queue.previous(owner, task_id, allowed)
+        queue.start(Job(owner, identifier, f"archive.{action}"), params, lambda _: run, run.check)
+        deadline = monotonic() + 5.0
+        while (job := queue.status(owner, identifier))["status"] == "running":
+            assert monotonic() < deadline
+            sleep(0.005)
+        return job
+
+    try:
+        files = [f"{index}.esp" for index in range(55)]
+        preview = submit("original", "filter", {"files": files})
+        assert preview["result"]["kept"] == files[:50]
+        query = {"task_id": "original", "category": "kept", "offset": 50}
+        for owner in (replace(scope, owner=("codex", "two")), replace(scope, opened=6), replace(scope, epoch=3)):
+            job = submit(f"foreign-{owner}", "page", query, owner)
+            assert job["error"]["code"] == "TASK_NOT_FOUND" and job["result"] is None
+        assert submit("allowed", "page", query)["result"]["rows"] == files[50:]
+        assert submit("wrong", "page", {**query, "task_id": "allowed"})["error"]["code"] == "TASK_NOT_FOUND"
+        assert submit("new", "filter", {"files": files})["status"] == "completed"
+        assert submit("stale", "page", query)["error"]["code"] == "TASK_NOT_FOUND"
+    finally:
+        queue.close()
 
 
 def test_reject_unsafe_members_in_archives_and_filter_inputs(tmp_path):
@@ -122,6 +216,108 @@ def test_new_outputs_only_and_no_pack_inside_source(tmp_path):
     with pytest.raises(TaskError):
         run.call("pack", src_dir=root, archive_path=root / "self.zip")
     assert not list(root.iterdir())
+
+
+@pytest.mark.parametrize("fmt", ["zip", "7z"])
+def test_explicit_overwrite_retains_original_and_extract_reuses_empty_directory(tmp_path, fmt):
+    run = _Run()
+    source = tmp_path / "source"
+    source.mkdir()
+    payload = source / "file"
+    payload.write_bytes(b"old")
+    target = tmp_path / f"archive.{fmt}"
+    params = dict(src_dir=source, archive_path=target, fmt=fmt, overwrite=True)
+    assert "backup_path" not in run.call("pack", **params)
+    original = target.read_bytes()
+    payload.write_bytes(b"new")
+    backup = Path(run.call("pack", **params)["backup_path"])
+    assert backup.parent == tmp_path and backup.read_bytes() == original
+    empty = tmp_path / "out"
+    empty.mkdir()
+    assert run.call("extract", archive_path=target, dest_dir=empty, reuse_empty=True)["extracted_count"] == 1
+    assert (empty / "file").read_bytes() == b"new"
+    with pytest.raises(TaskError) as error:
+        run.call("extract", archive_path=target, dest_dir=empty, reuse_empty=True)
+    assert error.value.code == "ARCHIVE_DESTINATION_NOT_EMPTY"
+    second_backup = Path(run.call("pack", **params)["backup_path"])
+    assert second_backup != backup and backup.read_bytes() == original
+
+
+@pytest.mark.parametrize("cancel", [True, False])
+def test_overwrite_rechecks_original_even_with_matching_size_and_timestamp(tmp_path, cancel):
+    source = tmp_path / "source"
+    source.mkdir()
+    (source / "file").write_bytes(b"test")
+    target = tmp_path / "target.zip"
+    target.write_bytes(b"old")
+    stat = target.stat()
+    run = _Run()
+
+    def intervene(_text):
+        if cancel:
+            run.stopped = True
+        else:
+            target.write_bytes(b"new")
+            os.utime(target, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+
+    run.progress = intervene
+    with pytest.raises(TaskError) as error:
+        run.call("pack", src_dir=source, archive_path=target, overwrite=True)
+    assert error.value.code == ("CANCELLED" if cancel else "ARCHIVE_CHANGED")
+    assert target.read_bytes() == (b"old" if cancel else b"new")
+    assert set(tmp_path.iterdir()) == {source, target}
+
+
+def test_overwrite_rechecks_target_after_backup_publication(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    source.mkdir()
+    target = tmp_path / "target.zip"
+    target.write_bytes(b"old")
+    publish = archive_actions._publish_new
+
+    def concurrent_write(staged, destination):
+        publish(staged, destination)
+        target.write_bytes(b"new archive from another writer")
+
+    monkeypatch.setattr(archive_actions, "_publish_new", concurrent_write)
+    with pytest.raises(TaskError) as error:
+        _Run().call("pack", src_dir=source, archive_path=target, overwrite=True)
+    assert error.value.code == "ARCHIVE_CHANGED"
+    assert target.read_bytes() == b"new archive from another writer"
+    (backup,) = tmp_path.glob("*.bak")
+    assert backup.read_bytes() == b"old" and str(backup) in error.value.message
+
+
+def test_backup_failure_prevents_replacement(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    source.mkdir()
+    target = tmp_path / "target.zip"
+    target.write_bytes(b"old")
+
+    def cannot_copy(path, saved):
+        saved.write_bytes(b"partial")
+        raise OSError("no space")
+
+    monkeypatch.setattr(archive_actions.shutil, "copy2", cannot_copy)
+    with pytest.raises(TaskError) as error:
+        _Run().call("pack", src_dir=source, archive_path=target, overwrite=True)
+    assert error.value.code == "ARCHIVE_FILE_ERROR"
+    assert target.read_bytes() == b"old"
+    assert set(tmp_path.iterdir()) == {source, target}
+
+
+def test_extraction_never_overwrites_a_concurrent_file_in_empty_directory(tmp_path):
+    source = tmp_path / "archive.zip"
+    with ZipFile(source, "w") as archive:
+        archive.writestr("payload", "archive")
+    empty = tmp_path / "output"
+    empty.mkdir()
+    run = _Run()
+    run.progress = lambda _: (empty / "payload").write_text("other")
+    with pytest.raises(TaskError):
+        run.call("extract", archive_path=source, dest_dir=empty, reuse_empty=True)
+    assert (empty / "payload").read_text() == "other"
+    assert set(tmp_path.iterdir()) == {source, empty}
 
 
 def test_diff_cannot_expand_scope_to_parent_fomod_root(tmp_path):

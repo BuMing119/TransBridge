@@ -30,6 +30,7 @@ _TITLES = {
     "nexus.adapt": "登记已适配的原版版本",
     "nexus.preview_migration": "预览原版更新",
     "nexus.migrate": "备份并更新所有翻译版本",
+    "nexus.migration_status": "核对当前工程的原版迁移结果",
     "nexus.preview_package": "预览汉化包文件",
     "nexus.package": "生成本地汉化包",
     "nexus.preview_release": "预览 Nexus Mods 发布内容",
