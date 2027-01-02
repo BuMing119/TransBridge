@@ -14,6 +14,7 @@ a = Analysis(
     binaries=[],
     datas=[
         (str(ROOT / "src" / "transbridge" / "ui" / "assets" / "transbridge.ico"), "transbridge/ui/assets"),
+        (str(ROOT / "src" / "transbridge" / "ui" / "assets" / "nexus-mods.svg"), "transbridge/ui/assets"),
         (
             str(ROOT / "src" / "transbridge" / "resources" / "embedding_models.toml"),
             "transbridge/resources",

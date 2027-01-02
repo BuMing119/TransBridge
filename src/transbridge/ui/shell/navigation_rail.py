@@ -133,7 +133,7 @@ class NavigationRail(QFrame):
         self._add_page(primary_layout, "开始", "home", 2)
         self._add_page(primary_layout, "工作台", "layout-dashboard", 0)
         self._paratranz_button = self._add_page(primary_layout, "ParaTranz", "paratranz", 1)
-        self._add_page(primary_layout, "Nexus Mods", "package", 3)
+        self._add_page(primary_layout, "Nexus Mods", "nexus-mods", 3)
         layout.addLayout(primary_layout)
         layout.addStretch(1)
 

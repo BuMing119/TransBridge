@@ -112,6 +112,24 @@ def test_navigation_rail_geometry_hierarchy_and_full_width_alignment(themed_rail
     assert divider.geometry().bottom() < utility_buttons[0].y()
 
 
+def test_nexus_navigation_uses_themed_logo_instead_of_package(themed_rail) -> None:
+    rail, palette = themed_rail
+    paratranz, nexus = rail._page_buttons[2:]
+    assert nexus.iconSize() == paratranz.iconSize() == QSize(NAV_ICON_SIZE, NAV_ICON_SIZE)
+    dpr = nexus.devicePixelRatioF()
+    for state, role in ((QIcon.State.Off, QPalette.ColorRole.Text), (QIcon.State.On, QPalette.ColorRole.Link)):
+        color = palette.color(role)
+        actual = nexus.icon().pixmap(nexus.iconSize(), dpr, QIcon.Mode.Normal, state).toImage()
+        assert actual == tabler_icons.tabler_pixmap("nexus-mods", NAV_ICON_SIZE, color, dpr=dpr).toImage()
+        assert actual != tabler_icons.tabler_pixmap("package", NAV_ICON_SIZE, color, dpr=dpr).toImage()
+        assert actual.pixelColor(0, 0).alpha() == 0
+        assert any(
+            actual.pixelColor(x, y).alpha() > 200 and _close_color(actual.pixelColor(x, y), color)
+            for x in range(actual.width())
+            for y in range(actual.height())
+        )
+
+
 def test_checked_primary_button_draws_independent_pill_without_corner_hooks(themed_rail) -> None:
     rail, palette = themed_rail
     start_button = rail._page_buttons[0]

@@ -1,7 +1,7 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Small, theme-aware subset of Tabler outline icons used by the desktop shell.
+"""Theme-aware Tabler outline icons and service logos used by the desktop shell.
 
-The SVG path data in this module comes from Tabler Icons:
+The Tabler SVG path data comes from Tabler Icons:
 https://github.com/tabler/tabler-icons
 
 MIT License
@@ -29,7 +29,9 @@ SOFTWARE.
 
 from __future__ import annotations
 
+from functools import cache
 from html import escape
+from pathlib import Path
 
 from PyQt6.QtCore import QByteArray, QSize, Qt
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPalette, QPixmap
@@ -182,26 +184,34 @@ _ICON_PATHS: dict[str, tuple[str, ...]] = {
 }
 
 
-def tabler_pixmap(icon_id: str, size: int | QSize, color: QColor, *, dpr: float = 1.0) -> QPixmap:
-    """Render one bundled outline icon at the requested logical size."""
+@cache
+def _svg_template(icon_id: str) -> str:
+    if icon_id == "nexus-mods":
+        return (Path(__file__).resolve().parents[1] / "assets" / "nexus-mods.svg").read_text(encoding="utf-8")
 
     paths = _ICON_PATHS.get(icon_id)
     if paths is None:
         raise KeyError(f"unknown Tabler icon: {icon_id}")
+    path_markup = "".join(f'<path d="{escape(path)}"/>' for path in paths)
+    return (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
+        'stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
+        f"{path_markup}</svg>"
+    )
+
+
+def tabler_pixmap(icon_id: str, size: int | QSize, color: QColor, *, dpr: float = 1.0) -> QPixmap:
+    """Render one bundled icon at the requested logical size."""
+
+    svg = _svg_template(icon_id).replace("currentColor", color.name())
     logical = QSize(size, size) if isinstance(size, int) else QSize(size)
     if logical.width() < 1 or logical.height() < 1:
         raise ValueError("icon size must be positive")
     ratio = max(1.0, float(dpr))
     pixels = QSize(max(1, round(logical.width() * ratio)), max(1, round(logical.height() * ratio)))
-    path_markup = "".join(f'<path d="{escape(path)}"/>' for path in paths)
-    svg = (
-        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" '
-        f'stroke="{color.name()}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">'
-        f"{path_markup}</svg>"
-    )
     renderer = QSvgRenderer(QByteArray(svg.encode("utf-8")))
     if not renderer.isValid():
-        raise ValueError(f"invalid bundled Tabler icon: {icon_id}")
+        raise ValueError(f"invalid bundled icon: {icon_id}")
     pixmap = QPixmap(pixels)
     pixmap.fill(Qt.GlobalColor.transparent)
     painter = QPainter(pixmap)
