@@ -5,17 +5,11 @@ from PyQt6.QtCore import QEvent, QRectF, QSize, Qt
 from PyQt6.QtGui import QIcon, QPainter, QPalette, QPixmap
 from PyQt6.QtWidgets import QApplication, QDialog, QGridLayout, QLayout, QSizePolicy, QToolButton
 
+from transbridge.ui.foundation.agent_logos import AGENT_LOGOS
 from transbridge.ui.foundation.tabler_icons import tabler_pixmap
 
-_AGENTS = (
-    ("Codex", "codex"),
-    ("Claude Code", "claude-code"),
-    ("Antigravity", "antigravity"),
-    ("DeepSeek Harness", "deepseek-harness"),
-    ("OpenCode", "opencode"),
-)
 _COLUMNS = 4
-_ICON_SIZE = QSize(84, 64)
+_ICON_SIZE = QSize(84, 58)
 
 
 def _agent_icon(dialog: QDialog, logo: str, *, locked: bool) -> QIcon:
@@ -52,11 +46,12 @@ class AgentConnectionDialog(QDialog):
         self.setObjectName("agentConnectionDialog")
         self.setWindowFlag(Qt.WindowType.WindowContextHelpButtonHint, False)
         grid = QGridLayout(self)
-        grid.setContentsMargins(18, 18, 18, 18)
-        grid.setSpacing(8)
+        grid.setContentsMargins(18, 12, 18, 12)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(4)
         grid.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)
         self._buttons = []
-        for index, (name, logo) in enumerate(_AGENTS):
+        for index, (logo, name) in enumerate(AGENT_LOGOS.items()):
             button = QToolButton(self)
             button.setProperty("tbAgentTile", True)
             button.setText(name)
@@ -64,7 +59,7 @@ class AgentConnectionDialog(QDialog):
             button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextUnderIcon)
             button.setIconSize(_ICON_SIZE)
             button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
-            if name == "Codex":
+            if logo == "codex":
                 button.setCursor(Qt.CursorShape.PointingHandCursor)
                 button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
                 button.clicked.connect(self.accept)

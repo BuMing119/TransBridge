@@ -39,22 +39,38 @@ def _open(desktop):
     return dialog
 
 
-def test_four_columns_with_themed_icons_and_no_copy_or_setup_controls(desktop, layout_app):
+def test_agent_grid_with_themed_icons_and_no_copy_or_setup_controls(desktop, layout_app):
     dialog = _open(desktop)
     settle_layout(layout_app)
     assert not dialog.findChildren(QPlainTextEdit) and not dialog.findChildren(QLineEdit)
     grid = dialog.layout()
-    assert grid.columnCount() == 4 and grid.rowCount() == 2
-    buttons = [grid.itemAtPosition(*divmod(i, 4)).widget() for i in range(5)]
-    assert [b.text() for b in buttons] == ["Codex", "Claude Code", "Antigravity", "DeepSeek Harness", "OpenCode"]
+    expected = (
+        ("Codex", "Claude Code", "Antigravity", "DeepSeek Harness"),
+        ("OpenCode", "WorkBuddy", "Kimi Code", "GitHub Copilot"),
+        ("Cursor", "TRAE", "Qwen Code", "Qoder"),
+        ("MiMo Code", "MiniMax Code"),
+    )
+    assert grid.columnCount() == 4 and grid.rowCount() == 4 and grid.count() == 14
+    buttons = []
+    for row, names in enumerate(expected):
+        cells = [grid.itemAtPosition(row, column).widget() for column in range(len(names))]
+        assert tuple(b.text() for b in cells) == names
+        buttons.extend(cells)
     assert len({b.width() for b in buttons}) == 1
     assert buttons[0].isEnabled() and buttons[0].focusPolicy() & Qt.FocusPolicy.TabFocus
-    assert buttons[-1].x() == buttons[0].x() and buttons[-1].y() > buttons[0].y()
+    assert buttons[-2].x() == buttons[0].x() and buttons[-2].y() > buttons[0].y()
+    logos = []
     for b in buttons:
         assert b.accessibleName() == b.text()
         assert b.toolButtonStyle() == Qt.ToolButtonStyle.ToolButtonTextUnderIcon
         assert b.fontMetrics().horizontalAdvance(b.text()) < b.width()
         assert not b.icon().isNull()
+        mode = QIcon.Mode.Normal if b.isEnabled() else QIcon.Mode.Disabled
+        image = b.icon().pixmap(b.iconSize(), 1.0, mode).toImage()
+        logo = image.copy(21, 6, 42, 42)
+        assert any(logo.pixelColor(x, y).alpha() for x in range(42) for y in range(42))
+        assert logo not in logos, b.text()
+        logos.append(logo)
     for b in buttons[1:]:
         assert not b.isEnabled() and "暂未支持" in b.accessibleDescription()
         lock = b.icon().pixmap(b.iconSize(), 1.0, QIcon.Mode.Disabled).toImage()

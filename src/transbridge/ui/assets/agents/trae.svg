@@ -1,0 +1,7 @@
+<!-- TRAE
+     https://www.trae.cn/ (icon-logo.svg)
+     Mark on a square canvas, adapted for the application theme.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -6.5 48 48" fill="currentColor">
+  <path fill-rule="evenodd" d="M48 34.642H6.857v-6.854H0V.358h48zM6.857 27.788h34.286V7.215H6.857zm17.145-10.391-4.849 4.848-4.848-4.848 4.848-4.848zm13.713-.003-4.848 4.848-4.848-4.848 4.848-4.848z"/>
+</svg>

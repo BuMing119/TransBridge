@@ -83,7 +83,7 @@ QToolButton[tbAgentTile="true"] {{
     background: transparent;
     border: 1px solid transparent;
     border-radius: {radius_large}px;
-    padding: 10px 8px 12px;
+    padding: 4px 8px 6px;
     color: {text.canonical};
 }}
 QToolButton[tbAgentTile="true"]:disabled {{ color: {muted.canonical}; }}

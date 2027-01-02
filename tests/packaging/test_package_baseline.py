@@ -10,6 +10,7 @@ import pytest
 import transbridge
 from transbridge import dependency_capabilities
 from transbridge.application.capabilities import CapabilityState
+from transbridge.ui.foundation.agent_logos import AGENT_LOGOS
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -144,10 +145,11 @@ def test_embedding_model_catalog_is_bundled_as_editable_package_data() -> None:
     assert "预下载 embedding 模型" not in build
 
 
-def test_frozen_agent_picker_bundles_the_five_themeable_icons():
+def test_frozen_agent_picker_bundles_all_themeable_icons():
     spec = (ROOT / "transbridge.spec").read_text(encoding="utf-8")
     assert '"transbridge/ui/assets/agents"' in spec
     root = ROOT / "src" / "transbridge" / "ui" / "assets" / "agents"
-    for name in ("codex", "claude-code", "antigravity", "deepseek-harness", "opencode"):
+    assert {path.stem for path in root.glob("*.svg")} == set(AGENT_LOGOS)
+    for name in AGENT_LOGOS:
         icon = (root / f"{name}.svg").read_text(encoding="utf-8")
         assert "currentColor" in icon and "<image" not in icon and "href=" not in icon
