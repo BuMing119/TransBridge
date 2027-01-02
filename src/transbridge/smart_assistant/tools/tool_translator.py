@@ -3,14 +3,11 @@
 
 from __future__ import annotations
 
-from transbridge.application.preflight.ai import AiPreflightCode, preflight_ai_run
-from transbridge.application.translation.task_scope import task_entry_groups
+from transbridge.desktop_actions.translation_workflow import start_translation
 
 from .base import ToolResult, require_collection, require_runtime_context
 from .task_control import action_label, control_tasks, get_scoped_task_status
 from .task_manager import TaskManager
-from .translation_options import external_intensity, translation_config
-from .translation_scope import translation_candidates
 from .translation_task_run import launch_translation_task
 from .translator_tool_specs import translator_tool_specs
 
@@ -37,55 +34,8 @@ class TranslationController:
         return result
 
     def _start(self, args, ctx, collection, *, mode):
-        try:
-            _, targets, memberships = translation_candidates(args, ctx, collection, mode=mode)
-        except ValueError as exc:
-            return ToolResult.fail(str(exc))
-        if not targets:
-            return ToolResult.fail(
-                "没有可润色的词条符合本次作用域。" if mode == "polish" else "本次作用域没有可处理的词条。"
-            )
-        return self._launch(args, ctx, collection, targets, memberships, mode=mode)
-
-    def _launch(self, args, ctx, collection, targets, memberships, *, mode):
-        from .input_prerequisites import source_input_failure
-
-        missing = source_input_failure(ctx, targets)
-        if missing is not None:
-            return missing
-
-        try:
-            config = translation_config(mode, args)
-        except Exception as exc:
-            return ToolResult.fail(
-                f"无法读取 LLM 配置：{exc}", error_category="config", error_code="CONFIG_LOAD_FAILED"
-            )
-        groups = task_entry_groups(targets, mode=mode, config=config, memberships=memberships)
-        if not (groups.translate or groups.polish):
-            return ToolResult.fail("本次作用域没有可处理的词条。")
-        preflight = preflight_ai_run(
-            mode, config, (*groups.translate, *groups.polish), mixed_has_translation=bool(groups.translate)
-        )
-        if preflight.blocking_issues:
-            issue = preflight.blocking_issues[0]
-            return ToolResult.fail(
-                preflight.blocking_reason,
-                error_category="config",
-                error_code="API_KEY_MISSING"
-                if issue.code is AiPreflightCode.MISSING_API_KEY
-                else issue.code.value.upper(),
-                recovery_action="请检查 AI 翻译设置和运行条件。",
-            )
-        return launch_translation_task(
-            ctx,
-            collection,
-            groups,
-            config,
-            mode=mode,
-            profile=args.get("profile"),
-            intensity=external_intensity(config.pp_polish_level),
-            strategy=config.pp_strategy,
-            manager=self._task_mgr,
+        return start_translation(
+            args, ctx, collection, mode=mode, manager=self._task_mgr, launch=launch_translation_task
         )
 
     def get_task_result(self, args, ctx):

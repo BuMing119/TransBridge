@@ -15,6 +15,7 @@ from transbridge.application.categorized_upload.classification import categorize
 from transbridge.application.categorized_upload.diagnostics import log_event, log_failure
 from transbridge.application.categorized_upload.models import CategorizedFile, UploadSource
 from transbridge.application.file_upload_diff import UPLOAD_MODES
+from transbridge.application.file_upload_review import UploadReview
 from transbridge.application.io.paratranz_context_order import PARATRANZ_CONTEXT_ORDER_METADATA, context_orders
 from transbridge.application.io.paratranz_keys import split_ordered_key
 from transbridge.application.io.paratranz_mapping import paratranz_record_from_entry
@@ -71,7 +72,15 @@ class FileUploadPort(Protocol):
 class UploadInventory:
     """Keep batch reservations separate from the refreshable remote file index."""
 
-    def __init__(self, inventory: dict[str, int], *, allow_refresh=True, reserved_paths: frozenset[str] = frozenset()):
+    def __init__(
+        self,
+        inventory: dict[str, int],
+        *,
+        allow_refresh=True,
+        reserved_paths: frozenset[str] = frozenset(),
+        review=None,
+    ):
+        self.review = review
         self._paths = self._index(inventory)
         self._reserved = {path.casefold() for path in reserved_paths}
         self._allow_refresh = allow_refresh
@@ -194,6 +203,7 @@ def execute_file_upload(
     check_current: Callable[[], None] = lambda: None,
     check_inventory: Callable[[Mapping[str, int]], None] | None = None,
     progress: Callable[[int, int, str], None] | None = None,
+    review: UploadReview | None = None,
 ) -> FileUploadReceipt:
     """Compare existing files, migrate keys, then apply independent write phases.
 
@@ -224,7 +234,10 @@ def execute_file_upload(
             check_inventory(paths)
             check_current()
         targets = reserved_paths.union(file.path for file in files)
-        inventory = UploadInventory(paths, reserved_paths=targets)
+        inventory = UploadInventory(paths, reserved_paths=targets, review=review)
+        if review is not None:
+            for file in files:
+                review.verify_file(file.path, *inventory.resolve(file.path))
         archive_reader = None
         prepare = getattr(port, "force_comparison", None)
         if prepare is not None and mode != "trans_fill_empty":

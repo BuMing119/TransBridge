@@ -386,7 +386,7 @@ class TaskManager:
         with self._lock:
             return list(self._tasks.keys())
 
-    def set_status(self, task_id: str, status: str) -> bool:
+    def set_status(self, task_id: str, status: str, *, result: dict | None = None) -> bool:
         """Deprecated terminal adapter; arbitrary state writes are rejected."""
         if status not in {"completed", "failed", "cancelled"}:
             return False
@@ -394,6 +394,10 @@ class TaskManager:
             handle = self._tasks.get(task_id)
             ref = self._refs.get(task_id)
             owner = self._owners.get(task_id)
+            # Runtime transitions notify observers synchronously. A poll from a terminal
+            # observer must see the worker receipt, even before notify_finished returns.
+            if handle is not None and not handle.notified and result is not None:
+                handle.result = result
         if handle is None or ref is None or owner is None:
             return False
         try:
@@ -453,7 +457,7 @@ class TaskManager:
                     success,
                 )
                 return
-        elif not self.set_status(task_id, "completed" if success else "failed"):
+        elif not self.set_status(task_id, "completed" if success else "failed", result=data):
             # Cancellation settles after the running worker unwinds. Keep its
             # publication receipt for start_thread.finished to deliver then.
             if current_status == "cancelling" and data is not None:

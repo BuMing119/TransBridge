@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+import logging
 from threading import RLock
 
 from transbridge.application.contracts import JobRef
@@ -23,6 +25,12 @@ from .use_case import AuthorizedTerminologySyncPlan
 class TerminologySyncTaskDraft:
     authorized_plan: AuthorizedTerminologySyncPlan
     retry_token: TerminologySyncRetryToken | None = None
+    cancelled: Callable[[], bool] | None = None
+
+    def check_start(self) -> None:
+        # Revocation before registration cannot have signalled the runtime's token.
+        if self.cancelled and self.cancelled():
+            raise TaskCancelled("terminology sync request has expired")
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +55,14 @@ class TerminologySyncTaskEntrypoint:
         self._results: dict[str, TerminologyBackupExecutionResult] = {}
         self._failures: dict[str, TerminologySyncTaskFailure] = {}
         self._lock = RLock()
+
+    def _progress(self, ref, owner, current, total):
+        try:
+            self._runtime.update_progress(ref, owner, {"current": current, "total": total})
+        except Exception as exc:
+            # Progress is observational. A failed notification after a remote write
+            # must never interrupt saving the baseline and recovery evidence.
+            logging.getLogger(__name__).warning("Could not report terminology sync progress (%s)", type(exc).__name__)
 
     def submit(self, draft: TerminologySyncTaskDraft, owner: OwnerRef) -> JobRef:
         authorized = draft.authorized_plan
@@ -73,6 +89,8 @@ class TerminologySyncTaskEntrypoint:
         ref = deferred.ref
 
         def execute(cancellation) -> None:
+            draft.check_start()
+            cancellation.raise_if_cancelled()
             result = self._execute_with_feedback(
                 ref,
                 self._executor.execute,
@@ -81,6 +99,7 @@ class TerminologySyncTaskEntrypoint:
                     ref.run_id,
                     cancellation=cancellation,
                     retry_token=draft.retry_token,
+                    progress=lambda current, total: self._progress(ref, owner, current, total),
                 ),
             )
             with self._lock:
@@ -122,6 +141,8 @@ class TerminologySyncTaskEntrypoint:
         ref = deferred.ref
 
         def execute(cancellation) -> None:
+            draft.check_start()
+            cancellation.raise_if_cancelled()
             result = self._execute_with_feedback(
                 ref,
                 self._executor.reconcile,
@@ -130,6 +151,7 @@ class TerminologySyncTaskEntrypoint:
                     ref.run_id,
                     cancellation=cancellation,
                     retry_token=token,
+                    progress=lambda current, total: self._progress(ref, owner, current, total),
                 ),
             )
             with self._lock:

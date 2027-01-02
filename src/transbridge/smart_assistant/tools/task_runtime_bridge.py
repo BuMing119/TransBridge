@@ -14,6 +14,7 @@ from transbridge.application.tasks import (
     TaskEventFilter,
     TransitionError,
 )
+from transbridge.application.tasks.desktop_scope import task_origin
 
 BRIDGE_JOB_METADATA = "task_manager_bridge"
 
@@ -90,17 +91,18 @@ class TaskRuntimeBridge:
                 raise RuntimeError(f"任务已结束: {snapshot.state.value}")
             self.handle.pause_event.wait(0.05)
 
-    def commit(self, run_id: str, mutation: Callable[[], None]) -> CommitDecision:
+    def commit(self, run_id: str, mutation: Callable[[], None], *, wait: bool = True) -> CommitDecision:
         if run_id != self.ref.run_id:
             return CommitDecision(False, "run_id_mismatch")
         while True:
             try:
-                self.wait_until_running()
+                if wait:
+                    self.wait_until_running()
                 permit = self.runtime.commit_permit(self.ref, self.owner)
             except TaskCancelled:
                 return CommitDecision(False, "cancelled")
             except TransitionError as exc:
-                if exc.current is JobState.PAUSED:
+                if wait and exc.current is JobState.PAUSED:
                     continue
                 return CommitDecision(False, exc.code)
             runtime_guard = TaskRuntimeCommitGuard(self.runtime, permit)
@@ -128,6 +130,9 @@ class TaskRuntimeBridge:
             if self._target is not None:
                 self._target()
         finally:
+            # A completed handle may survive for status queries. Release its detached source
+            # and model configuration immediately instead of retaining the workload closure.
+            self._target = None
             if self.handle.stop_event.is_set() and not token.is_cancelled:
                 snapshot = self.runtime.get(self.ref, self.owner)
                 if not snapshot.is_terminal:
@@ -171,7 +176,7 @@ class TaskRuntimeBridge:
 
 
 def task_metadata(ctx, metadata: dict) -> dict:
-    """Carry the captured caller scope into every assistant task identity."""
+    """Carry the captured caller scope into every desktop task identity."""
     context = getattr(ctx, "request_context", None) or getattr(ctx, "runtime_context", None)
     values = dict(metadata)
     for name in ("owner_id", "project_id", "variant_id", "session_id"):
@@ -181,7 +186,7 @@ def task_metadata(ctx, metadata: dict) -> dict:
     parent_task_id = dict(getattr(context, "metadata", ()) or ()).get("parent_task_id")
     if parent_task_id:
         values["parent_task_id"] = str(parent_task_id)
-    values["entrypoint"] = "smart-assistant"
+    values["entrypoint"] = task_origin(context)
     gate = getattr(ctx, "assistant_gate", None)
     if gate is not None:
         values.update(gate.metadata(getattr(ctx, "assistant_effect_id", "")))

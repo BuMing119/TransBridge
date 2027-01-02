@@ -183,15 +183,18 @@ class AppContext(QObject):
         self._entry_labels_exact = {}
         self.label_data_changed.emit()
 
+    def freeze_entry_labels(self):
+        """Pin the installed label index for materialized entries without retaining the window."""
+        # ProjectViewBinding replaces the index at publication and never mutates its memberships.
+        exact = self._entry_labels_exact
+        return lambda entry: tuple(exact.get(exact_label_key(entry.identity), ()))
+
     def workbench_statistics(self, collection, *, keys=None):
         """Read the source's durable entry labels alongside its stage and category counts."""
         if isinstance(collection, ProjectRowsCollection):
             return collection.workbench_statistics(keys=keys)
         if self._project_projection is not None:
-            exact = self._entry_labels_exact
-            return scope_statistics(
-                collection, keys=keys, labels_for_entry=lambda entry: exact.get(exact_label_key(entry.identity), ())
-            )
+            return scope_statistics(collection, keys=keys, labels_for_entry=self.freeze_entry_labels())
         return scope_statistics(collection, self._entry_labels, keys=keys)
 
     # E8: 翻译作用域（带类型校验的正式属性）

@@ -3,9 +3,14 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 from pathlib import Path
+
+
+class TaskRecoveryBusy(RuntimeError):
+    """The live worker still owns this result. No merge or save has been attempted."""
 
 
 class TaskRecoveryLease:
@@ -31,7 +36,9 @@ class TaskRecoveryLease:
                 fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as exc:
             stream.close()
-            raise RuntimeError("此 AI 任务已在其他窗口或程序中运行，请先结束该执行再继续。") from exc
+            if exc.errno not in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
+                raise
+            raise TaskRecoveryBusy("此 AI 任务已在其他窗口或程序中运行，请先结束该执行再继续。") from exc
         self._stream = stream
 
     def close(self):

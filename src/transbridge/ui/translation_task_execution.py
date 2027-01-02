@@ -4,6 +4,8 @@
 from dataclasses import replace
 import logging
 
+from transbridge.application.tasks.desktop_scope import task_origin
+
 logger = logging.getLogger(__name__)
 
 
@@ -32,7 +34,7 @@ def execute_translation_sources(
         mode,
         config,
         source.entries,
-        entrypoint="smart-assistant",
+        entrypoint=task_origin(owner),
         project_id=owner.project_id,
         variant_id=owner.variant_id,
         session_id=owner.session_id,

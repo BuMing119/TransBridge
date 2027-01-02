@@ -7,14 +7,10 @@ from transbridge.application.preflight.inputs import (
     ORIGINAL_KNOWN as ORIGINAL_KNOWN,
     SourceInputFacts,
     missing_source_keys as _missing_source_keys,
+    original_available as original_known,
 )
 from transbridge.config.text_encoding import TextEncodings
 from transbridge.ui.project_rows import ProjectRowsCollection
-
-
-def original_known(entry) -> bool:
-    """An empty carrier string on a saved-only row is not parsed source text."""
-    return dict(getattr(entry, "metadata", ())).get(ORIGINAL_KNOWN, True) is not False
 
 
 def missing_source_keys(context, requirement: str, source_keys=None) -> tuple[str, ...]:

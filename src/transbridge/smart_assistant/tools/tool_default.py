@@ -7,10 +7,9 @@ Story 07: get_collection_summary deprecated(O8)，功能合并到 get_statistics
 from __future__ import annotations
 
 import logging
-from pathlib import PureWindowsPath
 
 from transbridge.application.workbench_filters import FilterState
-from transbridge.converter.translation_entry import STAGE_LABELS
+from transbridge.application.workbench_overview import collection_summary, statistics_summary, workbench_state
 
 from .base import ToolResult
 from .diagnostics import technical_error
@@ -30,19 +29,7 @@ def _tool_get_app_state(args: dict, ctx) -> ToolResult:
 
     def snapshot():
         check_workbench_source(ctx, app)
-        slot = app.active_slot
-        return {
-            "active_collection": slot.content_name(app.active_key) if slot else None,
-            "esp_file": PureWindowsPath(slot.esp_path).name if slot and slot.esp_path else None,
-            "eet_file": PureWindowsPath(slot.eet_path).name if slot and slot.eet_path else None,
-            "xt_file": PureWindowsPath(slot.xt_path).name if slot and slot.xt_path else None,
-            "project": app.project_name,
-            "variant": app.active_variant,
-            "filters": FilterState.from_mapping(ctx.filter_state).to_mapping(),
-            "collection_count": len(app.slots),
-            "has_active_collection": slot is not None and slot.collection is not None,
-            "paratranz_configured": app.config.credential_configured,
-        }
+        return workbench_state(app, ctx.filter_state)
 
     try:
         data = ctx.safe_mutate_wait(snapshot) if isinstance(ctx, ExecutionContext) else snapshot()
@@ -72,16 +59,7 @@ def _tool_list_collections(args: dict, ctx) -> ToolResult:
 
 
 def _list_collections(ctx):
-    collections = []
-    for key, slot in ctx.slots.items():
-        col = slot.collection
-        collections.append({
-            "key": key,
-            "label": slot.label,
-            "esp_name": PureWindowsPath(slot.esp_path).name if slot.esp_path else None,
-            "entry_count": len(col) if col else 0,
-            "is_active": key == ctx.active_key,
-        })
+    collections = [collection_summary(key, slot, ctx.active_key) for key, slot in ctx.slots.items()]
     return ToolResult.ok(f"已加载 {len(collections)} 个集合", data={"collections": collections})
 
 
@@ -153,19 +131,7 @@ def _tool_get_statistics(args: dict, ctx) -> ToolResult:
     summary = statistics.summary
     return ToolResult.ok(
         f"总计 {summary.total} 条，已翻译 {summary.completed} 条 ({summary.translation_rate}%)",
-        data={
-            "total": summary.total,
-            "translated": summary.completed,
-            "untranslated": summary.untranslated,
-            "needs_review": summary.needs_review,
-            "hidden": summary.hidden,
-            "translation_rate": summary.translation_rate,
-            "stage_distribution": {
-                STAGE_LABELS.get(stage, f"unknown({stage})"): count for stage, count in statistics.stages.most_common()
-            },
-            "category_distribution": dict(statistics.categories.most_common()),
-            "label_distribution": dict(statistics.labels),
-        },
+        data=statistics_summary(statistics),
     )
 
 

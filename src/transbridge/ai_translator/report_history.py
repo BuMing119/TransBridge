@@ -73,6 +73,27 @@ def list_exported_reports() -> list[dict]:
                 "size": size,
             })
 
-    # 按时间降序
-    reports.sort(key=lambda r: r["timestamp"] or datetime.min, reverse=True)
+    # Keep page boundaries stable when several reports share a timestamp.
+    reports.sort(key=lambda r: (r["timestamp"] or datetime.min, r["path"]), reverse=True)
     return reports
+
+
+def exported_report_page(*, offset: int = 0, limit: int = 50) -> dict:
+    """Return only public workbook metadata from the desktop's cross-project catalog."""
+    if type(offset) is not int or offset < 0:
+        raise ValueError("offset 必须是非负整数")
+    if type(limit) is not int or limit < 1:
+        raise ValueError("limit 必须是正整数")
+    reports = list_exported_reports()
+    end = offset + limit
+    files = [
+        {
+            "name": report["filename"],
+            "mode": report["mode"],
+            "esp_stem": report["esp_stem"],
+            "timestamp": report["timestamp"].isoformat(timespec="seconds") if report["timestamp"] else None,
+            "size": report["size"],
+        }
+        for report in reports[offset:end]
+    ]
+    return {"files": files, "total": len(reports), "next_offset": end if end < len(reports) else None}

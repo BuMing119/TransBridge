@@ -7,8 +7,8 @@ import pytest
 from tests.contracts.io.test_sst_adapter import _record
 from tests.plugin_fixtures import write_plugin
 from tests.smart_assistant.tools.test_source_import_authority import project as project_fixture
+from transbridge.desktop_actions import source_import as _source_import
 from transbridge.parser.xt.sst_codec import SstDocument
-from transbridge.smart_assistant.tools import _source_import
 from transbridge.smart_assistant.tools.tool_parser import _tool_parse_esp, _tool_parse_sst
 from transbridge.smart_assistant.tools.types import ExecutionContext
 

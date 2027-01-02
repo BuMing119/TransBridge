@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 from transbridge.application.assistant_requests.task_controls import is_agent_job
 from transbridge.application.contracts import RequestContext
 from transbridge.application.tasks import JobState, OwnerRef, TaskAccessError, job_snapshot_to_view
@@ -29,14 +31,20 @@ def task_scope_matches(status: dict, scope: dict) -> bool:
 class _ScopedTasks:
     """Expose app jobs alongside live bridge handles for a single caller."""
 
-    def __init__(self, ctx, manager) -> None:
+    def __init__(self, ctx, manager, *, projection=None) -> None:
         self._manager = manager
         self._bridge_scope = task_metadata(ctx, {})
-        self._projection = manager.task_projection
+        self._projection = projection if projection is not None else manager.task_projection
         context = getattr(ctx, "request_context", None) or getattr(ctx, "runtime_context", None)
         # A session tool never uses the task center's global management permission.
         self._actor = (
-            OwnerRef(context.owner_id, "smart-assistant", context.project_id, context.variant_id, context.session_id)
+            OwnerRef(
+                context.owner_id,
+                self._bridge_scope["entrypoint"],
+                context.project_id,
+                context.variant_id,
+                context.session_id,
+            )
             if isinstance(context, RequestContext)
             else None
         )
@@ -57,9 +65,12 @@ class _ScopedTasks:
         native = self._native.get(task_id)
         if native is not None:
             try:
-                return job_snapshot_to_view(self._projection.get(native.ref, self._actor))
+                snapshot = self._projection.get(native.ref, self._actor)
             except TaskAccessError:
                 return {}
+            # Display metadata can override "type". Keep the authoritative native
+            # operation distinct so a workflow can restrict controls safely.
+            return {**job_snapshot_to_view(snapshot), "native_job_type": snapshot.specification.job_type}
         status = self._manager.get_status(task_id, ordinary_only=True)
         return status if not status.get("error") and task_scope_matches(status, self._bridge_scope) else {}
 
@@ -84,8 +95,10 @@ def action_label(action: str) -> str:
     return {"stop": "发送停止信号", "pause": "暂停", "resume": "恢复"}.get(action, action)
 
 
-def control_tasks(args: dict, ctx, manager) -> ToolResult:
-    """Resolve an explicit task, a unique active task, or an explicit scoped batch."""
+def control_tasks(
+    args: dict, ctx, manager, *, eligible: Callable[[dict], bool] | None = None, projection=None
+) -> ToolResult:
+    """Resolve a single scoped selection before dispatching any revision-checked controls."""
     action = args.get("action", "stop")
     if action not in ("stop", "pause", "resume"):
         return ToolResult.fail(f"无效 action: {action}，可选: stop, pause, resume")
@@ -93,15 +106,21 @@ def control_tasks(args: dict, ctx, manager) -> ToolResult:
     all_tasks = args.get("all_tasks", False)
     if not isinstance(all_tasks, bool) or (task_id and all_tasks):
         return ToolResult.fail("all_tasks 必须为布尔值，且不能与 task_id 同时指定")
-    tasks = _ScopedTasks(ctx, manager)
+    tasks = _ScopedTasks(ctx, manager, projection=projection)
     if task_id:
         status = tasks.status(task_id)
-        if not status:
-            return ToolResult.fail("任务不存在或已结束，或不属于当前会话")
+        if not status or (eligible is not None and not eligible(status)):
+            return ToolResult.fail("任务不存在或已结束，或不属于当前会话", error_code="TASK_NOT_FOUND")
         targets = [task_id]
         selected = {task_id: status}
     else:
-        active = {tid: status for tid, status in tasks.statuses().items() if status["status"] in _ACTIVE_STATES}
+        # Restrict the workflow before counting active roots. Never enumerate again
+        # while dispatching a batch, even when a control starts another task.
+        active = {
+            tid: status
+            for tid, status in tasks.statuses().items()
+            if status["status"] in _ACTIVE_STATES and (eligible is None or eligible(status))
+        }
         selected = active
         targets = list(active)
         if not all_tasks:
@@ -146,9 +165,9 @@ def control_tasks(args: dict, ctx, manager) -> ToolResult:
     return ToolResult.ok(message, data=data)
 
 
-def get_scoped_task_status(args: dict, ctx, manager) -> ToolResult:
+def get_scoped_task_status(args: dict, ctx, manager, *, projection=None) -> ToolResult:
     """Project only tasks belonging to the same captured caller scope."""
-    tasks = _ScopedTasks(ctx, manager)
+    tasks = _ScopedTasks(ctx, manager, projection=projection)
     task_id = args.get("task_id")
     if task_id:
         status = tasks.status(task_id)

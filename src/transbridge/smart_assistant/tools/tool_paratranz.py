@@ -8,10 +8,14 @@ from copy import copy
 from functools import wraps
 import logging
 
-from transbridge.application.ports.paratranz import ParaTranzProject
-from transbridge.application.projects import ParaTranzTargetStatus
-from transbridge.application.projects.target_context import resolved_paratranz_target
 from transbridge.application.tasks import TaskCancelled
+from transbridge.paratranz.management_queries import (
+    ProjectRequired,
+    TargetError,
+    binding_summary,
+    operation_target,
+    project_summary,
+)
 
 from ._project_upload import project_files
 from .base import ToolResult
@@ -21,10 +25,6 @@ from .paratranz_tool_specs import paratranz_tool_specs
 logger = logging.getLogger(__name__)
 
 _ACTIVE_CLIENTS: ContextVar[tuple[object, ...]] = ContextVar("paratranz_tool_clients", default=())
-_EXECUTABLE_TARGET_STATES = frozenset({
-    ParaTranzTargetStatus.UNVERIFIED,
-    ParaTranzTargetStatus.AVAILABLE,
-})
 
 
 def _close_paratranz_clients(func):
@@ -63,42 +63,17 @@ def _get_paratranz_client(ctx, args):
     Returns:
         (client, pid, error): ParaTranzPort、解析后的 project_id 和稳定错误信息。
     """
-    if "project_id" in args:
-        project_id = args["project_id"]
-        if isinstance(project_id, bool):
-            return None, None, "project_id 必须是正整数；未使用工程默认绑定。"
-        if isinstance(project_id, int):
-            explicit_project_id = project_id
-        elif isinstance(project_id, str) and project_id.strip().isdecimal():
-            explicit_project_id = int(project_id.strip())
-        else:
-            return None, None, "project_id 必须是正整数；未使用工程默认绑定。"
-        if explicit_project_id <= 0:
-            return None, None, "project_id 必须是正整数；未使用工程默认绑定。"
-    else:
-        explicit_project_id = None
-    target = resolved_paratranz_target(ctx, explicit_project_id=explicit_project_id)
-    if target.status not in _EXECUTABLE_TARGET_STATES:
-        error = (
-            None if target.status is ParaTranzTargetStatus.UNBOUND else target.reason or "ParaTranz 同步目标不可用。"
-        )
-        return None, None, error
+    try:
+        target = operation_target(ctx, args)
+    except ProjectRequired:
+        return None, None, None
+    except TargetError as exc:
+        return None, None, str(exc)
     return _new_paratranz_client(ctx), target.project_id, None
 
 
 def _cancellation(ctx):
     return getattr(ctx, "cancellation_token", None)
-
-
-def _project_mapping(project):
-    if isinstance(project, ParaTranzProject):
-        return {
-            "id": project.project_id,
-            "name": project.name,
-            "visibility": project.visibility,
-            "member_count": project.member_count,
-        }
-    return project
 
 
 @_close_paratranz_clients
@@ -110,9 +85,7 @@ def _tool_list_projects(args: dict, ctx) -> ToolResult:
     try:
         client = _new_paratranz_client(ctx)
         projects = client.list_projects(uid=uid or None, cancellation=_cancellation(ctx))
-        summary = [
-            {"id": project.project_id, "name": project.name, "visibility": project.visibility} for project in projects
-        ]
+        summary = [project_summary(project) for project in projects]
         return ToolResult.ok(f"找到 {len(summary)} 个项目", data={"projects": summary})
     except TaskCancelled:
         raise
@@ -131,7 +104,7 @@ def _tool_get_project_info(args: dict, ctx) -> ToolResult:
         if not pid:
             return ToolResult.fail("请指定 project_id")
         project = client.get_project(pid, cancellation=_cancellation(ctx))
-        return ToolResult.ok(data=_project_mapping(project))
+        return ToolResult.ok(data=project_summary(project, details=True))
     except TaskCancelled:
         raise
     except Exception as exc:
@@ -211,20 +184,10 @@ def _tool_get_paratranz_project(args: dict, ctx) -> ToolResult:
             ctx.app_context, "active_version_identity", None
         ):
             return ToolResult.fail("本地工程或版本已切换，请重新查询。")
-        target = resolved_paratranz_target(ctx)
-        if target.project_id is None:
-            return ToolResult.ok("当前本地工程未绑定 ParaTranz 项目", data={"selected_project": None})
-        return ToolResult.ok(
-            f"当前工程绑定到 {target.project_name} (#{target.project_id})",
-            data={
-                "id": target.project_id,
-                "name": target.project_name,
-                "status": target.status.value,
-                "reason": target.reason,
-                "local_project_id": getattr(ctx, "active_project_id", None),
-                "local_project_name": getattr(ctx, "project_name", None),
-            },
-        )
+        data = binding_summary(ctx)
+        if "id" not in data:
+            return ToolResult.ok("当前本地工程未绑定 ParaTranz 项目", data=data)
+        return ToolResult.ok(f"当前工程绑定到 {data['name']} (#{data['id']})", data=data)
 
     return ctx.safe_mutate_wait(snapshot) if isinstance(ctx, ExecutionContext) else snapshot()
 
@@ -266,7 +229,7 @@ def _tool_switch_paratranz_project(args: dict, ctx) -> ToolResult:
             return ToolResult.fail(message)
         return ToolResult.ok(
             f"已绑定当前工程到项目: {project.name} (id={project_id})",
-            data={"id": project_id, "name": project.name, "visibility": project.visibility},
+            data=project_summary(project),
         )
     except TaskCancelled:
         raise

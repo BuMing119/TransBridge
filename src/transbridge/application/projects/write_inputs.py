@@ -3,12 +3,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from transbridge.application.contracts import DomainError, ErrorCategory, RequestContext
 from transbridge.application.io.contracts import FormatId, SourceSnapshot
 from transbridge.application.io.identity import SourceNamespace
+from transbridge.application.io.migration_snapshot import freeze_collection_entries
 from transbridge.application.io.mutation import EntrySnapshot
 from transbridge.application.io.text_source_options import snapshot_read_options
 
@@ -21,6 +23,38 @@ if TYPE_CHECKING:
 def native_write_template(slot):
     reader = getattr(slot.collection, "native_template", None)
     return reader() if reader is not None else slot.source_snapshot
+
+
+@dataclass(frozen=True, slots=True)
+class WriteSource:
+    """Freeze entries and native fields at one revision, deferring paginated I/O to the worker."""
+
+    key: str
+    snapshot: SourceSnapshot
+    source_id: str | None
+    namespace: str | None
+    reference_path: str
+    revision: int
+    token: object
+    read_entries: Callable
+    read_template: Callable[[], SourceSnapshot]
+
+    @classmethod
+    def capture(cls, key, slot):
+        collection = slot.collection
+        snapshot = slot.source_snapshot
+        freeze = getattr(collection, "freeze_native_template", None)
+        return cls(
+            key,
+            snapshot,
+            getattr(slot, "source_id", None),
+            getattr(slot, "source_namespace", None),
+            getattr(slot, "reference_path", "") or "",
+            collection.collection_revision.value,
+            getattr(collection, "token", None),
+            freeze_collection_entries(collection),
+            freeze() if freeze else lambda: snapshot,
+        )
 
 
 class ProjectPluginReferences:

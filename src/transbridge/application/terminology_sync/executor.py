@@ -61,6 +61,7 @@ class ExecuteTerminologyBackupRequest:
     run_id: str
     cancellation: CancellationPort | None = None
     retry_token: TerminologySyncRetryToken | None = None
+    progress: Callable[[int, int], None] | None = None
 
     def __post_init__(self) -> None:
         if not self.run_id.strip():
@@ -100,8 +101,13 @@ class TerminologyBackupExecutor:
             validate_retry_token(retry, request.authorized_plan)
             if retry.unknown_item_ids:
                 return self._reconcile_required_result(request, retry)
+        total = len(plan.items)
+        if request.progress:
+            request.progress(0, total)
         self._require_current_binding(plan)
         current_inputs = self._fresh_inputs.load_for_plan(plan.plan_hash)
+        if _cancelled(request.cancellation):
+            raise TaskCancelled("terminology sync cancelled during snapshot load")
         if retry is not None:
             validate_retry_inputs(plan, current_inputs, retry, self._planner)
         else:
@@ -115,7 +121,9 @@ class TerminologyBackupExecutor:
         updates: list[TerminologySyncItemLinkUpdate] = []
         confirmed_ids = set(() if retry is None else retry.confirmed_item_ids)
         stop_scheduling = False
-        for item in plan.items:
+        for index, item in enumerate(plan.items):
+            if request.progress and index and index % max(1, total // 100) == 0:
+                request.progress(index, total)
             if item.item_id in confirmed_ids:
                 outcomes.append(self._skipped(item, "ALREADY_CONFIRMED", "item was confirmed by an earlier attempt"))
                 continue
@@ -168,6 +176,8 @@ class TerminologyBackupExecutor:
             completed_at,
             inbound_change_set=self._build_inbound_change_set(request, current_inputs, run_outcome, completed_at),
         )
+        if request.progress:
+            request.progress(total, total)
         return TerminologyBackupExecutionResult(
             request.run_id,
             plan.plan_hash,
@@ -184,8 +194,13 @@ class TerminologyBackupExecutor:
             raise ValueError("reconcile requires a retry token with unknown items")
         plan = request.authorized_plan.plan
         validate_retry_token(token, request.authorized_plan)
+        total = len(token.unknown_item_ids)
+        if request.progress:
+            request.progress(0, total)
         self._require_current_binding(plan)
         inputs = self._fresh_inputs.load_for_plan(plan.plan_hash)
+        if _cancelled(request.cancellation):
+            raise TaskCancelled("terminology reconciliation cancelled during snapshot load")
         current_baseline_revision = None if inputs.baseline is None else inputs.baseline.revision
         if not recovery_snapshot_matches(plan, inputs, token):
             raise TerminologySyncPlanStaleError("terminology sync scope changed before reconcile")
@@ -219,6 +234,8 @@ class TerminologyBackupExecutor:
             started_at,
             completed_at,
         )
+        if request.progress:
+            request.progress(total, total)
         return TerminologyBackupExecutionResult(
             request.run_id,
             plan.plan_hash,

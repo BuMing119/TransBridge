@@ -466,6 +466,7 @@ class GuiProjectCommandFacade:
         before_commit=None,
         policies=None,
         decision_states=None,
+        expected_variant_revision=None,
         clear_external_scope=None,
         operation_id=None,
     ):
@@ -487,6 +488,7 @@ class GuiProjectCommandFacade:
             before_commit=before_commit,
             policies=policies,
             decision_states=decision_states,
+            expected_variant_revision=expected_variant_revision,
             clear_external_scope=clear_external_scope,
             operation_id=operation_id,
         )

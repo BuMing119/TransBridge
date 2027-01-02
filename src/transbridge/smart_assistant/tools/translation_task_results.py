@@ -1,8 +1,9 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Durable assistant task inputs and results over the shared AI task recovery store."""
+"""Durable desktop task inputs and results over the shared AI task recovery store."""
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -11,6 +12,7 @@ from uuid import uuid4
 
 from transbridge.application.contracts import RequestContext
 from transbridge.application.preflight.inputs import SOURCE_CONTEXT_KNOWN
+from transbridge.application.tasks.desktop_scope import require_task_owner as _authorized, task_origin
 from transbridge.application.tasks.history_service import TaskHistoryService
 from transbridge.application.translation.result_merge import ResultConflictPolicy
 from transbridge.application.translation.task_config_snapshot import execution_signature, execution_snapshot
@@ -18,6 +20,7 @@ from transbridge.application.translation.task_entry_results import TaskEntryResu
 from transbridge.application.translation.task_merge_evidence import TaskMergeEvidenceStore, load_task_merge_evidence
 from transbridge.application.translation.task_result_recovery import (
     load_recovery_results,
+    recovery_result_rows,
     save_recovery_results,
     source_context_known,
 )
@@ -67,24 +70,94 @@ def _recovery_view(location, context):
     return location.recovery(owner_id=context.owner_id, session_id=context.session_id)
 
 
-def _authorized(record, context):
-    if (
-        record.get("origin") != "smart-assistant"
-        or record.get("owner_id") != context.owner_id
-        or record.get("session_id") != context.session_id
-    ):
-        raise ValueError("成果不属于当前调用者会话。")
+def _entry_statuses(ledger):
+    return [
+        {"entry_key": key.to_dict(), "status": row.status, "reason": row.reason, "attempt": row.attempt}
+        for key, row in ledger.entries.items()
+    ]
+
+
+def pending_result_snapshots(context, result_id=None, *, failed_only=True):
+    """Read detached, caller-scoped pending records without saving or starting a merge."""
+    # Writers take the task lock before the registry lock. Never hold both here.
+    with _RUN_LOCK:
+        pending = tuple(_PENDING.values()) if result_id is None else (_PENDING.get(result_id),)
+    for task in pending:
+        if task is None or (failed_only and not task.persistence_error):
+            continue
+        try:
+            _authorized(task.record, context)
+        except ValueError:
+            continue
+        with task._write_lock:
+            if failed_only and not task.persistence_error:
+                continue
+            snapshot = {
+                name: task.record[name]
+                for name in (
+                    "origin",
+                    "owner_id",
+                    "session_id",
+                    "project_id",
+                    "variant_id",
+                    "task_id",
+                    "mode",
+                    "created_at",
+                )
+            }
+            snapshot.update(
+                durable=False,
+                state="persistence_failed" if task.persistence_error else task.pending_state,
+                error=task.persistence_error,
+                sources=[{"key": item["key"], "label": item["label"]} for item in task.record["sources"]],
+            )
+            if result_id is not None:
+                ledger = task.ledger.freeze()
+        if result_id is not None:
+            snapshot.update(candidate_rows=recovery_result_rows(ledger), entry_statuses=_entry_statuses(ledger))
+            for source in snapshot["sources"]:
+                source["inputs"] = [
+                    {
+                        "entry_key": key.to_dict(),
+                        "original": row.before.original,
+                        "translation": row.before.translation,
+                        "stage": row.before.stage,
+                    }
+                    for key, row in ledger.entries.items()
+                    if row.source == source["key"] and row.status != "succeeded"
+                ]
+        yield snapshot
 
 
 def load_task_result(ctx, result_id):
     app, context = _caller(ctx)
+    return _load_result(_recovery_view(_result_location(app), context), context, result_id)
+
+
+@contextmanager
+def locked_task_result(ctx, result_id, *, acquire):
+    """Resolve ownership before locking. Load the final candidates and receipts under the lease."""
+    app, context = _caller(ctx)
+    store = _recovery_view(_result_location(app), context)
     with _RUN_LOCK:
         pending = _PENDING.get(result_id)
-    root = _result_location(app)
+    if pending is not None:
+        _authorized(pending.record, context)
+    elif not store.contains(result_id):
+        raise ValueError("当前会话没有这项成果。")
+    acquire(store, result_id)
+    try:
+        yield _load_result(store, context, result_id)
+    finally:
+        store.release()
+
+
+def _load_result(store, context, result_id):
+    with _RUN_LOCK:
+        pending = _PENDING.get(result_id)
     if pending is not None and pending.persistence_error:
         _authorized(pending.record, context)
         pending.retry_save()
-    store = _recovery_view(root, context)
     record = store.load(result_id)
     _authorized(record, context)
     with _RUN_LOCK:
@@ -126,21 +199,13 @@ def result_view(ctx, result_id=None):
                 "error": record.get("error", ""),
                 "target_unavailable": record["target_unavailable"],
             })
-        with _RUN_LOCK:
-            pending = tuple(_PENDING.values())
         indexed = {row["result_id"]: row for row in records}
-        for task in pending:
-            try:
-                _authorized(task.record, context)
-            except ValueError:
-                continue
-            if task.persistence_error or task.result_id not in indexed:
-                indexed[task.result_id] = {
-                    "result_id": task.result_id,
-                    "state": "persistence_failed" if task.persistence_error else task.pending_state,
-                    "mode": task.record["mode"],
-                    "created_at": task.record["created_at"],
-                    "error": task.persistence_error,
+        for record in pending_result_snapshots(context, failed_only=False):
+            task_id = record["task_id"]
+            if record["error"] or task_id not in indexed:
+                indexed[task_id] = {
+                    "result_id": task_id,
+                    **{name: record[name] for name in ("state", "mode", "created_at", "error")},
                 }
         return {"results": list(indexed.values())}
     try:
@@ -206,12 +271,18 @@ def result_view(ctx, result_id=None):
     }
 
 
-class AssistantTaskResults:
+class DesktopTaskResults:
     """Own a single detached run and persist its validated ledger before any live write."""
 
+    @staticmethod
+    def pin(ctx, collection):
+        """Only pin live ports and the source reader on the window thread."""
+        from .task_source_identity import capture_source_identity
+
+        return task_ports(ctx), capture_source_identity(ctx, collection)
+
     @classmethod
-    def capture(cls, ctx, collection, targets, config, terminology, *, mode, request_options=None):
-        """Capture on the caller's dispatch thread; prepare performs all durable writes later."""
+    def capture(cls, ctx, collection, targets, config, terminology, *, mode, request_options=None, pinned=None):
         return cls(
             ctx,
             collection,
@@ -221,6 +292,7 @@ class AssistantTaskResults:
             mode=mode,
             defer_persistence=True,
             request_options=request_options,
+            pinned=pinned,
         )
 
     def __init__(
@@ -234,31 +306,37 @@ class AssistantTaskResults:
         mode,
         defer_persistence=False,
         request_options=None,
+        pinned=None,
     ):
         self.ctx = ctx
-        self.app, self.commands, self.context, self.identity, root = task_ports(ctx)
+        ports, source_identity = pinned or self.pin(ctx, collection)
+        self.app, self.commands, self.context, self.identity, root = ports
+        origin = task_origin(self.context)
         self.result_id = uuid4().hex
         self.store = _recovery_view(root, self.context)
         self.evidence = TaskMergeEvidenceStore(self.store.run_directory(self.result_id), self.result_id)
         provider = getattr(self.app, "task_result_preferences_provider", None) or TaskResultPreferences
         self.policy = ResultConflictPolicy(provider().ai_policy)
+        if origin == "codex" and self.policy == ResultConflictPolicy.PREFER_INCOMING:
+            self.policy = ResultConflictPolicy.KEEP_CURRENT
         self.config = config.copy_for_execution() if hasattr(config, "copy_for_execution") else deepcopy(config)
         self.terminology = terminology
-        from .task_source_identity import capture_source_identity
-
-        source_identity = capture_source_identity(ctx, collection)
-        from .input_prerequisites import source_slot_for
 
         def captured_entry(entry):
-            slot = source_slot_for(ctx, entry)
-            if slot is not None and getattr(slot, "source_snapshot", None) is None and entry.context is None:
+            if source_identity.missing_template and entry.context is None:
                 return replace(entry, metadata=tuple({**dict(entry.metadata), SOURCE_CONTEXT_KNOWN: False}.items()))
             return entry
 
-        detached = TranslationEntryCollection(captured_entry(entry) for entry in deepcopy(tuple(collection)))
+        detached = TranslationEntryCollection(captured_entry(entry) for entry in source_identity.read())
 
         def frozen(entries):
-            return tuple(detached.get(entry.identity) for entry in entries)
+            resolved = []
+            for entry in entries:
+                target = detached.get(entry.identity)
+                if target is None or target != captured_entry(entry):
+                    raise ValueError("所选词条在准备任务期间已发生变化，请重新预览范围。")
+                resolved.append(target)
+            return tuple(resolved)
 
         if mode not in {"translate", "polish", "mixed"}:
             raise ValueError(f"无效翻译任务模式：{mode}")
@@ -309,7 +387,9 @@ class AssistantTaskResults:
         reference = getattr(terminology, "snapshot_ref", None)
         self.record = {
             "task_id": self.result_id,
-            "origin": "smart-assistant",
+            "origin": origin,
+            "entrypoint": origin,
+            "source_key": source_identity.registration,
             "owner_id": self.context.owner_id,
             "session_id": self.context.session_id,
             "project_id": self.identity[0],
@@ -321,7 +401,11 @@ class AssistantTaskResults:
             "state": "preparing",
             "supported": False,
             "results_only": True,
-            "recovery_error": "助手成果请用 get_task_result 查询、merge_task_result 合入；此处不重新调用 AI。",
+            "recovery_error": (
+                "请用 translation.results 查询、translation.merge 合入已保存的成果。"
+                if origin == "codex"
+                else "助手成果请用 get_task_result 查询、merge_task_result 合入；此处不重新调用 AI。"
+            ),
             "recovery_contract": 2,
             "overwrite": False,
             "execution_runs": [self.result_id],
@@ -335,8 +419,6 @@ class AssistantTaskResults:
         self._write_lock = RLock()
         self.pending_state, self.persistence_error = "preparing", ""
         self.pending_error = ""
-        with _RUN_LOCK:
-            _PENDING[self.result_id] = self
         if not defer_persistence:
             self.prepare(acquire=False)
 
@@ -349,6 +431,10 @@ class AssistantTaskResults:
             self.store.acquire(self.result_id)
         if self.prepared:
             return
+        # A queued job may be cancelled before the worker enters prepare(). Keep
+        # references only once there is a save operation that could need a retry.
+        with _RUN_LOCK:
+            _PENDING[self.result_id] = self
         try:
             self.record = self.store.create(self.record)
         except Exception as exc:
@@ -376,10 +462,7 @@ class AssistantTaskResults:
                 self.result_id,
                 state=self.pending_state,
                 error=self.pending_error,
-                entry_statuses=[
-                    {"entry_key": key.to_dict(), "status": row.status, "reason": row.reason, "attempt": row.attempt}
-                    for key, row in self.ledger.entries.items()
-                ],
+                entry_statuses=_entry_statuses(self.ledger),
             )
             self.record.update(metadata)
         except Exception as exc:
@@ -403,3 +486,7 @@ class AssistantTaskResults:
             execution=execution,
             evidence=self.evidence,
         )
+
+
+# Preserve the import used by existing assistant integrations.
+AssistantTaskResults = DesktopTaskResults

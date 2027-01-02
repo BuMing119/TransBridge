@@ -8,8 +8,9 @@ from tests.contracts.io.test_open_translation_file import FORMATS, source_file
 from tests.smart_assistant.tools.test_source_import_authority import file_project, project as project_fixture
 from tests.ui.test_open_file_workflow import host as host_fixture, start, wait
 from transbridge.application.tasks.controls import CancellationToken
+from transbridge.desktop_actions import source_import as _source_import
 from transbridge.smart_assistant.guardrails.input_validator import InputValidationGuard
-from transbridge.smart_assistant.tools import _source_import, tool_parser
+from transbridge.smart_assistant.tools import tool_parser
 from transbridge.smart_assistant.tools.types import ExecutionContext
 from transbridge.translation_memory.library import DictionaryLibrary
 from transbridge.ui.coordinators.migration_coordinator import run_migration

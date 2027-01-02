@@ -67,6 +67,7 @@ class ParatranzConfig:
             else default_config_repository(credential_store=self._credential_store)
         )
         self.config_revision = 0
+        self._credential_generation = object()
         self._secret: SecretValue | None = None
         self._secret_source = "missing"
         self.credential_capability = self._credential_store.capability
@@ -98,6 +99,11 @@ class ParatranzConfig:
     def credential_configured(self) -> bool:
         """Expose the current credential status without revealing the secret."""
         return self._secret is not None
+
+    @property
+    def credential_generation(self) -> object:
+        """Invalidate in-memory approvals even when a credential changes before settings are saved."""
+        return self._credential_generation
 
     @property
     def token(self) -> str | None:
@@ -141,6 +147,7 @@ class ParatranzConfig:
         env_secret = self._environment_provider.get(self.credential_ref)
         self._secret = env_secret or SecretValue(new_token.strip())
         self._secret_source = "environment" if env_secret is not None else "memory"
+        self._credential_generation = object()
 
     def delete_token(self) -> None:
         """Delete the secure credential; environment overrides are read-only."""
@@ -155,6 +162,7 @@ class ParatranzConfig:
             raise CredentialStorageError("secure credential delete failed") from None
         self._secret = None
         self._secret_source = "missing"
+        self._credential_generation = object()
 
     def update_timeout(self, new_timeout: int) -> None:
         self.timeout = new_timeout

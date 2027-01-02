@@ -157,7 +157,7 @@ def load_task_merge_evidence(directory: Path, record: dict):
         TaskMergeEvidenceStore(directory / "ai-task-recovery", run_id)
         for run_id in record.get("execution_runs", (task_id,))
     ]
-    if record.get("origin") == "smart-assistant":
+    if record.get("origin") in {"smart-assistant", "codex"}:
         stores.append(TaskMergeEvidenceStore(directory, task_id))
     events = (item for store in stores for item in store._dated_records())
     return tuple(payload for _, payload in sorted(events, key=lambda item: item[0]))

@@ -55,7 +55,11 @@ def slot_from_hydration(source, *, plugin=None, projection_update=None) -> Colle
         source_snapshot=source.source_snapshot,
         format_id=format_id,
         source_id=getattr(source, "source_id", None),
-        source_namespace=source.entries[0].entry_key.namespace.value if source.entries else None,
+        source_namespace=(
+            source.entries[0].entry_key.namespace.value
+            if source.entries
+            else dict(getattr(source.source_snapshot, "metadata", ())).get("source_namespace")
+        ),
         reading_source_entries=reading_entries_from_hydration(source),
         reference_path=reference or "",
     )

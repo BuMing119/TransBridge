@@ -3,10 +3,59 @@
 
 from collections.abc import Mapping
 
-from transbridge.application.ports.paratranz import ExternalServiceCategory, ExternalServiceError
+from transbridge.application.ports.paratranz import ExternalServiceCategory, ExternalServiceError, ParaTranzProject
+from transbridge.application.projects import ParaTranzTargetStatus
+from transbridge.application.projects.target_context import resolved_paratranz_target
 
 HISTORY_PAGE_SIZE = 50
 HISTORY_LAST_PAGE = 9999
+
+
+class TargetError(ValueError):
+    """A missing or invalid operation target with guidance safe to display."""
+
+
+class ProjectRequired(TargetError):
+    """No explicit selection and no binding. Existing assistants ask for the project ID."""
+
+
+def operation_target(context, args):
+    """Never use the local binding when the caller supplied an invalid project ID."""
+    project_id = None
+    if "project_id" in args:
+        value = args["project_id"]
+        if isinstance(value, str) and value.strip().isdecimal():
+            value = int(value.strip())
+        if type(value) is not int or value <= 0:
+            raise TargetError("project_id 必须是正整数；未使用工程默认绑定。")
+        project_id = value
+    target = resolved_paratranz_target(context, explicit_project_id=project_id)
+    if target.status is ParaTranzTargetStatus.UNBOUND:
+        raise ProjectRequired("请指定 project_id")
+    if target.status not in (ParaTranzTargetStatus.AVAILABLE, ParaTranzTargetStatus.UNVERIFIED):
+        raise TargetError(target.reason or "ParaTranz 同步目标不可用。")
+    return target
+
+
+def binding_summary(context) -> dict:
+    target = resolved_paratranz_target(context)
+    if target.project_id is None:
+        return {"selected_project": None}
+    return {
+        "id": target.project_id,
+        "name": target.project_name,
+        "status": target.status.value,
+        "reason": target.reason,
+        "local_project_id": getattr(context, "active_project_id", None),
+        "local_project_name": getattr(context, "project_name", None),
+    }
+
+
+def project_summary(project: ParaTranzProject, *, details=False) -> dict:
+    data = {"id": project.project_id, "name": project.name, "visibility": project.visibility}
+    if details:
+        data["member_count"] = project.member_count
+    return data
 
 
 def _records(payload, *keys):

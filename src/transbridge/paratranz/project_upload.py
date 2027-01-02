@@ -108,9 +108,11 @@ class CategorizedUploadSession:
         select_sources=False,
         gateway_factory=None,
         check_allowed=None,
+        review=None,
     ) -> None:
         self.context = context
         self.check_allowed = check_allowed
+        self.review = review
         self.source_namespace = source_namespace
         self.select_sources = select_sources
         slots = () if select_sources else tuple(getattr(context, "slots", {}).values())
@@ -324,10 +326,17 @@ class CategorizedUploadSession:
                 self._check_current()
                 UploadCancellation(cancel).raise_if_cancelled()
                 path, file_id = inventory.resolve(file.path)
+                if self.review is not None:
+                    self.review.capture_file(file.path, path, file_id)
                 records = wire_records(file)
                 with file_comparison(file.path, file_id, records, remote_path=path):
                     changes = comparison_plan(
-                        self.target.project_id, file_id, records, gateway, selection.translation_mode
+                        self.target.project_id,
+                        file_id,
+                        records,
+                        gateway,
+                        selection.translation_mode,
+                        observe_rows=self.review.capture_rows if self.review is not None else None,
                     )
                 differences.append({
                     "source_id": file.source_id,
@@ -362,6 +371,7 @@ class CategorizedUploadSession:
                 progress=progress,
                 check_current=self._check_current,
                 check_inventory=check_policy,
+                review=self.review,
             )
         finally:
             gateway.close()

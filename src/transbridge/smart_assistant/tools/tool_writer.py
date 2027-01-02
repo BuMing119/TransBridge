@@ -8,8 +8,6 @@ from types import SimpleNamespace
 
 from transbridge.application.assistant_requests.models import RequestError
 from transbridge.application.contracts import OperationOutcome
-from transbridge.application.io.operation_write import HydratedWriteWorkload
-from transbridge.application.io.operation_write_batch import HydratedWriteBatchWorkload, WriteBatchFailure
 from transbridge.application.tasks import TaskCancelled
 
 from .base import ToolResult
@@ -25,12 +23,7 @@ def _tool_write_back(args: dict, ctx) -> ToolResult:
     try:
         prepared = prepare_write_back(args, ctx)
         if not prepared.capture_paths:
-            blocked = [
-                (key, check.code, check.message)
-                for key, checked in zip(prepared.source_keys, prepared.preflights, strict=True)
-                for check in ((checked,) if isinstance(checked, WriteBatchFailure) else checked.checks)
-                if isinstance(check, WriteBatchFailure) or not check.passed and not check.warning
-            ]
+            blocked = prepared.blocked()
             return ToolResult.fail(
                 "；".join(f"{key}：{message}" for key, _code, message in blocked),
                 error_code=blocked[0][1],
@@ -38,11 +31,7 @@ def _tool_write_back(args: dict, ctx) -> ToolResult:
                 if prepared.is_batch
                 else None,
             )
-        workload = (
-            HydratedWriteBatchWorkload(prepared.preflights)
-            if prepared.is_batch
-            else HydratedWriteWorkload(prepared.preflights[0])
-        )
+        workload = prepared.workload()
         manager = TaskManager()
         label = (
             f"批量写回 {len(prepared.paths)} 个来源" if prepared.is_batch else "写回 " + Path(prepared.paths[0]).name
@@ -67,19 +56,18 @@ def _tool_write_back(args: dict, ctx) -> ToolResult:
 
             try:
                 result = capture_file_command(ctx, prepared.capture_paths, publish)
-                data = _write_receipt(result, prepared)
+                data = prepared.receipt(result)
                 if result.outcome is not OperationOutcome.COMPLETED:
                     if cancellation.is_cancelled or result.outcome is OperationOutcome.CANCELLED:
                         manager.set_status(task_id, "cancelled")
                     message = "；".join(item.message for item in result.diagnostics) or "写回未完整完成"
                     manager.notify_finished(task_id, False, message, data)
                     return
-                data["written_count"] = sum(len(item.draft.entries) for item in prepared.preflights)
                 manager.notify_finished(task_id, True, "写回完成", data)
             except TaskCancelled:
                 raise
             except Exception as exc:
-                data = None if publication is None else _write_receipt(publication, prepared)
+                data = None if publication is None else prepared.receipt(publication)
                 if data is not None:
                     data["publication_outcome"] = publication.outcome.value
                     data["outcome"] = "partial" if publication.artifact_refs else "failed"
@@ -108,38 +96,6 @@ def _tool_write_back(args: dict, ctx) -> ToolResult:
         return ToolResult.fail(str(exc), error_code=exc.code)
     except Exception as exc:
         return ToolResult.fail(f"无法创建写回计划: {technical_error(exc)}")
-
-
-def _write_receipt(result, prepared):
-    data = _publication_data(result, prepared.paths[0])
-    if not prepared.is_batch:
-        return data
-    outcomes = data.get("outcomes", ())
-    if not outcomes:
-        outcomes = next(
-            (
-                dict(item.details).get("outcomes", ())
-                for item in result.diagnostics
-                if item.code == "WRITE_BATCH_RESULTS"
-            ),
-            (),
-        )
-    data["outcomes"] = [{**item, "source_key": key} for item, key in zip(outcomes, prepared.source_keys, strict=True)]
-    data.pop("path", None)
-    data.update(paths=list(prepared.paths), source_keys=list(prepared.source_keys))
-    return data
-
-
-def _publication_data(result, path: str) -> dict:
-    """Retain publication evidence even when durability or undo capture fails."""
-    return {
-        **dict(result.value or {}),
-        "path": path,
-        "outcome": result.outcome.value,
-        "artifacts": list(result.artifact_refs),
-        "diagnostics": [item.to_dict() for item in result.diagnostics],
-        "counts": result.counts.to_dict(),
-    }
 
 
 _PARAM_SCHEMAS = {

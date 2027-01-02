@@ -294,6 +294,7 @@ class ParaTranzArtifactPublisher:
         max_poll_attempts: int,
         timeout_seconds: float | None = None,
         before_submit: Callable[[], None] | None = None,
+        on_job: Callable[[ParaTranzExportJob], None] | None = None,
     ) -> tuple[dict[str, Any] | None, Mapping[str, Any]]:
         """Submit once, returning fresh metadata or the last observed job on timeout."""
         _validate_poll(project_id, poll_interval_seconds, max_poll_attempts)
@@ -310,6 +311,8 @@ class ParaTranzArtifactPublisher:
         baseline_states = {_artifact_identity(dict(item)): _artifact_ready(dict(item)) for item in baseline}
         if job is not None:
             job.raise_if_failed()
+            if on_job is not None:
+                on_job(job)
         for attempt in range(max_poll_attempts):
             _raise_if_cancelled(cancellation)
             if deadline is not None and time.monotonic() >= deadline:
@@ -320,6 +323,8 @@ class ParaTranzArtifactPublisher:
                     payload = self._remote.get_job(project_id, job.job_id, cancellation=cancellation)
                     job = ParaTranzExportJob.from_mapping(payload, expected_id=job.job_id)
                     job.raise_if_failed()
+                    if on_job is not None:
+                        on_job(job)
                 if job is None or job.status is ExportJobStatus.SUCCEEDED:
                     artifacts = self._remote.get_artifacts(project_id, cancellation=cancellation)
             except ExternalServiceError as exc:

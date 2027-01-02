@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Apply saved assistant results through the authoritative three-way merge command."""
+"""Apply saved desktop results through the authoritative three-way merge command."""
 
 from __future__ import annotations
 
@@ -10,8 +10,24 @@ from transbridge.application.translation.saved_candidates import apply_saved_can
 from transbridge.application.translation.task_merge_evidence import TaskMergeEvidenceStore
 from transbridge.persistence.v2.ids import ProjectId, VariantId, VariantRef
 
+from .task_runtime_bridge import TaskRuntimeBridge
 
-def merge_saved_results(ctx, store, record, payload, *, policy=None, execution=None, evidence=None):
+
+def _check_codex_target(ctx, record, candidates, policy, reviewed_revision):
+    registration = ctx.captured_workbench_source
+    if (
+        not registration
+        or (record.get("result_kind") != "download" and record.get("source_key") != registration["source_id"])
+        or any(change.base.entry_key.namespace.value != registration["namespace"] for change in candidates)
+    ):
+        raise ValueError("请切回任务原来源后再合入保存的成果。")
+    if policy == ResultConflictPolicy.PREFER_INCOMING and reviewed_revision is None:
+        raise ValueError("覆盖人工修改前请先核对译文和阶段并明确确认。")
+
+
+def merge_saved_results(
+    ctx, store, record, payload, *, policy=None, execution=None, evidence=None, reviewed_revision=None
+):
     """Reapply existing successful results without entering any model execution path."""
     from transbridge.application.tasks.result_application import ResultApplication
 
@@ -32,6 +48,8 @@ def merge_saved_results(ctx, store, record, payload, *, policy=None, execution=N
     if record.get("result_kind") not in {None, "download", "import", "dictionary"} or not rows:
         raise ValueError("此任务没有可合入的已保存译文。")
     candidates = tuple(saved_candidate_change(row) for row in rows)
+    if record["origin"] == "codex":
+        _check_codex_target(ctx, record, candidates, policy, reviewed_revision)
     selected = vars(ctx).get("selected_entries") if isinstance(ctx, ExecutionContext) else None
     if getattr(ctx, "_source_input_full_collection", None) is not None or selected:
         allowed = {entry.identity for entry in (selected or ctx.collection)}
@@ -58,7 +76,10 @@ def merge_saved_results(ctx, store, record, payload, *, policy=None, execution=N
             executed = True
 
         try:
-            decision = execution.commit(execution.ref.run_id, publish)
+            # A pause can arrive between worker admission and dispatch to the window.
+            # Fail closed in that narrow interval so the user can resume or merge later.
+            options = {"wait": False} if isinstance(execution, TaskRuntimeBridge) else {}
+            decision = execution.commit(execution.ref.run_id, publish, **options)
         except Exception as exc:
             if not executed:
                 raise
@@ -72,7 +93,11 @@ def merge_saved_results(ctx, store, record, payload, *, policy=None, execution=N
     completed = []
 
     def command(operation_id):
+        if record["origin"] == "codex":
+            ctx.require_editable(frozenset(change.base.entry_key for change in candidates))
         operation = {"operation_id": operation_id} if operation_id is not None else {}
+        if reviewed_revision is not None:
+            operation["expected_variant_revision"] = reviewed_revision
         result = commands.merge_entry_states(
             candidates,
             context,
@@ -123,6 +148,7 @@ def merge_saved_results(ctx, store, record, payload, *, policy=None, execution=N
         writer=evidence,
         merge=merge,
         rows=rows,
+        decision="merge" if reviewed_revision is None else f"merge:{reviewed_revision}",
     )
     result = outcome.result
     if not result.is_success:

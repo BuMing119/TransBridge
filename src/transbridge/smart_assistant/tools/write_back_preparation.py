@@ -1,7 +1,6 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Freeze explicitly selected assistant sources and authorize their exact outputs."""
+"""Freeze explicitly selected workbench sources and authorize their exact outputs."""
 
-from dataclasses import dataclass
 import os
 from pathlib import Path
 
@@ -21,12 +20,9 @@ from transbridge.application.io.native_write import (
 from transbridge.application.io.operation_write import HydratedWritePreflightService
 from transbridge.application.io.operation_write_batch import WriteBatchFailure
 from transbridge.application.io.plugin_localized_sources import snapshot_localized_sources
+from transbridge.application.io.write_back import PreparedWriteBack
 from transbridge.application.io.write_formats import SST_FORMATS, source_output_compatible, write_artifact_paths
-from transbridge.application.projects.write_inputs import (
-    ProjectPluginReferences,
-    bind_plugin_write_input,
-    native_write_template,
-)
+from transbridge.application.projects.write_inputs import ProjectPluginReferences, WriteSource, bind_plugin_write_input
 from transbridge.application.security.paths import PathAuthorizationPolicy, PathGrant
 from transbridge.application.terminology_profiles import TerminologyProfileWriteProjectionSource
 from transbridge.persistence.project_provisioning import TranslationIoProjectSourcePreparer
@@ -40,29 +36,24 @@ _FORMATS = {"esp": FormatId.PLUGIN_SSE, "strings": FormatId.PLUGIN_SSE, "eet": F
 _STRINGS_FORMATS = frozenset({FormatId.STRINGS, FormatId.DLSTRINGS, FormatId.ILSTRINGS})
 
 
-@dataclass(frozen=True, slots=True)
-class PreparedWriteBack:
-    source_keys: tuple[str, ...]
-    preflights: tuple
-    capture_paths: tuple[str, ...]
-
-    @property
-    def paths(self) -> tuple[str, ...]:
-        return tuple(
-            item.target_path if isinstance(item, WriteBatchFailure) else item.draft.target_path
-            for item in self.preflights
-        )
-
-    @property
-    def is_batch(self) -> bool:
-        return len(self.preflights) > 1
+def capture_write_sources(args, ctx) -> tuple[WriteSource, ...]:
+    sources = []
+    for key, slot in _selected_sources(args, ctx):
+        if not getattr(slot, "collection", None):
+            raise RequestError("COLLECTION_NOT_LOADED", f"来源没有加载翻译集合：{key}")
+        if getattr(slot, "source_snapshot", None) is None:
+            raise RequestError("SOURCE_SNAPSHOT_REQUIRED", f"来源缺少匹配的快照，请先解析对应源文件：{key}")
+        sources.append(WriteSource.capture(key, slot))
+    return tuple(sources)
 
 
-def prepare_write_back(args: dict, ctx) -> PreparedWriteBack:
+def prepare_write_back(
+    args: dict, ctx, *, sources=None, remember_plugins=True, check_path=None, project=None, before_remember=None
+) -> PreparedWriteBack:
     target = str(args.get("target", "")).lower()
     if target not in {*_FORMATS, "sst", "auto"}:
         raise RequestError("WRITE_TARGET_INVALID", "无效的 target；可选 esp/eet/xt/sst/strings/auto。")
-    selected = _selected_sources(args, ctx)
+    selected = capture_write_sources(args, ctx) if sources is None else sources
     if target == "auto" and "source_keys" not in args:
         raise RequestError("WRITE_SOURCE_SELECTION_REQUIRED", "target=auto 必须显式提供 source_keys。")
     directory, file_path = _path_argument(args, "output_dir"), _path_argument(args, "path")
@@ -90,7 +81,7 @@ def prepare_write_back(args: dict, ctx) -> PreparedWriteBack:
         not isinstance(value, str) or not value.strip() for value in inputs.values()
     ):
         raise RequestError("WRITE_PLUGIN_INPUT_INVALID", "input_plugins 必须把来源键映射到本次插件文件。")
-    if inputs.keys() - {key for key, _slot in selected}:
+    if inputs.keys() - {item.key for item in selected}:
         raise RequestError("WRITE_PLUGIN_INPUT_INVALID", "input_plugins 只能指定已选来源。")
     if "input_plugin" in args and (len(selected) != 1 or inputs):
         raise RequestError("WRITE_PLUGIN_INPUT_INVALID", "单来源可用 input_plugin；多来源请按键提供 input_plugins。")
@@ -99,17 +90,12 @@ def prepare_write_back(args: dict, ctx) -> PreparedWriteBack:
         raise RequestError("WRITE_OVERWRITE_INVALID", "overwrite 必须是布尔值。")
     if directory:
         directory = str(Path(os.path.abspath(base / directory)))
-    project = None
     reference_updates = {}
     project_stamp = _project_stamp(ctx)
-    reference_store = getattr(ctx, "project_source_references", None)
+    resolve_original = destination_mode == ORIGINAL and project is not None
     drafts = []
-    for key, slot in selected:
-        snapshot, collection = getattr(slot, "source_snapshot", None), getattr(slot, "collection", None)
-        if not collection:
-            raise RequestError("COLLECTION_NOT_LOADED", f"来源没有加载翻译集合：{key}")
-        if snapshot is None:
-            raise RequestError("SOURCE_SNAPSHOT_REQUIRED", f"来源缺少匹配的快照，请先解析对应源文件：{key}")
+    for item in selected:
+        key, snapshot = item.key, item.snapshot
         # Historical target="eet" covers ESP-ESM Translator sources. Preserve
         # the snapshot's independent XML_EET/BINARY_EET format; it is not a
         # request to convert XML into EET (or the reverse).
@@ -126,33 +112,35 @@ def prepare_write_back(args: dict, ctx) -> PreparedWriteBack:
         )
         if not source_output_compatible(snapshot.format_id, output_format):
             raise RequestError("SOURCE_SNAPSHOT_REQUIRED", f"来源缺少匹配的快照，请先解析对应源文件：{key}")
-        if snapshot.format_id not in {*_FORMATS.values(), *SST_FORMATS, *_STRINGS_FORMATS, FormatId.BINARY_EET}:
+        if snapshot.format_id not in {
+            *_FORMATS.values(),
+            *SST_FORMATS,
+            *_STRINGS_FORMATS,
+            FormatId.BINARY_EET,
+            FormatId.JSON_PARATRANZ,
+        }:
             raise RequestError("SOURCE_FORMAT_UNSUPPORTED", f"来源格式不支持写回：{key}")
-        entries = tuple(entry.snapshot() for entry in collection)
-        snapshot = native_write_template(slot)
-        source_id = getattr(slot, "source_id", None)
-        project_source = reference_store is not None and source_id and project_stamp[0] is not None
+        entries = tuple(entry.snapshot() for entry in item.read_entries())
+        snapshot = item.read_template()
+        source_id = item.source_id
         explicit = inputs.get(key) or _path_argument(args, "input_plugin")
         needs_plugin = snapshot.format_id is FormatId.PLUGIN_SSE and output_format not in SST_FORMATS
         if explicit and not needs_plugin:
             raise RequestError("WRITE_PLUGIN_INPUT_INVALID", f"来源 {key} 的输出不需要绑定插件。")
-        if needs_plugin and (snapshot.content is None or explicit):
+        if needs_plugin and (snapshot.content is None or explicit or (resolve_original and source_id)):
             stored = None
             automatic_path = ""
-            if project_source:
-                if project is None:
-                    project = _project_plugin_sources(ctx, request, reference_store, project_stamp)
-                if getattr(collection, "token", project.token) != project.token:
-                    raise _project_changed()
-                namespace = dict(snapshot.metadata).get("source_namespace") or getattr(slot, "source_namespace", None)
-                stored = project.find(snapshot, namespace)
-                if stored is None:
-                    raise _project_changed()
+            if source_id and project is None:
+                project = project_plugin_sources(ctx, request)
+            if source_id and project is not None:
+                stored = registered_plugin(project, item, snapshot)
                 automatic_path = stored.reference_path
+            if check_path and (explicit or automatic_path):
+                check_path(explicit or automatic_path)
             snapshot = _bind_write_plugin(
                 key, snapshot, entries, explicit, automatic_path, request, roots, base, encodings.input_encoding
             )
-            if stored is not None and explicit and stored.reference_path != snapshot.source.uri:
+            if remember_plugins and stored is not None and explicit and stored.reference_path != snapshot.source.uri:
                 reference_updates[key] = (source_id, stored, snapshot.source.uri)
         source = Path(snapshot.source.display_name or snapshot.source.uri)
         if destination_mode == ORIGINAL and output_format is not FormatId.PLUGIN_SSE:
@@ -167,7 +155,7 @@ def prepare_write_back(args: dict, ctx) -> PreparedWriteBack:
             path = str(Path(directory) / directory_output_filename(source, output_format))
         else:
             path = ""
-        revision = collection.collection_revision.value
+        revision = item.revision
         if len(selected) > 1:
             revision = int(getattr(ctx, "variant_revision", revision) or 0)
         draft = native_write_draft(
@@ -180,6 +168,8 @@ def prepare_write_back(args: dict, ctx) -> PreparedWriteBack:
             encodings=encodings,
             overwrite=overwrite,
             pack_bsa=packed,
+            source_id=source_id or "",
+            reference_path=item.reference_path,
         )
         if len(selected) == 1 and output_format is FormatId.PLUGIN_SSE:
             draft = retarget_plugin(draft, destination_mode, directory)
@@ -198,29 +188,25 @@ def prepare_write_back(args: dict, ctx) -> PreparedWriteBack:
     for draft in drafts:
         if not draft.target_path:
             raise RequestError("OUTPUT", "当前没有已定位的原插件，请先选择来源文件。")
-        authorize_file_outputs(
-            ctx,
-            write_artifact_paths(draft.source_snapshot, draft.target_path, draft.options, format_id=draft.format_id),
-        )
+        paths = write_artifact_paths(draft.source_snapshot, draft.target_path, draft.options, format_id=draft.format_id)
+        if check_path:
+            for path in paths:
+                check_path(path)
+        authorize_file_outputs(ctx, paths)
     if packed and not any(
         item.format_id is FormatId.PLUGIN_SSE and snapshot_localized_sources(item.source_snapshot) for item in drafts
     ):
         raise RequestError("WRITE_BSA_UNSUPPORTED", "所选来源没有可打包的本地化 STRINGS。")
-    factory = getattr(ctx, "terminology_profile_service_factory", None)
-    projection = (
-        TerminologyProfileWriteProjectionSource(
-            factory.profile_service_for, base_snapshot_for=factory.base_terminology_snapshot
-        )
-        if factory is not None
-        else None
-    )
-    service = HydratedWritePreflightService(entry_projection=projection)
+    service = write_preflight_service(ctx)
     checked = preflight_write_batch(batch, service) if batch is not None else (service.preflight(drafts[0]),)
     if project is not None:
         if _project_stamp(ctx) != project_stamp or project.store.read_token(project.token.variant_id) != project.token:
             raise _project_changed()
-        for (key, _slot), result in zip(selected, checked, strict=True):
+        for item, result in zip(selected, checked, strict=True):
+            key = item.key
             if not isinstance(result, WriteBatchFailure) and result.ready and key in reference_updates:
+                if before_remember:
+                    before_remember(item)
                 if not project.remember(*reference_updates[key]):
                     raise _project_changed()
     captures = tuple(
@@ -231,7 +217,19 @@ def prepare_write_back(args: dict, ctx) -> PreparedWriteBack:
             for path, _fingerprint in item.artifact_fingerprints
         )
     )
-    return PreparedWriteBack(tuple(key for key, _slot in selected), checked, captures)
+    return PreparedWriteBack(tuple(item.key for item in selected), checked, captures)
+
+
+def write_preflight_service(ctx):
+    factory = getattr(ctx, "terminology_profile_service_factory", None)
+    projection = (
+        TerminologyProfileWriteProjectionSource(
+            factory.profile_service_for, base_snapshot_for=factory.base_terminology_snapshot
+        )
+        if factory is not None
+        else None
+    )
+    return HydratedWritePreflightService(entry_projection=projection)
 
 
 def _project_stamp(ctx) -> tuple:
@@ -242,8 +240,12 @@ def _project_stamp(ctx) -> tuple:
     )
 
 
-def _project_plugin_sources(ctx, request, references, stamp):
-    identity, project_revision, variant_revision = stamp
+def project_plugin_sources(ctx, request):
+    """Share one saved/pending reference view between path authorization and plugin binding."""
+    identity, project_revision, variant_revision = _project_stamp(ctx)
+    references = getattr(ctx, "project_source_references", None)
+    if references is None or identity is None:
+        return None
     project_id, variant_id = identity
     expected = getattr(ctx, "_target_version_identity", None)
     if (
@@ -255,6 +257,16 @@ def _project_plugin_sources(ctx, request, references, stamp):
     return ProjectPluginReferences(
         references, ProjectId(project_id), VariantId(variant_id), project_revision, variant_revision
     )
+
+
+def registered_plugin(project, item, snapshot):
+    if item.token is not None and item.token != project.token:
+        raise _project_changed()
+    namespace = dict(snapshot.metadata).get("source_namespace") or item.namespace
+    stored = project.find(snapshot, namespace)
+    if stored is None:
+        raise _project_changed()
+    return stored
 
 
 def _project_changed() -> RequestError:

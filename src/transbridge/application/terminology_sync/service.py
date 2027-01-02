@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 import hashlib
 from threading import RLock
@@ -229,13 +230,19 @@ class TerminologySyncApplicationService:
             )
         )
 
-    def submit(self, authorized_plan: AuthorizedTerminologySyncPlan, owner: OwnerRef) -> JobRef:
+    def submit(
+        self,
+        authorized_plan: AuthorizedTerminologySyncPlan,
+        owner: OwnerRef,
+        *,
+        cancelled: Callable[[], bool] | None = None,
+    ) -> JobRef:
         task_entrypoint = self._tasks
         if authorized_plan.plan.mode is TerminologySyncMode.BIDIRECTIONAL:
             if self._bidirectional_tasks is None:
                 raise RuntimeError("bidirectional terminology execution is not configured")
             task_entrypoint = self._bidirectional_tasks
-        ref = task_entrypoint.submit(TerminologySyncTaskDraft(authorized_plan), owner)
+        ref = task_entrypoint.submit(TerminologySyncTaskDraft(authorized_plan, cancelled=cancelled), owner)
         with self._lock:
             self._jobs[ref.job_id] = (ref, task_entrypoint)
         return ref
@@ -280,7 +287,7 @@ class TerminologySyncApplicationService:
             raise ValueError("terminology sync task has no retry evidence")
         return result.retry_token
 
-    def retry(self, ref: JobRef, actor: OwnerRef) -> JobRef:
+    def retry(self, ref: JobRef, actor: OwnerRef, *, cancelled: Callable[[], bool] | None = None) -> JobRef:
         token = self._retry_token_for(ref, actor)
         if token.unknown_item_ids:
             raise ValueError("unknown remote outcomes must be reconciled before retry")
@@ -294,12 +301,12 @@ class TerminologySyncApplicationService:
         _check_owner_scope(stored.context, actor)
         authorized = AuthorizedTerminologySyncPlan(stored.plan, actor.owner_id, "RETRY")
         entrypoint = self._entrypoint_for(stored.plan.mode)
-        ref = entrypoint.submit(TerminologySyncTaskDraft(authorized, retry_token=token), actor)
+        ref = entrypoint.submit(TerminologySyncTaskDraft(authorized, retry_token=token, cancelled=cancelled), actor)
         with self._lock:
             self._jobs[ref.job_id] = (ref, entrypoint)
         return ref
 
-    def reconcile(self, ref: JobRef, actor: OwnerRef) -> JobRef:
+    def reconcile(self, ref: JobRef, actor: OwnerRef, *, cancelled: Callable[[], bool] | None = None) -> JobRef:
         token = self._retry_token_for(ref, actor)
         if token.owner_id != actor.owner_id:
             raise PermissionError("terminology sync reconciliation belongs to another owner")
@@ -312,7 +319,7 @@ class TerminologySyncApplicationService:
         _check_owner_scope(stored.context, actor)
         authorized = AuthorizedTerminologySyncPlan(stored.plan, actor.owner_id, "RECONCILE")
         entrypoint = self._entrypoint_for(stored.plan.mode)
-        ref = entrypoint.reconcile(TerminologySyncTaskDraft(authorized, retry_token=token), actor)
+        ref = entrypoint.reconcile(TerminologySyncTaskDraft(authorized, retry_token=token, cancelled=cancelled), actor)
         with self._lock:
             self._jobs[ref.job_id] = (ref, entrypoint)
         return ref

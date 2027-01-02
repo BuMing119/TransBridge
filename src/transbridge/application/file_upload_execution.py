@@ -8,7 +8,7 @@ from transbridge.application.sync_log.scope import event, file_rows
 from transbridge.application.sync_log.upload import decisions, file_comparison, write_attempt
 
 
-def comparison_plan(project_id, file_id, records, port, mode, archive_reader=None):
+def comparison_plan(project_id, file_id, records, port, mode, archive_reader=None, *, observe_rows=None):
     """Archive exports omit some authoritative fields; supplement only that file."""
     if file_id is None:
         event("upload_skipped_comparison", reason="missing_remote_file")
@@ -21,11 +21,17 @@ def comparison_plan(project_id, file_id, records, port, mode, archive_reader=Non
     if archive_reader is not None:
         try:
             rows = archive_reader(project_id, file_id)
-            return _compare(records, rows, file_id, mode, from_archive=True)
+            changes = _compare(records, rows, file_id, mode, from_archive=True)
+            if observe_rows is not None:
+                observe_rows(file_id, rows, from_archive=True)
+            return changes
         except IncompleteUploadSnapshot:
             event("upload_fallback", reason="incomplete_archive")
     rows = port.get_file_translation(project_id, file_id)
-    return _compare(records, rows, file_id, mode, from_archive=False)
+    changes = _compare(records, rows, file_id, mode, from_archive=False)
+    if observe_rows is not None:
+        observe_rows(file_id, rows, from_archive=False)
+    return changes
 
 
 def _compare(records, rows, file_id, mode, *, from_archive):
@@ -58,6 +64,9 @@ def upload_one(
     for attempt in range(2):
         try:
             remote_path, file_id = inventory.resolve(path)
+            if inventory.review is not None:
+                # Revalidate after a 404 relocation and before publishing a split part.
+                inventory.review.verify_file(path, remote_path, file_id, allow_new_part=True)
         except ValueError as exc:
             log_failure("file_upload_resolve", exc, path=path, project_id=project_id)
             return FileReceipt(path, "failed", str(exc), source_applied or renamed, translation_applied)
@@ -73,7 +82,13 @@ def upload_one(
                 check_current()
                 _check_cancelled(cancelled)
                 plan = comparison_plan(
-                    project_id, file_id, records, port, mode, archive_reader if attempt == 0 else None
+                    project_id,
+                    file_id,
+                    records,
+                    port,
+                    mode,
+                    archive_reader if attempt == 0 else None,
+                    observe_rows=inventory.review.verify_rows if inventory.review is not None else None,
                 )
             if plan.renames:
                 if not plan.source_changed and not plan.translations and defer_renames is not None:

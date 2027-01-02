@@ -48,7 +48,7 @@ class TranslationScope:
         rows = filtered_rows(entries, FilterState(), labels)
         return self.candidates_from_rows(rows, category_of=category_of)
 
-    def candidates_from_rows(self, rows, *, category_of=None):
+    def candidates_from_rows(self, rows, *, category_of=None, require_selection=False):
         targets = set()
         if self.preset == "selection":
             for entry_id in self.selected_entry_ids:
@@ -59,15 +59,18 @@ class TranslationScope:
                     except ValueError:
                         pass  # A legacy display ID can also start with a bracket.
                 targets.add(entry_id)
+        missing = targets.copy() if require_selection else None
         selected = []
         for entry, _, membership in rows:
+            if self.preset == "selection":
+                key = getattr(entry, "identity", None)
+                if key not in targets:
+                    key = ai_entry_id(entry)
+                    if key not in targets:
+                        continue
+                if missing is not None:
+                    missing.discard(key)
             if entry.stage in (STAGE_LOCKED, STAGE_HIDDEN):
-                continue
-            if (
-                self.preset == "selection"
-                and getattr(entry, "identity", None) not in targets
-                and ai_entry_id(entry) not in targets
-            ):
                 continue
             if self.stage_filters and entry.stage not in self.stage_filters:
                 continue
@@ -78,6 +81,8 @@ class TranslationScope:
                 if category not in self.category_filters:
                     continue
             selected.append(entry)
+        if missing:
+            raise ValueError("部分选定词条已不属于当前来源，请重新选择。")
         return selected
 
 

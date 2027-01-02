@@ -4,20 +4,11 @@
 from copy import deepcopy
 
 from transbridge.application.translation.entry_alias import ai_entry_key
-from transbridge.application.workbench_labels import LabelAliases, WorkbenchLabels
+from transbridge.application.workbench_labels import LabelAliases, WorkbenchLabels, resolve_label_id
 
 from .diagnostics import technical_error
 from .types import ExecutionContext, ToolResult
 from .workbench_rows import filtered_tool_rows, label_source_identity
-
-
-def resolve_label_id(library, name):
-    matches = [key for key, value in library.items() if value.get("name") == name]
-    if not matches:
-        raise ValueError(f"标签不存在：{name}")
-    if len(matches) > 1:
-        raise ValueError(f"有多个标签名为“{name}”，请在工作台区分名称后重试。")
-    return matches[0]
 
 
 def capture_label_scope(args, ctx):
@@ -117,18 +108,8 @@ def manage_entry_labels(args, ctx, collection):
         if action == "batch_assign":
             total, rows = batch_label_targets(ctx, collection, ctx.filter_state, member_labels, lid)
         else:
-            rows = [
-                row
-                for row in _explicit_rows(ctx, collection, member_labels, args.get("entry_ids", ()))
-                if workbench.would_change(row[2], lid, checked)
-            ]
-        prepared = dict(member_labels)
-        targets = {}
-        for entry, key, existing in rows:
-            prepared[key] = existing
-            targets[key] = entry.identity
-        workbench.toggle_many(prepared, library, targets, lid, checked)
-        count = len(targets)
+            rows = _explicit_rows(ctx, collection, member_labels, args.get("entry_ids", ()))
+        count = workbench.toggle_rows(member_labels, library, rows, lid, checked=checked)
         data = {"assigned_count" if checked else "removed_count": count}
         if action == "batch_assign":
             data["filter_total"] = total

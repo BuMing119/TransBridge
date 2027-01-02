@@ -3,21 +3,26 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, fields, replace
-from datetime import datetime
+from dataclasses import replace
 from typing import Any
 
 from transbridge.application.contracts import JobRef, RequestContext
 from transbridge.application.security.hitl import ConfirmationToken
 from transbridge.application.tasks import OwnerRef
-from transbridge.application.terminology.ports import PageRequest, SnapshotCursor
-from transbridge.application.terminology_sync.draft_import_models import DraftImportChoice
-from transbridge.application.terminology_sync.inbound import InboundReviewDecision, InboundReviewPage
 from transbridge.application.terminology_sync.models import TerminologySyncMode
 from transbridge.application.terminology_sync.service import (
     TerminologySyncApplicationService,
     TerminologySyncPlanRef,
     owner_from_context,
+)
+from transbridge.desktop_actions.term_review import (
+    CHOICES,
+    inbound_page,
+    inbound_preview,
+    inbound_summary,
+    json_value as _json_value,
+    plan_page,
+    plan_preview,
 )
 
 from .base import ToolResult
@@ -68,12 +73,7 @@ def _tool_plan(args: dict, ctx) -> ToolResult:
     try:
         service = _service(ctx)
         summary = service.create_plan(_context(ctx), TerminologySyncMode(args["mode"]))
-        page = service.page_plan(summary.ref, PageRequest())
-        data = _json_value(summary)
-        data["items"] = [_json_value(item) for item in page.items]
-        data["next_cursor"] = None if page.next_cursor is None else page.next_cursor.encode()
-        data["total"] = page.total
-        return ToolResult.ok("术语同步计划已生成", data=data)
+        return ToolResult.ok("术语同步计划已生成", data=plan_preview(service, summary))
     except Exception as exc:
         return _failure(exc)
 
@@ -102,22 +102,8 @@ def _tool_confirm_mapping_replacement(args: dict, ctx) -> ToolResult:
 
 def _tool_plan_page(args: dict, ctx) -> ToolResult:
     try:
-        cursor = args.get("cursor")
-        page = _service(ctx).page_plan(
-            _plan_ref(args),
-            PageRequest(
-                cursor=None if not cursor else SnapshotCursor.decode(str(cursor)),
-            ),
-        )
-        return ToolResult.ok(
-            "术语同步计划分页已读取",
-            data={
-                "items": [_json_value(item) for item in page.items],
-                "next_cursor": None if page.next_cursor is None else page.next_cursor.encode(),
-                "total": page.total,
-                "plan_hash": page.snapshot_digest,
-            },
-        )
+        data = plan_page(_service(ctx), _plan_ref(args), args.get("cursor"))
+        return ToolResult.ok("术语同步计划分页已读取", data=data)
     except Exception as exc:
         return _failure(exc)
 
@@ -192,16 +178,7 @@ def _tool_list_inbound(args: dict, ctx) -> ToolResult:
         values = _service(ctx).list_inbound(_context(ctx))
         return ToolResult.ok(
             "已读取待复核的远端术语变化；这些变化尚未影响当前翻译术语版本",
-            data={
-                "change_sets": [
-                    {
-                        "change_set_id": item.change_set_id,
-                        "created_at": item.created_at.isoformat(),
-                        "total": len(item.items),
-                    }
-                    for item in values
-                ]
-            },
+            data={"change_sets": [inbound_summary(item) for item in values]},
         )
     except Exception as exc:
         return _failure(exc)
@@ -210,51 +187,16 @@ def _tool_list_inbound(args: dict, ctx) -> ToolResult:
 def _tool_get_inbound(args: dict, ctx) -> ToolResult:
     try:
         value = _service(ctx).get_inbound(_context(ctx), str(args["change_set_id"]))
-        page = InboundReviewPage.from_items(value.items, args.get("offset", 0))
-        data = {field.name: _json_value(getattr(value, field.name)) for field in fields(value) if field.name != "items"}
-        data.update(items=_json_value(page.items), offset=page.offset, total=page.total)
-        end = page.offset + len(page.items)
-        data["next_offset"] = end if end < page.total else None
+        data = inbound_page(value, args.get("offset", 0))
         return ToolResult.ok("已读取入站术语变化；尚未影响当前翻译术语版本", data=data)
     except Exception as exc:
         return _failure(exc)
 
 
 def _tool_preview_inbound(args: dict, ctx) -> ToolResult:
-    from transbridge.application.terminology_sync.result_rows import proposal_rows
-
     try:
-        if set(args) != {"change_set_id", "choices"}:
-            raise ValueError("请提供入站变化集 change_set_id 和逐项审核 choices")
-        service = _service(ctx)
-        context = _context(ctx)
-        change_set = service.get_inbound(context, args["change_set_id"])
-        items = {item.item_id: item for item in change_set.items}
-        choices = []
-        for choice in args["choices"]:
-            decision = InboundReviewDecision(choice["decision"])
-            expected = (
-                {"item_id", "decision", "translation"}
-                if decision is InboundReviewDecision.EDIT
-                else {"item_id", "decision"}
-            )
-            if set(choice) != expected:
-                raise ValueError("审核项需包含 item_id、decision，并仅在选择 edit 时提供 translation")
-            choices.append(
-                DraftImportChoice.from_review(items[choice["item_id"]], decision, choice.get("translation", ""))
-            )
-        selection = service.prepare_import_selection(context, change_set.change_set_id, tuple(choices))
-        proposal = service.preview_import(selection)
-        return ToolResult.ok(
-            "入站变化草稿预览已生成；预览不会影响当前翻译术语版本",
-            data={
-                "proposal_digest": proposal.proposal_digest,
-                "counts": _json_value(proposal.counts),
-                "changes": _json_value(proposal_rows(proposal)),
-                "diagnostics": list(proposal.diagnostics),
-                "committable": proposal.committable,
-            },
-        )
+        data = inbound_preview(_service(ctx), _context(ctx), args)
+        return ToolResult.ok("入站变化草稿预览已生成；预览不会影响当前翻译术语版本", data=data)
     except Exception as exc:
         return _failure(exc)
 
@@ -275,22 +217,6 @@ def _tool_commit_inbound(args: dict, ctx) -> ToolResult:
         )
     except Exception as exc:
         return _failure(exc)
-
-
-def _json_value(value):
-    if isinstance(value, datetime):
-        return value.isoformat()
-    if hasattr(value, "value"):
-        return value.value
-    if hasattr(value, "to_dict"):
-        return value.to_dict()
-    if hasattr(value, "__dataclass_fields__"):
-        return {key: _json_value(item) for key, item in asdict(value).items()}
-    if isinstance(value, dict):
-        return {str(key): _json_value(item) for key, item in value.items()}
-    if isinstance(value, (tuple, list, set, frozenset)):
-        return [_json_value(item) for item in value]
-    return value
 
 
 def _failure(exc: Exception) -> ToolResult:
@@ -499,22 +425,7 @@ def _register_terminology_sync_tools() -> None:
                     "additionalProperties": False,
                     "properties": {
                         "change_set_id": {"type": "string"},
-                        "choices": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "additionalProperties": False,
-                                "properties": {
-                                    "item_id": {"type": "string"},
-                                    "decision": {"type": "string", "enum": [d.value for d in InboundReviewDecision]},
-                                    "translation": {"type": "string", "description": "Replacement text for edit"},
-                                },
-                                "required": ["item_id", "decision"],
-                                "if": {"properties": {"decision": {"const": "edit"}}},
-                                "then": {"required": ["translation"]},
-                                "else": {"not": {"required": ["translation"]}},
-                            },
-                        },
+                        "choices": CHOICES,
                     },
                     "required": ["change_set_id", "choices"],
                 },

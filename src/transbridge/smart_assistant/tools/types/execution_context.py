@@ -88,6 +88,16 @@ class ExecutionContext:
         """Return the admitted project and translation version, even if the desktop has switched."""
         return self._target_version_identity
 
+    @property
+    def captured_collection(self) -> Any:
+        """Return the admitted collection, including any restricted row scope."""
+        return self._target_collection
+
+    @property
+    def captured_workbench_source(self) -> dict | None:
+        """Return the source registration captured for this operation."""
+        return None if self._target_workbench_source is None else self._target_workbench_source.copy()
+
     # ── C10: 线程安全状态变更 ──────────────────────────────────
 
     def safe_mutate(self, fn: Callable[[], None]) -> None:
@@ -168,6 +178,10 @@ class ExecutionContext:
         if error is not None:
             raise error
         return state["result"]
+
+    def run_admitted(self, fn: Callable[[], Any]) -> Any:
+        """Run a worker-safe command under the existing admission guard on the calling thread."""
+        return self._run_dispatched(fn)
 
     def _run_dispatched(self, fn: Callable[[], Any]) -> Any:
         object.__setattr__(self, "_in_dispatch", True)

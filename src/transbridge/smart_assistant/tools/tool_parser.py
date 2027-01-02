@@ -5,10 +5,12 @@ from __future__ import annotations
 
 import os
 
+from transbridge.desktop_actions.source_import import SOURCE_TYPES, run_file_operation
+
 from .base import ToolResult
 from .diagnostics import technical_error
 
-_VALID_EXTENSIONS = {".esp", ".esm", ".esl", ".xml", ".eet", ".json", ".sst"}  # E1 + C4
+_VALID_EXTENSIONS = frozenset(SOURCE_TYPES)
 
 
 def _sanitize_error(msg: str, path: str) -> str:
@@ -29,8 +31,6 @@ def _validate_path(path: str) -> ToolResult | None:
 
 
 def _parse_file(file_type: str, args: dict, ctx) -> ToolResult:
-    from ._source_import import run_file_operation
-
     path = args.get("path", "")
     if not path:
         return ToolResult.fail("文件路径为空")

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 
+from transbridge.application.io import EntryKey
 from transbridge.application.sync.entry_upload_results import EntryUploadResultStore
 
 from .result_application import ResultApplication
@@ -94,7 +95,7 @@ def _upload_report(record):
     run_id = record["result_id"]
     project_id, variant_id = record["target"]["project_identity"]
     receipts = {row["index"]: row for row in record["receipts"]}
-    return _candidate_report(
+    return candidate_report(
         {
             "task_id": run_id,
             "project_id": project_id,
@@ -124,13 +125,40 @@ def load_candidate_report(recovery, run_id):
     """Project the saved candidates from the caller's recovery view into a desktop report."""
     record = recovery.load(run_id)
     payload = {"rows": record["candidate_rows"]} if "candidate_rows" in record else recovery.load_results(run_id)
-    return _candidate_report(record, payload)
+    return candidate_report(record, payload)
 
 
-def _candidate_report(record, payload):
+def saved_outcomes(record, candidates):
+    """Include failed and interrupted AI entries without inventing a publishable candidate."""
+    missing = {
+        EntryKey.from_dict(row["entry_key"]): {
+            **row,
+            "report_details": {"processing_status": row["status"], "note": row.get("reason", "")},
+        }
+        for row in record.get("entry_statuses", ())
+        if row.get("status") in {"failed", "cancelled", "not_started", "skipped"}
+    }
+    for row in candidates:
+        if missing:
+            missing.pop(EntryKey.from_dict(row["entry_key"]), None)
+        yield row
+    if not missing:
+        return
+    for source in record["sources"]:
+        for item in source.get("inputs", ()):
+            key = EntryKey.from_dict(item["entry_key"])
+            if key in missing:
+                yield {**missing.pop(key), "source": source["key"], "before": item}
+                if not missing:
+                    return
+    yield from missing.values()
+
+
+def candidate_report(record, payload):
+    """Project an already-read task generation, keeping the caller's candidate snapshot intact."""
     run_id = record["task_id"]
     sources = defaultdict(list)
-    for row in (payload or {}).get("rows", ()):
+    for row in saved_outcomes(record, (payload or {}).get("rows", ())):
         before = row.get("before", {})
         sources[row.get("source", record.get("label", "任务成果"))].append({
             "entry_key": row["entry_key"],
@@ -138,8 +166,8 @@ def _candidate_report(record, payload):
             "original": before.get("original", ""),
             "before": before.get("translation", ""),
             "context": before.get("context", "") or "",
-            "candidate": row["text"],
-            "stage": row["stage"],
+            "candidate": row.get("text", before.get("translation", "")),
+            "stage": row.get("stage", before.get("stage", 0)),
             "accepted": row.get("decision") == "accepted",
             "report_details": row.get("report_details", {}),
         })
@@ -170,6 +198,7 @@ def _candidate_report(record, payload):
                     "run_id": run_id,
                     "outcome": "completed",
                     "counts": {"input": len(entries), "accepted": sum(row["accepted"] for row in entries)},
+                    "failures": sum(row["report_details"].get("processing_status") == "failed" for row in entries),
                     "entries": entries,
                     "diagnostics": record.get("parse_diagnostics", []),
                 },

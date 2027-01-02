@@ -1,7 +1,12 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
 """Selected assistant input facts and an actionable, caller-bound repair receipt."""
 
-from transbridge.application.preflight.inputs import ORIGINAL_KNOWN, SourceInputFacts, missing_source_keys
+from transbridge.application.preflight.inputs import (
+    ORIGINAL_KNOWN as ORIGINAL_KNOWN,
+    SourceInputFacts,
+    missing_source_keys,
+    original_available as original_available,
+)
 
 from .types import ToolResult
 
@@ -10,10 +15,6 @@ class SourceInputRequired(ValueError):
     def __init__(self, result):
         super().__init__(result.message)
         self.result = result
-
-
-def original_available(entry):
-    return dict(getattr(entry, "metadata", ())).get(ORIGINAL_KNOWN, True) is not False
 
 
 def source_slot_for(ctx, entry):

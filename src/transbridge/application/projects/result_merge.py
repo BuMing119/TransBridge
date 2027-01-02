@@ -31,6 +31,7 @@ class ProjectResultMergeService:
         before_commit=None,
         policies=None,
         decision_states=None,
+        expected_variant_revision=None,
         clear_external_scope=None,
         operation_id=None,
     ):
@@ -46,6 +47,9 @@ class ProjectResultMergeService:
             if context.project_id not in (None, active.project_ref.identity.value):
                 return _failed("PROJECT_CONTEXT_MISMATCH", "任务对应的工程已切换，成果已保留。", context)
             snapshot = active.variant.snapshot()
+            # An explicitly reviewed overwrite cannot follow a rebase onto later manual edits.
+            if expected_variant_revision is not None and snapshot.revision != expected_variant_revision:
+                return _failed("RESULT_REVIEW_STALE", "核对后翻译版本已有修改，请重新核对并确认。", context)
             project_revision = active.project.envelope.revision
             try:
                 texts = self._source_reader(active.project, snapshot, set(base), context) if base else {}

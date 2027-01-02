@@ -25,6 +25,34 @@ def test_commit_failure_retains_original_diagnostic_and_failure_counts(project, 
     assert result.diagnostics[0].retryable
 
 
+def test_reviewed_force_merge_does_not_rebase_onto_a_concurrent_manual_edit(project, monkeypatch):
+    services, _sources, context, *_ = project
+    command = services.gui_project_commands
+    candidates = changes(project)
+    target = candidates[0].base.entry_key
+    before = services.project_lifecycle.active.variant.snapshot()
+    replace_states = command.replace_entry_states
+    attempts = []
+
+    def competing_edit(*args, **kwargs):
+        attempts.append(kwargs["expected_variant_revision"])
+        assert command.update_entry(target, context, translation="new edit", stage=3).is_success
+        return replace_states(*args, **kwargs)
+
+    monkeypatch.setattr(command, "replace_entry_states", competing_edit)
+    result = command.merge_entry_states(
+        candidates,
+        context,
+        expected_variant_ref=before.ref,
+        expected_variant_revision=before.revision,
+        policy=ResultConflictPolicy.PREFER_INCOMING,
+    )
+    assert not result.is_success and result.diagnostics[0].code == "RESULT_REVIEW_STALE"
+    assert attempts == [before.revision]
+    latest = services.project_lifecycle.active.variant.snapshot()
+    assert next(row for row in latest.entries if row.entry_key == target).translation == "new edit"
+
+
 def test_save_task_target_accepts_newer_edits_but_never_another_identity(project):
     services, _sources, context, *_ = project
     command = services.gui_project_commands

@@ -7,6 +7,7 @@ import pytest
 from transbridge.converter.translation_entry import TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
 from transbridge.smart_assistant.operation_preview import build_operation_previews
+from transbridge.smart_assistant.tools import tool_translator
 from transbridge.smart_assistant.tools.tool_translator import TranslationController
 from transbridge.smart_assistant.tools.translation_settings import TranslationSettings
 
@@ -51,7 +52,9 @@ def test_empty_filtered_scope_stays_empty_at_preview_and_launch(monkeypatch):
     (preview,) = build_operation_previews([{"tool": "start_translation", "args": {}}], context)
     assert preview.resolved and not preview.entries
     controller = TranslationController()
-    monkeypatch.setattr(controller, "_launch", lambda *_a, **_kw: pytest.fail("empty scope started a task"))
+    monkeypatch.setattr(
+        tool_translator, "launch_translation_task", lambda *_a, **_kw: pytest.fail("empty scope started a task")
+    )
     assert not controller.start_translation({}, context, context.collection).success
 
 
@@ -67,7 +70,9 @@ def test_retired_exclusion_fails_before_preview_or_launch(args, monkeypatch):
     with pytest.raises(ValueError, match="重新设置范围"):
         build_operation_previews([{"tool": "start_translation", "args": args}], context)
     controller = TranslationController()
-    monkeypatch.setattr(controller, "_launch", lambda *_a, **_kw: pytest.fail("retired scope started a task"))
+    monkeypatch.setattr(
+        tool_translator, "launch_translation_task", lambda *_a, **_kw: pytest.fail("retired scope started a task")
+    )
     result = controller.start_translation(args, context, context.collection)
     assert not result.success and "重新设置范围" in result.message
 

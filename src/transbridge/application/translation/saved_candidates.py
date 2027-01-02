@@ -32,20 +32,24 @@ class CandidateApplicationResult:
     evidence_saved: bool = False
 
 
-def commit_saved_candidates(*, recovery, service, task_id, identity, candidates, policy, merge, rows=None):
+def commit_saved_candidates(
+    *, recovery, service, task_id, identity, candidates, policy, merge, rows=None, decision="merge"
+):
     """Validate and commit once, leaving acknowledgement separate from project mutation."""
     application = None
     if service is not None and candidates:
         if rows is None:
             rows = select_saved_rows(recovery, task_id, candidates)
-        application = service.prepare(task_id, *identity, rows, policy)
+        application = service.prepare(task_id, *identity, rows, policy, decision=decision)
         if (prior := prior_merge_plan(application)) is not None:
             return CandidateApplicationResult(OperationResult.completed(prior), application, previously_applied=True)
     result = merge(application.request.operation_id if application is not None else None)
     return CandidateApplicationResult(result, application)
 
 
-def apply_saved_candidates(*, recovery, service, task_id, identity, candidates, policy, writer, merge, rows=None):
+def apply_saved_candidates(
+    *, recovery, service, task_id, identity, candidates, policy, writer, merge, rows=None, decision="merge"
+):
     """Check the stored selection, reuse a prior receipt, or commit and acknowledge once."""
     outcome = commit_saved_candidates(
         recovery=recovery,
@@ -56,6 +60,7 @@ def apply_saved_candidates(*, recovery, service, task_id, identity, candidates, 
         policy=policy,
         merge=merge,
         rows=rows,
+        decision=decision,
     )
     if outcome.previously_applied:
         return outcome

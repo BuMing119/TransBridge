@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections import Counter
 from datetime import UTC, datetime
 
+from transbridge.application.tasks.desktop_scope import task_origin
 from transbridge.application.tasks.result_application import ResultApplication, select_saved_rows
 
 
@@ -45,7 +46,7 @@ class DownloadTaskResults:
                 "mode": "download",
                 "config_digest": "paratranz-download",
                 "result_kind": "download",
-                "origin": "smart-assistant",
+                "origin": task_origin(self.request),
                 "results_only": True,
                 "supported": False,
                 "created_at": datetime.now(UTC).isoformat(),

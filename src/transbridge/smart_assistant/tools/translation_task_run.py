@@ -1,5 +1,5 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Execute detached assistant translation work and settle durable results."""
+"""Execute a detached desktop translation task and settle its durable results."""
 
 from __future__ import annotations
 
@@ -14,13 +14,23 @@ from .diagnostics import technical_error
 from .task_manager import TaskManager
 from .task_runtime_bridge import task_metadata
 from .terminology_run import freeze_terminology_binding
-from .translation_task_results import AssistantTaskResults
+from .translation_task_results import DesktopTaskResults
 
 logger = logging.getLogger(__name__)
 
 
 def launch_translation_task(
-    ctx, collection, targets, config, *, mode, profile=None, intensity="medium", strategy="proofread", manager=None
+    ctx,
+    collection,
+    targets,
+    config,
+    *,
+    mode,
+    profile=None,
+    intensity="medium",
+    strategy="proofread",
+    manager=None,
+    admit=None,
 ):
     """Freeze inputs and create the manifest before the runtime starts any model work."""
     task = None
@@ -34,22 +44,24 @@ def launch_translation_task(
             remote = bound_paratranz_project(ctx)
             connection = ctx.config.copy_for_execution() if remote else None
             terminology_owner = capture_terminology_owner(ctx)
-            task = AssistantTaskResults.capture(
-                ctx,
-                collection,
-                targets,
-                config,
-                None,
-                mode=mode,
-                request_options={
-                    "intensity": intensity,
-                    "strategy": strategy,
-                    **({"profile": profile} if profile else {}),
-                },
-            )
-            return task, connection, remote["id"] if remote else None, terminology_owner
+            pinned = DesktopTaskResults.pin(ctx, collection)
+            return pinned, connection, remote["id"] if remote else None, terminology_owner
 
-        task, remote_config, remote_project, terminology_owner = dispatch.safe_mutate_wait(capture)
+        pinned, remote_config, remote_project, terminology_owner = dispatch.safe_mutate_wait(capture)
+        task = DesktopTaskResults.capture(
+            ctx,
+            collection,
+            targets,
+            config,
+            None,
+            mode=mode,
+            pinned=pinned,
+            request_options={
+                "intensity": intensity,
+                "strategy": strategy,
+                **({"profile": profile} if profile else {}),
+            },
+        )
         manager = manager or TaskManager()
         stop = threading.Event()
         task_id = manager.register(
@@ -60,12 +72,16 @@ def launch_translation_task(
                     "mode": mode,
                     "type": "polish" if mode == "polish" else "translation",
                     "result_id": task.result_id,
+                    "source_key": task.record["source_key"],
                     "input_ref": task.result_id,
                     "input_fingerprint": task.record["config_digest"],
                 },
             ),
         )
         handle = manager.get_handle(task_id)
+        if admit is not None:
+            # Registration makes the job visible to revoke(). Check again before model work.
+            admit(frozenset(task.ledger.entries))
         manager.start_thread(
             task_id,
             lambda: execute_task(task, manager, task_id, handle, remote_config, remote_project, terminology_owner),
@@ -75,7 +91,7 @@ def launch_translation_task(
             try:
                 task.persist(state="failed", error=technical_error(exc))
             except (OSError, ValueError):
-                logger.exception("记录助手任务准备失败状态失败")
+                logger.exception("记录翻译任务准备失败状态失败")
             finally:
                 task.store.release()
         if task_id is not None:
@@ -91,6 +107,7 @@ def launch_translation_task(
             "task_id": task_id,
             "run_id": manager.get_status(task_id).get("run_id", ""),
             "result_id": task.result_id,
+            "source_key": task.record["source_key"],
             "mode": mode,
             "entry_count": len(task.task.entries),
             "strategy": strategy,
@@ -128,7 +145,7 @@ def execute_task(task, manager, task_id, handle, remote_config, remote_project, 
         )
         error = "；".join(outcome.error for outcome in outcomes if outcome.error)
     except Exception as exc:
-        logger.exception("助手 AI 任务执行失败，保留已验证成果")
+        logger.exception("AI 任务执行失败，保留已验证成果")
         error = technical_error(exc)
     try:
         cancelled = stop.is_set()
@@ -140,6 +157,8 @@ def execute_task(task, manager, task_id, handle, remote_config, remote_project, 
         task.persist(state=state, error=error)
         if succeeded and not cancelled:
             try:
+                # Never block the window's event loop when a pause races the final model response.
+                handle.execution.wait_until_running()
                 merge, warning = task.merge(execution=handle.execution)
             except Exception as exc:
                 error = f"成果已保存，合入未完成：{technical_error(exc)}"
@@ -156,22 +175,19 @@ def execute_task(task, manager, task_id, handle, remote_config, remote_project, 
             "warning": warning,
             "error": error,
         }
-        manager.update_progress(task_id, data)
-        if cancelled:
-            manager.set_status(task_id, "cancelled")
-            manager.notify_finished(task_id, False, "任务已停止，已验证成果已保存，可查询并重新合入。", data)
-        elif state == "failed":
-            manager.notify_finished(task_id, False, error or "任务未生成通过验证的成果。", data)
-        else:
-            manager.notify_finished(task_id, True, error or "任务成果已保存。", data)
     except Exception as exc:
-        logger.exception("助手 AI 任务成果保存失败，停止自动合入")
-        manager.update_progress(task_id, {"result_id": task.result_id, "error": technical_error(exc)})
-        manager.notify_finished(
-            task_id,
-            False,
-            f"成果保存失败，未自动合入：{technical_error(exc)}",
-            {"result_id": task.result_id, "error": technical_error(exc)},
-        )
+        logger.exception("AI 任务成果保存失败，停止自动合入")
+        state = "failed"
+        error = f"成果保存失败，未自动合入：{technical_error(exc)}"
+        data = {"result_id": task.result_id, "error": error}
     finally:
         task.store.release()
+    # Release the execution lease before a terminal event can trigger an explicit re-merge.
+    manager.update_progress(task_id, {key: value for key, value in data.items() if key != "merge"})
+    if state == "cancelled":
+        manager.set_status(task_id, "cancelled", result=data)
+        manager.notify_finished(task_id, False, "任务已停止，已验证成果已保存，可查询并重新合入。", data)
+    elif state == "failed":
+        manager.notify_finished(task_id, False, error or "任务未生成通过验证的成果。", data)
+    else:
+        manager.notify_finished(task_id, True, error or "任务成果已保存。", data)

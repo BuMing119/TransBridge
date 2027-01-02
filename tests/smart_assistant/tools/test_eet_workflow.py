@@ -14,8 +14,9 @@ from transbridge.application.contracts import RequestContext
 from transbridge.application.io import FormatId
 from transbridge.application.io.eet_source import parse_eet_source
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
+from transbridge.desktop_actions import source_import as _source_import
 from transbridge.parser.eet_binary_codec import EetDocument
-from transbridge.smart_assistant.tools import _source_import, tool_writer
+from transbridge.smart_assistant.tools import tool_writer
 from transbridge.smart_assistant.tools.tool_parser import _tool_parse_eet, _tool_parse_esp
 from transbridge.smart_assistant.tools.types import ExecutionContext
 

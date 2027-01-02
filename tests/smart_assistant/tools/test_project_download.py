@@ -182,6 +182,16 @@ def test_default_is_current_source_and_explicit_source_ids_can_select_another_re
     assert_no_download_results(case)
 
 
+def test_missing_explicit_source_keeps_the_other_sources_and_partial_receipt(download):
+    source_ids = [download.source.source_id, "removed-source"]
+    result = _tool_download_entries(
+        {"project_id": 7, "source_ids": source_ids}, ExecutionContext(app_context=download.project.ctx)
+    )
+    assert not result.success and result.partial and result.data["retryable"]
+    assert result.data["source_ids"] == source_ids and result.data["updated_count"] == 1
+    assert_saved(download)
+
+
 def test_background_assistant_commit_uses_its_gate_without_qt_lock_handoff(download):
     case = download
     context = ExecutionContext(app_context=case.project.ctx)

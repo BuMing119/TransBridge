@@ -1,14 +1,15 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Bind personal dictionary operations to an admitted workbench source."""
+"""Bind desktop, assistant and SDK dictionary operations to one workbench source."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from transbridge.application.contracts import RequestContext
+from transbridge.application.io import EntryKey
 from transbridge.application.io.migration_snapshot import freeze_collection_entries
 from transbridge.application.projects.dictionary_apply import (
     dictionary_library,
@@ -45,7 +46,11 @@ def _library_key(library: DictionaryLibrary) -> tuple[Path, str, str, str]:
 
 
 def _capture(
-    execution: ExecutionContext, checkpoint: Callable[[], None], *, selected_only: bool = False
+    execution: ExecutionContext,
+    checkpoint: Callable[[], None],
+    *,
+    selected_only: bool = False,
+    keys: tuple[EntryKey, ...] | None = None,
 ) -> _DictionaryInputs | None:
     target = ProjectToolTarget.capture(execution)
     if target.collection is None:
@@ -79,16 +84,26 @@ def _capture(
         if _library_key(dictionary_library(app)) != library_key:
             raise ValueError("当前词典的游戏、语言或存储目录已变化，请重新核对。")
 
-    keys = None
     if selected_only:
+        if keys is not None:
+            raise ValueError("不能同时指定已捕获的范围和当前选区。")
         keys = tuple(entry.identity for entry in getattr(execution, "selected_entries", ()))
         if not keys:
             raise ValueError("没有选中条目。")
+    read = freeze_collection_entries(target.collection, keys)
+
+    def read_exact():
+        # A paged reader can omit keys outside its namespace or entries removed since selection.
+        entries = read()
+        if keys is not None and {entry.identity for entry in entries} != set(keys):
+            raise ValueError("词典操作范围中的部分词条已不可用，请重新读取。")
+        return entries
+
     return _DictionaryInputs(
         target,
         library,
         dictionary_mod_id(app),
-        freeze_collection_entries(target.collection, keys),
+        read_exact,
         check,
         getattr(app, "project_commands", None),
         execution.request_context or getattr(app, "runtime_context", None),
@@ -110,10 +125,15 @@ def _missing_collection() -> ToolResult:
     return ToolResult.fail("当前没有加载翻译集合", error_category="input", error_code="COLLECTION_NOT_LOADED")
 
 
-def apply_dictionary(ctx) -> ToolResult:
+def apply_dictionary(
+    ctx,
+    *,
+    keys: tuple[EntryKey, ...] | None = None,
+    require_editable: Callable[[Collection[EntryKey]], None] | None = None,
+) -> ToolResult:
     execution = _execution_context(ctx)
     checkpoint = _checkpoint(execution)
-    inputs = execution.call_on_app_thread(execution.app_context, lambda: _capture(execution, checkpoint))
+    inputs = execution.call_on_app_thread(execution.app_context, lambda: _capture(execution, checkpoint, keys=keys))
     if inputs is None:
         return _missing_collection()
     target = inputs.target
@@ -132,6 +152,8 @@ def apply_dictionary(ctx) -> ToolResult:
         inputs.check()
         if not plan.states:
             return
+        if require_editable is not None:
+            require_editable(plan.states.keys())
         result = capture_variant_command(
             execution,
             lambda: plan.commit(inputs.commands, inputs.caller, **target.expected()),
@@ -147,7 +169,7 @@ def apply_dictionary(ctx) -> ToolResult:
     except Exception as exc:
         if not committed:
             raise
-        warnings.append(f"词典已套用，但助手未能确认提交回执：{technical_error(exc)}。请勿重复执行。")
+        warnings.append(f"词典已套用，但未能确认提交回执：{technical_error(exc)}。请勿重复执行。")
     stats = plan.result
     return ToolResult.ok(
         f"词典已填充 {stats.applied} 条译文，{stats.misses} 条未命中。",
@@ -161,15 +183,24 @@ def apply_dictionary(ctx) -> ToolResult:
     )
 
 
-def save_dictionary(ctx, *, selected_only: bool) -> ToolResult:
+def save_dictionary(
+    ctx,
+    *,
+    selected_only: bool,
+    keys: tuple[EntryKey, ...] | None = None,
+    checkpoint: Callable[[], None] | None = None,
+) -> ToolResult:
     execution = _execution_context(ctx)
     gate, effect_id = execution.assistant_gate, execution.assistant_effect_id
     if (gate is None and (effect_id or execution.assistant_required)) or (gate is not None and not effect_id):
         return ToolResult.fail("请求执行许可缺失。", error_category="permission", error_code="TURN_LEASE_STALE")
 
-    checkpoint = _checkpoint(execution)
+    if checkpoint is None:
+        checkpoint = _checkpoint(execution)
     app = execution.app_context
-    inputs = execution.call_on_app_thread(app, lambda: _capture(execution, checkpoint, selected_only=selected_only))
+    inputs = execution.call_on_app_thread(
+        app, lambda: _capture(execution, checkpoint, selected_only=selected_only, keys=keys)
+    )
     if inputs is None:
         return _missing_collection()
     if not inputs.mod_id:
