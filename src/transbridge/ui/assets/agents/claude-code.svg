@@ -1,0 +1,7 @@
+<!-- Claude Code, Clawd
+     https://claude.com/product/claude-code
+     Original mark geometry with square framing and theme colour.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -40 240 240" fill="currentColor">
+  <path fill-rule="evenodd" d="M180 120H160V160H140V120H100V160H80V120H60V160H40V80H0V40H40V0H200V40H240V80H200V160H180V120ZM80 20V40H60V20H80ZM180 20V40H160V20H180Z"/>
+</svg>

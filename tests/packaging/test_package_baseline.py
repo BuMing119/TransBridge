@@ -142,3 +142,12 @@ def test_embedding_model_catalog_is_bundled_as_editable_package_data() -> None:
     assert '"data" / "models"' not in spec
     assert "SentenceTransformer" not in build
     assert "预下载 embedding 模型" not in build
+
+
+def test_frozen_agent_picker_bundles_the_five_themeable_icons():
+    spec = (ROOT / "transbridge.spec").read_text(encoding="utf-8")
+    assert '"transbridge/ui/assets/agents"' in spec
+    root = ROOT / "src" / "transbridge" / "ui" / "assets" / "agents"
+    for name in ("codex", "claude-code", "antigravity", "deepseek-harness", "opencode"):
+        icon = (root / f"{name}.svg").read_text(encoding="utf-8")
+        assert "currentColor" in icon and "<image" not in icon and "href=" not in icon

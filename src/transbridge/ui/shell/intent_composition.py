@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 import logging
+import os
 
 from PyQt6.QtCore import QRect, Qt
 from PyQt6.QtGui import QKeySequence, QShortcut
@@ -101,6 +102,7 @@ class ShellIntentComposition:
             manual_save=callback(IntentId.PROJECT_SAVE),
             show_context_help=callback(IntentId.HELP_CONTEXT),
             open_log_folder=callback(IntentId.HELP_OPEN_LOG_FOLDER),
+            connect_agent=callback(IntentId.CONNECT_AGENT) if os.name == "nt" else None,
             show_task_activity=callback(IntentId.TASK_OPEN_ACTIVITY),
             rename_project=callback(IntentId.PROJECT_RENAME),
             update_source=callback(IntentId.PROJECT_SOURCE_UPDATE),
@@ -334,6 +336,8 @@ class ShellIntentComposition:
         register_alignment_cache_action(self.router, host)
         register(IntentId.SETTINGS_ACCOUNT, _call(host.tool_windows.show_user), availability=self._has_current_user)
         register(IntentId.SETTINGS_MESSAGES, _call(host.tool_windows.show_mails), availability=self._has_current_user)
+        if os.name == "nt":
+            register(IntentId.CONNECT_AGENT, _call(lambda: host.tool_windows.connect_agent()))
         register(IntentId.TASK_OPEN_ACTIVITY, _call(self._show_task_center), availability=self._has_task_runtime)
         register(IntentId.TASK_RETRY, _call(self._show_task_center), availability=self._has_task_runtime)
         register(IntentId.HELP_CONTEXT, _call(self._show_context_help))

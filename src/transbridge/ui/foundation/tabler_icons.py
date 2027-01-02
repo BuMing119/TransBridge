@@ -39,6 +39,7 @@ from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import QWidget
 
 _ICON_PATHS: dict[str, tuple[str, ...]] = {
+    "lock": ("M5 11h14v10H5z", "M8 11V7a4 4 0 1 1 8 0v4", "M12 15v2"),
     "player-play": ("M7 4v16l13 -8z",),
     "moon": ("M12 3a9 9 0 1 0 9 9a7 7 0 0 1 -9 -9",),
     "sun": (
@@ -186,6 +187,9 @@ _ICON_PATHS: dict[str, tuple[str, ...]] = {
 
 @cache
 def _svg_template(icon_id: str) -> str:
+    if icon_id in {"codex", "claude-code", "antigravity", "deepseek-harness", "opencode"}:
+        path = Path(__file__).resolve().parents[1] / "assets" / "agents" / f"{icon_id}.svg"
+        return path.read_text(encoding="utf-8")
     if icon_id == "nexus-mods":
         return (Path(__file__).resolve().parents[1] / "assets" / "nexus-mods.svg").read_text(encoding="utf-8")
 

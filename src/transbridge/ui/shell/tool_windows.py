@@ -33,6 +33,7 @@ class ToolWindows:
     def __init__(self, host) -> None:
         self._host = host
         self._codex_launcher = None
+        self._agent_dialog = None
         self._terminology_launcher = None
         self._dictionary_window = None
         self._history_search_windows: dict[int, object] = {}
@@ -349,6 +350,21 @@ class ToolWindows:
             panel.prefill_new_archive(new_archive)
         panel.exec()
 
+    def connect_agent(self) -> None:
+        from .agent_connection_dialog import AgentConnectionDialog
+
+        if self._agent_dialog is None:
+            foundation = getattr(self._host, "ui_foundation", None)
+            dialog = AgentConnectionDialog(self._host, getattr(foundation, "locale", None))
+            dialog.accepted.connect(self.open_codex)
+            self._agent_dialog = dialog
+            dialog.finished.connect(self._agent_closed)
+            dialog.finished.connect(dialog.deleteLater)
+        show_and_activate(self._agent_dialog)
+
+    def _agent_closed(self) -> None:
+        self._agent_dialog = None
+
     def open_codex(self) -> None:
         from transbridge.ui.coordinators.codex_launcher import CodexLauncher
 
@@ -360,6 +376,8 @@ class ToolWindows:
         self._codex_launcher.open()
 
     def dispose(self) -> None:
+        if self._agent_dialog is not None:
+            self._agent_dialog.close()
         if self._codex_launcher is not None:
             self._codex_launcher.deleteLater()
             self._codex_launcher = None

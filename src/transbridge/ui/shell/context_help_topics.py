@@ -404,7 +404,7 @@ def build_default_help_topics(topic_cls: type) -> tuple:
             "在 Codex 中打开",
             "用 Codex 桌面端的对话操作当前 TransBridge 窗口。",
             "需要用自然语言新建或打开工程、切换翻译版本、筛选词条或运行翻译任务时使用。",
-            aliases=("Open in Codex", "TransBridge 工作台"),
+            aliases=("Open in Codex", "TransBridge 工作台", "连接外部 Agent", "Python SDK"),
             section=HelpSection.WORKBENCH_TOOLS,
             entry_hint="Windows 开始页的「打开已有工程…」旁，或工作台当前文件栏的「AI 翻译」旁",
             steps=(
@@ -413,6 +413,7 @@ def build_default_help_topics(topic_cls: type) -> tuple:
                 "3. 告诉 Codex 要操作的工程、翻译版本和文件。需要先检查差异时，请明确要求只预览。",
             ),
             notes=(
+                "也可从「视图 → 外部 Agent…」点击 Codex 图标。带锁的灰色图标表示暂未支持。",
                 "连接 Codex 无需配置内置模型。批量 AI 翻译仍使用 TransBridge 的当前服务设置。",
                 "首次连接后，可直接在 Codex 的「TransBridge 工作台」项目中新建对话。TransBridge 未运行时可自动启动。",
                 "多个对话可连接同一窗口，共享视图、各自管理任务。切换目标后请重新核对文件和选区。",

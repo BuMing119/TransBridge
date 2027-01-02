@@ -1,11 +1,18 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""New Codex conversations share a live window, never its other conversations' grants."""
+"""External agent conversations share a live window, never its other conversations' grants."""
 
+import json
 import os
+from pathlib import Path
 import socket
+import subprocess
+import sys
 from time import monotonic, sleep
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
+from PyQt6.QtGui import QAction, QDesktopServices
+from PyQt6.QtWidgets import QPushButton, QToolButton
 import pytest
 
 from tests.integration.gui.test_project_paged_workbench import _application, _begin_open, _wait_until, _workbench
@@ -25,6 +32,8 @@ from transbridge.ui.app import create_workbench_context
 from transbridge.ui.coordinators import agent_workspace, codex_launch, workbench_bridge
 from transbridge.ui.coordinators.workbench_bridge import WorkbenchBridge
 from transbridge.ui.main_window import MainWindow
+from transbridge.ui.shell.action_catalog import IntentId
+from transbridge.ui.shell.agent_connection_dialog import AgentConnectionDialog
 
 pytestmark = [pytest.mark.integration, pytest.mark.skipif(os.name != "nt", reason="Windows desktop connection")]
 
@@ -133,6 +142,60 @@ def test_uninitialized_window_is_not_advertised(desktop):
 
     run_script(qt, check)
     assert agent_workspace.initialized_workspace() is None
+
+
+def test_view_menu_opens_codex_and_reuses_button_session_without_affecting_other_chats(desktop, tmp_path, monkeypatch):
+    qt, bridge, launches = desktop
+    window = bridge.parent()
+    urls = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", lambda url: urls.append(url) or True)
+    assert agent_workspace.initialized_workspace() is None
+    bridge.enable_discovery()
+    action = next(item for item in window.findChildren(QAction) if item.data() == IntentId.CONNECT_AGENT.value)
+    assert action.isEnabled() and action.isVisible()
+    action.trigger()
+    action.trigger()
+    (dialog,) = window.findChildren(AgentConnectionDialog)
+    assert agent_workspace.initialized_workspace() is None
+    assert not urls and not bridge.active
+    codex = next(item for item in dialog.findChildren(QToolButton) if item.text() == "Codex")
+    codex.click()
+    _wait_until(qt, lambda: len(urls) == 1)
+    assert not dialog.isVisible() and urls[0].scheme() == "codex" and bridge.active
+    directory = agent_workspace.initialized_workspace()
+    assert directory and not (directory / "knowledge").exists()
+    assert parse_qs(urlsplit(bytes(urls[0].toEncoded()).decode("ascii")).query)["path"] == [str(directory)]
+    selector = run_script(qt, _offer)["window_id"]
+    assert all(selector not in path.read_text(encoding="utf-8") for path in directory.rglob("*.md"))
+    probe = Path(__file__).with_name("_auto_process.py")
+    namespace = uuid4().hex
+
+    def connect():
+        result = subprocess.run(
+            [sys.executable, "-I", probe, tmp_path, namespace, "--auto", "--window", selector],
+            cwd=directory,
+            capture_output=True,
+            timeout=20,
+        )
+        assert result.returncode == 0, (result.stderr, result.stdout)
+        response = json.loads(result.stdout)
+        assert response["window_id"] == selector and response["project_id"] is None
+        launches.append(response["launch_id"])
+        return response["launch_id"]
+
+    first = run_script(qt, connect, timeout=25)
+    button = window.findChild(QPushButton, "startOpenInCodex")
+    second = run_script(qt, connect, timeout=25)
+    assert first != second and bridge.active
+    button.click()
+    _wait_until(qt, lambda: len(urls) == 2)
+
+    def verify():
+        for launch in (first, second):
+            with tb.connect(launch) as client:
+                assert not _snapshot(client).project_id
+
+    run_script(qt, verify)
 
 
 def test_discovery_repairs_missing_guide_only_in_an_initialized_workspace(desktop):

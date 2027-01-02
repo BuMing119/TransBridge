@@ -680,6 +680,26 @@ msgstr ""
 msgid "请连接 TransBridge 窗口。当前未打开工程，请核对实时状态，等我指定要新建或打开的工程。\n先读 {guide}，在工作区根目录用 PowerShell 运行以下命令。"
 msgstr ""
 
+#: ui/shell/action_catalog.py
+msgid "外部 Agent…"
+msgstr ""
+
+#: ui/shell/action_catalog.py
+msgid "选择 Agent 打开当前工作台"
+msgstr ""
+
+#: ui/shell/agent_connection_dialog.py
+msgid "选择外部 Agent"
+msgstr ""
+
+#: ui/shell/agent_connection_dialog.py
+msgid "在 Codex 中打开当前工作台"
+msgstr ""
+
+#: ui/shell/agent_connection_dialog.py
+msgid "暂未支持"
+msgstr ""
+
 #: ui/shell/open_in_codex.py
 msgid "在 Codex 中打开"
 msgstr ""

@@ -79,6 +79,17 @@ QFrame#tbNavigationDivider {{
     background: transparent;
     border: 0;
 }}
+QToolButton[tbAgentTile="true"] {{
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: {radius_large}px;
+    padding: 10px 8px 12px;
+    color: {text.canonical};
+}}
+QToolButton[tbAgentTile="true"]:disabled {{ color: {muted.canonical}; }}
+QToolButton[tbAgentTile="true"]:enabled:hover {{ background: {control_hover.canonical}; }}
+QToolButton[tbAgentTile="true"]:enabled:focus {{ border-color: {focus.canonical}; }}
+QToolButton[tbAgentTile="true"]:enabled:pressed {{ background: {header_surface.canonical}; }}
 QToolButton[tbNavItem="true"] {{
     color: {text.canonical};
     border: 0;

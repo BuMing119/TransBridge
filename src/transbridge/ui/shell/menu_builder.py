@@ -67,6 +67,7 @@ class MenuCallbacks:
     save_dictionary_batch: VoidCallback = lambda: None
     dispatch_nexus: Callable[[IntentId], object] = lambda _intent: None
     nexus_availability: Callable[[IntentId], ActionAvailability] | None = None
+    connect_agent: VoidCallback | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,6 +229,8 @@ class MenuBuilder:
         workbench_nexus = self._nexus_menus()
         view_menu = bar.addMenu(self._gettext("视图"))
         self._intent_action(view_menu, IntentId.TASK_OPEN_ACTIVITY, callbacks.show_task_activity)
+        if callbacks.connect_agent is not None:
+            self._intent_action(view_menu, IntentId.CONNECT_AGENT, callbacks.connect_agent)
 
         settings_menu = bar.addMenu(self._gettext("设置"))
         appearance = self._intent_action(settings_menu, IntentId.SETTINGS_APPEARANCE, callbacks.show_appearance)

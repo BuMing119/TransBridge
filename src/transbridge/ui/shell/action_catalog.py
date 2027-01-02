@@ -94,6 +94,7 @@ class IntentId(StrEnum):
     HELP_ABOUT = "help.about"
     HELP_CHECK_UPDATE = "help.check-update"
     APP_EXIT = "app.exit"
+    CONNECT_AGENT = "workbench.connect-agent"
     TASK_OPEN_ACTIVITY = "task.open-activity"
     TASK_RETRY = "task.retry"
 
@@ -434,6 +435,13 @@ DEFAULT_ACTION_CATALOG = ActionCatalog((
         status_tip="检查 GitHub 发布的 TransBridge 新版本",
     ),
     ActionDescriptor(IntentId.APP_EXIT, "退出", ActionSection.PROJECT, shortcut="Ctrl+Q"),
+    ActionDescriptor(
+        IntentId.CONNECT_AGENT,
+        "外部 Agent…",
+        ActionSection.VIEW,
+        aliases=("Codex", "连接外部 Agent", "外部智能体"),
+        status_tip="选择 Agent 打开当前工作台",
+    ),
     ActionDescriptor(
         IntentId.TASK_OPEN_ACTIVITY,
         "任务与结果…",
