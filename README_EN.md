@@ -22,9 +22,15 @@ TransBridge brings together plugin parsing, translation migration, editing, term
 - **Translation Workbench** — Manage local projects, edit translations, search entries, and export files.
 - **Translation Migration** — Match and reuse translations from existing files.
 - **Terminology Management** — Build project-specific glossaries and maintain consistent terminology.
-- **AI-Assisted Translation** — Batch translation, proofreading, and an integrated AI assistant.
+- **AI-Assisted Translation** — Translate, polish and proofread in batches. Operate the workbench through Codex.
 - **ParaTranz Integration** — Manage and synchronize remote translation projects.
 - **FOMOD Translation** — Compare installers, reuse translations for plugins and installer text, review changes, and rebuild the archive.
+
+## Upgrading from the built-in assistant
+
+The built-in chat window, its model presets and the `Ctrl+Shift+I` shortcut have been removed. To work through a conversation, click **Open in Codex** on the Windows start page or in the workbench, or select Codex under **View → External Agents**. For batch tasks, **AI Translation** still supports OpenAI-compatible services, Anthropic and Codex.
+
+Upgrading preserves local projects, saved task results, credentials, old conversations and logs. You cannot reopen old assistant sessions in this version. Pending requests stay inactive, and new sessions do not inherit permission to run or undo operations from those sessions.
 
 ## Choose Codex as a model provider
 
@@ -32,7 +38,7 @@ TransBridge brings together plugin parsing, translation migration, editing, term
 2. Open **设置 → AI 服务与 API…** (Settings → AI services and API). Choose **Codex (ChatGPT)** under **Provider**. The API Key and Base URL fields disappear.
 3. Wait for the list to load, choose a **Default model**, and apply your changes. Use the usual translation, polishing, proofreading, terminology extraction, alignment, conflict review and FOMOD localization workflows.
 
-The translation window shows the current provider and model. Use **打开统一设置** (Open settings) to change them for new tasks. Resuming a task keeps its original provider and model. Select your previous OpenAI-compatible or Anthropic provider to reuse your API configuration. Assistant chat, tool calls and embedding services keep their existing settings.
+The translation window shows the current provider and model. Use **打开统一设置** (Open settings) to change them for new tasks. Resuming a task keeps its original provider and model. Select your previous OpenAI-compatible or Anthropic provider to reuse your API configuration. Embedding services keep their existing settings.
 
 Codex supplies model responses using your ChatGPT allowance. No translation API key is required. Each request sends the text, terminology and instructions needed for the current operation. TransBridge handles batching, validation, retries and review. Each client reuses App Server processes. Each request starts a fresh temporary thread without tools, desktop chat history or the previous batch. A task allows up to two concurrent calls. When a step calls for a direct answer, TransBridge requests `none` if available, then falls back to the lowest recognized effort the model supports. The `low` setting still enables reasoning.
 
@@ -40,13 +46,15 @@ In **LLM 运行日志** (LLM run logs), select the translation or terminology ca
 
 TransBridge tries the CLI bundled with Codex desktop first. It tries a standalone CLI only if the bundled one is missing, fails to start or has an incompatible protocol. If model discovery fails, update Codex, check your ChatGPT sign-in and click **Refresh models**. Isolation, model, authentication and usage errors never switch the workflow to a paid API.
 
-## Using Codex and Python with the Windows workbench
+## Connect an external agent to the Windows workbench
 
-**On first use or after upgrading to a version with automatic connections**, click **Open in Codex** (在 Codex 中打开) once in TransBridge to set up or update the workspace. The button appears beside **打开已有工程…** (Open existing project) on the start page and beside **AI 翻译** (AI Translation) in the workbench. You can start without opening the assistant, selecting entries or configuring a model.
+Click **Open in Codex** (在 Codex 中打开) beside **打开已有工程…** on the start page or **AI 翻译** in the workbench. You can also choose **View → External Agents** (视图 → 外部 Agent…) and click Codex. Both open a new chat for the current window. You can start without opening a project, selecting entries or configuring a model.
+
+Only Codex is available. The grey lock icons indicate that Claude Code, Antigravity, DeepSeek Harness and OpenCode are not yet supported. Selecting an agent leaves your translation provider unchanged.
 
 **After setup, start a new chat in the TransBridge 工作台 project in Codex and describe the task.** Codex finds or starts TransBridge and matches the project, translation version and file named in the chat. TransBridge handles brief loading, filtering and saving delays. If more than one target still fits, Codex asks which one you mean.
 
-You can still click **Open in Codex** in a specific window to start a new chat. The prefilled message uses your TransBridge interface language and includes the connection command and any project, translation version and file open at launch. Check the details, add your instructions and send the message. Codex uses this command first. If Codex fails to open, follow the instructions to open the folder and run the command manually.
+You can still click **Open in Codex** in a specific window to start a new chat. The prefilled message uses your TransBridge interface language and includes the connection command and any project, translation version and file open at launch. Check the details, add your instructions and send the message. Codex uses this command first. If Codex fails to open, check that the desktop client is installed and try again.
 
 Ask Codex to create an empty project and import its first source, or find and open an existing project by name. You can list, create, copy or switch translation versions. Switching never discards unsaved edits. If a save is required, you decide whether to save.
 
@@ -64,13 +72,13 @@ The workspace lives in `Documents\TransBridge\Codex\TransBridge 工作台`, sepa
 
 These subfolders organize files. Scripts retain their host permissions and may access other files or share queried text with an external model. Keep connection commands and credentials out of the shared workspace. If OneDrive syncs Documents, it may also sync this folder.
 
-## Updating translations with the assistant or Codex
+## Updating translations with Codex
 
 In either chat, specify the files and where to stop. Try “Compare the new original, the previous original and the previous translation. Show only the entries that need review.” You can then supply translations, keep the original text or retry failed entries before building a local ZIP or 7z. Analysis alone skips the translation model. Configure a translation model in TransBridge to translate missing entries automatically.
 
 After connecting your Nexus Mods account, try “Check for updates to this project's original files. Don't download anything yet.” You can then choose a version to download and review how replacing the source files would affect each translation version. The migration preview saves the current project first. After the update and reload, ask Codex to verify the project, translation version and file again in the same chat.
 
-To prepare a release, try “Preview the update using the archive we just built. Show the account, target page, file, version and warnings.” A preview uploads nothing. The assistant or Codex should submit only after you explicitly confirm that preview in chat. If the outcome is unclear, check the release history before retrying.
+To prepare a release, try “Preview the update using the archive we just built. Show the account, target page, file, version and warnings.” A preview uploads nothing. Codex should submit only after you explicitly confirm that preview in chat. If the outcome is unclear, check the release history before retrying.
 
 Online Nexus access is currently limited to source builds and designated test builds. Live account verification and public distribution are pending. See [Nexus Mods support (Chinese)](docs/requirements/nexus-mods-integration.md).
 
