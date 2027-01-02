@@ -8,7 +8,7 @@
 
 - [二进制 EET 读写实验](dev/eet-experiment.md)：ESP-ESM Translator v3 完整读写、数字缓存、3DNPC语料及原格式发布；[ADR-053](adr/053-eet-binary-io-integration.md)、[集成计划](../plans/eet-integration/plan.md)，全流程本地实现与相关验证完成，保持实验性，最终证据见集成计划。
 
-- [SST 读写与使用说明](dev/sst-experiment.md)：SSU8/SSU9 完整读写、插件生成 SSU9、GUI/助手集成及实验性边界；[ADR-052](adr/052-sst-io-integration.md)、[实施计划](../plans/sst-integration/plan.md)。
+- [SST 读写与使用说明](dev/sst-experiment.md)：SSU8/SSU9 完整读写、插件生成 SSU9、GUI 与工作台 SDK 集成及实验性边界；[ADR-052](adr/052-sst-io-integration.md)、[实施计划](../plans/sst-integration/plan.md)。
 
 TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 ESP/ESM 插件、EET/xTranslator XML 与 ParaTranz 平台之间的翻译条目转换、上传和同步。内置 AI 自动翻译功能，支持多轮批量翻译与五阶段后处理。
 
@@ -22,12 +22,11 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 
 - [FR37 Nexus Mods 原版跟踪与汉化发布](requirements/nexus-mods-integration.md)（2027-01-01）。[五阶段开发计划](../plans/nexus-mods-integration/plan.md)的 S01～S28 已实现并离线验证，含[FOMOD 审校与发布](changelogs/nexus-mods-integration/story-28/2027-01-01-001-fomod-review.md)。真实联调和发行待验。
 
-- [FR36 用 Codex 和 Python 操作当前翻译工作台](requirements/workbench-python-api.md)（2027-01-01）。需求草稿，Windows 智能助手提供「在 Codex 中打开」。[验收进度](../plans/workbench-python-api/plan.md)包括整份文件读取、视图操作、直接写入与撤销。
+- [FR36 用 Codex 和 Python 操作当前翻译工作台](requirements/workbench-python-api.md)（2027-01-01）。需求草稿，Windows 开始页及主工作台提供「在 Codex 中打开」。[验收进度](../plans/workbench-python-api/plan.md)包括整份文件读取、视图操作、直接写入与撤销。
 
 - [FR35 全软件交互简化与本地排障日志](requirements/desktop-interaction-and-logging.md)（2026-12-25）。跨页面提示、自动恢复、失败重试与本地业务全文。开发版已接入，S11 已离线复查，实机验收见[实施计划](../plans/desktop-interaction-and-logging/plan.md)。
 
-- [智能助手首发需求](../plans/assistant-conversation-interaction/plan.md)（2026-12-25）。[FR7.18 对话检查与修改](requirements.md#fr7-18)和 [FR7.19 共享模型预设](requirements.md#fr7-19)已接入开发版，尚未通过发布验收。
-- [FR7.13.6 主代理与动态子代理协作](requirements.md#fr7-13-6)已接入桌面开发版，[五项检查](test-reports/desktop-assistant-and-local-logs-2026-12-26.md)离线通过，真实模型和实机验收待完成。
+- [内置助手退役](requirements.md#retire-smart-assistant)（2027-01-02）。保留独立 MCP 查询和原模型供应商。外部操作见 [FR36](requirements/workbench-python-api.md) 及[业务对照表](../plans/workbench-python-api/coverage.md)。
 
 - [FR34 热点模块职责复审](requirements/hotspot-modularity-governance.md)（S01～S19 已实施并联合复验）。以规则归属、写入入口和模块公开操作核对维护成本，同时验收结构与行为。
 
@@ -37,7 +36,7 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 
 | 文档 | 说明 | 状态 |
 |------|------|------|
-| [requirements.md](requirements.md) | FR1～FR37 和非功能需求，含已退役范围及历次修订 | 综合整改 V2 的 37 个 Story 已通过综合 QA。[FR31](requirements.md#fr31-assistant-memory) 已暂时取消，发布待验项见[清单](MEMO.md) |
+| [requirements.md](requirements.md) | FR1～FR37 和非功能需求，含已退役范围及历次修订 | 综合整改 V2 的 37 个 Story 已通过综合 QA。[FR31](requirements.md#fr31-assistant-memory) 已退役，发布待验项见[清单](MEMO.md) |
 | [FR32：项目存储重做与任务历史独立](requirements/project-storage-redesign.md) | 翻译内容存储、任务独立、禁止保存来源插件、保存路径引用并按需校验、新项目格式拒绝旧格式；相关现行条目已同步修订 | 需求已确认；[架构](adr/054-project-storage-and-independent-tasks.md)已采用，[本地实现与验证](changelogs/project-storage-redesign/story-01-to-10/2026-11-09-001-translation-project-store.md)完成，限制见记录；[工作台完整滚动及当前来源驻留](changelogs/project-storage-redesign/story-04/2026-11-09-002-resident-workbench-source.md)通过；[S11 路径修订](changelogs/project-storage-redesign/story-11-source-references/2026-11-13-001-persist-and-resolve-source-paths.md)完成 |
 
 2026-10-01 补齐：[FR19.14 更新源文件与全部翻译版本迁移](requirements.md#fr19-source-update)、[FR22.9～FR22.11 八位上下文序号与远端刷新](requirements.md#fr22-context-order)，并修正 FR8 的来源恢复与持久化边界。实现及本地验证已有记录；真实 ParaTranz 写入、网页排序和用户桌面验收不在完成声明内。
@@ -56,22 +55,22 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 
 2026-10-27：[ADR-049：固定任务输入、独立成果与局部合入](adr/049-task-result-lifecycle.md)，对应[计划](../plans/task-result-lifecycle/plan.md)及[第九轮持久来源与统一恢复记录](changelogs/task-result-lifecycle/story-01-to-05/2026-10-26-010-durable-source-restoration.md)。打开/切换、工程包及下游使用同一保存来源，减少 codec 遍历和 schema 校验器分配；独立复审及全库 Ruff/格式通过。真实“老滚5”准备中位减少约44%，完整重开仍约92秒；首次成本、测试复验与剩余按需物化契约见记录。当时工程包自动升级的历史交付记录保留；新存储不兼容旧项目的需求见 [FR32](requirements/project-storage-redesign.md)。
 
-[FR31 自动长期记忆](requirements.md#fr31-assistant-memory)已暂时取消。[ADR-042](adr/042-assistant-durable-memory.md) 和[原计划与流程图](../plans/assistant-durable-memory/plan.md)仅供参考。
+[ADR-063](adr/063-retire-smart-assistant.md) 取代内置会话、编排、工具和助手专属日志约定。旧设计与验证记录仅供追溯。当前工作台连接见 [ADR-060](adr/060-workbench-python-api.md)，独立业务推理见 [ADR-062](adr/062-codex-app-server.md)。
 
 | 编号 | 标题 | 状态 |
 |------|------|------|
 | [ADR-059](adr/059-desktop-interaction-and-logging.md) | 桌面反馈、自动恢复与本地排障日志 | 提议，开发版已接入（2026-12-26） |
-| [ADR-058](adr/058-assistant-conversation-interaction.md) | 智能助手的对话、任务控制与共享模型预设 | 提议，开发版已接入（2026-12-26） |
-| [ADR-057](adr/057-assistant-agent-delegation.md) | 主代理动态委派与子代理运行边界 | 已接受，首发范围已修订（2026-12-25） |
+| [ADR-058](adr/058-assistant-conversation-interaction.md) | 智能助手的对话、任务控制与共享模型预设 | 按 [ADR-063](adr/063-retire-smart-assistant.md) 退役 |
+| [ADR-057](adr/057-assistant-agent-delegation.md) | 主代理动态委派与子代理运行边界 | 按 [ADR-063](adr/063-retire-smart-assistant.md) 退役 |
 | [ADR-056](adr/056-codebase-hotspot-governance-and-modularity-ratchet.md) | 热点模块的职责边界与复审决策 | 已实施（2026-12-10） |
 | [ADR-054](adr/054-project-storage-and-independent-tasks.md) | 翻译数据项目库与独立任务存储 | 已采用；FR32 本地实现与相关验证完成 |
 | [ADR-053](adr/053-eet-binary-io-integration.md) | 二进制 EET 完整来源身份、缓存同步与原格式发布 | 提议；本地实现与相关验证完成，实验性 |
 | [ADR-052](adr/052-sst-io-integration.md) | 完整 SST 来源、原格式写回与插件新建 SSU9 | 提议；本地集成完成，实验性，80份 New ANK 扩展语料通过 |
 | [ADR-051](adr/051-self-contained-project-storage.md) | 正式项目自包含存储与单一升级边界 | 历史已接受；插件留存与旧格式升级目标被 [FR32](requirements/project-storage-redesign.md) 取代，新设计见 ADR-054；S01～S03 本地实现与 QA 完成，999 通过、1 项环境跳过；S04 本地实现与相关 QA 完成，广域未全绿，见 [计划](../plans/project-self-contained-storage/plan.md) |
 | [ADR-048](adr/048-ai-project-concurrency-and-terms.md) | AI 多插件并发、共享术语与参考差异综合校对 | S01～S13 本地实现及相关验证完成；术语不再是翻译通过条件，见 [S11～S13 记录](changelogs/ai-project-concurrency/story-11-to-13/2026-10-24-001-terminology-advisory-review.md) |
-| [ADR-047](adr/047-opt-in-categorized-project-upload.md) | 普通与分类上传使用文件 API | 已接受。统一入口先选上传方式，再选择插件和文件。支持批量勾选和手动补传。GUI 与助手下载共用应用层用例。见[使用说明](dev/paratranz-categorized-upload.md) |
+| [ADR-047](adr/047-opt-in-categorized-project-upload.md) | 普通与分类上传使用文件 API | 已接受。统一入口先选上传方式，再选择插件和文件。支持批量勾选和手动补传。GUI 与工作台 SDK 下载共用应用层用例。见[使用说明](dev/paratranz-categorized-upload.md) |
 | [ADR-046](adr/046-purpose-aware-data-projection.md) | 按来源与用途保护凭据，业务数据保持原样 | 已接受，[S01～S05](../plans/purpose-aware-data-projection/plan.md) 已实现并通过本地验证 |
-| [ADR-041](adr/041-assistant-context-compaction.md) | 助手稳定上下文与按预算压缩；保留目标与计划系统；[实现增量](changelogs/assistant-context-compaction/story-01-to-09-implementation/2026-09-12-001-稳定上下文与不可变摘要链实现.md) | 分段压缩已离线验证，旧摘录导入已移除，真实收益待评测 |
+| [ADR-041](adr/041-assistant-context-compaction.md) | 助手稳定上下文与按预算压缩；保留目标与计划系统；[实现增量](changelogs/assistant-context-compaction/story-01-to-09-implementation/2026-09-12-001-稳定上下文与不可变摘要链实现.md) | 按 [ADR-063](adr/063-retire-smart-assistant.md) 退役 |
 | [ADR-001](adr/001-unified-translation-entry.md) | TranslationEntry 作为统一翻译数据模型 | ✅ 历史与 V2 身份增量已接受 |
 | [ADR-002](adr/002-collection-central-data-hub.md) | Collection 数据中枢与双索引设计 | ✅ 历史与聚合增量已接受 |
 | [ADR-003](adr/003-three-round-translation-strategy.md) | 三轮 AI 翻译策略 | ✅ 已接受 |
@@ -79,19 +78,19 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 | [ADR-005](adr/005-toml-prompt-no-langchain.md) | TOML Prompt 模板 + Skill 定义格式 | ✅ 已接受（更新: 2026-05-10） |
 | [ADR-006](adr/006-project-persistence-variant-management.md) | 项目持久化与翻译版本管理 | ✅ 历史已接受；被 ADR-018 部分取代 |
 | [ADR-007](adr/007-mixed-translation-polish-mode.md) | AI翻译混合模式（三模式制+规则映射表+MixedWorker） | ✅ 已接受 |
-| [ADR-008](adr/008-smart-assistant-code-layering.md) | SmartAssistant 代码分层 | 旧记忆布局与 D5 已废除，固定角色分派由 ADR-057 取代 |
-| [ADR-009](adr/009-agent-file-memory-reflexion.md) | Agent 文件解析、长期记忆与 Reflexion 自纠错（三模式降级） | 部分已废除：长期记忆及三模式降级；其他决策保持原状态 |
+| [ADR-008](adr/008-smart-assistant-code-layering.md) | SmartAssistant 代码分层 | 按 [ADR-063](adr/063-retire-smart-assistant.md) 退役 |
+| [ADR-009](adr/009-agent-file-memory-reflexion.md) | Agent 文件解析、长期记忆与 Reflexion 自纠错（三模式降级） | 按 [ADR-063](adr/063-retire-smart-assistant.md) 退役 |
 | [ADR-010](adr/010-infra-extraction.md) | 共享基础设施提取 — infra/ 包（Embedding三模式可选） | 部分已废除：旧记忆消费方接线；共享 infra 保留 |
-| [ADR-011](adr/011-graph-orchestration-engine.md) | 自研有状态图编排引擎（StatefulDAGExecutor，零新依赖） | ✅ 历史与 Task workload 增量已接受 |
-| [ADR-012](adr/012-safety-observability-mcp.md) | 安全护栏（中间件链）+ 可观测性（pyqtSignal遥测）+ MCP Server（stdio） | ✅ 历史与 MCP 拓扑/安全增量已接受 |
+| [ADR-011](adr/011-graph-orchestration-engine.md) | 自研有状态图编排引擎（StatefulDAGExecutor，零新依赖） | 按 [ADR-063](adr/063-retire-smart-assistant.md) 退役 |
+| [ADR-012](adr/012-safety-observability-mcp.md) | 安全护栏（中间件链）+ 可观测性（pyqtSignal遥测）+ MCP Server（stdio） | 内置助手退役，独立 stdio 服务保留 |
 | [ADR-013](adr/013-vector-retrieval-enhancement.md) | 向量语义检索增强（BM25 混合检索 + 增量索引 + 编码缓存） | ✅ 历史与 capability/依赖增量已接受 |
 | [ADR-014](adr/014-fomod-translation-memory.md) | FOMOD 事务流水线与显式翻译记忆候选 | ✅ 已接受；早期词典设计为历史记录 |
-| [ADR-015](adr/015-generic-file-entry-tools.md) | 通用文件与词条工具（fileops/migrator 独立包 / archive·editor·translator namespace / 键对齐与词典套用严格分离） | ✅ 历史与 ArchivePolicy 增量已接受 |
+| [ADR-015](adr/015-generic-file-entry-tools.md) | 通用文件与词条工具 | 核心处理保留，助手工具注册退役 |
 | [ADR-016](adr/016-modular-monolith-application-composition.md) | 模块化单体应用层、Ports/Adapters 与 Composition Root | ✅ 已接受（2026-08-18） |
 | [ADR-017](adr/017-translation-io-kernel-v2.md) | Translation I/O Kernel V2、双层身份与原子发布 | ✅ 已接受（2026-08-18） |
-| [ADR-018](adr/018-project-session-persistence-v2.md) | Project/Variant/Session 状态所有权与持久化 V2；2026-10-20 补录会话工程绑定、只读浏览与执行前精确切换 | ✅ 已接受（2026-08-18，保留原接受日期） |
+| [ADR-018](adr/018-project-session-persistence-v2.md) | Project/Variant/Session 状态所有权与持久化 V2 | 工程存储见 ADR-054，内置会话退役 |
 | [ADR-019](adr/019-unified-task-runtime.md) | Unified Task Runtime、互斥终态与幂等恢复 | ✅ 已接受（2026-08-18） |
-| [ADR-021](adr/021-ui-presentation-modularization.md) | UI 展示层模块化：View/Presenter 边界、显式窄依赖、规模门禁（FR25） | ✅ 已接受并实施（2026-08-19） |
+| [ADR-021](adr/021-ui-presentation-modularization.md) | UI 展示层模块化与规模门禁（FR25） | 已实施，内置助手面板退役 |
 | [ADR-034](adr/034-project-terminology-build-versioning-reporting.md) | 项目全来源术语构建、不可变版本与统一报告事实源（FR5.16） | 📝 提议（2026-08-28） |
 | [ADR-038](adr/038-rebuildable-history-search-projection.md) | 历史翻译与术语搜索的可重建投影；词典来源为 SQLite 库 | 📝 提议（2026-09-06） |
 | [ADR-044](adr/044-source-file-update.md) | 源文件更新、全部翻译版本迁移与可恢复事务 | 📝 提议（2026-10-01） |
@@ -106,12 +105,12 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 
 > 参见 [plans/INDEX.md](../plans/INDEX.md)
 
-### 智能助手首发
+### 智能助手历史计划（已退役）
 
 | 计划 | 状态 | Story 数 |
 |---|---|---|
-| [对话简化与共享模型预设](../plans/assistant-conversation-interaction/plan.md) | 产品范围已确认，计划为草稿，S01～S08 已接入，S09 离线通过，发布验证未完成 | 9 |
-| [动态委派](../plans/assistant-agent-delegation/plan.md) | [桌面开发版](dev/assistant-agent-templates.md)已接入，S12 五项离线通过，待发布验收 | 18 |
+| [对话简化与共享模型预设](../plans/assistant-conversation-interaction/plan.md) | 已退役 | 9 |
+| [动态委派](../plans/assistant-agent-delegation/plan.md) | 已退役，保留[原开发版说明](dev/assistant-agent-templates.md)和[离线检查](test-reports/desktop-assistant-and-local-logs-2026-12-26.md) | 18 |
 
 ### 综合整改 V2（37/37 Story 实现完成，综合 QA 通过）
 

@@ -1,6 +1,6 @@
 # 智能助手侧边栏面板 - ReAct + 计划模式混合架构（初版设计）
 
-本文记录初版设计。当前助手可调用的操作以运行时工具目录为准，当前翻译流程见[开发说明](ai_translator.md)。
+本文记录已退役的初版设计，见 [ADR-063](../adr/063-retire-smart-assistant.md)。当前翻译流程见[开发说明](ai_translator.md)。
 
 ## Context
 

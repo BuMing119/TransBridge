@@ -3,7 +3,7 @@
 ## 项目简介
 
 - [EET 完整读写与实验](eet-experiment.md)：v3 Classique/BDD、数字缓存、3DNPC语料与实验性正式接入；[ADR-053](../adr/053-eet-binary-io-integration.md)。
-- [SST 完整读写与实验](sst-experiment.md)：SSU8/SSU9、GUI/助手写回与插件新建；80份 New ANK 扩展语料。
+- [SST 完整读写与实验](sst-experiment.md)：SSU8/SSU9、GUI 和工作台 SDK 写回与插件新建；80份 New ANK 扩展语料。
 
 TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 ESP/ESM 插件、EET/xTranslator XML 与 ParaTranz 平台之间的翻译条目转换、上传和同步。内置 AI 自动翻译功能，支持多轮批量翻译。
 
@@ -39,7 +39,10 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 
 | 入口 | 路径 | 说明 |
 |------|------|------|
-| 主程序入口 | `src/transbridge/main.py` | CLI入口 |
+| CLI 入口 | `src/transbridge/cli.py` | 命令行 |
+| 独立 MCP 入口 | `src/transbridge/entrypoints/mcp.py` | stdio 能力与工程上下文查询 |
+| 工作台 SDK | `src/transbridge/sdk/` | [授权窗口和脚本](../adr/060-workbench-python-api.md) |
+| 桌面动作 | `src/transbridge/desktop_actions/` | [业务覆盖与原工具对照](../../plans/workbench-python-api/coverage.md) |
 | UI入口 | `src/transbridge/ui/app.py` | QApplication初始化 |
 | 主窗口 | `src/transbridge/ui/main_window.py` | QMainWindow实现 |
 

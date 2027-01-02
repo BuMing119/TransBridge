@@ -35,7 +35,7 @@
 ### D-1：词典套用的分级阶段语义（路线 A）
 
 **规则**：
-- 自动套用（新建工程、打开翻译文件、批量解析、助手导入文件）与手动套用（菜单「翻译 → 套用词典」、智能助手 `apply_dictionary`）共用同一筛选与阶段赋值规则。
+- 自动套用（新建工程、打开翻译文件、批量解析、SDK 登记来源）与手动套用（菜单「翻译 → 套用词典」、SDK `dictionary.apply`）共用同一筛选与阶段赋值规则。
 - **准入条件**：仅处理 `Stage.UNTRANSLATED (0)` 且当前 `translation` 为空的词条；已有译文或其他阶段（包括 `HIDDEN`、`LOCKED`、`QUESTIONABLE`、`TRANSLATED`、`CHECKED`、`REVIEWED`）的词条一律跳过，保留原译文与原阶段。
 - **分级结果**：
   - 按精确记录定位命中（`matched_via == "key"`，即精确 `locator` / 本地键匹配且在需校验原文时原文一致）→ 填充译文并将词条阶段置为 `Stage.TRANSLATED (1)`（「已翻译」）。
@@ -45,7 +45,7 @@
   - AI 初译仅覆盖未翻译条目；`Stage.TRANSLATED (1)` 与 `Stage.QUESTIONABLE (2)` 在常规初译模式下不再被当作“未翻译空白词条”重翻覆盖。
 
 **验收标准**：
-- 准备同时包含“同 FormID 精确命中”、“跨插件同原文文本命中”、“已有译文”、“非空 stage 0 草稿”、“stage 2/3/5/9/-1”的测试插件分别走「打开文件自动套用」、「新建工程初始套用」、「翻译 → 套用词典」与助手 `apply_dictionary`：
+- 准备同时包含“同 FormID 精确命中”、“跨插件同原文文本命中”、“已有译文”、“非空 stage 0 草稿”、“stage 2/3/5/9/-1”的测试插件分别走「打开文件自动套用」、「新建工程初始套用」、「翻译 → 套用词典」与 SDK `dictionary.apply`：
   - 精确命中条目译文被填充且 `stage == 1`；
   - 文本命中条目译文被填充且 `stage == 2`；
   - 其余条目译文和阶段完全不变。
@@ -56,7 +56,7 @@
 ### D-2：词典入库门槛、Schema v4 与个人库更新契约
 
 **规则**：
-- **入库阶段过滤**：无论是保存工程自动入库、手动「翻译 → 存入词典」、智能助手 `save_dictionary` 还是具名主库外部文件导入，**仅写入 `Stage.TRANSLATED (1)`、`Stage.CHECKED (3)`、`Stage.REVIEWED (5)` 且译文非空、原文非空的词条**；`Stage.QUESTIONABLE (2)`（含词典文本回退刚填入的条文）、`UNTRANSLATED (0)`、`HIDDEN (-1)`、`LOCKED (9)` 一律不写入词典。
+- **入库阶段过滤**：无论是保存工程自动入库、手动「翻译 → 存入词典」、SDK `dictionary.save` 还是具名主库外部文件导入，**仅写入 `Stage.TRANSLATED (1)`、`Stage.CHECKED (3)`、`Stage.REVIEWED (5)` 且译文非空、原文非空的词条**；`Stage.QUESTIONABLE (2)`（含词典文本回退刚填入的条文）、`UNTRANSLATED (0)`、`HIDDEN (-1)`、`LOCKED (9)` 一律不写入词典。
 - **SQLite Schema v4（废除旧库）**：当前软件处于测试开发阶段，废除早期 SQLite v1–v3 词典库（检测到 v1–v3 报错拒绝读取，不作迁移）；`libraries.sqlite3` 启用 Schema v4，`library_records` 显式持久化 `entry_stage INTEGER NOT NULL CHECK (entry_stage IN (1, 3, 5))`，从存储层保证每条词典记录均携带受控的已审校/已翻译阶段证明。
 - **工程保存与存入当前文件的更新语义**：保持“只覆盖更新、不自动删除”模型（沿用 xTranslator / EET 使用习惯）：
   - 在工程中将已入库词条的译文从 A 改写为 B（且处于 1/3/5 阶段）并保存后，个人库中对应记录更新为 B；

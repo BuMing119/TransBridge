@@ -1,6 +1,6 @@
 # ADR-031：智能助手采用原生 LLM Function Calling
 
-- **状态**：已采纳（2026-08-27）
+- **状态**　2026-08-27 采纳，现已由 [ADR-063](063-retire-smart-assistant.md) 取代。下文仅记录退役前的助手工具调用方案。翻译结构化输出继续遵循 [ADR-032](032-native-structured-outputs-for-ai-translation.md)。
 - **日期**：2026-08-27
 - **关联 ADR**：ADR-005、ADR-008、ADR-011、ADR-029
 

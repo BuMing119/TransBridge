@@ -2,7 +2,7 @@
 
 ## 目标
 
-桌面翻译和润色任务以应用层 `ReportSnapshot` 记录每个来源的候选和诊断。任务结果窗口按来源读取记录，JSON、CSV 和 Excel 导出复用该来源的快照。助手查询已保存的任务成果时，使用任务中心的报告读取流程。
+桌面翻译和润色任务以应用层 `ReportSnapshot` 记录每个来源的候选和诊断。任务结果窗口按来源读取记录，JSON、CSV 和 Excel 导出复用该来源的快照。工作台 SDK 查询已保存的任务成果时，使用任务中心的报告读取流程。
 
 这项约束保证同一次运行的 `run_id`、终态、计数、词条候选、诊断和阶段信息在所有展示方式中一致。报告渲染失败不会回滚已经提交的翻译或润色结果。
 
@@ -35,11 +35,11 @@
 
 未启用后处理时仍生成快照，此时 stage outcomes 可以为空。批量运行按来源分别记录候选与诊断。
 
-### 从智能助手启动校对
+### 从工作台脚本启动校对
 
-`start_polish` 对已有译文运行桌面润色任务。翻译与混合任务通过 `start_translation` 启动，在任务内使用相应模式保存的质量处理配置，也可用 `profile` 指定同一基础模式下的工作流名称或 ID。用户在桌面“质量处理”页选择校对或严格策略，严格策略按已启用的阶段执行。[桌面配置页](../../src/transbridge/ui/tools/ai_translator/single_task_view.py) · [共享来源执行器](../../src/transbridge/ui/tools/ai_translator/source_execution.py)
+`translation.start` 指定 `mode="polish"` 对已有译文运行桌面润色任务，严格校对还需指定 `strategy="strict"`。翻译与混合任务通过同一动作启动，在任务内使用相应模式保存的质量处理配置，也可用 `profile` 指定同一基础模式下的工作流名称或 ID。用户在桌面“质量处理”页选择校对或严格策略，严格策略按已启用的阶段执行。[桌面配置页](../../src/transbridge/ui/tools/ai_translator/single_task_view.py) · [共享来源执行器](../../src/transbridge/ui/tools/ai_translator/source_execution.py)
 
-`get_quality_report` 在当前会话及工程版本中选择最近一项已结束的助手 AI 任务，并按桌面任务中心的报告读取流程返回各来源摘要。未产生快照的候选记录使用任务中心已有的候选投影。查询指定成果和合入状态使用 `get_task_result`。[任务中心报告读取](../../src/transbridge/application/tasks/history_service.py)
+`translation.quality` 默认在当前连接及工程版本中选择最近一项已结束的 AI 任务，并按桌面任务中心的报告读取流程返回各来源摘要。未产生快照的候选记录使用任务中心已有的候选投影。查询指定成果和合入状态使用 `translation.results` 和 `translation.merge_history`。[任务中心报告读取](../../src/transbridge/application/tasks/history_service.py)
 
 ### 独立校对
 
@@ -78,7 +78,7 @@ postprocess-report-{sha256前16位}.{json|csv|xlsx}
 
 用户可从任务进度或任务历史打开“AI 任务结果”，按来源、关键词和状态浏览，选择条目后查看原文、译文与处理原因。导出使用所选来源的完整快照，界面筛选只影响当前显示行。[任务结果窗口](../../src/transbridge/ui/tools/ai_translator/task_result_dialog.py)
 
-AI 翻译配置窗口底部的“任务记录”可打开“历史报告”。它与助手 `list_quality_reports` 都读取配置数据目录下 `ai_translator/*/reports/*.xlsx`。桌面支持打开和删除，助手可列出元数据。带时间的 `{esp}_{mode}_report_{timestamp}.xlsx` 按文件名时间排序，摘要文件名和其他无法解析时间的文件按修改时间排序。[历史文件读取](../../src/transbridge/ai_translator/report_history.py)
+AI 翻译配置窗口底部的“任务记录”可打开“历史报告”。它与工作台动作 `translation.exported_reports` 都读取配置数据目录下 `ai_translator/*/reports/*.xlsx`。桌面支持打开和删除，脚本可列出元数据。带时间的 `{esp}_{mode}_report_{timestamp}.xlsx` 按文件名时间排序，摘要文件名和其他无法解析时间的文件按修改时间排序。[历史文件读取](../../src/transbridge/ai_translator/report_history.py)
 
 ## 失败语义
 

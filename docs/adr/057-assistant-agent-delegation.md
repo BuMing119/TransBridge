@@ -1,6 +1,7 @@
 # ADR-057 主代理动态委派与子代理运行边界
 
-- **状态**　动态委派机制已接受，桌面开发版默认启用。[首版发布检查](../../plans/assistant-agent-delegation/plan.md#s12-release)中的五项均已[离线通过](../test-reports/desktop-assistant-and-local-logs-2026-12-26.md)，真实模型与实机验收待完成。会话格式、对话控制与模型预设调整已接入开发版，见 [FR7.18](../requirements.md#fr7-18)、[FR7.19](../requirements.md#fr7-19) 和 [ADR-058 提议](058-assistant-conversation-interaction.md)。
+- **状态**　已由 [ADR-063](063-retire-smart-assistant.md) 取代。下文仅记录退役前的设计与实施情况。
+- 原状态　动态委派机制已接受，桌面开发版默认启用。[首版发布检查](../../plans/assistant-agent-delegation/plan.md#s12-release)中的五项均已[离线通过](../test-reports/desktop-assistant-and-local-logs-2026-12-26.md)，真实模型与实机验收待完成。会话格式、对话控制与模型预设调整已接入开发版，见 [FR7.18](../requirements.md#fr7-18)、[FR7.19](../requirements.md#fr7-19) 和 [ADR-058 提议](058-assistant-conversation-interaction.md)。
 - 依据为 [FR7.13.6](../requirements.md#fr7-13-6)、FR9.9 与 FR30。落地顺序见[实施计划](../../plans/assistant-agent-delegation/plan.md)。
 - 局部取代 [ADR-008](008-smart-assistant-code-layering.md) 的固定角色分派、共享 AppContext 和 AgentWorker 线程模型。明确 [ADR-011](011-graph-orchestration-engine.md) 中历史角色字段的兼容语义。扩展 [ADR-012](012-safety-observability-mcp.md)、[ADR-031](031-native-llm-function-calling.md)、[ADR-040](040-assistant-user-request-lifecycle.md) 与 [ADR-041](041-assistant-context-compaction.md) 的工具、请求及上下文边界。
 - 沿用 [ADR-019](019-unified-task-runtime.md) 的运行权威、[ADR-043](043-assistant-turn-results-and-undo.md) 的回执与撤销、[ADR-046](046-purpose-aware-data-projection.md) 的业务数据保真和 [ADR-054](054-project-storage-and-independent-tasks.md) 的条目身份与项目存储。
@@ -31,7 +32,7 @@
 
 ## 2. 身份、协议与受理
 
-以下接口是目标契约。现有 [ExecutionDispatch](../../src/transbridge/application/assistant_requests/models.py) 增加可选的 `delegation` 记录，无委派时完全省略该字段，持久化边界见第 6 节。一个委派批次由同一父控制调用关联多个子分派。复用 AssistantExecutionRef 的 session、request、revision、item_ids、turn、attempt、dispatch、work_round，另存本次授权的 lease_epoch、范围引用及独立 JobRef。用户显式重开调查时分配新 attempt/dispatch/run 并关联原运行。运行内工具纠错、提供方重试沿用该分派，计入预算。受理回执或结果持久化重试不发起模型调用。
+以下接口是目标契约。现有 ExecutionDispatch（原 `application/assistant_requests/models.py`） 增加可选的 `delegation` 记录，无委派时完全省略该字段，持久化边界见第 6 节。一个委派批次由同一父控制调用关联多个子分派。复用 AssistantExecutionRef 的 session、request、revision、item_ids、turn、attempt、dispatch、work_round，另存本次授权的 lease_epoch、范围引用及独立 JobRef。用户显式重开调查时分配新 attempt/dispatch/run 并关联原运行。运行内工具纠错、提供方重试沿用该分派，计入预算。受理回执或结果持久化重试不发起模型调用。
 
 | 调用 | 可用范围 | 输入与结果 |
 |---|---|---|
@@ -44,9 +45,9 @@
 路由只允许 `submit_request_routing`。控制与普通业务调用不能混发，不能嵌入 Plan。控制名、适用阶段与回执规则使用同一份定义，保留现有调用 ID 和提供方协议。截断、不完整或越权调用必须关闭并记录原因。子代理不能调用主控制协议，外部 MCP 不能枚举或按名执行内部能力。
 
 1. 在原 Session 的 `assistant_state` 中暂存 `delegate_agents` 父消息、调用 ID、参数与轮次归属。暂存记录不授予执行许可，也不进入正式消息历史。程序按当前 admission 验证批次、事项、数据权限、模型使用许可和可用预算。拒绝伪造 owner、工程、路径、运行身份和批准令牌。结构或权限错误时整批拒绝，零子模型调用。
-2. 预留子运行标识与尚未启动的任务，建立可接收终态的订阅。受理事务同时发布父消息和唯一回执、整批分派、归属、JobRef 及实际模型选择，并清除暂存。拒绝时只成对发布父消息与拒绝回执并清除暂存。沿用[控制回执](../../src/transbridge/application/assistant_requests/control_results.py#L94)的幂等语义，重投先查原回执，再核对暂存，参数冲突拒绝。事务失败撤销所有未启动的预留。若底层逐项绑定，先拆出批量准备接口，禁止留下半批已启动任务。
+2. 预留子运行标识与尚未启动的任务，建立可接收终态的订阅。受理事务同时发布父消息和唯一回执、整批分派、归属、JobRef 及实际模型选择，并清除暂存。拒绝时只成对发布父消息与拒绝回执并清除暂存。沿用控制回执（原 `application/assistant_requests/control_results.py#L94`）的幂等语义，重投先查原回执，再核对暂存，参数冲突拒绝。事务失败撤销所有未启动的预留。若底层逐项绑定，先拆出批量准备接口，禁止留下半批已启动任务。
 3. 提交成功才允许启动。释放前台租约，按原调度规则处理其他就绪事项。在启动及每次调用前凭已持久化分派、修订、许可代次和作用域复验父请求，不依赖已释放的前台租约。逐项记录启动失败并结清对应分派。UI 切换或回调失效不能使已受理任务丢失。禁止在请求事务、Qt 线程或输入串行队列内等待模型。
-4. 每个运行关联明确的问答项或执行项。分派从受理到终态保存前均保持未结算（沿用 running，含排队和暂停），实际进度读取 TaskRuntime。通过 [ready_item_ids](../../src/transbridge/application/assistant_requests/scheduler.py#L40) 阻塞关联事项。没有另一个全会话等待锁。该事项的最后一个相关运行收敛后，由服务通知调度器重新选择，主代理凭新租约继续。依赖调查由主代理在所需结果核实后再次委派。
+4. 每个运行关联明确的问答项或执行项。分派从受理到终态保存前均保持未结算（沿用 running，含排队和暂停），实际进度读取 TaskRuntime。通过 ready_item_ids（原 `application/assistant_requests/scheduler.py#L40`） 阻塞关联事项。没有另一个全会话等待锁。该事项的最后一个相关运行收敛后，由服务通知调度器重新选择，主代理凭新租约继续。依赖调查由主代理在所需结果核实后再次委派。
 
 ```mermaid
 sequenceDiagram
@@ -74,14 +75,14 @@ sequenceDiagram
 
 - 单次任务只传必要背景、范围内材料和目标。每个实例单独维护消息、工具调用配对、上下文预算及取消状态。复用 ContextBudget 和完整消息组规则。主请求的 context_heads、摘要、工具加载状态和手选技能保持独立。首版保留结果和诊断，运行中的私有消息不写入主会话，亦不依赖长期记忆。
 - 权限来自系统可委派清单、父请求有效授权、本次申请、技能限制和工具当前可用性的交集。父代理已加载到提示词的定义仅用于发现。未声明的可选约束不额外缩小权限。显式空授权、交集为空或缺必需工具均拒绝整批受理。
-- [SkillLoader](../../src/transbridge/smart_assistant/skills/skill_loader.py#L74) 当前把缺省和空列表解析为相同值。加载、注册、解析和冻结均须保留 `tools.allowed` 是否显式声明。没有 `[tools]` 或仅声明表时不追加限制，`allowed = []` 明确拒绝，非空列表只能收窄授权。必需工具只用于检查。保持原手动启动语义，委派按接纳时的技能版本、正文和限制运行。热加载只影响新任务，运行中撤权仍约束后续调用。
+- SkillLoader（原 `smart_assistant/skills/skill_loader.py#L74`） 当前把缺省和空列表解析为相同值。加载、注册、解析和冻结均须保留 `tools.allowed` 是否显式声明。没有 `[tools]` 或仅声明表时不追加限制，`allowed = []` 明确拒绝，非空列表只能收窄授权。必需工具只用于检查。保持原手动启动语义，委派按接纳时的技能版本、正文和限制运行。热加载只影响新任务，运行中撤权仍约束后续调用。
 - ToolRegistry 保留统一工具定义。实例视图向目录、帮助、原生定义、实际查找、护栏和重试提供相同的受限集合。首版直接给子代理精确清单，不开放全局 `get_tool_help`。委派控制本身会消耗模型额度，沿用模型使用授权。调查不创建伪造的写入 EffectIntent。
-- [set_filters](../../src/transbridge/smart_assistant/tools/tool_editor.py#L318) 虽标为 read，仍会改变工作台。[现有可见词条查询](../../src/transbridge/smart_assistant/tools/tool_editor.py#L141) 会截断原译文。新查询端口使用固定的来源、选区、版本绑定读取器及冻结术语。支持按页检索和按完整 EntryKey 分段读全文。无权访问关联对话时说明缺口。版本失效时停止相关读取，不回退当前 UI 或全工程。
+- set_filters（原 `smart_assistant/tools/tool_editor.py#L318`） 虽标为 read，仍会改变工作台。现有可见词条查询（原 `smart_assistant/tools/tool_editor.py#L141`） 会截断原译文。新查询端口使用固定的来源、选区、版本绑定读取器及冻结术语。支持按页检索和按完整 EntryKey 分段读全文。无权访问关联对话时说明缺口。版本失效时停止相关读取，不回退当前 UI 或全工程。
 - 子代理只持有受限读取接口，不获取 AppContext、确认令牌、外部凭据或可变集合。项目文本、附件、工具结果与子结果只作为材料。业务文字按 ADR-046 保真，诊断隔离凭据。提供方配置经客户端工厂解析，不存入委派载荷。
 
 ### 任务查询与控制
 
-[普通任务工具](../../src/transbridge/smart_assistant/tools/task_control.py#L15) 现有的用户、会话、工程和版本检查不能区分同一会话下的两个请求。首次预留时由程序绑定任务种类、请求及修订、分派和 job/run。原生任务与桥接任务共用这个归属，缺失或冲突的委派归属一律拒绝，不能退回普通任务。
+普通任务工具（原 `smart_assistant/tools/task_control.py#L15`） 现有的用户、会话、工程和版本检查不能区分同一会话下的两个请求。首次预留时由程序绑定任务种类、请求及修订、分派和 job/run。原生任务与桥接任务共用这个归属，缺失或冲突的委派归属一律拒绝，不能退回普通任务。
 
 | 入口 | 可见性与控制 |
 |---|---|
@@ -95,7 +96,7 @@ sequenceDiagram
 
 分开管理活跃实例数、出站并发与累计开销。复用 AiRequestBudget 的公平排队。每次实际出站均须经过可拒绝的准入检查，包括适配器内的兼容重试。禁止委派走绕过检查的自动重试路径。事后用量回调只负责结算。
 
-委派运行按可用上下文、模型配置和父子剩余额度求出本次请求能接受的正数输出上限，预算预留与实际传参一致。即使 [OpenAI 适配器](../../src/transbridge/infra/openai_tool_calling.py#L92) 默认会省略零值，委派调用方也必须先算出有效上限。无法约束输出或余额不足时拒绝发送，兼容重试不能移除上限。普通调用保持 ADR-031 的配置语义。
+委派运行按可用上下文、模型配置和父子剩余额度求出本次请求能接受的正数输出上限，预算预留与实际传参一致。即使 OpenAI 适配器（原 `infra/openai_tool_calling.py#L92`） 默认会省略零值，委派调用方也必须先算出有效上限。无法约束输出或余额不足时拒绝发送，兼容重试不能移除上限。普通调用保持 ADR-031 的配置语义。
 
 1. 发送前按父请求与运行原子预留本次调用次数和 Token 上限。取得出站槽后、实际发送前复验当前请求修订、许可代次、暂停、取消、截止时间和有效预留。预留写入失败或检查未通过则零出站。确定未发送的尝试释放预留。等待、工具执行、暂停及重试间隔均不占出站槽。
 2. 每次发送使用独立 `attempt_id`，重试以 `retry_of` 关联前次。只有 [ADR-041](041-assistant-context-compaction.md) 允许的兼容降级可再次尝试。先处理上次使用的额度，重新排队、预留和验权。用量未知不按零处理，不能将异常等同于未发送。

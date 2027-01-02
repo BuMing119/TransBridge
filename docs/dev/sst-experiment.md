@@ -3,7 +3,7 @@
 日期：2026-11-08。入口：`uv run python -m scripts.sst_lab`。
 
 格式实现已由独立实验迁入 `src/transbridge/parser/xt/sst_codec.py`，命令行
-`scripts/sst_lab.py` 复用生产模块；GUI 和助手经共享 I/O 接入实验性 SST 写出。
+`scripts/sst_lab.py` 复用生产模块；GUI 和工作台 SDK 经共享 I/O 接入实验性 SST 写出。
 正式 MCP 入口尚未暴露读写工具，能力保持不支持。使用与边界见 [ADR-052](../adr/052-sst-io-integration.md)
 及[集成计划](../../plans/sst-integration/plan.md)。
 旧解析器已由严格 codec facade 替代；旧工程缺少 v2 物理身份时拒绝猜测写回，需重新导入并迁移译文。
@@ -130,6 +130,6 @@ uv run python -m scripts.sst_lab patch out/new-demo.sst --record 0 --translation
 导入后可编辑、保存工程，并通过写回选择 `.sst` 输出位置；输出保留原 SSU8/SSU9。
 插件来源在写回窗口选择“输出格式 → SST 词典 SSU9（实验性）”，选择新输出位置后预检并确认。
 批量写回在全部来源为插件/SST 时提供 SST 选项，选择目录后分别输出；原 SSU8 保留其版本。
-助手使用 `write_back(target="sst", path="…/dictionary.sst")` 或 `output_dir`，多来源通过 `source_keys` 选择。
+工作台脚本通过 `export.write_back` 选择 `target="sst"`。将输出位置指定为单文件 `path` 或目录 `output_dir`。多来源通过 `source_keys` 选择并使用 `output_dir`。
 旧工程若提示 `SST_REIMPORT_REQUIRED`，重新导入原 SST，再迁移现有译文；不要改写旧 key 绕过校验。
 插件含 VMAD、未知可译字段或非 ASCII 主文件名时，当前拒绝从零生成；原 SST 写回不受这些生成限制。

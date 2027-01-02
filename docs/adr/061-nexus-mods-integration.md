@@ -8,7 +8,7 @@
 
 - 沿用 [ADR-016](016-modular-monolith-application-composition.md) 的模块化单体、[ADR-019](019-unified-task-runtime.md) 的任务管理、[ADR-021](021-ui-presentation-modularization.md) 的界面分层和 [ADR-023](023-local-project-paratranz-binding.md) 的显式工程绑定。ParaTranz 继续管理译文协作。
 - [ADR-044](044-source-file-update.md) 定义多版本迁移，[ADR-054](054-project-storage-and-independent-tasks.md) 定义当前项目库和可选来源路径。工程只持有翻译事实，插件写回仍需按需验证外部输入。[ADR-046](046-purpose-aware-data-projection.md) 和 [ADR-059](059-desktop-interaction-and-logging.md) 约束诊断及恢复。
-- 沿用译文身份、插件写回和 FOMOD 安装器翻译规则。桌面页面、智能助手和 [FR36 工作台 SDK](060-workbench-python-api.md) 复用同一组业务服务，CLI 和独立 MCP 保持原状。本决定补充上述 ADR。
+- 沿用译文身份、插件写回和 FOMOD 安装器翻译规则。桌面页面和 [FR36 工作台 SDK](060-workbench-python-api.md) 复用同一组业务服务，CLI 和独立 MCP 保持原状。本决定补充上述 ADR。
 
 ## 选择
 
@@ -20,7 +20,7 @@
 
 选择第三种。将离线打包与远程发布拆成两个可单独完成的操作。用户可以只上传既有成品，也可以在断网后继续准备压缩包。
 
-助手的 `get_nexus_status` 继续只查本地记录。显式联网检查、下载、关联、迁移、打包、发布及结果核实通过 [桌面模组任务](../../src/transbridge/application/mod_tasks/) 调用。两个对话入口都先展示发布目标、账号、版本、成品及页面改动，确认后使用固定预览。程序校验参数和预览，无法独立核实 Codex 对话。当前由对话指定的本地成品按外部包处理，不能据此推进工程译文的发布进度。
+工作台的 `nexus.status` 继续只查本地记录。显式联网检查、下载、关联、迁移、打包、发布及结果核实通过 [桌面模组任务](../../src/transbridge/application/mod_tasks/) 调用。Codex 先展示发布目标、账号、版本、成品及页面改动，确认后使用固定预览。程序校验参数和预览，无法独立核实 Codex 对话。当前由对话指定的本地成品按外部包处理，不能据此推进工程译文的发布进度。
 
 ## 模块与公开契约
 

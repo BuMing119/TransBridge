@@ -1,6 +1,6 @@
 # ADR-015: 通用文件与词条工具 — fileops/migrator 独立包 + archive/editor/translator namespace
 
-- **状态**: 已接受
+- **状态**　通用文件与词条处理继续使用。原助手工具注册随 [ADR-063](063-retire-smart-assistant.md) 退役。当前入口见[桌面动作对照表](../../plans/workbench-python-api/coverage.md)。
 - **日期**: 2026-08-14
 - **决策者**: BuMing
 - **对应需求**: [FR16](../requirements.md)

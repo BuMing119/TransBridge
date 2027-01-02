@@ -2,7 +2,7 @@
 
 **草稿 · 2027-01-02 · Windows 主工作台已接入，发行环境待验收**　功能标识 `workbench-python-api`。[FR36 需求与验收](../../docs/requirements/workbench-python-api.md) 定义用户行为，[ADR-060 提议](../../docs/adr/060-workbench-python-api.md) 规定接口与会话边界。见[使用步骤](../../README.md)、[工作区脚本指南](../../src/transbridge/resources/codex/API.md)和[首次实施与验证记录](../../docs/changelogs/workbench-python-api/story-01-to-12/2027-01-01-001-workbench-sdk.md)。
 
-**依据**　[现有需求](../../docs/requirements.md) 中 FR7.13.5、FR19、FR24、FR25、FR27、FR30、FR32、FR34 和 [FR35 桌面交互](../../docs/requirements/desktop-interaction-and-logging.md)。沿用[助手工具复用桌面功能](../assistant-shared-business-tools/plan.md)的应用能力。
+**依据**　[现有需求](../../docs/requirements.md) 中 FR7.13.5、FR19、FR24、FR25、FR27、FR32、FR34 和 [FR35 桌面交互](../../docs/requirements/desktop-interaction-and-logging.md)。工作台动作按 [ADR-063](../../docs/adr/063-retire-smart-assistant.md) 独立于原助手。
 
 ## 交付目标
 
@@ -10,7 +10,7 @@
 
 用户在对话中决定要看什么、何时修改或撤销。要求先看差异时，Codex 只在对话里列出修改前后的译文。要求直接修改时，Codex 用脚本把修改应用到原工作台。程序无法验证对话意图，调用写入接口就会执行。
 
-连接绑定发起窗口，未开工程时即可接入。支持在原对话中新建、打开或切换本地工程和翻译版本。可从空工程登记首个来源，或按需切换该版本内的文件。Codex 可读取词条、术语及相关对话，筛选、选择、定位、展示结果，修改译文和阶段，核对结果并撤销。批量翻译、校对、词典、文件读写、ParaTranz 与正式术语同步均复用桌面业务。智能助手和 Codex 也可处理指定的安装包、下载或迁移原版、打包和发布汉化。未打开的工程只列摘要。任意改配置、无人值守发布、自动长期记忆和其他平台均不在首发范围。CLI 和独立 MCP 保持原状。
+连接绑定发起窗口，未开工程时即可接入。支持在原对话中新建、打开或切换本地工程和翻译版本。可从空工程登记首个来源，或按需切换该版本内的文件。Codex 可读取词条、术语及相关对话，筛选、选择、定位、展示结果，修改译文和阶段，核对结果并撤销。批量翻译、校对、词典、文件读写、ParaTranz 与正式术语同步均复用桌面业务。Codex 也可处理指定的安装包、下载或迁移原版、打包和发布汉化。未打开的工程只列摘要。任意改配置、无人值守发布、自动长期记忆和其他平台均不在首发范围。CLI 和独立 MCP 保持原状。
 
 ## 实施进度与需求对照
 
@@ -126,8 +126,8 @@ with tb.connect() as app:
 
 | 既有路径 | 职责 |
 |---|---|
-| [助手装配](../../src/transbridge/ui/shell/tool_windows.py) → [助手面板](../../src/transbridge/ui/tools/smart_assistant/panel.py) → [顶部信息](../../src/transbridge/ui/tools/smart_assistant/panel_header.py) | 通过发起窗口注入入口，独立于内置模型配置。 |
-| [MCP 入口](../../src/transbridge/entrypoints/mcp.py) → [headless](../../src/transbridge/entrypoints/headless.py) → [适配器](../../src/transbridge/smart_assistant/mcp/adapter.py) | 保留原有无界面入口，运行中工作副本由发起窗口提供。 |
+| [桌面窗口](../../src/transbridge/ui/main_window.py) → [工具窗口](../../src/transbridge/ui/shell/tool_windows.py) → [Codex 启动器](../../src/transbridge/ui/coordinators/codex_launcher.py) | 由发起窗口注入入口，独立于模型配置。 |
+| [MCP 入口](../../src/transbridge/entrypoints/mcp.py) → [headless](../../src/transbridge/entrypoints/headless.py) | 保留独立 stdio 查询，运行中工作副本由发起窗口提供。 |
 | [AppContext](../../src/transbridge/ui/context.py) → [工作台预览](../../src/transbridge/ui/workbench/step2.py) → [真实选区](../../src/transbridge/ui/workbench/row_selection.py) | 捕获真实选区、筛选、焦点与草稿占用。 |
 | [ProjectRowsCollection](../../src/transbridge/ui/project_rows.py) → [ProjectStore](../../src/transbridge/persistence/project_store/repository.py) | 按键读取工作副本，分页扫描时固定读取版本。 |
 | [分页器](../../src/transbridge/ui/workbench/project_paging.py) → [驻留行](../../src/transbridge/ui/workbench/resident_rows.py) → [表格](../../src/transbridge/ui/workbench/translation_table.py) | 在原表格控制选区、焦点和临时结果。 |
@@ -154,7 +154,7 @@ S01～S04 先走通打开和读取。S05～S07 验证分析与视图控制，S08
 - 验证工作台按钮一次点击唤起 Codex。打开成功后，工作台不增加操作面板。切换 TransBridge 界面语言后，核对预填消息随之变化，工作区随附的 Markdown 文档始终使用英文。用户没发送指令时，不触发模型调用或工程更改。启动文本不含译文、凭据或数据库路径。
 - 验证所有窗口均打开系统“文档”下的 `TransBridge\Codex\TransBridge 工作台`，核对预填中的实时目标和工程资料目录。
 - 验证原工作区和改写过的说明始终保留。首次复制需核对目录身份，重开时不覆盖已有脚本和资料。
-- 检查真实 Codex 对新目录的信任提示、预填内容、用户未发送首条消息及脚本执行受限场景。覆盖两个实例、未开工程、助手绑定别处、内置模型未设置、空选区、含中文空格及特殊字符的路径、键盘操作和窄窗缩放。
+- 检查真实 Codex 对新目录的信任提示、预填内容、用户未发送首条消息及脚本执行受限场景。覆盖两个实例、未开工程、内置模型未设置、空选区、含中文空格及特殊字符的路径、键盘操作和窄窗缩放。
 - 模拟缺少协议处理器，核对失败提示中的工作区路径和手动启动命令。脚本通过 `"<解释器>" -I -m transbridge.sdk --launch <本次标识> <脚本路径>` 在外部运行。
 
 ### S04 核对实时状态和真实选区
@@ -196,11 +196,11 @@ S01～S04 先走通打开和读取。S05～S07 验证分析与视图控制，S08
 
 - `build.bat` 在 PyInstaller 生成后、许可证收集前调用 `installer/workbench_sdk.py`，将 Windows x64 嵌入式 CPython 3.14.11、标准库和 SDK 装入 `_internal/automation/`。离线构建用 `TRANSBRIDGE_WORKBENCH_PYTHON_ZIP` 指定同一官方归档。归档或隔离校验失败时终止构建。
 - 在无系统 Python、uv 和内置模型配置的干净 Windows 环境，用含中文和空格的路径安装正式包。用合成工程演练打开、读取、分析、视图恢复、直接修改、保存与撤销。另测无 Codex、目录未受信任、两个实例、进程退出、升级及卸载。记录版本、安装体积、许可提示、脚本、屏幕结果和回执，评估更新成本。
-- 发布前回归内置助手、CLI 和 MCP。若通信隔离、写入、恢复、交互或安装许可不达标，暂停发布，结束会话，退出临时视图并核对在途提交及保存结果。保留用户工作区和已有操作记录。
+- 发布前回归工作台、CLI 和 MCP。若通信隔离、写入、恢复、交互或安装许可不达标，暂停发布，结束会话，退出临时视图并核对在途提交及保存结果。保留用户工作区和已有操作记录。
 
 ### S13 共用后台任务和双入口
 
-- 工作台通过 `app.ops.tasks` 发现、启动、查询和取消任务。内置助手使用原有工具与确认流程。验证参数、操作 ID、跨会话隔离、撤权、关闭和取消关闭。
+- 工作台通过 `app.ops.tasks` 发现、启动、查询和取消任务。验证参数、操作 ID、跨会话隔离、撤权、关闭和取消关闭。
 
 ### S14 归档与增量翻译
 
@@ -230,7 +230,7 @@ S17 和 S18 提供入口和会话边界。S19～S21 共用窗口队列和冻结�
 
 ### S19 翻译、质量与历史
 
-- [x] `desktop_actions/translation*` 共用桌面翻译设置和执行器。预览与启动使用同一范围，核对普通、混合、润色与严格校对。兼容助手原有调用者。
+- [x] `desktop_actions/translation*` 共用桌面翻译设置和执行器。预览与启动使用同一范围，核对普通、混合、润色与严格校对。
 - [x] 在 `application/tasks`、`desktop_actions/reports.py` 和任务存储适配处保护归属与提交证据。验证暂停、继续、停止、重连、手改保留、不重算、报告定位及双窗口并发。
 
 ### S20 导入、词典和导出
@@ -252,7 +252,7 @@ S17 和 S18 提供入口和会话边界。S19～S21 共用窗口队列和冻结�
 - [x] 两个入口共用 Excel 目录查询。任务级报告保持连接隔离，补充保存失败的候选及冲突、应用回执查询。
 - [x] 在原来源按核对时的版本修订明确采用候选。回归无确认、占用、重试冲突、重复合入和后续手改。
 - [x] 按已捕获的活跃任务及修订批量控制。按用户意图分别验证单项、全部、异窗隔离和部分失败。
-- [x] 核对原文标记、替代插件登记、归档明细和输出、迁移结果、整批术语审核。保留智能助手原有功能。
+- [x] 核对原文标记、替代插件登记、归档明细和输出、迁移结果、整批术语审核。原工具名仅用于迁移核对。
 - [x] 检查助手、SDK 和业务对照表，完成相关回归及[增量记录](../../docs/changelogs/workbench-python-api/story-23/2027-01-02-001-assistant-parity.md)。
 
 ### S24　连接窗口并在同一对话中管理工程及翻译版本

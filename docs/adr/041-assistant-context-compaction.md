@@ -1,6 +1,7 @@
 # ADR-041：助手稳定上下文与按预算压缩
 
-- 状态　稳定上下文与分段压缩已完成本地实现和离线验证。状态查询已按 ADR-043 接入后台提交。已移除旧摘录导入，当前格式的会话恢复已通过离线联验。S09 真实模型收益和重复性能样本待评估。
+- **状态**　已由 [ADR-063](063-retire-smart-assistant.md) 取代。下文仅记录退役前的设计与实施情况。
+- 原状态　稳定上下文与分段压缩已完成本地实现和离线验证。状态查询已按 ADR-043 接入后台提交。已移除旧摘录导入，当前格式的会话恢复已通过离线联验。S09 真实模型收益和重复性能样本待评估。
 - 需求：[FR30.16～FR30.22](../requirements.md#fr30-stable-context)。
 - 实施计划：[assistant-context-compaction](../../plans/assistant-context-compaction/plan.md)。
 - 基线：[ADR-040](040-assistant-user-request-lifecycle.md)、[ADR-031](031-native-llm-function-calling.md)、[ADR-018](018-project-session-persistence-v2.md)。

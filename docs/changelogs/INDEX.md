@@ -1,5 +1,13 @@
 # 变更日志索引
 
+- 2027-01-03 [第四阶段　外部 Agent 图标选择器](retire-smart-assistant/2027-01-03-003-agent-picker.md)。Codex 一键启动，四个待适配客户端灰显加锁。
+
+- 2027-01-02 [FR37 S03　Nexus Mods 主导航改用官方图标，与 ParaTranz 同步适配主题](nexus-mods-integration/story-03/2027-01-02-001-navigation-logo.md)。
+
+- 2027-01-02 [第四阶段　外部 Agent 共用工作台](retire-smart-assistant/2027-01-02-002-external-agent.md)。共享工作区与任务归属，原手动入口已由图标选择器替代。
+
+- 2027-01-02 [内置智能助手退役，第 1～3 阶段](retire-smart-assistant/2027-01-02-001-desktop-and-sdk.md)。保留独立工作台、Codex、CLI 与 MCP。
+
 - 2027-01-02 [FR36 S26　工作台自动等待、恢复连接和核实操作结果](workbench-python-api/story-26/2027-01-02-001-automatic-recovery.md)。
 
 - 2027-01-02 [FR36 S25　在工作区提供精简的 TransBridge 使用说明](workbench-python-api/story-25/2027-01-02-002-workspace-instructions.md)。

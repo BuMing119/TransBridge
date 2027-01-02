@@ -1,6 +1,6 @@
 # 桌面助手的检查功能与模型配置
 
-**适用版本**　2026-12-26 桌面开发版，尚未发布。查看[首发计划与验证范围](../../plans/assistant-conversation-interaction/plan.md)。
+**历史说明**　2026-12-26 桌面开发版。内置助手和模型预设已随 [ADR-063](../adr/063-retire-smart-assistant.md) 退役。本文只用于追溯[原计划与验证范围](../../plans/assistant-conversation-interaction/plan.md)。
 
 ## 在开发版中检查选中词条
 
@@ -14,9 +14,9 @@
 
 | 范围 | 默认上限 |
 |---|---|
-| [每批检查](../../src/transbridge/application/assistant_agents/proposal.py) | 6 项 |
-| [每项检查](../../src/transbridge/application/assistant_agents/budget.py) | 12 轮、40 次查询、40,000 个 Token、300 秒 |
-| [同一请求下的全部检查](../../src/transbridge/application/assistant_requests/agent_usage.py) | 合计 120,000 个 Token |
+| 每批检查（原 `application/assistant_agents/proposal.py`） | 6 项 |
+| 每项检查（原 `application/assistant_agents/budget.py`） | 12 轮、40 次查询、40,000 个 Token、300 秒 |
+| 同一请求下的全部检查（原 `application/assistant_requests/agent_usage.py`） | 合计 120,000 个 Token |
 
 没有创建预设时，助手沿用[单模型设置](../../src/transbridge/config/llm.py)。打开「设置 → AI 服务 → 管理助手模型预设」可设置不同账户、模型、用途和默认选择。显式预设只用其服务账户的凭据。允许用于子任务意味着相关词条可发送给该服务。预设单独保存，关闭前请保存要保留的修改。
 

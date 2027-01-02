@@ -2,9 +2,9 @@
 
 [实施计划](plan.md) · [英文脚本指南](../../src/transbridge/resources/codex/API.md) · [需求与验收](../../docs/requirements/workbench-python-api.md)
 
-2027-01-02 在开发环境调用 [register_all](../../src/transbridge/smart_assistant/tools/__init__.py)，将实际注册的全部命名空间交给 [build_native_tool_definitions](../../src/transbridge/smart_assistant/native_tools.py)。87 个注册工具均可用，其中含本次增加的工程迁移状态查询，下表按桌面用户能完成的业务核对。额外生成的 `propose_plan` 用于会话内提案，与聊天、权限卡片、代理编排和私有会话一起留在助手中。
+2027-01-02 退役前核对的 87 个助手工具仅作迁移基线。下表按桌面用户能完成的业务核对。额外生成的 `propose_plan` 用于会话内提案，与聊天、权限卡片、代理编排和私有会话一起退役。见 [ADR-063](../../docs/adr/063-retire-smart-assistant.md)。
 
-Codex 使用 [SDK](../../src/transbridge/sdk/) 和 [工作台连接](../../src/transbridge/application/workbench_api/)。表中任务名交给 `app.ops.tasks.start`，具体参数和写入属性见 `app.ops.tasks.actions()`。88 个动作中，61 个由[桌面动作](../../src/transbridge/desktop_actions/)接入，归档、FOMOD、Nexus 共 27 个由[模组任务](../../src/transbridge/application/mod_tasks/)接入。工程与翻译版本管理的 5 个新增动作由 SDK 独有。助手注册表仅用于核对清单。是否真正执行成功以任务回执、工作台状态和测试记录为准。
+Codex 使用 [SDK](../../src/transbridge/sdk/) 和 [工作台连接](../../src/transbridge/application/workbench_api/)。表中任务名交给 `app.ops.tasks.start`，具体参数和写入属性见 `app.ops.tasks.actions()`。88 个动作中，61 个由[桌面动作](../../src/transbridge/desktop_actions/)接入，归档、FOMOD、Nexus 共 27 个由[模组任务](../../src/transbridge/application/mod_tasks/)接入。工程与翻译版本管理的 5 个新增动作由 SDK 独有。原工具名仅用于追溯历史。是否真正执行成功以任务回执、工作台状态和测试记录为准。
 
 ## 工程与词条
 
@@ -32,7 +32,7 @@ Codex 使用 [SDK](../../src/transbridge/sdk/) 和 [工作台连接](../../src/t
 | 批量翻译、混合、润色与严格校对 | `start_translation`、`start_polish` | `translation.start`。沿用当前供应商和桌面执行器。严格校对使用 `mode=polish`、`strategy=strict`。按工程处理时逐文件完成并核对合入。 |
 | 跟踪、暂停、继续和停止 | `get_task_status`、`stop_task` | `translation.status`、`translation.control`。启动动作结束后仍按返回的 `task_id` 跟踪翻译。脚本重连可查，可指定任务或省略目标控制唯一活跃根任务。明确要求全部时用 `all_tasks=true`。可用 `include_terminology=true` 一并查询和停止术语同步作业。同步作业不支持暂停或继续。逐项核对成功、失败与状态。 |
 | 查逐条结果、合入或重新合入 | `get_task_result`、`merge_task_result` | `translation.history`、`translation.results`、`translation.merge_history`、`translation.merge`。可查未落盘成果、应用回执和冲突依据。在原来源合入，不重算。默认保留手改，另可延后或明确确认以新译文和阶段解决冲突。核对后的新改动受修订保护。 |
-| 查质量和报告历史 | `get_quality_report`、`list_quality_reports` | `translation.quality`、`translation.history`（`ended_only=True`）、`translation.exported_reports`。逐页按完整 `identity` 对回工作台的 `ref` 展示问题。任务报告按连接、工程和版本隔离。两个入口均可列出全局导出 Excel 文件摘要。 |
+| 查质量和报告历史 | `get_quality_report`、`list_quality_reports` | `translation.quality`、`translation.history`（`ended_only=True`）、`translation.exported_reports`。逐页按完整 `identity` 对回工作台的 `ref` 展示问题。任务报告按连接、工程和版本隔离。SDK 可列出全局导出 Excel 文件摘要。 |
 | 解析和登记来源，或追加译文 | `parse_esp`、`parse_eet`、`parse_xt`、`parse_sst`、`import_json` | `sources.inspect`、`sources.register`、`sources.append`。空工程可登记首个来源。追加仅处理当前文件的匹配行，JSON 有歧义时明确格式。 |
 | 套用与存入词典 | `apply_dictionary`、`save_dictionary` | `dictionary.apply`、`dictionary.save`。套用只填空白未译，区分记录匹配与纯文本匹配。存入只取可采纳的非空译文。 |
 | 单文件或批量写出 | `write_back` | `export.write_back`、`export.json`。按来源键选择原格式或明确目标，替代插件可明确要求记入工程。核对备份、校验、覆盖许可和每个文件的回执。 |

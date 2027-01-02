@@ -1,6 +1,7 @@
 # ADR-012: 安全护栏、可观测性与 MCP Server
 
-- **状态**: 已接受；输出脱敏边界由 [ADR-046](046-purpose-aware-data-projection.md) 部分取代（2026-10-07）
+- **状态**　内置助手部分由 [ADR-063](063-retire-smart-assistant.md) 取代。保留独立 MCP stdio 查询及 [ADR-046](046-purpose-aware-data-projection.md) 的凭据保护。下文仅记录退役前的设计与实施情况。
+- 原状态　已接受；输出脱敏边界由 [ADR-046](046-purpose-aware-data-projection.md) 部分取代（2026-10-07）
 - **日期**: 2026-05-10
 - **决策者**: BuMing
 - **对应需求**: FR7.13.5, FR7.13.8, FR7.13.9

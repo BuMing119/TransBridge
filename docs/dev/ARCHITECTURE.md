@@ -2,6 +2,12 @@
 
 本文档描述 TransBridge 的整体架构设计，包括模块依赖关系、数据流转、全局状态管理和关键设计决策。
 
+## 工作台脚本与独立服务
+
+[工作台 SDK](../../src/transbridge/sdk/) 连接当前授权窗口。[工作台 API](../../src/transbridge/application/workbench_api/) 校验连接与业务目标。脚本提交的任务由[桌面动作](../../src/transbridge/desktop_actions/)和[模组任务](../../src/transbridge/application/mod_tasks/)执行，复用翻译、词典、文件与同步用例。任务及撤销权限不从旧聊天记录继承。详见 [ADR-060](../adr/060-workbench-python-api.md) 和[迁移对照](../../plans/workbench-python-api/coverage.md)。
+
+[独立 MCP 入口](../../src/transbridge/entrypoints/mcp.py) 使用 stdio 提供能力和工程上下文查询。[Codex App Server](../adr/062-codex-app-server.md) 是独立的文本推理选项。二者均不依赖已退役的内置助手，见 [ADR-063](../adr/063-retire-smart-assistant.md)。
+
 ---
 
 ## 模块依赖图
@@ -89,7 +95,7 @@ PluginParser.parse_plugin()
 #### EET 二进制正式来源
 
 `binary.eet` 与 XML 按内容区分；严格 codec → 完整 SourceSnapshot → `eet-v1:{ordinal}`
-投影的依赖方向与 SST 一致。GUI/助手共用 adapter、存储恢复、迁移和发布，Qt 不接触 wire 字段。
+投影的依赖方向与 SST 一致。GUI 与工作台 SDK 共用 adapter、存储恢复、迁移和发布，Qt 不接触 wire 字段。
 变化译文及数字缓存一同更新，来源/记录绑定、全文件回读、备份和原子发布在 application 边界完成。
 当前 v3 类型1/2保持实验性，不新增插件→EET 或 MCP 文件读写。见 [ADR-053](../adr/053-eet-binary-io-integration.md)
 及[实施计划](../../plans/eet-integration/plan.md)；本地正式接入与相关验证已完成，能力保持实验性。

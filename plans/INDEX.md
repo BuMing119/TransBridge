@@ -4,12 +4,14 @@
 
 ## [内置智能助手退役](retire-smart-assistant/plan.md)（2027-01-02）
 
-迁移共享桌面动作，保留工作台 SDK 和独立模型推理。原助手计划归档。
+工作台 SDK 通过桌面业务动作执行请求，独立模型推理与 MCP 查询保留。[第四阶段](../docs/changelogs/retire-smart-assistant/2027-01-03-003-agent-picker.md)提供外部 Agent 图标选择器，保留 Codex 一键启动。下列原助手计划及实施记录均为历史资料，未验项随功能退役。见 [ADR-063](../docs/adr/063-retire-smart-assistant.md) 和[前三阶段交付记录](../docs/changelogs/retire-smart-assistant/2027-01-02-001-desktop-and-sdk.md)。
 
 ## 智能助手历史计划（2026-12-25）
 
-- [对话简化与共享模型预设](assistant-conversation-interaction/plan.md)的产品范围已确认。计划为草稿，S01～S08 已接入开发版，S09 离线场景已通过，真实模型与实机验收待完成。对应 [FR7.18](../docs/requirements.md#fr7-18)、[FR7.19](../docs/requirements.md#fr7-19) 和 [ADR-058 提议](../docs/adr/058-assistant-conversation-interaction.md)。
-- [动态委派](assistant-agent-delegation/plan.md)已在桌面开发版启用。首发已统一会话格式，移除跨工程汇总、临时分享及自定义角色。[S12 五项检查](../docs/test-reports/desktop-assistant-and-local-logs-2026-12-26.md)离线通过，待正式发布验收。
+- [对话简化与共享模型预设](assistant-conversation-interaction/plan.md)对应 [FR7.18](../docs/requirements.md#fr7-18)、[FR7.19](../docs/requirements.md#fr7-19) 和 [ADR-058](../docs/adr/058-assistant-conversation-interaction.md)。
+- [动态委派](assistant-agent-delegation/plan.md)及 [S12 五项离线检查](../docs/test-reports/desktop-assistant-and-local-logs-2026-12-26.md)。
+- [助手工具复用桌面功能](assistant-shared-business-tools/plan.md) S1 至 S5 已验收。任务控制与成果、配置与术语、文件登记、译文导入和正式写回均已对照桌面入口。[最终记录](../docs/changelogs/assistant-shared-business-tools/story-05/2026-11-22-005-final-registry-acceptance.md)列出 63 个工具及其参数。
+- [助手自动长期记忆](assistant-durable-memory/plan.md)未实施。[FR31](../docs/requirements.md#fr31-assistant-memory)及 [ADR-042](../docs/adr/042-assistant-durable-memory.md) 只作追溯。
 
 ## 近期实施与验收
 
@@ -17,7 +19,7 @@
 
 - [Nexus Mods 原版跟踪与汉化发布](nexus-mods-integration/plan.md)（草稿，已实现并离线验证 28/28）。[FR37 需求与验收](../docs/requirements/nexus-mods-integration.md) · [ADR-061 提议](../docs/adr/061-nexus-mods-integration.md) · [桌面界面改版](../docs/changelogs/nexus-mods-integration/story-01-to-27/2027-01-01-002-desktop-ui.md)。[S28 审校与发布](../docs/changelogs/nexus-mods-integration/story-28/2027-01-01-001-fomod-review.md)已通过离线验收。真实联调和发行待验。
 
-- [用 Python 控制运行中的翻译工作台](workbench-python-api/plan.md)（草稿，Windows 主工作台已接入）。[FR36 需求与验收](../docs/requirements/workbench-python-api.md) · [ADR-060 提议](../docs/adr/060-workbench-python-api.md)。覆盖独立 Python SDK、整份文件读取、视图控制、直接写入和保留手改的撤销。S13～S16 跟踪智能助手与 Codex 共用的 FOMOD 和 Nexus 操作。S17～S23 跟踪共享工作区、批量翻译、文件、词典、ParaTranz 与[业务覆盖验收](workbench-python-api/coverage.md)。S24 跟踪窗口会话与工程、翻译版本导航。S25 跟踪从 Codex 自动启动和连接 TB。干净安装环境待验收。
+- [用 Python 控制运行中的翻译工作台](workbench-python-api/plan.md)（草稿，Windows 主工作台已接入）。[FR36 需求与验收](../docs/requirements/workbench-python-api.md) · [ADR-060 提议](../docs/adr/060-workbench-python-api.md)。覆盖独立 Python SDK、整份文件读取、视图控制、直接写入和保留手改的撤销。S13～S16 跟踪 Codex 调用的 FOMOD 和 Nexus 操作。S17～S23 跟踪共享工作区、批量翻译、文件、词典、ParaTranz 与[业务覆盖验收](workbench-python-api/coverage.md)。S24 跟踪窗口会话与工程、翻译版本导航。S25 跟踪从 Codex 自动启动和连接 TB。干净安装环境待验收。
 
 - [FOMOD 增量汉化与成品审校](fomod-incremental-translation/plan.md)（草稿，S01～S11 已接入，S12 大包基准已完成，真实安装待验）。覆盖旧译继承、安装选项对齐、三方增量、集中审校与局部重试。
 
@@ -27,13 +29,7 @@
 
 - [translation-memory（词典 UX 模式重构：S14～S18）](translation-memory/plan.md#词典-ux-模式重构计划s14s18已实现)：对应已确认的[翻译词典 UX 模式重构需求](../docs/requirements/dictionary-ux-overhaul.md)，S14～S18 共 5 个 Story（5/5 已实现），覆盖套用分级阶段（路线 A）、排除有疑问入库与 SQLite Schema v4（废除旧库）、手动弹窗反馈、通用设置「术语库 / 翻译词典」拆分与主库外部导入、统一双视图只读搜索窗口及 FOMOD 对齐 Schema v4 精确匹配，见[交付记录](../docs/changelogs/translation-memory/story-14-to-18/2026-12-07-001-dictionary-ux-overhaul.md)及[主库导入与 FOMOD 词典快照修复](../docs/changelogs/translation-memory/story-14-to-18/2026-12-11-006-main-import-and-fomod-snapshot.md)。
 
-- [助手工具复用桌面功能](assistant-shared-business-tools/plan.md) S1 至 S5 已验收。任务控制与成果、配置与术语、文件登记、译文导入和正式写回均已对照桌面入口。[最终记录](../docs/changelogs/assistant-shared-business-tools/story-05/2026-11-22-005-final-registry-acceptance.md)列出 63 个工具及其参数。
-
 - [paratranz-openapi-070](paratranz-openapi-070/plan.md)：ParaTranz 0.7.0 接口、导出状态、HTTP 错误与分页。实现与复验证据见[增量记录](../docs/changelogs/paratranz-openapi-070/story-01-to-03/2026-11-16-001-openapi-070.md)。
-
-## 暂时取消的计划
-
-- [助手自动长期记忆](assistant-durable-memory/plan.md)（[FR31](../docs/requirements.md#fr31-assistant-memory)）于 2027-01-01 暂时取消。原计划的 10 个 Story 均未实施，不计入当前待办或发布验收。[ADR-042](../docs/adr/042-assistant-durable-memory.md) 保留供参考。
 
 ## 各功能实施记录
 
@@ -129,7 +125,7 @@
 |---|---|---:|---|
 | project-schema-auto-upgrade | 历史实现，旧工程自动升级已由 [FR32](../docs/requirements/project-storage-redesign.md) 取消 | 2/2 | [plan](project-schema-auto-upgrade/plan.md) · [ADR-018](../docs/adr/018-project-session-persistence-v2.md) · [ADR-024](../docs/adr/024-rebuildable-project-catalog-index.md) · [增量记录](../docs/changelogs/project-schema-auto-upgrade/story-01-to-02-implementation/2026-09-12-001-旧模式工程发现与安全自动升级.md) |
 | assistant-context-compaction | S11～S13 本地完成；S12 已在综合计划完成后台提交与 Qt 验证，S09 真实收益待验收。旧摘录导入已移除，见[首发计划 S01](assistant-conversation-interaction/plan.md#session-format) | 12/13，S09 未完整验收 | [plan](assistant-context-compaction/plan.md) · [ADR-041](../docs/adr/041-assistant-context-compaction.md) · [验证报告](../docs/test-reports/assistant-context-compaction.md) · [S11～S13 增量](../docs/changelogs/assistant-context-compaction/story-11-to-13-decision-context/2026-09-22-001-decision-context.md) |
-| assistant-request-observability | 已实现并完成现有链路收尾（2026-09-12；1336 项相关回归通过，真实模型未采集） | 3/3 | [plan](assistant-request-observability/plan.md) · [语料与回放说明](../tests/fixtures/assistant_request_routing/README.md) · [实现增量记录](../docs/changelogs/assistant-request-observability/story-01-to-03-implementation/2026-09-12-001-请求生命周期过程记录与对话验收.md) · [收尾修复记录](../docs/changelogs/assistant-request-observability/story-01-to-03-implementation/2026-09-12-002-请求上下文与确认生命周期收尾.md) |
+| assistant-request-observability | 已实现并完成现有链路收尾（2026-09-12；1336 项相关回归通过，真实模型未采集） | 3/3 | [plan](assistant-request-observability/plan.md) · 语料与回放说明（原 `tests/fixtures/assistant_request_routing/README.md`） · [实现增量记录](../docs/changelogs/assistant-request-observability/story-01-to-03-implementation/2026-09-12-001-请求生命周期过程记录与对话验收.md) · [收尾修复记录](../docs/changelogs/assistant-request-observability/story-01-to-03-implementation/2026-09-12-002-请求上下文与确认生命周期收尾.md) |
 | assistant-user-request-lifecycle | 摘要及长期存储已补齐，1,410 项相关回归通过；真实模型评估未执行（2026-09-12）。统一会话格式见[首发计划 S01](assistant-conversation-interaction/plan.md#session-format) | 原计划 8/8 | [plan](assistant-user-request-lifecycle/plan.md) · [ADR-040](../docs/adr/040-assistant-user-request-lifecycle.md) · [实现增量记录](../docs/changelogs/assistant-user-request-lifecycle/story-01-to-08-implementation/2026-09-12-001-用户请求生命周期与长上下文实现.md) · [摘要与存储补齐](../docs/changelogs/assistant-user-request-lifecycle/story-01-to-08-implementation/2026-09-12-002-请求摘要接线与长期存储补齐.md) · [设计增量记录](../docs/changelogs/assistant-user-request-lifecycle/design/2026-09-12-001-用户请求生命周期需求架构与实施规划.md) |
 | assistant-cancellation-lifecycle | 已完成（2026-09-12，799 项相关回归及 Ruff 检查通过） | 4 + QA | [plan](assistant-cancellation-lifecycle/plan.md) · [增量记录](../docs/changelogs/assistant-cancellation-lifecycle/implementation/2026-09-12-001-助手取消与生命周期快照闭环.md) |
 | ai-task-project-terminology | 已完成（2026-09-11，388 项相关回归与离屏布局验证通过） | 直接实现 | [plan](ai-task-project-terminology/plan.md) · [增量记录](../docs/changelogs/ai-task-project-terminology/implementation/2026-09-11-001-AI任务项目术语状态与查看入口.md) |

@@ -249,7 +249,7 @@ v3 Classique(1)/BDD(2)，`eet_binary_parser.py` 保留查询 facade；`eet_numbe
 
 正式接入按 [ADR-053](../adr/053-eet-binary-io-integration.md)实施：完整来源快照投影为命名空间内
 `eet-v1:{ordinal}`，保存 codec 版本与记录签名。改变译文时只同步重建译文缓存；未修改字段逐字节保留。
-GUI/助手与工程重开使用共享 application 合同；正式 MCP 没有文件读写工具。本地接入与相关回归已完成，
+GUI、工作台 SDK 与工程重开使用共享 application 合同；正式 MCP 没有文件读写工具。本地接入与相关回归已完成，
 能力保持实验性；布局、.NET IL 证据与真实语料见 [EET 实验](eet-experiment.md)。
 
 ### EET_XmlParser
@@ -381,7 +381,7 @@ class XT_XmlParser:
 
 ### SST 完整读写
 
-**范围与状态**：2026-11-08 按上游源码重写，格式层、工程来源、迁移、GUI 与助手的本地集成已完成，最终验证证据由[正式集成计划](../../plans/sst-integration/plan.md)汇总，边界见 [ADR-052](../adr/052-sst-io-integration.md)。SSU8/SSU9 读取、原格式写回及插件新建 SSU9 保持实验性，不将内部往返测试等同于全面上游兼容。正式 MCP 仍只有 foundation 能力，本轮没有开放文件解析/写回工具，其格式 read/write 能力仍为 unavailable。
+**范围与状态**：2026-11-08 按上游源码重写，格式层、工程来源、迁移和 GUI 的本地集成已完成，最终验证证据由[正式集成计划](../../plans/sst-integration/plan.md)汇总，边界见 [ADR-052](../adr/052-sst-io-integration.md)。SSU8/SSU9 读取、原格式写回及插件新建 SSU9 保持实验性，不将内部往返测试等同于全面上游兼容。正式 MCP 仍只有 foundation 能力，本轮没有开放文件解析/写回工具，其格式 read/write 能力仍为 unavailable。
 
 **权威实现**：`parser/xt/sst_codec.py` 的 `SstDocument` / `SstRecord` 是唯一二进制实现。实验脚本 `scripts/sst_lab.py` 直接调用该模块，没有平行实验 codec。
 

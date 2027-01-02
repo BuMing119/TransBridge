@@ -1,6 +1,6 @@
 # ADR-021：UI 展示层模块化、功能切片与上帝窗口拆分
 
-- **状态**：已接受并实施（2026-08-19）
+- **状态**　已接受并实施（2026-08-19）。内置助手面板部分已随 [ADR-063](063-retire-smart-assistant.md) 退役。
 - **日期**：2026-08-19
 - **对应需求**：[FR25、NFR1.5](../requirements.md)
 - **关联 ADR**：[ADR-008](008-smart-assistant-code-layering.md)、[ADR-016](016-modular-monolith-application-composition.md)、[ADR-018](018-project-session-persistence-v2.md)、[ADR-019](019-unified-task-runtime.md)、[ADR-020](020-high-performance-ui-foundation.md)

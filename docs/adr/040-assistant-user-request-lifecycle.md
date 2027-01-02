@@ -1,6 +1,7 @@
 # ADR-040：助手用户请求、执行归属与上下文投影
 
-- 状态　请求生命周期、长期归档与离线附件维护已实施。生产摘要采用 [ADR-041](041-assistant-context-compaction.md) 的分段压缩。首发会话格式已统一，真实模型语料评估未执行。
+- **状态**　已由 [ADR-063](063-retire-smart-assistant.md) 取代。下文仅记录退役前的设计与实施情况。
+- 原状态　请求生命周期、长期归档与离线附件维护已实施。生产摘要采用 [ADR-041](041-assistant-context-compaction.md) 的分段压缩。首发会话格式已统一，真实模型语料评估未执行。
 - 日期：2026-09-12
 - 需求：[FR30](../requirements.md#fr30智能助手用户请求生命周期与长会话上下文)
 - Plan：[assistant-user-request-lifecycle](../../plans/assistant-user-request-lifecycle/plan.md)、[聊天与工作分流](../../plans/assistant-conversation-routing/plan.md)（2026-09-13 演进方案草稿，用户已授权本地实施）。
@@ -188,7 +189,7 @@ PAUSE 暂停请求推进，关闭新轮次与新操作接纳，同时通知子�
 
 过程诊断保存在 `assistant_state.lifecycle_events`，与本次状态变更共享同一个原子 Session 发布。`journal.py` 从提交前后状态提取差异，`transactions.py` 承接保存，`turns.py` 处理轮次接纳与失败证据；重载冲突后重新计算序号。记录 UTC 时间、事件和会话身份、操作来源、请求关联、状态差异及消息/批次/轮次/任务引用。模型提供的局部标签采用稳定摘要，诊断不重复用户正文、工具结果或确认参数；原始提案和结果仍在原证据中。
 
-被拒绝的路由只提交拒绝事实及提案摘要，不提交候选请求变化，再向调用者返回拒绝。日志不是事件溯源命令，不驱动恢复、授权或执行。当前会话没有日志时从下一次变化开始记录，不补推旧事件。界面异步分页读取原会话记录，查看不影响调度；语料回放与显式真实模型采集另见[验收说明](../../tests/fixtures/assistant_request_routing/README.md)。
+被拒绝的路由只提交拒绝事实及提案摘要，不提交候选请求变化，再向调用者返回拒绝。日志不是事件溯源命令，不驱动恢复、授权或执行。当前会话没有日志时从下一次变化开始记录，不补推旧事件。界面异步分页读取原会话记录，查看不影响调度；语料回放与显式真实模型采集另见验收说明（原 `tests/fixtures/assistant_request_routing/README.md`）。
 
 Transcript 保存当前格式的消息事实，展示内容从中派生。后台写入新结果与用户输入通过同一最新聚合提交，禁止用陈旧整份 UI 快照覆盖请求状态。
 

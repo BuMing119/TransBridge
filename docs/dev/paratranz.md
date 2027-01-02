@@ -297,7 +297,7 @@ def _make_file_field(field_name: str, filename: str, data: bytes) -> RequestFiel
 
 ### GUI 下载
 
-GUI 单/多插件与 AI 助手 download_entries 共用应用层下载用例；GUI 使用“下载并保存”，助手传入当前或显式 source_ids。打开窗口只列出工程插件；点击后在同一后台 worker 中读取所选来源、下载、匹配并保存。
+GUI 与工作台 SDK 共用应用层下载用例。GUI 使用“下载并保存”，打开窗口只列出工程插件。点击后在同一后台 worker 中读取所选来源、下载、匹配并保存。工作台脚本先用 `paratranz.preview_download` 核对来源与冲突策略，再确认 `paratranz.download`。
 
 下载只定位插件层级：普通根文件、数字分片及插件目录下全部 JSON 文件。任务标题命名保持；下载前不运行分类器，不重建任务标题或分类路径，不以本地缺少标题排除云端文件，不建立目录索引或新增校验。对话引用的任务即使只在主文件中定义，也不影响其云端命名文件被读取。
 
@@ -313,7 +313,7 @@ GUI 单/多插件与 AI 助手 download_entries 共用应用层下载用例；GU
 
 当前工程使用已保存的来源原文并叠加最新 Variant 译文，只有显式更新来源才重读外部插件；来源成果属于工程输入，不是下载缓存。
 
-application/sync/project_download.py 管理本轮下载、匹配和清理，download_merge.py 负责正式合入，download_run.py 负责自动接续，review_view.py 与 download_view.py 提供公共结果。UI 的 batch_download_session.py 只注入任务执行器并创建窗口；助手 _project_download.py 只适配来源参数、取消及请求许可。传输由 paratranz 层实现，两个入口都调用同一用例，应用层不导入 Qt 或 GUI。
+application/sync/project_download.py 管理本轮下载、匹配和清理，download_merge.py 负责正式合入，download_run.py 负责自动接续，review_view.py 与 download_view.py 提供公共结果。UI 的 batch_download_session.py 只注入任务执行器并创建窗口。工作台动作负责适配来源参数、取消及请求许可。传输由 paratranz 层实现，两个入口都调用同一用例，应用层不导入 Qt 或 GUI。
 
 ### ArtifactWorkflow
 

@@ -498,18 +498,18 @@ class OpCard(QGroupBox):
 
 BSA 模式禁止覆盖来源依赖的原归档，避免仅包含 STRINGS 的输出替换原归档中的其他资源。目标位置存在同名散装表时要求选择其他另存目录，避免散装内容优先读取而遮住 BSA 译文。批量输出归档重名也会进入既有冲突检查；不自动合并原 BSA，不删除既有散装文件。
 
-#### AI 助手 — 写回与界面能力一致
+#### 工作台 SDK 写回
 
-`writer.write_back` 保留 admin 权限、确认及授权目录要求。默认仍处理当前活动来源，未指定路径时写回原位置；覆盖必须显式传 `overwrite=true`，并先备份。
+[`export.write_back`](../../src/transbridge/desktop_actions/export.py) 通过授权窗口发起写回。以 `output_dir` 指定副本目录。插件写回原位置需显式指定 `destination_mode="original"` 和 `overwrite=true`，覆盖前保留备份。
 
-- `output_dir` 适用于插件与四种独立翻译格式：ESP-ESM Translator XML、ESP-ESM Translator EET、xTranslator XML、xTranslator SST。原格式另存通常保留来源名；从误标为 `.xml` 的文件识别到 EET 时派生 `.eet`，插件导出 SST 时派生 `.sst`。单文件 `path` 可自定义文件名并优先于 `output_dir`；保留 `target=strings` 必须提供目录且优先使用目录的旧语义。
-- `source_keys` 是 `list_collections` 返回的 `key` 列表，只处理明确选择的来源，不切换活动集合；省略仍是当前来源。空列表、重复或未知 key 拒绝执行；多个来源不接受同一个 `path`，可指定统一 `output_dir` 或按原位置写回。
+- `output_dir` 适用于插件与四种独立翻译格式：ESP-ESM Translator XML、ESP-ESM Translator EET、xTranslator XML、xTranslator SST。原格式另存通常保留来源名；从误标为 `.xml` 的文件识别到 EET 时派生 `.eet`，插件导出 SST 时派生 `.sst`。单个非插件文件可用 `path` 指定文件名。
+- `source_keys` 使用 `project.files` 的来源键。省略时使用当前来源。空列表、重复或未知键拒绝执行。多个来源不能共用单个 `path`。
 - `target` 为 `esp/eet/xt/strings/sst`；历史 `eet` 按快照分别路由 ESP-ESM Translator XML 与 EET，`xt` 为 xTranslator XML，`sst` 为 xTranslator SST；显式选择来源时可用 `auto`，混合批量保持每个来源自己的格式。
 - `pack_bsa` 默认 `false`，继续生成散装 STRINGS；`true` 只对带本地化资源的插件打包，混合批量中的 XML 仍正常输出。沿用原归档、散装优先读取及输出重名保护。
 - 批量先固定来源、译文和译名方案，检查全部授权及逐来源预检；无效来源选择、快照或授权直接拒绝建任务。独立来源的输出冲突/已有文件等预检失败保留回执，其他可写来源继续；全部阻断时不建任务。
-- 单文件启动结果仍为 `{task_id,path}`；批量返回 `{task_id,paths,source_keys}`。等待终态后查看 `outcomes` 中的来源 key、状态和实际 `artifacts`。部分完成或取消会保留已提交文件及未执行来源的回执，不能只凭任务的成功/失败标记判断是否有文件写出。
+- 等待任务完成后检查 `outcome`、各来源的 `outcomes` 与输出 `artifacts`。部分完成或取消仍可能已有文件写出。
 
-界面和助手共用 `application/io/operation_write_batch.py` 的输出冲突及批量执行逻辑。助手文件撤销凭证按预检确定的实际目标记录插件、BSA、散装资源或 XML，整批一次捕获；撤销可恢复原文件并移除本轮新建输出，不包含未选择的来源。
+界面和工作台 SDK 共用 `application/io/operation_write_batch.py` 的输出冲突及批量执行逻辑。脚本的译文撤销不会回滚文件。
 
 #### UploadCard — ParaTranz 上传
 

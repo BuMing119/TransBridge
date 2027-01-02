@@ -1,6 +1,6 @@
 # ESP-ESM Translator 二进制 EET 实验
 
-日期：2026-11-08。状态：格式读写与数字缓存实验已验证；正式来源、工程重开、GUI/助手和原格式发布按 [ADR-053](../adr/053-eet-binary-io-integration.md) 与[集成计划](../../plans/eet-integration/plan.md)完成本地全流程实现与相关验证，能力保持实验性；上游程序尚未人工验收，正式 MCP 无文件读写工具。
+日期：2026-11-08。状态：格式读写与数字缓存实验已验证；正式来源、工程重开、GUI和原格式发布按 [ADR-053](../adr/053-eet-binary-io-integration.md) 与[集成计划](../../plans/eet-integration/plan.md)完成本地全流程实现与相关验证，能力保持实验性；上游程序尚未人工验收，正式 MCP 无文件读写工具。
 
 ## 格式命名与兼容入口
 
@@ -111,7 +111,7 @@ IDSTEXTE 读为16位，COMMENTAIRE 起点错两字节，忽略哈希、缓存和
 现在 facade 通过严格 codec 读取，`document` 保存全部字段；查询条目的 index/status/idstexte/icon
 正确映射，game_data 保存真实游戏名字符串，phrases 保持原始 PHRA payload 字节。
 因旧行为本身有误，不保留旧字段错位结果。正式接入使用 `binary.eet` adapter 和完整来源快照，
-以来源命名空间、`eet-v1:{ordinal}`、codec 版本和记录签名校验原格式写回。GUI/助手共享应用层，
+以来源命名空间、`eet-v1:{ordinal}`、codec 版本和记录签名校验原格式写回。GUI 与工作台 SDK 共享应用层，
 ESP-ESM Translator XML 与 ESP-ESM Translator EET 按内容分别路由；缺少新版身份的旧来源不得猜测写回。实施与验证状态以集成计划为准。
 
 ## 格式实验阶段验证
@@ -158,12 +158,12 @@ uv run pytest tests/parser/test_eet_number_cache.py -q
 
 - 作为已有译文或独立来源导入；内容识别为 ESP-ESM Translator EET（`binary.eet`）后保留全部物理记录，不混入独立的 ESP-ESM Translator XML parser。
 - 工程保存完整快照与记录绑定，重开及原路径不可用时的另存使用可信保存内容。
-- GUI 单个/批量和助手写回沿用原格式、统一预检、暂存、全文件回读和发布；空译文可以明确写回。
+- GUI 单个/批量和工作台 SDK 写回沿用原格式、统一预检、暂存、全文件回读和发布；空译文可以明确写回。
 - 原格式写回只改有效译文及其数字缓存；不把编辑阶段自动写成 EET STATUS，不重算原文哈希。
 - 旧身份缺少绑定时重新导入；迁移到插件要求 FormID、记录/字段和原文唯一匹配。双方已知 EditorID 时必须 casefold 相同，只有未知时才沿用前述匹配；重开后从 metadata 保留 EditorID，歧义不覆盖。
 - 当前只支持 v3 Classique/BDD；无插件→EET、无新 MCP 读写工具、不自动启动外部程序。
 
-用户入口沿用“选择已有译文”或 EET 来源导入，文件选择后按内容识别；编辑并保存工程后可通过原格式写回选择新的 `.eet` 输出位置。助手 `write_back(target="eet")` 同样按来源格式路由，不能把二进制来源传给 XML builder。出现 `EET_REIMPORT_REQUIRED` 时重新导入原 EET，再迁移已有译文；不要修改旧 key 绕过校验。具体入口状态及本轮回归以集成计划为准。
+用户入口沿用“选择已有译文”或 EET 来源导入，文件选择后按内容识别；编辑并保存工程后可通过原格式写回选择新的 `.eet` 输出位置。工作台 SDK 动作 `export.write_back` 指定 `target="eet"` 时也按来源格式路由，不能把二进制来源传给 XML builder。出现 `EET_REIMPORT_REQUIRED` 时重新导入原 EET，再迁移已有译文；不要修改旧 key 绕过校验。具体入口状态及本轮回归以集成计划为准。
 
 ## 正式集成验证
 
@@ -174,7 +174,7 @@ uv run pytest tests/parser/test_eet_number_cache.py -q
 SHA-256：`e74527a570a0b25f6f086519fe8111f8a7af082affa11158b95c097ca7a7bb17`。
 
 新增离线 ParaTranz JSON 导出→修改译文→JSON 导回→EET 写出回归通过，重复物理记录不丢失。
-工程保存重开、迁移身份、GUI/助手及统一发布均为已接入的实验性流程，不限于实验 CLI。
+工程保存重开、迁移身份、GUI 与工作台 SDK 及统一发布均为已接入的实验性流程，不限于实验 CLI。
 从 `.xml` 扩展名文件识别到二进制 EET 后，按输出目录另存会派生 `.eet`，不继承错误扩展名。
 最终联合测试计数、平台跳过与已用任务前源码复现的既有失败见[实施计划](../../plans/eet-integration/plan.md)。
 上游 ESP-ESM Translator 的 GUI 打开、另存与应用插件仍未人工验收。

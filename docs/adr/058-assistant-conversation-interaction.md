@@ -1,11 +1,12 @@
 # ADR-058 智能助手对话、任务控制与共享模型预设
 
-- **状态**　提议（2026-12-25）。产品范围已确认，2026-12-26 开发版已接入，发布验证未完成。对应 [FR7.18](../requirements.md#fr7-18)、[FR7.19](../requirements.md#fr7-19) 和[首发实施计划](../../plans/assistant-conversation-interaction/plan.md)。
+- **状态**　已由 [ADR-063](063-retire-smart-assistant.md) 取代。下文仅记录退役前的设计与实施情况。
+- 原状态　提议（2026-12-25）。产品范围已确认，2026-12-26 开发版已接入，发布验证未完成。对应 [FR7.18](../requirements.md#fr7-18)、[FR7.19](../requirements.md#fr7-19) 和[首发实施计划](../../plans/assistant-conversation-interaction/plan.md)。
 - 修订 [ADR-040](040-assistant-user-request-lifecycle.md)、[ADR-041](041-assistant-context-compaction.md) 和 [ADR-057](057-assistant-agent-delegation.md) 的首发会话、可见交互及选模边界。沿用 [ADR-043 提交与撤销](043-assistant-turn-results-and-undo.md) 和 [ADR-046 数据展示边界](046-purpose-aware-data-projection.md)。不改变 CLI、MCP、任务所有权、预算或项目格式。
 
 ## 问题与选择
 
-基线 `b37a5d19` 的 `agent_progress_view.py` 曾展示可复制的命令。开发版已改用[对话内检查进度](../../src/transbridge/ui/tools/smart_assistant/check_progress.py)。[继续调查](../../src/transbridge/application/assistant_requests/agent_resume.py)曾比对实际用户输入和运行编号，[补充材料](../../src/transbridge/application/assistant_requests/agent_messages.py)会校验消息原文与归属。旧错误路径还可能把[模型工具回执](../../src/transbridge/application/assistant_requests/control_results.py)直接拼进[系统消息](../../src/transbridge/ui/tools/smart_assistant/request_control_binding.py)。因此，交互调整需要同时覆盖输入来源、操作授权和消息展示。
+基线 `b37a5d19` 的 `agent_progress_view.py` 曾展示可复制的命令。开发版已改用对话内检查进度（原 `ui/tools/smart_assistant/check_progress.py`）。继续调查（原 `application/assistant_requests/agent_resume.py`）曾比对实际用户输入和运行编号，补充材料（原 `application/assistant_requests/agent_messages.py`）会校验消息原文与归属。旧错误路径还可能把模型工具回执（原 `application/assistant_requests/control_results.py`）直接拼进系统消息（原 `ui/tools/smart_assistant/request_control_binding.py`）。因此，交互调整需要同时覆盖输入来源、操作授权和消息展示。
 
 | 方案 | 取舍 |
 |---|---|
@@ -74,7 +75,7 @@
 
 用户选择主模型，主助手按用户要求为各项子任务选模。通用子代理负责执行，Skill 提供专项规则。首发移除自定义代理定义、模板目录、独立别名表和固定角色调度。预设仅描述模型及其可用范围，不保存角色提示、技能组合、工具白名单、工作流步骤或工程授权。
 
-现有 [LLMConfig](../../src/transbridge/config/llm.py) 持有单个服务配置，[桌面目录](../../src/transbridge/smart_assistant/agents/desktop.py)按同一服务加载别名，[AgentModels](../../src/transbridge/smart_assistant/agents/agent_models.py)可按标识解析客户端，但目录只返回名称。继续扩充别名文件会让主对话与子任务分开管理。直接把完整配置交给模型则会暴露私密连接信息。推荐复用现有设置存储和凭据服务，提供一份可管理的模型目录，通过不同的读取接口控制可见范围。
+现有 [LLMConfig](../../src/transbridge/config/llm.py) 持有单个服务配置，桌面目录（原 `smart_assistant/agents/desktop.py`）按同一服务加载别名，AgentModels（原 `smart_assistant/agents/agent_models.py`）可按标识解析客户端，但目录只返回名称。继续扩充别名文件会让主对话与子任务分开管理。直接把完整配置交给模型则会暴露私密连接信息。推荐复用现有设置存储和凭据服务，提供一份可管理的模型目录，通过不同的读取接口控制可见范围。
 
 | 使用方 | 所需信息与权限 |
 |---|---|

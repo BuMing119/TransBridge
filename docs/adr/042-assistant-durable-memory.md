@@ -1,6 +1,7 @@
 # ADR-042：项目作用域优先的助手长期记忆
 
-- **状态**　FR31 于 2027-01-01 暂时取消。本提议未实施，以下保留 2026-09-13 的设计供参考。
+- **状态**　长期记忆未实施。随 [ADR-063](063-retire-smart-assistant.md) 终止。下文仅记录退役前的设计与实施情况。
+- 原状态　FR31 于 2027-01-01 暂时取消。本提议未实施，以下保留 2026-09-13 的设计供参考。
 - 计划：[assistant-durable-memory](../../plans/assistant-durable-memory/plan.md)。
 - 需求：[FR31.1～FR31.10：智能助手自动长期记忆](../requirements.md#fr31-assistant-memory)（暂时取消）。不恢复已废除的 FR7.13.3 / FR10.5。
 - 依赖：[ADR-016](016-modular-monolith-application-composition.md)、[ADR-018](018-project-session-persistence-v2.md)、[ADR-040](040-assistant-user-request-lifecycle.md)、[ADR-041](041-assistant-context-compaction.md)。

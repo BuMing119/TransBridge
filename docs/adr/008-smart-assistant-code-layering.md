@@ -1,6 +1,7 @@
 # ADR-008: SmartAssistant 代码分层 — UI 与业务逻辑分离
 
-- **状态**。旧 memory 子包布局及 D5 已于 2026-09-13 废除。2026-12-24 多 Agent 分派决策由 [ADR-057](057-assistant-agent-delegation.md) 取代，其余分层决策保持原状态。
+- **状态**　已由 [ADR-063](063-retire-smart-assistant.md) 取代。下文仅记录退役前的设计与实施情况。
+- 原状态　旧 memory 子包布局及 D5 已于 2026-09-13 废除。2026-12-24 多 Agent 分派决策由 [ADR-057](057-assistant-agent-delegation.md) 取代，其余分层决策保持原状态。
 - **日期**: 2026-05-10
 - **决策者**: BuMing
 - **对应需求**: [FR7.12](../requirements.md)
@@ -227,7 +228,7 @@ class TranslationController:
 
 #### D4　任务配置与校对执行
 
-助手从桌面保存的配置准备翻译或润色任务。质量处理阶段由桌面任务执行器组装，助手报告查询只读取已经保存的结果。见[桌面来源执行器](../../src/transbridge/ui/tools/ai_translator/source_execution.py)及[助手翻译入口](../../src/transbridge/smart_assistant/tools/tool_translator.py)。
+助手从桌面保存的配置准备翻译或润色任务。质量处理阶段由桌面任务执行器组装，助手报告查询只读取已经保存的结果。见[桌面来源执行器](../../src/transbridge/ui/tools/ai_translator/source_execution.py)及助手翻译入口（原 `smart_assistant/tools/tool_translator.py`）。
 
 #### D5: MemoryWriterThread 外提（已废除，历史决策）
 
