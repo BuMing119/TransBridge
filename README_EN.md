@@ -4,7 +4,7 @@
 
 An all-in-one localization workbench for Bethesda game mods.
 
-TransBridge brings together plugin parsing, translation migration, editing, terminology management, and AI-assisted translation, with support for xTranslator, ESP-ESM Translator, and ParaTranz.
+TransBridge manages localization from parsing plugins and migrating translations through terminology management, batch translation, review, and writing files. It works with xTranslator, ESP-ESM Translator, and ParaTranz.
 
 [Download](https://github.com/BuMing119/TransBridge/releases) · [Report an Issue](https://github.com/BuMing119/TransBridge/issues) · [Changelog (Chinese)](docs/更新日志.md)
 
@@ -28,29 +28,35 @@ TransBridge brings together plugin parsing, translation migration, editing, term
 
 ## Upgrading from the built-in assistant
 
-The built-in chat window, its model presets and the `Ctrl+Shift+I` shortcut have been removed. To work through a conversation, click **Open in Codex** on the Windows start page or in the workbench, or select Codex under **View → External Agents**. For batch tasks, **AI Translation** still supports OpenAI-compatible services, Anthropic and Codex.
+The built-in chat window, its model presets and the `Ctrl+Shift+I` shortcut have been removed. To work through a conversation, click **Open in Codex** on the Windows start page or in the workbench, or select Codex under **View → External Agents**. Desktop **AI Translation** uses the configured API. Codex can request a translation task through the workbench SDK.
 
 Upgrading preserves local projects, saved task results, credentials, old conversations and logs. You cannot reopen old assistant sessions in this version. Pending requests stay inactive, and new sessions do not inherit permission to run or undo operations from those sessions.
 
-## Choose Codex as a model provider
+## Using Codex for workbench commands or translation
 
-1. Sign in to Codex on this computer with ChatGPT.
-2. Open **设置 → AI 服务与 API…** (Settings → AI services and API). Choose **Codex (ChatGPT)** under **Provider**. The API Key and Base URL fields disappear.
-3. Wait for the list to load, choose a **Default model**, and apply your changes. Use the usual translation, polishing, proofreading, terminology extraction, alignment, conflict review and FOMOD localization workflows.
+| Goal | Where to start | What happens |
+|---|---|---|
+| Look up entries, edit translations, or start a task from chat | **Open in Codex** | Codex operates the current window through the workbench SDK. Batch tasks keep their selected provider. |
+| Use your ChatGPT allowance for batch translation | Ask Codex to use local Codex for this task | Codex starts a workbench task. TransBridge sends each batch to the local Codex App Server. |
 
-The translation window shows the current provider and model. Use **打开统一设置** (Open settings) to change them for new tasks. Resuming a task keeps its original provider and model. Select your previous OpenAI-compatible or Anthropic provider to reuse your API configuration. Embedding services keep their existing settings.
+### Start translation from Codex
 
-Codex supplies model responses using your ChatGPT allowance. No translation API key is required. Each request sends the text, terminology and instructions needed for the current operation. TransBridge handles batching, validation, retries and review. Each client reuses App Server processes. Each request starts a fresh temporary thread without tools, desktop chat history or the previous batch. A task allows up to two concurrent calls. When a step calls for a direct answer, TransBridge requests `none` if available, then falls back to the lowest recognized effort the model supports. The `low` setting still enables reasoning.
+1. Sign in to Codex with ChatGPT on this computer and click **Open in Codex** in the workbench.
+2. Try “Use local Codex for this task. Preview all untranslated dialogue, then start a TB translation job.” The [workbench SDK](src/transbridge/resources/codex/API.md) accepts `agent="codex"` on both preview and start. Omit it to use the saved API. Opening a chat leaves the API settings unchanged.
+
+**New desktop jobs use the configured API.** Settings store only OpenAI-compatible or Anthropic services. Upgrading retires the previous default Codex model. Standalone terminology and FOMOD jobs use the API. Embedding settings are independent.
+
+Codex chooses the model and reasoning level. No translation API key is required for a Codex task. TransBridge handles batching, terminology, validation, retries and review. Each request uses a fresh temporary thread without tools, chat history or the previous batch. Each task allows up to two concurrent calls. Job history and logs remain available. New jobs do not inherit this choice.
 
 In **LLM 运行日志** (LLM run logs), select the translation or terminology call and scroll to the bottom to follow the response. Scroll up to pause. The task summary continues to show progress. If the model does not identify the final answer, the log waits for a successful response. An explicit output limit still allows a live preview. TransBridge checks the full response locally before passing it on for translation processing.
 
-TransBridge tries the CLI bundled with Codex desktop first. It tries a standalone CLI only if the bundled one is missing, fails to start or has an incompatible protocol. If model discovery fails, update Codex, check your ChatGPT sign-in and click **Refresh models**. Isolation, model, authentication and usage errors never switch the workflow to a paid API.
+TransBridge tries the CLI bundled with Codex desktop first. It tries a standalone CLI only if the bundled one is missing, fails to start or has an incompatible protocol. If startup fails, update Codex and check your ChatGPT sign-in. Isolation, model, authentication and usage errors never switch the workflow to a paid API.
 
-## Connect an external agent to the Windows workbench
+### Connect an external agent to the Windows workbench
 
 Click **Open in Codex** (在 Codex 中打开) beside **打开已有工程…** on the start page or **AI 翻译** in the workbench. You can also choose **View → External Agents** (视图 → 外部 Agent…) and click Codex. Both open a new chat for the current window. You can start without opening a project, selecting entries or configuring a model.
 
-Only Codex is available. The grey lock icons indicate that Claude Code, Antigravity, DeepSeek Harness and OpenCode are not yet supported. Selecting an agent leaves your translation provider unchanged.
+Only Codex is available. Grey icons with a lock indicate agents that are not yet supported. Selecting an agent leaves your translation provider unchanged.
 
 **After setup, start a new chat in the TransBridge 工作台 project in Codex and describe the task.** Codex finds or starts TransBridge and matches the project, translation version and file named in the chat. TransBridge handles brief loading, filtering and saving delays. If more than one target still fits, Codex asks which one you mean.
 

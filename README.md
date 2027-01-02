@@ -4,7 +4,7 @@
 
 面向 Bethesda 游戏 Mod 本地化的一站式翻译工作台。
 
-TransBridge 整合了插件解析、译文迁移、翻译编辑、术语管理与 AI 辅助翻译等功能，支持与 xTranslator、ESP-ESM Translator 和 ParaTranz 配合使用。
+TransBridge 管理从插件解析、译文迁移、术语整理到批量翻译、审校与文件写回的完整流程，支持与 xTranslator、ESP-ESM Translator 和 ParaTranz 配合使用。
 
 [下载最新版本](https://github.com/BuMing119/TransBridge/releases) · [反馈问题](https://github.com/BuMing119/TransBridge/issues) · [更新日志](docs/更新日志.md)
 
@@ -25,29 +25,35 @@ TransBridge 整合了插件解析、译文迁移、翻译编辑、术语管理�
 
 ## 从内置智能助手升级
 
-内置聊天窗口、模型预设和 `Ctrl+Shift+I` 快捷键已移除。要通过对话操作工程，请在 Windows 开始页或工作台点击 **「在 Codex 中打开」**，或在 **「视图 → 外部 Agent…」** 中选择 Codex。直接使用「AI 翻译」仍可选择 OpenAI 兼容、Anthropic 或 Codex。
+内置聊天窗口、模型预设和 `Ctrl+Shift+I` 快捷键已移除。要通过对话操作工程，请在 Windows 开始页或工作台点击 **「在 Codex 中打开」**，或在 **「视图 → 外部 Agent…」** 中选择 Codex。直接使用「AI 翻译」沿用配置的 OpenAI 兼容或 Anthropic API。
 
 升级保留本地工程、任务成果、凭据及旧对话文件和日志。旧助手会话无法在新版中打开，待处理请求不会自动执行，原会话的操作和撤销权限也不会转给新的连接。
 
-## 选择 Codex 作为模型供应商
+## 用 Codex 操作工作台或提供翻译模型
 
-1. 在本机 Codex 中使用 ChatGPT 登录。
-2. 打开「设置 → AI 服务与 API…」，在「供应商」中选择 **Codex (ChatGPT)**。API Key 和 Base URL 会自动隐藏。
-3. 等待模型列表加载，在「默认模型」中选择模型并应用设置。照常使用 AI 翻译、润色、校对、项目术语提取与对齐、冲突初判和 FOMOD 自动汉化。
+| 你想做什么 | 使用哪个入口 | 实际效果 |
+|---|---|---|
+| 在对话里查词条、改译文或发起翻译任务 | 「在 Codex 中打开」 | Codex 通过工作台 SDK 操作当前窗口。批量任务沿用所选供应商。 |
+| 用 ChatGPT 账号额度执行批量翻译 | 在 Codex 里说明“这次请用本机 Codex 翻译” | Codex 通过工作台 SDK 启动任务，TransBridge 逐批调用本机 Codex App Server。 |
 
-翻译任务窗口显示当前供应商和模型。要换模型，请点击「打开统一设置」。新任务使用应用后的设置，继续历史任务会沿用原供应商和模型。切回原来的 OpenAI 兼容或 Anthropic 供应商即可沿用 API 配置。向量检索沿用原配置。
+### 从 Codex 发起翻译
 
-Codex 只负责模型推理，无需填写翻译 API Key。每次调用会将当前任务所需的文本、术语及提示发送给模型，使用 ChatGPT 账号可用额度。TransBridge 保留原有分批、校验、重试和审阅步骤。同一客户端可复用 App Server 进程，每次请求都新建无工具临时线程，不续接用户聊天或上一批正文。单个任务最多并发两个模型请求。需要直接回答时优先关闭思考，模型不支持时使用最低已知档位。选择 `low` 仍有推理。
+1. 在本机 Codex 中使用 ChatGPT 登录，从工作台点击「在 Codex 中打开」。
+2. 例如，告诉它“这次用本机 Codex 翻译全部未译对话，先预览范围，再启动 TB 翻译任务”。[工作台 SDK](src/transbridge/resources/codex/API.md) 在预览和启动时都要传 `agent="codex"`。未指定时任务走已配置的 API。打开对话本身不会改变请求去向。
+
+**桌面新建任务使用已配置的 API。** 设置页只保存 OpenAI 兼容或 Anthropic 的服务配置。升级后原 Codex 默认模型设置失效。独立项目术语和 FOMOD 任务也使用 API。向量检索沿用自己的配置。
+
+Codex 任务无需翻译 API Key。Codex 决定模型和推理强度，TransBridge 负责分批、术语、校验、重试和审阅。每批使用独立的无工具临时线程，不继承用户聊天和上一批正文。每个任务最多并发两个模型请求。任务记录和日志照常保留，后续新建任务不会沿用这次选择。
 
 在「LLM 运行日志」中选择对应的「翻译调用」或「术语调用」，滚动到底部就能跟读回答，上翻可暂停。任务摘要保留原来的进度信息。模型没有标明回答阶段时，等到请求成功结束再显示。手动设置输出上限时仍可实时查看日志，完整回复通过本地检查后才交给翻译流程。
 
-TransBridge 优先使用 Codex 桌面版自带的 CLI。缺失、启动失败或协议不兼容时才尝试独立 CLI。无法加载模型时，请更新 Codex、确认 ChatGPT 登录后点击「刷新模型」。无法确认工具隔离、模型不可用或额度不足时，任务不会自动转用 API。
+TransBridge 优先使用 Codex 桌面版自带的 CLI。缺失、启动失败或协议不兼容时才尝试独立 CLI。启动失败时请更新 Codex 并检查本机 ChatGPT 登录。无法确认工具隔离、模型不可用或额度不足时，任务不会自动转用 API。
 
-## 在 Windows 工作台连接外部 Agent
+### 在 Windows 工作台连接外部 Agent
 
 在 Windows 开始页「打开已有工程…」旁或工作台「AI 翻译」旁，点击 **「在 Codex 中打开」**。也可以从 **「视图 → 外部 Agent…」** 点击 Codex 图标。两种入口都在当前工作台发起同样的对话，无需先打开工程、选择词条或配置模型。
 
-目前仅支持 Codex。Claude Code、Antigravity、DeepSeek Harness 和 OpenCode 的灰色锁标表示暂未支持。选择 Agent 不会改变批量翻译的模型供应商。
+目前仅支持 Codex。其余带锁的灰色图标表示暂未支持。选择 Agent 不会改变批量翻译的模型供应商。
 
 **以后可以直接在 Codex 的「TransBridge 工作台」项目中新建对话，说出需求。** Codex 会查找或启动 TransBridge，根据对话里提到的工程、翻译版本和文件定位窗口。加载、筛选、保存中的短暂等待由程序处理。只有仍有多个合理目标时，Codex 才需要问你想处理哪一个。
 
