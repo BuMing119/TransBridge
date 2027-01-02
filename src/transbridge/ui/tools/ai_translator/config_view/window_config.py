@@ -7,6 +7,8 @@ from collections.abc import Callable
 from PyQt6.QtCore import QObject, QSignalBlocker, Qt
 from PyQt6.QtWidgets import QListWidgetItem
 
+from transbridge.config.llm import workflow_config
+
 from ..config_dialogs import render_paratranz_source
 from .translator_view import AITranslatorView, AITranslatorViewCallbacks
 
@@ -32,17 +34,27 @@ class WindowConfigView:
         finally:
             del blockers
 
+    def render_service(self, cfg: object) -> None:
+        h = self._view.controls
+        fields = (h.provider_combo, h.model_edit, h.apikey_edit, h.baseurl_edit)
+        blockers = [QSignalBlocker(widget) for widget in fields]
+        if cfg.provider != "codex":
+            h.provider_combo.setCurrentIndex(0 if cfg.provider != "anthropic" else 1)
+            h.model_edit.setText(cfg.model)
+            h.apikey_edit.setText(cfg.api_key)
+            h.baseurl_edit.setText(cfg.base_url)
+        del blockers
+        self._callbacks.on_provider_changed()
+        self._view.refresh_service_summary(workflow_config(cfg, allow_incomplete=True))
+
     def _render_config(self, cfg: object) -> None:
         h = self._view.controls
-        h.provider_combo.setCurrentIndex(0 if cfg.provider != "anthropic" else 1)
+        self.render_service(cfg)
         target_index = h.target_lang_combo.findData(cfg.target_lang)
         if target_index < 0:
             h.target_lang_combo.addItem(f"{cfg.target_lang}（配置不可用）", cfg.target_lang)
             target_index = h.target_lang_combo.count() - 1
         h.target_lang_combo.setCurrentIndex(target_index)
-        h.model_edit.setText(cfg.model)
-        h.apikey_edit.setText(cfg.api_key)
-        h.baseurl_edit.setText(cfg.base_url)
         h.concurrent_spin.setValue(cfg.max_concurrent)
         h.tokens_spin.setValue(cfg.max_tokens_per_batch)
         h.output_tokens_spin.setValue(cfg.max_output_tokens)
@@ -92,21 +104,20 @@ class WindowConfigView:
                     item = QListWidgetItem(priority_map[key])
                     item.setData(Qt.ItemDataRole.UserRole, key)
                     h.priority_list.addItem(item)
-        self._callbacks.on_provider_changed()
         self._callbacks.on_embed_provider_changed()
         from ..view_state import TranslatorViewPort
 
         TranslatorViewPort(self._view).update_post_process_controls()
         render_paratranz_source(h.priority_list, self._current_project())
-        self._view.refresh_service_summary()
 
     def update_config(self, cfg: object) -> object:
         h = self._view.controls
-        cfg.provider = "anthropic" if h.provider_combo.currentIndex() == 1 else "openai_compatible"
+        if cfg.provider != "codex":
+            cfg.provider = "anthropic" if h.provider_combo.currentIndex() == 1 else "openai_compatible"
+            cfg.model = h.model_edit.text().strip()
+            cfg.api_key = h.apikey_edit.text().strip()
+            cfg.base_url = h.baseurl_edit.text().strip()
         cfg.target_lang = str(h.target_lang_combo.currentData() or "")
-        cfg.model = h.model_edit.text().strip()
-        cfg.api_key = h.apikey_edit.text().strip()
-        cfg.base_url = h.baseurl_edit.text().strip()
         cfg.max_concurrent = h.concurrent_spin.value()
         cfg.max_tokens_per_batch = h.tokens_spin.value()
         cfg.max_output_tokens = h.output_tokens_spin.value()

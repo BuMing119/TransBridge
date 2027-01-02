@@ -8,7 +8,6 @@
 
 from __future__ import annotations
 
-import copy
 from dataclasses import replace
 import hashlib
 import json
@@ -31,6 +30,7 @@ from transbridge.application.fomod.runtime import release_workspace
 from transbridge.application.io.stage_policy import DEFAULT_STAGE_POLICY, Stage
 from transbridge.application.tasks import TaskCancelled
 from transbridge.application.translation.entry_alias import ai_entry_key
+from transbridge.fomod.ai_workflow import config_for_locale, freeze_workflow, installer_client
 from transbridge.fomod.pipeline_result import PipelineResult, from_stage_report
 from transbridge.fomod.stages import (
     PluginTranslationSummary,
@@ -69,7 +69,8 @@ class FomodPipeline:
         source_locale: str | None = None,
     ):
         self._rules = rules
-        self._llm_config = llm_config
+        # Desktop, compatibility workers and assistant jobs share this boundary.
+        self._llm_config = freeze_workflow(llm_config)
         self._tm_manager = tm_manager
         self._stage_event_sink = stage_event_sink
         self._dictionary_base_dir = Path(dictionary_base_dir) if dictionary_base_dir is not None else None
@@ -299,7 +300,7 @@ class FomodPipeline:
             return 0
         from transbridge.ai_translator.translator import AutoTranslator, TranslatorConfig
 
-        llm_config = _llm_config_for_locale(self._llm_config, target_locale)
+        llm_config = config_for_locale(self._llm_config, target_locale)
         cfg = TranslatorConfig(llm_config=llm_config, esp_path=str(esp_path))
         translator = AutoTranslator(cfg)
         tr = translator.translate(
@@ -331,16 +332,11 @@ class FomodPipeline:
         context=None,
     ) -> XmlTranslationSummary:
         llm = None
+        structured_output = False
         if ai_enabled and self._llm_config is not None:
-            from transbridge.infra.llm_client import create_llm_client
-            from transbridge.infra.llm_reasoning import ReasoningIntent, with_reasoning_intent
-
-            llm_config = _llm_config_for_locale(self._llm_config, target_lang)
-            llm = with_reasoning_intent(
-                create_llm_client(llm_config),
-                llm_config,
-                ReasoningIntent.PREFER_DIRECT,
-            )
+            config = config_for_locale(self._llm_config, target_lang)
+            llm = installer_client(config, _CancellationEventView(cancellation))
+            structured_output = getattr(config, "provider", None) == "codex"
         if context is not None:
             from transbridge.fomod.xml_candidates import prepare_xml
 
@@ -356,6 +352,8 @@ class FomodPipeline:
                     llm=llm,
                     target_locale=target_lang,
                     cancellation=cancellation,
+                    structured_output=structured_output,
+                    max_output_tokens=getattr(self._llm_config, "max_output_tokens", 0),
                 )
             )
         reports = []
@@ -481,14 +479,6 @@ def _config_hash(config, target_locale: str) -> str:
             payload[name] = value
     canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
-def _llm_config_for_locale(config, target_locale: str | None):
-    if target_locale is None or getattr(config, "target_lang", None) == target_locale:
-        return config
-    cloned = copy.copy(config)
-    cloned.target_lang = target_locale
-    return cloned
 
 
 def _cancelled(signal: object | None) -> bool:

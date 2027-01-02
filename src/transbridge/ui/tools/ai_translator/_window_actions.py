@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QSignalBlocker
 from PyQt6.QtWidgets import QMessageBox
 
 from transbridge.ui.foundation.components import ComponentStyle, SemanticState
@@ -45,33 +44,6 @@ def require_ready(
     QMessageBox.warning(window, "AI 运行条件未满足", result.blocking_reason or "请检查运行配置。")
     window.update_quick_run()
     return False
-
-
-def open_settings_from_window(window: object) -> None:
-    """Open global AI settings and refresh service-only fields on return."""
-
-    callback = window._settings_requested
-    if callback is None:
-        return
-    callback()
-
-    from transbridge.config.llm import LLMConfig
-
-    config = LLMConfig.load_from_file()
-    window._config_presenter.refresh_service(config)
-    controls = window._view.controls
-    widgets = (controls.provider_combo, controls.model_edit, controls.apikey_edit, controls.baseurl_edit)
-    blockers = [QSignalBlocker(widget) for widget in widgets]
-    controls.provider_combo.setCurrentIndex(0 if config.provider != "anthropic" else 1)
-    controls.model_edit.setText(config.model)
-    controls.apikey_edit.setText(config.api_key)
-    controls.baseurl_edit.setText(config.base_url)
-    del blockers
-    window.on_provider_changed()
-    refresh_summary = getattr(window._view, "refresh_service_summary", None)
-    if callable(refresh_summary):
-        refresh_summary()
-    window.update_quick_run()
 
 
 def update_window_quick_run(window: object, *, config=None, tasks=None, missing_originals=None) -> None:
@@ -170,7 +142,6 @@ def apply_window_theme(window: object, binding: AiThemeBinding) -> None:
 
 __all__ = [
     "apply_window_theme",
-    "open_settings_from_window",
     "preflight_candidates",
     "require_ready",
     "update_window_quick_run",

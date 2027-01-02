@@ -12,7 +12,7 @@ AutoTranslator.translate() 驱动整个翻译流程：
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
 import secrets
 import threading
@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 
 from transbridge.application.io.identity import EntryKey
 from transbridge.application.translation.entry_alias import ai_entry_key
+from transbridge.config.llm import translation_concurrency
 from transbridge.infra.llm_request_config import resolve_output_tokens
 
 from ..activity import ActivityKind, ActivityMessage
@@ -111,6 +112,7 @@ class AutoTranslator:
         from transbridge.infra.llm_reasoning import ReasoningIntent, with_reasoning_intent
 
         raw_delegate = llm_client or create_llm_client(config.llm_config)
+        self._release_idle = getattr(raw_delegate, "release_idle", None) if llm_client is None else None
         delegate = with_reasoning_intent(raw_delegate, config.llm_config, ReasoningIntent.PREFER_DIRECT)
         self._raw_llm = delegate
         self._raw_term_llm = (
@@ -120,7 +122,7 @@ class AutoTranslator:
         )
         self._llm_client_wrapper = llm_client_wrapper
         self._term_llm_client_wrapper = term_llm_client_wrapper
-        self._request_budget = request_budget or AiRequestBudget(getattr(config.llm_config, "max_concurrent", 1))
+        self._request_budget = request_budget or AiRequestBudget(translation_concurrency(config.llm_config))
         self._builder = PromptBuilder(
             game_profile=config.llm_config.game_profile,
             target_lang=config.llm_config.target_lang,
@@ -196,7 +198,9 @@ class AutoTranslator:
         stage_progress_callback(stage, current, total, message) — 术语准备、后处理与结果收尾阶段进度
         pause_event: set=运行中，clear=暂停中（wait() 会阻塞直到 set）
         """
-        with closing(self._term_mgr):
+        with closing(self._term_mgr), ExitStack() as run:
+            if callable(self._release_idle):
+                run.callback(self._release_idle)
             return self._translate(
                 collection,
                 target_entry_ids,
@@ -256,7 +260,7 @@ class AutoTranslator:
 
         run_id = self._run_id_factory()
 
-        max_workers = self._cfg.llm_config.max_concurrent
+        max_workers = translation_concurrency(self._cfg.llm_config)
 
         # Request concurrency controls admission only; it never changes batch boundaries.
         plan = self._planner.plan(candidates)

@@ -247,6 +247,14 @@ class WorkbenchWidget(QWidget):
         self._pending_ai_recovery = (record, restart)
         self.intent_requested.emit(IntentId.TRANSLATION_AI.value)
 
+    def refresh_ai_drafts(self, config) -> None:
+        """A project may have several unstarted task windows open at once."""
+        from transbridge.ui.tools.ai_translator.ai_translator_window import AITranslatorWindow
+
+        for window in self.findChildren(AITranslatorWindow, options=Qt.FindChildOption.FindDirectChildrenOnly):
+            if window.isVisible():
+                window.refresh_service(config)
+
     def open_tool(
         self, tool_id: str, *, task_runtime=None, settings_requested=None, source_keys=None, scope_preset=None
     ):

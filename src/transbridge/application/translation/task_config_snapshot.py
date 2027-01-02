@@ -22,6 +22,7 @@ _OMITTED = frozenset({
     "max_concurrent",
     "llm_max_retries",
     "config_revision",
+    "workflow_codex_model",
 })
 
 
@@ -68,6 +69,7 @@ def _excluded(name):
             "cookie",
             "headers",
             "config_revision",
+            "workflow_codex_model",
         }
         or any(word in name for word in ("credential", "password", "secret", "api_key", "apikey"))
     )

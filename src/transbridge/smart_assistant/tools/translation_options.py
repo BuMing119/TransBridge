@@ -3,7 +3,7 @@
 
 from transbridge.application.translation.ai_execution_profile import apply_profile_settings
 from transbridge.config.ai_workflow_profiles import AiWorkflowProfileRepository
-from transbridge.config.llm import LLMConfig
+from transbridge.config.llm import LLMConfig, workflow_config
 
 POLISH_LEVELS = {"light": "light", "medium": "moderate", "heavy": "aggressive"}
 
@@ -43,4 +43,4 @@ def translation_config(mode, args):
             config.pp_strategy = args["strategy"]
         if "intensity" in args:
             config.pp_polish_level = POLISH_LEVELS[args["intensity"]]
-    return config
+    return workflow_config(config)

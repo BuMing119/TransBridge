@@ -36,7 +36,6 @@ from ._theme_support import AiThemeBinding
 from ._window_actions import (
     apply_window_theme,
     missing_original_source_keys,
-    open_settings_from_window,
     selected_source_keys,
     update_window_quick_run,
 )
@@ -71,9 +70,8 @@ class AITranslatorWindow(QWidget):
         self._step2 = step2
         self._task_runtime = task_runtime
         self.theme_view = theme_view
-        self._settings_requested = settings_requested
+        self.on_open_settings = settings_requested or (lambda: None)
         self._terminology_workbench_requested = terminology_workbench_requested
-        self.on_open_settings = lambda: open_settings_from_window(self)
         self._scope_port = Step2ScopeAdapter(step2)
         self._task_scope = TaskScope(ctx, self._scope_port, entry_category)
         self._scope_presenter = ScopePresenter(
@@ -102,6 +100,7 @@ class AITranslatorWindow(QWidget):
         )
         self._task_refresh_timer = QTimer(self)
         self._source_tags_dirty = False
+        self._pending_service = None
         self._task_refresh_timer.setSingleShot(True)
         self._task_refresh_timer.timeout.connect(self.update_estimate)
         from transbridge.ui.paratranz.target_context import bound_paratranz_project
@@ -219,6 +218,14 @@ class AITranslatorWindow(QWidget):
     def on_provider_changed(self):
         self._view_port.update_provider_controls()
 
+    def refresh_service(self, config) -> None:
+        if self.run_controller.pending_launch is not None or self.run_controller.is_running:
+            # A failed or cancelled launch will refresh this draft before it can start again.
+            self._pending_service = config.copy_for_execution()
+            return
+        if self._config_presenter.refresh_service(config):
+            self.request_task_refresh()
+
     def on_mode_changed(self):
         if self._view_port.selected_mode == "custom":
             self._custom_profiles.activate_selected()
@@ -329,6 +336,9 @@ class AITranslatorWindow(QWidget):
             self._task_refresh_timer.stop()
             controls.preflight_label.set_full_text("正在准备 AI 任务…")
             return
+        if self._pending_service is not None and not self.run_controller.is_running:
+            self._config_presenter.refresh_service(self._pending_service)
+            self._pending_service = None
         recovery = getattr(self, "_recovery_selection", None)
         controls.start_btn.setText(
             ("重新开始" if recovery[1] else "继续任务")
@@ -384,9 +394,6 @@ class AITranslatorWindow(QWidget):
     def _on_mixed_start(self):
         self.on_start()
 
-    def _on_polish_start(self):
-        self.on_start()
-
     def _task_sources(self, *, config=None, all_sources=False, missing_originals=None):
         config = config or self._config_presenter.build()
         if getattr(self, "_recovery_selection", None) is not None:
@@ -421,7 +428,7 @@ class AITranslatorWindow(QWidget):
             profile = CustomWorkflowProfile.from_config(
                 name.strip(),
                 self._view_port.mode,
-                self._config_presenter.build(),
+                self._config_presenter.profile_config(),
             )
             AiWorkflowProfileRepository().upsert(profile, select=True)
         except Exception as exc:

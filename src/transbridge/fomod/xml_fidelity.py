@@ -215,6 +215,7 @@ def build_candidates(
         except TaskCancelled:
             raise
         except Exception as exc:
+            raise_if_cancelled(cancellation)
             raise FomodXmlError(
                 "FOMOD_XML_TRANSLATION_FAILED",
                 f"{type(exc).__name__}: XML translation provider failed",

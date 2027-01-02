@@ -21,7 +21,7 @@ class CustomProfileConfigPort(Protocol):
     @property
     def active_custom_profile(self) -> CustomWorkflowProfile | None: ...
 
-    def build(self) -> object: ...
+    def profile_config(self) -> object: ...
 
     def save(self) -> object: ...
 
@@ -106,7 +106,7 @@ class CustomProfilePresenter:
         profile = CustomWorkflowProfile.from_config(
             name,
             base_mode,
-            self._config.build(),
+            self._config.profile_config(),
             description=description,
         )
         self._document = self._repository.upsert(profile, select=True)
@@ -139,7 +139,7 @@ class CustomProfilePresenter:
         updated = CustomWorkflowProfile.from_config(
             profile.name,
             base_mode,
-            self._config.build(),
+            self._config.profile_config(),
             description=profile.description,
             profile_id=profile.id,
         )

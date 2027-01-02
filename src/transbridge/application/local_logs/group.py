@@ -18,7 +18,7 @@ from transbridge.application.security.diagnostic_logging import diagnostic_crede
 from transbridge.filesystem_paths import extended_path
 
 from . import runtime
-from .events import Materials, encode, safe_text, snapshot
+from .events import Materials, encode, safe_text, snapshot, split_live_text
 from .paths import create_directory
 from .protection import group_lock
 
@@ -68,6 +68,10 @@ class LogGroup:
     def protect_text(self, text: str) -> str:
         with diagnostic_credentials(*self._credentials):
             return safe_text(text)
+
+    def split_live_text(self, text: str) -> tuple[str, str]:
+        with diagnostic_credentials(*self._credentials):
+            return split_live_text(text)
 
     def _deleted(self) -> bool:
         if self._identity["category"] != "assistant":

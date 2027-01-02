@@ -21,6 +21,7 @@ from transbridge.application.translation.task_scope import SourceTask
 from transbridge.config.llm import LLMConfig
 from transbridge.converter.translation_entry import STAGE_QUESTIONABLE, STAGE_TRANSLATED, TranslationEntry
 from transbridge.converter.translation_entry_collection import TranslationEntryCollection
+from transbridge.infra.llm_reasoning import ReasoningIntent
 from transbridge.paratranz.config_manager import ParatranzConfig
 from transbridge.ui.tools.ai_translator import source_reference_review
 from transbridge.ui.tools.ai_translator.source_execution import SourceOutcome
@@ -117,7 +118,8 @@ def test_unchanged_translation_pending_review_commits_stage_and_exports_mark(tmp
     assert row[5] == "待复核" and row[9] == "是"
 
 
-def test_supplemental_review_reports_each_completed_batch_before_draft_commit(tmp_path, monkeypatch):
+@pytest.mark.parametrize("provider", ["openai_compatible", "codex"])
+def test_supplemental_review_reports_each_completed_batch_before_draft_commit(tmp_path, monkeypatch, provider):
     entries = tuple(
         TranslationEntry(
             str(index),
@@ -133,9 +135,13 @@ def test_supplemental_review_reports_each_completed_batch_before_draft_commit(tm
     task = SourceTask(
         "plugin", "Plugin", str(tmp_path / "Plugin.esp"), TranslationEntryCollection(entries), entries, ()
     )
-    progress = []
+    progress, intents = [], []
 
     class Provider:
+        def with_reasoning_intent(self, intent):
+            intents.append(intent)
+            return self
+
         def chat(self, messages, max_tokens=0):
             items = json.loads(messages[-1]["content"])["entries"]
             return json.dumps(
@@ -163,7 +169,7 @@ def test_supplemental_review_reports_each_completed_batch_before_draft_commit(tm
     executor = SimpleNamespace(
         attempt_id=None,
         request=SimpleNamespace(run_id="batch-progress", request_budget=AiRequestBudget(2)),
-        config=LLMConfig(model="fake", max_concurrent=2),
+        config=LLMConfig(provider=provider, model="fake", max_concurrent=2),
         stop=threading.Event(),
         pause=pause,
         log=lambda *_: None,
@@ -180,6 +186,7 @@ def test_supplemental_review_reports_each_completed_batch_before_draft_commit(tm
     assert counts[-1] == len(entries)
     assert progress[-1][1:4] == ("term_closure_finalize", 8, 8)
     assert len(results) == len(entries)
+    assert intents == ([ReasoningIntent.PREFER_DIRECT] if provider == "codex" else [])
     assert all(item.status == "succeeded" and item.text == "卫兵" for item in results.values())
 
 

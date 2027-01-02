@@ -17,11 +17,13 @@ from transbridge.application.translation.ai_execution_profile import (
     store_profile_settings,
 )
 from transbridge.application.translation.custom_workflow_profile import CustomWorkflowProfile
-from transbridge.paratranz.config_manager import LLMConfig
+from transbridge.config.llm import LLMConfig, apply_codex_translation, workflow_config
 
 
 class ConfigViewPort(Protocol):
     def render_config(self, config: LLMConfig) -> None: ...
+
+    def render_service(self, config: LLMConfig) -> None: ...
 
     def update_config(self, config: LLMConfig) -> LLMConfig: ...
 
@@ -41,6 +43,7 @@ class ConfigPresenter:
         self._view = view
         self._task_draft = task_draft
         self._draft_config: LLMConfig | None = None
+        self._continuing = False
         self._active_preset: AiWorkflowPreset = "translate"
         self._profiles: dict[str, dict[str, object]] = {}
         self._custom_mode = False
@@ -66,6 +69,15 @@ class ConfigPresenter:
         return config
 
     def build(self) -> LLMConfig:
+        # A saved custom workflow carries its own flattened settings. Recapturing
+        # the base preset here would replace them and change the recovery digest.
+        if self._continuing:
+            return self._load_base()
+        profile = self.profile_config()
+        return workflow_config(profile, allow_incomplete=True) if self._task_draft else profile
+
+    def profile_config(self) -> LLMConfig:
+        """Capture the configured limits before applying a service-specific cap."""
         if self._active_custom_profile is not None:
             config, _profile = self._capture_active_custom()
             return config
@@ -79,13 +91,24 @@ class ConfigPresenter:
 
         if not self._task_draft:
             raise ValueError("任务恢复只能更新临时任务配置。")
-        config = restore_execution_snapshot(self.build(), snapshot)
+        # A current Codex preference must not strip the credentials needed to
+        # resume a previous API task. The snapshot owns the service choice.
+        config = restore_execution_snapshot(self._load_base(), snapshot)
+        config.workflow_codex_model = ""
+        if config.provider == "codex":
+            profile = AiExecutionProfile.from_config(mode, config)
+            local_checks = mode in {"polish", "mixed"} and profile.has_proofread_work and not profile.requires_llm
+            valid_model = isinstance(config.model, str) and config.model.isprintable() and bool(config.model.strip())
+            if not valid_model and not (local_checks and config.model == ""):
+                raise ValueError("Codex 任务的模型无效，请重新开始。")
+            apply_codex_translation(config, config.model)
         self._exit_custom()
         self._custom_mode = mode == "custom"
         if not self._custom_mode:
             self._active_preset = mode
         self._profiles = deepcopy(config.workflow_profiles)
         self._draft_config = config.copy_for_execution()
+        self._continuing = True
         self._view.render_config(config)
         return config
 
@@ -193,11 +216,17 @@ class ConfigPresenter:
     def _load_base(self) -> LLMConfig:
         return self._draft_config.copy_for_execution() if self._draft_config is not None else LLMConfig.load_from_file()
 
-    def refresh_service(self, config: LLMConfig) -> None:
-        """Explicit global settings changes survive subsequent task-mode switches."""
-        if self._draft_config is not None:
-            for field in ("provider", "model", "api_key", "base_url"):
-                setattr(self._draft_config, field, deepcopy(getattr(config, field)))
+    def refresh_service(self, config: LLMConfig) -> bool:
+        """Only update the provider fields, preserving edits to the current task."""
+        if self._continuing or self._draft_config is None:
+            return False
+        fields = ("provider", "model", "api_key", "base_url", "workflow_codex_model")
+        if all(getattr(self._draft_config, field) == getattr(config, field) for field in fields):
+            return False
+        for field in fields:
+            setattr(self._draft_config, field, getattr(config, field))
+        self._view.render_service(self._draft_config)
+        return True
 
     def _save_global_fields_from_custom(self, execution: LLMConfig) -> None:
         global_config = LLMConfig.load_from_file()
@@ -271,7 +300,7 @@ class ConfigPresenter:
 
 def check_llm_connection(config: LLMConfig) -> ConnectionTestResult:
     """Check a detached config snapshot without retaining any Qt-backed presenter."""
-    if not (config.api_key or "").strip():
+    if getattr(config, "provider", None) != "codex" and not (config.api_key or "").strip():
         return ConnectionTestResult("warning", "测试 LLM 连接", "请先填写 LLM API Key。")
     if not (config.model or "").strip():
         return ConnectionTestResult("warning", "测试 LLM 连接", "请先填写 LLM 模型名。")

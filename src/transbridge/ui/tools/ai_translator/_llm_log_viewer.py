@@ -49,6 +49,11 @@ class _LLMLogViewer(QWidget):
         self._refresh_timer = QTimer(self)
         self._refresh_timer.setInterval(1000)
         self._refresh_timer.timeout.connect(self._refresh_index)
+        # Match the writer's flush interval only for the selected, unfinished
+        # response. Directory scans and completed logs stay on the normal timer.
+        self._answer_timer = QTimer(self)
+        self._answer_timer.setInterval(100)
+        self._answer_timer.timeout.connect(self._follow_answer)
 
     def _init_ui(self) -> None:
         layout = QVBoxLayout(self)
@@ -111,6 +116,11 @@ class _LLMLogViewer(QWidget):
         if not self._reader.busy:
             self._request_read(scan=True)
 
+    def _follow_answer(self) -> None:
+        scrollbar = self._text_edit.verticalScrollBar()
+        if not self._reader.busy and scrollbar.value() >= scrollbar.maximum() - 1:
+            self._request_read()
+
     def _request_read(self, *, scan=False, force=False):
         if self._suspended:
             return
@@ -133,6 +143,7 @@ class _LLMLogViewer(QWidget):
         if self._suspended:
             return
         if snapshot.empty:
+            self._answer_timer.stop()
             self._show_empty_state(snapshot.message)
             return
         files = snapshot.files
@@ -170,6 +181,12 @@ class _LLMLogViewer(QWidget):
             return
         self._active_path, self._active_stamp = snapshot.path, snapshot.stamp
         self._refresh_status.setText("自动刷新")
+        if self._refresh_timer.isActive() and snapshot.content.rfind("[RESPONSE FROM LLM]") > snapshot.content.rfind(
+            "[END CALL]"
+        ):
+            self._answer_timer.start()
+        else:
+            self._answer_timer.stop()
         self._text_edit.setPlainText(snapshot.content)
         scrollbar.setValue(scrollbar.maximum() if following or not same_path else previous_scroll)
 
@@ -178,6 +195,7 @@ class _LLMLogViewer(QWidget):
         self._show_read_failure("无法读取日志，请检查文件和访问权限。")
 
     def _show_read_failure(self, message):
+        self._answer_timer.stop()
         self._active_stamp = None
         if self._active_path != self._log_selector.currentData():
             self._text_edit.clear()
@@ -187,6 +205,7 @@ class _LLMLogViewer(QWidget):
         self._refresh_status.setText(message)
 
     def _on_selection_changed(self, _index: int) -> None:
+        self._answer_timer.stop()
         self._load_selected(force=True)
 
     def _load_selected(self, *, force: bool = False) -> None:
@@ -228,11 +247,11 @@ class _LLMLogViewer(QWidget):
             return labels.get(phase, phase)
         if stem == "term_llm":
             return "术语抽取对话"
-        if stem.startswith("term_llm_"):
-            number = stem.removeprefix("term_llm_").lstrip("0") or "1"
+        if stem.startswith(("term_call_", "term_llm_")):
+            number = stem.split("_", 2)[2].lstrip("0") or "1"
             return f"术语调用 {number}"
-        if stem.startswith("translation_call_"):
-            number = stem.removeprefix("translation_call_").lstrip("0") or "1"
+        if stem.startswith(("translate_call_", "translation_call_")):
+            number = stem.split("_", 2)[2].lstrip("0") or "1"
             return f"翻译调用 {number}"
         if stem.startswith("proofread_call_"):
             number = stem.removeprefix("proofread_call_").lstrip("0") or "1"
@@ -246,6 +265,10 @@ class _LLMLogViewer(QWidget):
 
     def stop_auto_refresh(self) -> None:
         self._refresh_timer.stop()
+        if self._answer_timer.isActive():
+            # Recheck the open response on show even if the file did not change while hidden.
+            self._active_stamp = None
+        self._answer_timer.stop()
 
     def showEvent(self, event) -> None:  # noqa: N802 - Qt compatibility
         was_suspended = self._suspended

@@ -180,6 +180,7 @@ def test_partial_llm_draft_routes_to_retry_instead_of_publication():
         ("TimeoutError", "网络连接"),
         ("APIConnectionError", "AI 服务地址"),
         ("AuthenticationError", "API 密钥"),
+        ("CodexError", "ChatGPT 登录"),
         ("PermissionDeniedError", "模型访问权限"),
         ("RateLimitError", "降低 AI 请求并发"),
         ("StructuredOutputError", "结构化输出"),

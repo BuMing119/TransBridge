@@ -105,6 +105,10 @@ def with_reasoning_intent(
 ) -> object:
     if intent is ReasoningIntent.INHERIT:
         return delegate
+    # A provider with a live model catalog resolves the intent inside the
+    # authenticated request, without probing or persisting HTTP capabilities.
+    if callable(getattr(type(delegate), "with_reasoning_intent", None)):
+        return delegate.with_reasoning_intent(intent)
     return ReasoningScopedLLMClient(
         delegate,
         ReasoningCapabilityKey.from_config(config),

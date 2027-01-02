@@ -51,14 +51,26 @@ JUDGMENT_SCHEMA = LlmOutputSchema(
 
 
 class TerminologyConflictJudge:
-    def __init__(self, client, *, max_input_tokens, max_output_tokens, token_counter, progress=None):
+    def __init__(
+        self,
+        client,
+        *,
+        max_input_tokens,
+        max_output_tokens,
+        token_counter,
+        progress=None,
+        max_concurrent=CONFLICT_MAX_CONCURRENT,
+    ):
         if isinstance(max_input_tokens, bool) or not isinstance(max_input_tokens, int) or max_input_tokens < 1:
             raise ValueError("conflict judgment input token budget must be positive")
+        if type(max_concurrent) is not int or not 1 <= max_concurrent <= CONFLICT_MAX_CONCURRENT:
+            raise ValueError(f"conflict judgment concurrency must be between 1 and {CONFLICT_MAX_CONCURRENT}")
         self._client = client
         self._max_input_tokens = max_input_tokens
         self._max_output_tokens = max_output_tokens
         self._counter = token_counter
         self._progress = progress
+        self._max_concurrent = max_concurrent
 
     def judge(self, conflicts, evidence, *, cancellation=None):
         check_judgment_cancelled(cancellation)
@@ -68,13 +80,13 @@ class TerminologyConflictJudge:
         by_id = {item.evidence_id: item for item in evidence}
         results = {}
         remaining = iter(enumerate(conflicts))
-        pool = BatchExecutor(CONFLICT_MAX_CONCURRENT)
+        pool = BatchExecutor(self._max_concurrent)
         pending = {}
         try:
 
             def fill():
                 check_judgment_cancelled(cancellation)
-                while len(pending) < CONFLICT_MAX_CONCURRENT:
+                while len(pending) < self._max_concurrent:
                     item = next(remaining, None)
                     if item is None:
                         break

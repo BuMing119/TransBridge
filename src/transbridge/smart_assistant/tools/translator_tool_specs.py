@@ -142,7 +142,8 @@ def translator_tool_specs() -> list[dict]:
                 "optional entry_ids; omit to use the saved scope. Without a saved scope, translate uses stage 0, "
                 "polish uses stages 1/2/3/5, and mixed applies the configured action rules to all eligible stages. "
                 "③Returns {task_id, mode}. "
-                "④Rules: configure the API key and inspect get_translation_config first; "
+                "④Rules: inspect get_translation_config first. Codex uses ChatGPT login. "
+                "Other providers require an API key. "
                 "parallel tasks are allowed."
             ),
             "permission": "write",
@@ -218,8 +219,8 @@ def translator_tool_specs() -> list[dict]:
             "name": "get_translation_config",
             "display_name": "翻译配置",
             "description": (
-                "①Return a read-only unified LLM configuration snapshot. ②No arguments. "
-                "③Returns non-secret fields such as provider/base_url_host/model/config_revision. "
+                "①Return the effective translation workflow configuration. ②No arguments. "
+                "③Returns provider, model, api_key_required, base_url_host and config_revision. "
                 "④Rule: never returns plaintext credentials."
             ),
             "permission": "read",
@@ -229,7 +230,8 @@ def translator_tool_specs() -> list[dict]:
             "name": "set_translation_config",
             "display_name": "设置翻译配置",
             "description": (
-                "①Update the unified LLM configuration. ②provider/base_url/model must be supplied together; "
+                "①Update API settings and shared preferences. If Codex is selected, it stays active. "
+                "②Supply provider/base_url/model together. "
                 "temperature/max_tokens/target_lang are optional. "
                 "③Returns changed_fields/config_revision."
             ),

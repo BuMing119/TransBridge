@@ -84,7 +84,8 @@ def preflight_ai_run(
     has_translation = mode in {"translate", "batch"} or (mode == "mixed" and mixed_has_translation is not False)
     has_polish = mode in {"polish", "mixed"}
     needs_llm = has_translation or (has_polish and profile.requires_llm)
-    if needs_llm and not str(getattr(config, "api_key", "")).strip():
+    codex = getattr(config, "provider", None) == "codex"
+    if needs_llm and not codex and not str(getattr(config, "api_key", "")).strip():
         issues.append(
             AiPreflightIssue(
                 AiPreflightCode.MISSING_API_KEY,
@@ -96,7 +97,7 @@ def preflight_ai_run(
         issues.append(
             AiPreflightIssue(
                 AiPreflightCode.MISSING_MODEL,
-                "尚未配置模型",
+                "请在统一设置中选择可用的 Codex 模型" if codex else "尚未配置模型",
                 "settings.services",
             )
         )

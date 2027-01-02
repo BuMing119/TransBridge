@@ -74,6 +74,29 @@ def test_timer_discovers_new_files_and_updates_current_selection(viewer, tmp_pat
     assert viewer._text_edit.toPlainText() == "first\nnew response"
 
 
+def test_selected_live_answer_updates_without_a_directory_scan(viewer, tmp_path):
+    viewer._refresh_timer.setInterval(60_000)
+    current = tmp_path / "translate_call_001.log"
+    current.write_text("[CALL 001]\n[RESPONSE FROM LLM]\n第一段", encoding="utf-8")
+    viewer._scan_and_refresh()
+    wait_for(lambda: viewer._text_edit.toPlainText().endswith("第一段"))
+    assert viewer._log_selector.currentText().startswith("翻译调用 1")
+    assert viewer._tab_label("term_call_002.log") == "术语调用 2"
+    viewer.hide()
+    assert not viewer._answer_timer.isActive()
+    viewer.show()
+    wait_for(viewer._answer_timer.isActive)
+    (tmp_path / "term_call_001.log").write_text("another call", encoding="utf-8")
+    with current.open("a", encoding="utf-8") as handle:
+        handle.write("第二段")
+        handle.flush()
+        wait_for(lambda: viewer._text_edit.toPlainText().endswith("第一段第二段"))
+        assert viewer._log_selector.count() == 1
+        handle.write("\n[END CALL]\n")
+    wait_for(lambda: "[END CALL]" in viewer._text_edit.toPlainText())
+    assert not viewer._answer_timer.isActive()
+
+
 def test_unavailable_log_directory_is_announced_before_work(monkeypatch):
     store = SimpleNamespace(log_dir="", close=lambda: None)
     monkeypatch.setattr(source_execution, "WorkflowLogStore", lambda *_args, **_kwargs: store)

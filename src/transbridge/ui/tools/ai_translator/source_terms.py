@@ -62,10 +62,16 @@ def close_source_terms(executor, outcomes):
         return shared_terms_for_entry(manager, entry, snapshot=snapshots[plugin])
 
     evidence = {outcome.task.key: source_review_evidence(outcome) for outcome in outcomes}
+    needs_model = executor.request.spec.execution_profile.requires_llm or any(
+        outcome.task.translate_entries for outcome in outcomes
+    )
 
     def repair(task, references):
         if not getattr(executor.config, "enable_post_process", True):
             executor.log(task.key, "后处理已关闭，参考差异保留为待复核项")
+            return {}
+        if not needs_model:
+            executor.log(task.key, "仅运行本地检查，参考差异保留为待复核项")
             return {}
         executor.log(task.key, f"项目参考差异：综合校对 {len(references)} 条")
         return review_source_references(executor, task, references, evidence[task.key])

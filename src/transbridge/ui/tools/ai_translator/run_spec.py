@@ -84,6 +84,10 @@ class FrozenExecutionConfig:
 
     def __init__(self, value: object) -> None:
         self._value = _copy_execution_value(value)
+        if getattr(self._value, "provider", None) == "codex":
+            from transbridge.config.llm import apply_codex_translation
+
+            apply_codex_translation(self._value, self._value.model)
 
     def copy(self) -> object:
         return _copy_execution_value(self._value)
@@ -231,7 +235,7 @@ def _safe_config_value(value: object, *, config_object: bool = True) -> object:
             {
                 str(key): item
                 for key, item in vars(value).items()
-                if not str(key).startswith("_") and str(key) != "config_revision"
+                if not str(key).startswith("_") and str(key) not in {"config_revision", "workflow_codex_model"}
             },
             config_object=config_object,
         )

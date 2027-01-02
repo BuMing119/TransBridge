@@ -30,6 +30,10 @@ _channel: ContextVar[WorkflowChannel | None] = ContextVar("workflow_channel", de
 _active: ContextVar[_Call | None] = ContextVar("provider_log_call", default=None)
 
 
+def current_workflow_channel() -> WorkflowChannel | None:
+    return _channel.get()
+
+
 @contextmanager
 def workflow_channel(write: Callable[[str], None]):
     target = WorkflowChannel(write)

@@ -8,7 +8,7 @@ import re
 from typing import Any
 
 from transbridge.application.security.data_projection import project_business_data
-from transbridge.application.security.diagnostic_logging import protect_credential_echo
+from transbridge.application.security.diagnostic_logging import credential_prefix_start, protect_credential_echo
 from transbridge.application.security.redaction import SecretRedactor
 
 from .protection import read_lock
@@ -31,11 +31,29 @@ _TRANSPORT_FIELDS = {
     "mail_body",
     "private_message_body",
 }
-_AUTH = re.compile(
-    r"(?i)(?:\b(?:proxy-)?authorization|(?:set-)?cookie|x-api-key)\s*:\s*[^\r\n]+"
-    r"|\bbearer\s+[A-Za-z0-9._~+/-]+=*"
+_HEADER = r"(?:\b(?:proxy-)?authorization|(?:set-)?cookie|x-api-key)"
+_BEARER_VALUE = r"[A-Za-z0-9._~+/-]+=*"
+_URL_CHAR = r"[^\s<>\"']"
+_AUTH = re.compile(rf"{_HEADER}\s*:\s*[^\r\n]+|\bbearer\s+{_BEARER_VALUE}", re.I)
+_URL = re.compile(rf"https?://{_URL_CHAR}+", re.I)
+
+# Do not emit a partial credential-bearing field, even when its name spans chunks.
+_FIELD_NAMES = (
+    "proxy-authorization",
+    "authorization",
+    "set-cookie",
+    "cookie",
+    "x-api-key",
+    "bearer",
+    "http://",
+    "https://",
 )
-_URL = re.compile(r"https?://[^\s<>\"']+", re.I)
+_PREFIXES = {name[:i] for name in _FIELD_NAMES for i in range(1, len(name))}
+_OPEN_FIELD = re.compile(
+    rf"(?:{_HEADER}\s*+(?::\s*+[^\r\n]*)?|\bbearer(?:\s+(?:{_BEARER_VALUE})?)?|https?://{_URL_CHAR}*"
+    rf"|{'|'.join(sorted(_PREFIXES))})\Z",
+    re.I,
+)
 
 
 def safe_text(text: str) -> str:
@@ -43,6 +61,14 @@ def safe_text(text: str) -> str:
     text = protect_credential_echo(text)
     text = _AUTH.sub(SecretRedactor.REDACTED, text)
     return _URL.sub(lambda match: SecretRedactor.default().redact_text(match.group()), text)
+
+
+def split_live_text(text: str) -> tuple[str, str]:
+    """Return a safe prefix and the unresolved suffix for a single response stream."""
+    end = credential_prefix_start(text)
+    if match := _OPEN_FIELD.search(text, 0, end):
+        end = match.start()
+    return safe_text(text[:end]), text[end:]
 
 
 def _protect(value: Any) -> Any:

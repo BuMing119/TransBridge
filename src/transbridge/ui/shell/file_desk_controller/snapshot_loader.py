@@ -14,10 +14,11 @@ logger = logging.getLogger(__package__)
 
 def _read_ai_model_name() -> str:
     try:
-        from transbridge.config.llm import LLMConfig
+        from transbridge.config.llm import LLMConfig, workflow_config
 
-        return str(LLMConfig.load_from_file().model or "").strip()
+        return str(workflow_config(LLMConfig.load_from_file()).model or "").strip()
     except Exception:
+        logger.warning("Unable to read the workflow model for the file desk", exc_info=True)
         return ""
 
 

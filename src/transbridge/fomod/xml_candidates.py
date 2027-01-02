@@ -109,12 +109,18 @@ def prepare_xml(
     llm,
     target_locale: str,
     cancellation: object | None,
+    structured_output: bool = False,
+    max_output_tokens: int = 0,
 ) -> tuple[XmlFidelityReport, ...]:
     from transbridge.fomod.plugin_pairing import historical_versions_match
 
     documents = []
     preview = {}
-    translator = XmlTranslator(llm, target_locale, cancellation) if llm and not review.options.analyze_only else None
+    translator = None
+    if llm and not review.options.analyze_only:
+        translator = XmlTranslator(
+            llm, target_locale, cancellation, structured_output=structured_output, max_output_tokens=max_output_tokens
+        )
     if old_root and original_root and not historical_versions_match(old_root, original_root):
         original_root = None
         review.notices.append("旧译包与旧原包版本不同，安装界面旧译需要确认")

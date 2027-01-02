@@ -67,6 +67,7 @@ class SettingsDialog(QDialog):
         paratranz_config: object | None = None,
         nexus_config: NexusConfig | None = None,
         reload_llm: Callable[[], object] | None = None,
+        on_llm_saved: Callable[[object], None] | None = None,
         on_paratranz_saved: Callable[[object], None] | None = None,
         task_result_preferences=None,
         text_encoding_defaults: TextEncodingDefaults | None = None,
@@ -78,6 +79,7 @@ class SettingsDialog(QDialog):
         configure_dialog(self)
         self._theme_service = theme_service
         self._preferences = preferences
+        self._locale_service = locale_service
         candidate = getattr(locale_service, "gettext", None)
         self._gettext: Callable[[str], str] = candidate if callable(candidate) else lambda value: value
         self._persist_failure_resolver = persist_failure_resolver or self._ask_persist_failure
@@ -93,6 +95,7 @@ class SettingsDialog(QDialog):
             paratranz_config,
             nexus_config=nexus_config,
             reload_llm=reload_llm,
+            on_llm_saved=on_llm_saved,
             on_paratranz_saved=on_paratranz_saved,
         )
         self._disposed = False
@@ -172,6 +175,11 @@ class SettingsDialog(QDialog):
         if not self._state.matches_preview(candidate):
             return False
 
+        ai_page = self._settings_pages.get(SettingsSection.AI_SERVICE)
+        if ai_page is not None and (issue := ai_page.workflow_issue):
+            self.select_section(SettingsSection.AI_SERVICE)
+            self._show_notice(issue, error=True)
+            return False
         for page in self._settings_pages.values():
             apply_to_draft = getattr(page, "apply_to_draft", None)
             if callable(apply_to_draft):

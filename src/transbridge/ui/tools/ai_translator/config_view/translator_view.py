@@ -53,5 +53,5 @@ class AITranslatorView:
             language_profiles=discover_language_profiles(),
         )
 
-    def refresh_service_summary(self) -> None:
-        refresh_service_summary(self)
+    def refresh_service_summary(self, config) -> None:
+        refresh_service_summary(self, config)

@@ -46,6 +46,10 @@ class LimitedLLMClient(LLMClient):
         pause_event: EventState | None = None,
         lane_key: Hashable | None = None,
     ) -> None:
+        # A cancellable transport can observe the task even during blocking
+        # non-streaming calls such as dialogue term extraction.
+        if cancel_event is not None and callable(getattr(type(delegate), "with_cancel_event", None)):
+            delegate = delegate.with_cancel_event(cancel_event)
         self._delegate = delegate
         self._budget = budget
         self._cancel_event = cancel_event

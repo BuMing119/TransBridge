@@ -44,18 +44,12 @@ class ProductionTerminologyBuildInputs:
 
     def _prepare(self, force):
         from transbridge.ai_translator.prompt_builder import PromptBuilder
-        from transbridge.config.llm import LLMConfig
         from transbridge.infra.llm_client import create_llm_client
-        from transbridge.infra.llm_request_config import resolve_anthropic_endpoint
         from transbridge.infra.project_terminology_llm import ProjectTerminologyPrompt
 
-        config = (self._config_loader or LLMConfig.load_from_file)().copy_for_execution()
-        if not config.model.strip() or not config.api_key.strip():
-            raise ValueError("LLM 术语抽取需要模型名称和 API 密钥。请在设置 → AI 服务中配置，或选择仅规则整理。")
-        if config.provider == "anthropic":
-            config.base_url = resolve_anthropic_endpoint(config.base_url)
-        if config.max_concurrent < 1 or config.max_tokens_per_batch < 1 or config.llm_max_retries < 0:
-            raise ValueError("请检查 AI 服务中的并发数、批次 Token 上限和重试次数。")
+        from .terminology_model import prepare_terminology_model
+
+        config = prepare_terminology_model(self._config_loader, purpose="LLM 术语抽取")
         prompt = ProjectTerminologyPrompt(
             (self._prompt_factory or PromptBuilder)(config.game_profile, config.target_lang)
         )

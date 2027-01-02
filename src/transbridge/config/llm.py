@@ -22,6 +22,12 @@ from .paratranz_credentials import (
 )
 from .paths import get_data_dir
 from .repository import ConfigRepository, ConfigSnapshot, default_config_repository
+from .workflow_service import (
+    CODEX_MAX_CONCURRENT as CODEX_MAX_CONCURRENT,
+    apply_codex_translation as apply_codex_translation,
+    translation_concurrency as translation_concurrency,
+    workflow_config as workflow_config,
+)
 
 TRANSLATION_OUTPUT_TOKENS = 8192
 DEFAULT_MAX_CONCURRENT = 100
@@ -106,6 +112,7 @@ class LLMConfig:
     pp_arbitration_batch_size: int = 10
     action_rules: list[Any] = field(default_factory=default_action_rules)
     workflow_profiles: dict[str, dict[str, object]] = field(default_factory=dict)
+    workflow_codex_model: str = field(default="", kw_only=True)
     mixed_execution_order: str = "serial"
     guardrails_enable_admin_confirm: bool = True
     guardrails_enable_input_validation: bool = True
@@ -125,6 +132,7 @@ class LLMConfig:
     _environment: Mapping[str, str] | None = field(default=None, init=False, repr=False)
 
     _CONFIG_FIELDS: ClassVar[tuple[tuple[str, str, str], ...]] = (
+        ("workflow_codex_model", "workflow_codex_model", "str"),
         ("max_concurrent", "max_concurrent", "int"),
         ("llm_max_retries", "llm_max_retries", "int"),
         ("max_tokens_per_batch", "max_tokens_per_batch", "int"),
@@ -193,6 +201,22 @@ class LLMConfig:
         copied = type(self)(**values)
         copied.config_revision = self.config_revision
         return copied
+
+    @property
+    def api_key_configured(self) -> bool | None:
+        """Distinguish a missing key from an unreadable one before changing its destination."""
+        if self.api_key:
+            return True
+        store = self._credential_store
+        if store is None:
+            return False
+        try:
+            if not store.capability.available:
+                return None
+            # Normal request loading deliberately treats storage failures as an empty key.
+            return store.get(self.credential_ref) is not None
+        except CredentialStorageError:
+            return None
 
     def model_preset_store(self):
         """Use this settings window's repository, including test and portable stores."""

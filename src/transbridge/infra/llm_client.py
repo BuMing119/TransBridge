@@ -6,6 +6,7 @@ LLM 客户端抽象层。
 - LLMClient (ABC)
 - OpenAICompatibleClient
 - AnthropicClient
+- CodexClient (text only)
 - create_llm_client() 工厂函数
 """
 
@@ -23,6 +24,10 @@ if TYPE_CHECKING:
 
 def create_llm_client(config: LLMConfig) -> LLMClient:
     """工厂函数，按 provider 返回对应实现。"""
+    if config.provider == "codex":
+        from transbridge.infra.codex_app_server import CodexClient
+
+        return CodexClient(model=config.model)
     max_retries = getattr(config, "llm_max_retries", DEFAULT_MAX_RETRIES)
     if config.provider == "anthropic":
         return AnthropicClient(

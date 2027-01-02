@@ -64,6 +64,22 @@ def protect_credential_echo(text: str) -> str:
     return text
 
 
+def credential_prefix_start(text: str) -> int:
+    """Keep the first possible echo intact, even when two credentials share a prefix."""
+    end = len(text)
+    for value in _request_secrets.get():
+        if (found := text.find(value)) >= 0:
+            end = min(end, found)
+            continue
+        start = text.find(value[0], max(0, len(text) - len(value) + 1), end)
+        while start >= 0:
+            if value.startswith(text[start:]):
+                end = start
+                break
+            start = text.find(value[0], start + 1, end)
+    return end
+
+
 def credential_diagnostics(method):
     """Bind provider logs to that client for one synchronous request."""
 

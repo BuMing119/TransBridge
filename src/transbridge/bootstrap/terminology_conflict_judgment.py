@@ -44,12 +44,14 @@ class ProductionConflictJudge:
                 for group in conflicts
             )
         try:
+            limit = self._config.max_concurrent if self._config.provider == "codex" else CONFLICT_MAX_CONCURRENT
             client = LimitedLLMClient(
                 with_reasoning_intent(raw, self._config, ReasoningIntent.PREFER_DIRECT),
-                AiRequestBudget(CONFLICT_MAX_CONCURRENT),
+                AiRequestBudget(limit),
             )
             return TerminologyConflictJudge(
                 client,
+                max_concurrent=limit,
                 max_input_tokens=self._config.max_tokens_per_batch,
                 max_output_tokens=self._config.max_output_tokens,
                 token_counter=TiktokenContentTokenCounter(self._config.model),

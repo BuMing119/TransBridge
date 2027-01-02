@@ -154,6 +154,7 @@ class ToolWindows:
             paratranz_config=paratranz_config,
             nexus_config=nexus_config,
             reload_llm=LLMConfig.load_from_file,
+            on_llm_saved=getattr(getattr(self._host, "workbench", None), "refresh_ai_drafts", None),
             on_paratranz_saved=paratranz_saved,
             task_result_preferences=task_result_preferences,
             text_encoding_defaults=text_encoding_defaults,

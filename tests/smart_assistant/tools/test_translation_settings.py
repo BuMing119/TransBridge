@@ -49,6 +49,18 @@ def test_configuration_query_reads_editor_database_and_current_remote_status(tmp
     assert "test" not in result.data.values()
 
 
+def test_configuration_query_describes_the_workflow_not_the_assistant_model(tmp_path, monkeypatch):
+    monkeypatch.setattr("transbridge.config.llm.get_data_dir", lambda: str(tmp_path))
+    config = LLMConfig(model="assistant", api_key="fixture-secret", workflow_codex_model="selected")
+    monkeypatch.setattr("transbridge.smart_assistant.tools._common.load_llm_config", lambda: config)
+    remote = SimpleNamespace(credential_configured=False, base_url="https://example.test")
+    result = TranslationSettings().get_translation_config({}, SimpleNamespace(esp_path="Example.esp", config=remote))
+    assert result.success and result.data["provider"] == "codex" and result.data["model"] == "selected"
+    assert not result.data["api_key_required"] and not result.data["base_url_host"]
+    assert "fixture-secret" not in repr(result.data)
+    assert config.model == "assistant"
+
+
 def test_configuration_query_reports_unreadable_terms_without_losing_configuration(tmp_path, monkeypatch, caplog):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("transbridge.config.llm.get_data_dir", lambda: str(tmp_path))

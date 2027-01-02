@@ -266,3 +266,24 @@ def test_ai_retry_preserves_other_translations_and_requires_another_build(tmp_pa
     assert disabled.value.code == "FOMOD_AI_DISABLED"
     _, result = run.call("fomod.resume", task_id=retried, output_archive=str(target), decisions=[decision])
     assert result["status"] == "published" and batches[-1] == ["Armor"]
+
+
+def test_shared_mod_task_uses_codex_workflow_without_api_credentials(tmp_path, update, monkeypatch):
+    from transbridge.config.llm import LLMConfig
+    from transbridge.infra.codex_app_server import CodexClient
+
+    def respond(self, messages, max_tokens, chunk_callback, intent):
+        assert self.model == "local-model"
+        fields = json.loads(messages[-1]["content"])["fields"]
+        return json.dumps({"results": [{"id": f["id"], "translation": "译" + f["original"]} for f in fields]})
+
+    monkeypatch.setattr(LLMConfig, "load_from_file", lambda: LLMConfig(workflow_codex_model="local-model"))
+    monkeypatch.setattr(CodexClient, "_run", respond)
+    target = tmp_path / "out.zip"
+    run = _Run(tmp_path)
+    task, data = run.call(
+        "fomod.translate", new_archive=update["new_archive"], output_archive=str(target), review_before_publish=True
+    )
+    assert data["status"] == "review" and data["xml"]["ai"] == 2 and not target.exists()
+    _, page = run.call("fomod.review", task_id=task)
+    assert [row["translation"] for row in page["rows"]] == ["译Armor", "译Steel armor"]

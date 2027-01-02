@@ -13,6 +13,7 @@ from transbridge.application.translation.postprocess import PostProcessCandidate
 from transbridge.application.translation.proofread_stage import ProofreadStage
 from transbridge.infra.limited_llm_client import LimitedLLMClient
 from transbridge.infra.llm_client import create_llm_client
+from transbridge.infra.llm_reasoning import ReasoningIntent, with_reasoning_intent
 
 from .source_run_identity import source_run_id
 from .workflow_log_store import WorkflowLogStore
@@ -89,9 +90,12 @@ def review_source_references(executor, task, references, evidence):
         )
     store.status = "failed"
     try:
+        provider = create_llm_client(executor.config)
+        if getattr(executor.config, "provider", None) == "codex":
+            provider = with_reasoning_intent(provider, executor.config, ReasoningIntent.PREFER_DIRECT)
         client = WorkflowLoggingLLMClient(
             LimitedLLMClient(
-                create_llm_client(executor.config),
+                provider,
                 executor.request.request_budget,
                 cancel_event=executor.stop,
                 pause_event=executor.pause,

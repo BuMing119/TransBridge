@@ -16,6 +16,9 @@ class View:
     def render_config(self, config):
         self.config = deepcopy(config)
 
+    def render_service(self, config):
+        self.config = deepcopy(config)
+
     def update_config(self, config):
         return deepcopy(self.config)
 
@@ -81,7 +84,7 @@ def test_explicit_save_task_preset_persists_only_safe_workflow_fields(tmp_path, 
     monkeypatch.setattr(QMessageBox, "information", lambda *_args: None)
     config = LLMConfig(model="private-model", api_key="private-secret", local_json_path="private-path")
     window = SimpleNamespace(
-        _view_port=SimpleNamespace(mode="mixed"), _config_presenter=SimpleNamespace(build=lambda: config)
+        _view_port=SimpleNamespace(mode="mixed"), _config_presenter=SimpleNamespace(profile_config=lambda: config)
     )
     AITranslatorWindow.on_save_task_preset(window)
     saved = repository.load().selected_profile

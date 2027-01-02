@@ -110,6 +110,7 @@ def _failure_recovery(diagnostics) -> str:
     for names, message in (
         (("timeout", "connection"), "检查网络连接与 AI 服务地址。"),
         (("authentication", "permission"), "检查 API 密钥、账户权限及模型访问权限。"),
+        (("codex", "incompatibleserver"), "请检查 Codex 版本、ChatGPT 登录及所选模型的可用额度。"),
         (("ratelimit",), "降低 AI 请求并发，等待服务限流恢复。"),
         (("structuredoutput",), "检查所选模型是否支持要求的结构化输出，必要时更换模型。"),
     ):

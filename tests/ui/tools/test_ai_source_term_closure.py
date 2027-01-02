@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 from pathlib import Path
 import re
@@ -128,7 +129,7 @@ def closure_run(tmp_path, monkeypatch):
     monkeypatch.setattr("transbridge.infra.llm_reasoning.with_reasoning_intent", lambda client, *_: client)
     monkeypatch.setattr(ParatranzConfig, "get_data_dir", lambda: str(tmp_path))
 
-    def make_executor(run_id="shared-term-closure", *, enable_post_process=False):
+    def make_executor(run_id="shared-term-closure", *, enable_post_process=False, local_checks=False):
         config = LLMConfig(
             model="fake",
             max_concurrent=2,
@@ -136,6 +137,11 @@ def closure_run(tmp_path, monkeypatch):
             enable_semantic_match=False,
             enable_post_process=enable_post_process,
         )
+        if local_checks:
+            config.provider, config.model = "codex", ""
+            config.pp_strategy = "strict"
+            config.pp_enable_quality_gate = config.pp_enable_refinement = False
+            config.pp_enable_polish = config.pp_enable_arbitration = False
         request = SimpleNamespace(
             run_id=run_id,
             config=config,
@@ -144,7 +150,7 @@ def closure_run(tmp_path, monkeypatch):
             spec=SimpleNamespace(
                 overwrite=False,
                 owner=SimpleNamespace(project_id="local-project", variant_id="local-variant"),
-                execution_profile=AiExecutionProfile.from_config("translate", config),
+                execution_profile=AiExecutionProfile.from_config("polish" if local_checks else "translate", config),
             ),
         )
         request = frozen_ai_request(request)
@@ -222,6 +228,26 @@ def test_disabled_postprocessing_marks_late_reference_for_review_without_extra_m
     assert run.first.collection.get(unrelated.identity).revision == unrelated_revision
     run.guard.require_current(run.request)
     assert run.request.request_budget.snapshot().in_flight == 0
+
+
+def test_local_checks_keep_project_differences_pending_without_opening_a_model(closure_run, monkeypatch):
+    run = closure_run
+    reviewer = run.make_executor("local-checks", enable_post_process=True, local_checks=True)
+    entry = run.first.collection.get(run.first.entries[0].identity)
+    task = replace(run.first, translate_entries=(), polish_entries=(entry,))
+
+    def unexpected_provider(_config):
+        pytest.fail("A rules-only job must not create a model client")
+
+    monkeypatch.setattr("transbridge.infra.llm_client.create_llm_client", unexpected_provider)
+    monkeypatch.setattr(
+        "transbridge.ui.tools.ai_translator.source_reference_review.create_llm_client", unexpected_provider
+    )
+    result = reviewer.executor.execute(task)
+    assert result.successful, result.error
+    (closed,) = reviewer.executor.close_terms((result,))
+    assert closed.successful and not run.provider.review_calls
+    assert closed.polish[entry.id].review_status == "needs_review"
 
 
 @pytest.mark.parametrize("failure", ["exception", "noncompliant"])

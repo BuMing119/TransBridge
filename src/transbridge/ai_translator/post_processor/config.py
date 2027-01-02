@@ -49,10 +49,10 @@ class PostProcessorConfig:
         Args:
             llm_config: LLMConfig实例，为None时从文件加载
         """
-        from ...paratranz.config_manager import LLMConfig
-
         if llm_config is None:
-            llm_config = LLMConfig.load_from_file()
+            from transbridge.config.llm import LLMConfig, workflow_config
+
+            llm_config = workflow_config(LLMConfig.load_from_file())
         return cls(
             game_profile=llm_config.game_profile,
             target_lang=llm_config.target_lang,

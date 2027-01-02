@@ -6,10 +6,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from copy import copy, deepcopy
 from dataclasses import dataclass
+import logging
 import os
 from urllib.parse import urlsplit
 
 from transbridge.application.nexus.contracts import NexusError
+from transbridge.config.llm import workflow_config
 from transbridge.config.nexus import NexusConfig, VerifiedConnection
 from transbridge.config.translation_preferences import is_http_url, validate_llm_preferences
 
@@ -86,11 +88,13 @@ class SettingsConfigDraft:
         *,
         nexus_config: NexusConfig | None = None,
         reload_llm: Callable[[], object] | None = None,
+        on_llm_saved: Callable[[object], None] | None = None,
         on_paratranz_saved: Callable[[object], None] | None = None,
     ) -> None:
         self._llm_source = llm_config
         self._paratranz_source = paratranz_config
         self._reload_llm = reload_llm
+        self._on_llm_saved = on_llm_saved
         self._on_paratranz_saved = on_paratranz_saved
         self.nexus = NexusSettingsDraft(nexus_config) if nexus_config is not None else None
         self.llm = _detached_copy(llm_config)
@@ -129,7 +133,13 @@ class SettingsConfigDraft:
         if self.nexus is not None and (error := self.nexus.validate()):
             return error
         if self.llm is not None:
-            validation = validate_llm_preferences(self.llm)
+            # Only validate the active endpoint. Independent embedding and term
+            # preferences still need validation when a saved API is dormant.
+            try:
+                active = workflow_config(self.llm) if getattr(self.llm, "workflow_codex_model", "") else self.llm
+            except ValueError as exc:
+                return str(exc)
+            validation = validate_llm_preferences(active)
             if validation:
                 return validation
         if self.paratranz is not None:
@@ -145,6 +155,11 @@ class SettingsConfigDraft:
             self.llm_revision = committed
 
     def save(self) -> SettingsSaveResult:
+        if getattr(self.llm, "workflow_codex_model", ""):
+            # A failed apply can leave an API draft in memory. Selecting
+            # Codex must never commit those hidden edits.
+            for name in ("provider", "base_url", "model", "api_key"):
+                setattr(self.llm, name, getattr(self._llm_source, name))
         validation = self.validate()
         if validation:
             return SettingsSaveResult(False, validation)
@@ -159,6 +174,13 @@ class SettingsConfigDraft:
         try:
             if self.llm is not None:
                 self.llm.save_to_file()
+                if self._on_llm_saved is not None:
+                    try:
+                        self._on_llm_saved(self.llm)
+                    except Exception:
+                        logging.getLogger(__name__).exception(
+                            "AI settings saved but open task drafts could not refresh"
+                        )
             if self.paratranz is not None and self._paratranz_source is not None:
                 self._save_paratranz()
         except Exception:

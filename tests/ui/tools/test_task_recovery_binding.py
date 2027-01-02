@@ -346,7 +346,8 @@ def test_temporary_configuration_restores_with_current_secrets_without_global_wr
 
 
 @pytest.mark.parametrize("restart", [False, True])
-def test_real_window_recovery_hydration_and_deferred_refresh(tmp_path, monkeypatch, restart):
+@pytest.mark.parametrize("codex_model", ["", "saved-codex"])
+def test_real_window_recovery_hydration_and_deferred_refresh(tmp_path, monkeypatch, restart, codex_model):
     from PyQt6.QtWidgets import QApplication
 
     from transbridge.application.translation.ai_execution_profile import AiExecutionProfile
@@ -391,6 +392,7 @@ def test_real_window_recovery_hydration_and_deferred_refresh(tmp_path, monkeypat
         session = SimpleNamespace(project_dir=tmp_path, version_identity=("project", "variant"), tasks=(task,))
         record = TaskRecoveryBinding(request, session).record
         original.close()
+        global_config.workflow_codex_model = codex_model
         reopened = AITranslatorWindow(context, workbench)
         configure_recovery(reopened, record, restart=restart)
         reopened.request_task_refresh()
@@ -399,12 +401,15 @@ def test_real_window_recovery_hydration_and_deferred_refresh(tmp_path, monkeypat
         _application.processEvents()
         actual = reopened._config_presenter.build()
         if restart:
-            assert actual.model == "global-model"
+            assert actual.model == (codex_model or "global-model")
         else:
             assert signature(actual) == record["config_digest"]
             assert actual.model == "temporary-model"
             assert actual.max_output_tokens == 700 and actual.max_tokens_per_batch == 1700
-        assert actual.api_key == "current-key"
+        if restart and codex_model:
+            assert actual.provider == "codex" and not actual.api_key
+        else:
+            assert actual.api_key == "current-key"
         assert reopened._view.controls.start_btn.text() == ("重新开始" if restart else "继续任务")
         assert reopened._view.controls.start_btn.isEnabled(), reopened._view.controls.preflight_label.full_text
         assert len(recovery_sources(reopened, actual)[0].entries) == 1

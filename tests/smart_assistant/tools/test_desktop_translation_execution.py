@@ -58,7 +58,7 @@ def run_task(current_project_factory, tmp_path, monkeypatch):
     monkeypatch.setattr(LLMConfig, "load_from_file", lambda: config)
     monkeypatch.setattr(ParatranzConfig, "get_data_dir", lambda: str(tmp_path))
 
-    def start(name, entries, *, respond=None, args=None, config_override=None):
+    def start(name, entries, *, respond=None, args=None, config_override=None, use_factory=False):
         if config_override is not None:
             monkeypatch.setattr(LLMConfig, "load_from_file", lambda: config_override)
         project = current_project_factory(entries)
@@ -80,7 +80,8 @@ def run_task(current_project_factory, tmp_path, monkeypatch):
         request = replace(app.runtime_context, session_id="assistant-test")
         ctx = ExecutionContext(app_context=app, request_context=request)
         provider = _Provider(respond)
-        monkeypatch.setattr("transbridge.infra.llm_client.create_llm_client", lambda *_args, **_kwargs: provider)
+        if not use_factory:
+            monkeypatch.setattr("transbridge.infra.llm_client.create_llm_client", lambda *_args, **_kwargs: provider)
         result = ToolRegistry.get(name).execute(args or {}, ctx)
         assert result.success, result.message
         handle = manager.get_handle(result.data["task_id"])
@@ -154,6 +155,41 @@ def test_registered_polish_batches_original_qualified_rows_and_logs_one_budgeted
     (log,) = tuple(tmp_path.rglob("proofread_call_*.log"))
     content = log.read_text(encoding="utf-8")
     assert all(marker in content for marker in ("[REQUEST TO LLM]", "[RESPONSE FROM LLM]", "[REQUEST BUDGET]"))
+
+
+def test_registered_polish_resolves_codex_without_assistant_credentials(run_task, monkeypatch):
+    from transbridge.ai_translator.structured_schemas import PROOFREAD_OUTPUT_SCHEMA
+    from transbridge.infra.codex_app_server import CodexClient
+    from transbridge.infra.llm_reasoning import ReasoningIntent
+    from transbridge.infra.llm_structured_outputs import extract_structured_output_directive
+
+    stages = _trace_stages(monkeypatch)
+    calls = []
+
+    def turn(self, messages, max_tokens, chunk_callback, intent):
+        clean, schema = extract_structured_output_directive(messages)
+        calls.append((self.model, schema, intent))
+        (item,) = json.loads(clean[-1]["content"])["entries"]
+        return json.dumps({
+            "results": [
+                {
+                    "entry_key": item["entry_key"],
+                    "final_translation": "蓝色的门",
+                    "review_status": "revised",
+                    "review_reason": "补充颜色",
+                }
+            ]
+        })
+
+    monkeypatch.setattr(CodexClient, "_run", turn)
+    base = LLMConfig(workflow_codex_model="selected", retrieval_enabled=False)
+    _, saved, _ = run_task(
+        "start_polish", [make_entry("door", "Blue door", "门", 1)], config_override=base, use_factory=True
+    )
+    assert _check_stages(stages).max_in_flight == 2
+    assert calls == [("selected", PROOFREAD_OUTPUT_SCHEMA, ReasoningIntent.PREFER_DIRECT)]
+    assert saved["state"] == "completed" and [row["text"] for row in saved["results"]] == ["蓝色的门"]
+    assert base.provider == "openai_compatible" and base.max_concurrent == 100
 
 
 def test_registered_polish_retries_provider_error_and_preserves_originals(run_task, tmp_path):

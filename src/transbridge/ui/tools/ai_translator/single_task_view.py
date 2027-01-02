@@ -82,19 +82,17 @@ def build_single_task_view(
     _connect_task_signals(view, callbacks)
 
 
-def refresh_service_summary(view: object) -> None:
-    provider = "Anthropic" if view.controls.provider_combo.currentIndex() == 1 else "OpenAI 兼容"
-    model = view.controls.model_edit.text().strip() or "未配置模型"
-    ready = bool(view.controls.apikey_edit.text().strip() and view.controls.model_edit.text().strip())
+def refresh_service_summary(view: object, config: object) -> None:
+    provider = {"anthropic": "Anthropic", "codex": "Codex (ChatGPT)"}.get(config.provider, "OpenAI 兼容")
+    model = config.model.strip()
+    ready = bool(model and (config.provider == "codex" or config.api_key.strip()))
     state = "已配置" if ready else "未配置完整"
-    text = f"AI 服务：{provider} · {model} · {state}"
-    view.controls.service_summary_label.set_full_text(text)
-    view.controls.service_summary_label.setToolTip(text)
-    view.controls.service_summary_label.setAccessibleDescription(text)
-    ComponentStyle.apply_state(
-        view.controls.service_summary_label,
-        SemanticState.SUCCESS if ready else SemanticState.WARNING,
-    )
+    text = f"AI 服务：{provider} · {model or '未配置模型'} · {state}"
+    label = view.controls.service_summary_label
+    label.set_full_text(text)
+    label.setToolTip(text)
+    label.setAccessibleDescription(text)
+    ComponentStyle.apply_state(label, SemanticState.SUCCESS if ready else SemanticState.WARNING)
 
 
 def _build_header(view: object, parent: QWidget, callbacks: object, root: QVBoxLayout) -> None:

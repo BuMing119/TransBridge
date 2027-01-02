@@ -141,8 +141,12 @@ class SettingsConnectionController(QObject):
         update_accessible_state(self._status, message)
 
 
-def llm_operation(config: object) -> Callable[[], ConnectionTestResult]:
+def llm_operation(
+    config: object, configure: Callable[[object], None] | None = None
+) -> Callable[[], ConnectionTestResult]:
     snapshot = _execution_copy(config)
+    if configure is not None:
+        configure(snapshot)
 
     def check() -> ConnectionTestResult:
         result = check_llm_connection(snapshot)

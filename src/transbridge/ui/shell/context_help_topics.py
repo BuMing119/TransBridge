@@ -434,12 +434,13 @@ def build_default_help_topics(topic_cls: type) -> tuple:
                     "1. 打开「AI 翻译…」，勾选本次要处理的一个或多个翻译内容，"
                     "并选择要处理的词条，例如只翻译空白词条，或润色已有译文。"
                 ),
-                "2. 选择翻译方式和模型，核对处理范围及是否覆盖已有译文后启动。",
+                "2. 选择翻译方式，核对模型、处理范围及是否覆盖已有译文后启动。",
                 "3. 任务将在后台独立运行，可在任务活动中心或进度窗观察进度；支持随时停止并保留已完成的结果。",
             ),
             notes=(
                 "支持断点续传与历史结果合入，中断后可在任务恢复记录中继续或只合入已完成部分。",
-                "长期有效的 API Key、接口地址与并发默认值在「设置 → AI 服务与 API…」和「AI 默认参数」中统一配置。",
+                "在「设置 → AI 服务与 API…」选择供应商和默认模型。"
+                "选择 Codex (ChatGPT) 时使用本机 ChatGPT 登录，无需翻译 API Key。",
             ),
             related_topics=("task", "project-terminology", "embedding-search", "general-settings"),
         ),

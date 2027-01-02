@@ -68,7 +68,12 @@ def build_settings_center(dialog: object, initial_section: SettingsSection) -> N
     _add_page(dialog, SettingsSection.APPEARANCE, appearance)
     config = dialog._config_draft.llm
     if config is not None:
-        ai_page = AiServicePage(config, secret_read_only=dialog._config_draft.llm_secret_read_only, parent=dialog)
+        ai_page = AiServicePage(
+            config,
+            secret_read_only=dialog._config_draft.llm_secret_read_only,
+            parent=dialog,
+            locale_service=dialog._locale_service,
+        )
         ai_page.presets_saved.connect(dialog._config_draft.presets_saved)
         _add_page(
             dialog,
@@ -79,8 +84,8 @@ def build_settings_center(dialog: object, initial_section: SettingsSection) -> N
             dialog,
             ai_page.test_button,
             ai_page.test_status,
-            lambda: _prepare_llm(ai_page, config),
-            "测试 AI 连接",
+            lambda: llm_operation(config, ai_page.apply_api_fields),
+            ai_page.test_button.text(),
             (ai_page.provider_combo, ai_page.model_edit, ai_page.api_key_edit, ai_page.base_url_edit),
         )
         embedding_page = EmbeddingSettingsPage(
@@ -303,11 +308,6 @@ def _connect_check(
         button, status, prepare, idle_text=idle_text, watched_inputs=watched_inputs
     )
     dialog._connection_controllers.append(controller)
-
-
-def _prepare_llm(page: object, config: object):
-    page.apply_to_draft()
-    return llm_operation(config)
 
 
 def _prepare_embedding(page: object, config: object):

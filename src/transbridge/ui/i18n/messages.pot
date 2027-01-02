@@ -680,5 +680,85 @@ msgstr ""
 
 #: ui/coordinators/codex_launch.py
 #, python-brace-format
-msgid "请连接 TransBridge，告诉我当前文件和选中的词条数。你可以读取整个文件，只有我要求修改或撤销时才写入。\n先读 {guide}，再在工作区根目录用 PowerShell 运行以下命令。换脚本时只替换末尾的路径。"
+msgid "请连接 TransBridge 窗口，核对实时目标并报告选中数。启动时工程 {project}，版本 {variant}，文件 {source}。\n先读 {guide}，仅按需查阅 {knowledge}。在工作区根目录用 PowerShell 运行以下命令。"
+msgstr ""
+
+#: ui/coordinators/codex_launch.py
+#, python-brace-format
+msgid "请连接 TransBridge 窗口。当前未打开工程，请核对实时状态，等我指定要新建或打开的工程。\n先读 {guide}，在工作区根目录用 PowerShell 运行以下命令。"
+msgstr ""
+
+#: ui/shell/open_in_codex.py
+msgid "在 Codex 中打开"
+msgstr ""
+
+#: ui/shell/open_in_codex.py
+msgid "在 Codex 中新建对话。连接后可读取工程词条、修改译文并运行工作台任务。"
+msgstr ""
+
+#: ui/settings/ai_service_page.py
+msgid "OpenAI 兼容"
+msgstr ""
+
+#: ui/settings/ai_service_page.py
+msgid "供应商"
+msgstr ""
+
+#: ui/settings/ai_service_page.py
+msgid "默认模型"
+msgstr ""
+
+#: ui/settings/ai_service_page.py
+msgid "测试 AI 连接"
+msgstr ""
+
+#: ui/settings/ai_service_page.py
+msgid "刷新模型"
+msgstr ""
+
+#: ui/settings/ai_service_page.py
+#, python-brace-format
+msgid "Codex 使用 ChatGPT 额度，单个任务最多并发 {count} 个请求。智能助手仍使用原 API 或助手预设。"
+msgstr ""
+
+#: ui/settings/ai_service_page.py
+msgid "以下设置用于批量翻译和校对。未创建预设时，智能助手也使用此模型。"
+msgstr ""
+
+#: ui/settings/ai_service_page.py
+msgid "请在 AI 服务中选择可用的 Codex 模型后再应用。"
+msgstr ""
+
+#: ui/settings/codex_model_combo.py
+msgid "Codex 模型"
+msgstr ""
+
+#: ui/settings/codex_model_combo.py
+msgid "正在获取 Codex 模型…"
+msgstr ""
+
+#: ui/settings/codex_model_combo.py
+msgid "原模型不可用，请重新选择。"
+msgstr ""
+
+#: ui/settings/codex_model_combo.py
+msgid "可请求关闭思考（none）"
+msgstr ""
+
+#: ui/settings/codex_model_combo.py
+#, python-brace-format
+msgid "需要直接回答时使用最低可用档位（{effort}），仍会推理。"
+msgstr ""
+
+#: ui/settings/codex_model_combo.py
+#, python-brace-format
+msgid "无法确定最低档位，直接回答时沿用模型默认档位（{effort}）。"
+msgstr ""
+
+#: ui/settings/codex_model_combo.py
+msgid "指定输出上限时，本地检查通过后才交付译文。"
+msgstr ""
+
+#: ui/settings/codex_model_combo.py
+msgid "请更新 Codex，登录后刷新模型。"
 msgstr ""

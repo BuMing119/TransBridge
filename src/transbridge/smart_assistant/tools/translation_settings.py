@@ -1,11 +1,12 @@
 # See LICENSE and NOTICE for TransBridge licensing and attribution terms.
-"""Assistant translation settings and scope preferences."""
+"""Translation settings and scope preferences shared by both desktop clients."""
 
 from __future__ import annotations
 
 from urllib.parse import urlsplit
 
 from transbridge.application.translation.task_scope import TranslationScope
+from transbridge.config.llm import workflow_config
 from transbridge.config.repository import ConfigRepositoryError, validate_llm_endpoint_update
 from transbridge.config.translation_preferences import (
     apply_service_preferences,
@@ -20,6 +21,15 @@ from .workbench_rows import check_workbench_source
 
 
 class TranslationSettings:
+    def __init__(self, *, commit=None):
+        self._commit = commit
+
+    def _save(self, ctx, llm, fields):
+        if self._commit is None:
+            save_config(ctx, llm, fields)
+        else:
+            self._commit(lambda: save_config(ctx, llm, fields))
+
     def _get_post_process_config(self, llm) -> dict:
         """Read post-processing switches from the same LLM configuration."""
         return {
@@ -40,14 +50,19 @@ class TranslationSettings:
         )
 
         app = getattr(ctx, "app_context", None) or ctx
-        check_workbench_source(ctx, app)
-        source = dynamic_terminology_source(app)
+
+        def capture():
+            check_workbench_source(ctx, app)
+            return dynamic_terminology_source(app)
+
+        dispatch = getattr(ctx, "call_on_app_thread", None)
+        source = dispatch(app, capture) if dispatch else capture()
         if not source.reference and not source.source_key:
             return {"path": None, "entry_count": 0}
         database = load_source_term_database(source.reference, source.source_key, read_only=True)
         return {"path": database.path, "entry_count": len(database.as_list())}
 
-    def get_translation_config(self, args: dict, ctx) -> ToolResult:
+    def get_translation_config(self, args: dict, ctx, *, describe_api=None) -> ToolResult:
         """返回当前 LLM 翻译配置，含后处理、术语、ParaTranz 状态。"""
         from transbridge.paratranz.config_manager import ParatranzConfig
 
@@ -56,8 +71,10 @@ class TranslationSettings:
         if args:
             return ToolResult.fail("查询翻译配置无需参数")
         try:
-            llm = load_llm_config()
+            saved = load_llm_config()
+            llm = workflow_config(saved)
             host = urlsplit(llm.base_url).hostname if llm.base_url else None
+            api = {"saved_api": describe_api(saved)} if describe_api else {}
             term_db_info = self._get_term_db_info(ctx)
             pt_cfg = getattr(ctx, "config", None) or ParatranzConfig.load_from_file()
             pt_config = {"token_configured": pt_cfg.credential_configured, "api_url": pt_cfg.base_url}
@@ -66,9 +83,11 @@ class TranslationSettings:
 
         return ToolResult.ok(
             data={
+                **api,
                 "provider": llm.provider,
                 "model": llm.model,
                 "api_key_configured": bool(llm.api_key),
+                "api_key_required": llm.provider != "codex",
                 "temperature": getattr(llm, "temperature", None),
                 "max_tokens": llm.max_output_tokens,
                 "target_lang": llm.target_lang,
@@ -84,7 +103,7 @@ class TranslationSettings:
             }
         )
 
-    def set_translation_config(self, args: dict, ctx) -> ToolResult:
+    def set_translation_config(self, args: dict, ctx, *, prepare_api=None) -> ToolResult:
         """Update one configuration snapshot; endpoint identity is atomic."""
 
         from transbridge.config.language_profiles import LanguageProfileError, load_language_profile
@@ -112,11 +131,14 @@ class TranslationSettings:
         llm = load_llm_config()
         updates = {mapping[key]: value for key, value in args.items()}
         try:
+            if prepare_api:
+                # Check the client-specific approval against the same snapshot used for the guarded save.
+                prepare_api(llm, updates)
             validate_llm_endpoint_update(updates)
             apply_service_preferences(llm, updates)
             if error := validate_llm_preferences(llm):
                 return ToolResult.fail(error)
-            save_config(ctx, llm, list(updates))
+            self._save(ctx, llm, list(updates))
         except (ConfigRepositoryError, TypeError, ValueError) as exc:
             return ToolResult.fail(str(exc), error_code=getattr(exc, "code", None))
         return ToolResult.ok(
@@ -143,7 +165,7 @@ class TranslationSettings:
             apply_term_preferences(llm, updates)
             if error := validate_llm_preferences(llm):
                 return ToolResult.fail(error)
-            save_config(ctx, llm, list(updates))
+            self._save(ctx, llm, list(updates))
         except (ConfigRepositoryError, TypeError, ValueError) as exc:
             return ToolResult.fail(str(exc), error_code=getattr(exc, "code", None))
         return ToolResult.ok(f"已更新术语配置: {', '.join(args)}", data={"changed": list(args)})
@@ -176,11 +198,12 @@ class TranslationSettings:
             return ToolResult.fail(str(exc))
         return ToolResult.ok("翻译作用域已更新", data=scope)
 
-    def get_scope_preview(self, args: dict, ctx) -> ToolResult:
+    def get_scope_preview(self, args: dict, ctx, *, collection=None) -> ToolResult:
         """Preview the same default translation selection used at launch."""
         from .translation_scope import preview_translation_scope
 
-        collection = ctx.collection
+        if collection is None:
+            collection = ctx.collection
         try:
             state, entries = preview_translation_scope(args, ctx, collection, mode=args.get("mode", "translate"))
         except ValueError as exc:
