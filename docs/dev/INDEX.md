@@ -5,7 +5,7 @@
 - [EET 完整读写与实验](eet-experiment.md)：v3 Classique/BDD、数字缓存、3DNPC语料与实验性正式接入；[ADR-053](../adr/053-eet-binary-io-integration.md)。
 - [SST 完整读写与实验](sst-experiment.md)：SSU8/SSU9、GUI 和工作台 SDK 写回与插件新建；80份 New ANK 扩展语料。
 
-TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 ESP/ESM 插件、EET/xTranslator XML 与 ParaTranz 平台之间的翻译条目转换、上传和同步。内置 AI 自动翻译功能，支持多轮批量翻译。
+TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工作台，支持 ESP/ESM 插件、EET/xTranslator XML 与 ParaTranz 平台之间的翻译条目转换、上传和同步。桌面和外部 Agent 共用翻译工作流，任务按所选供应商请求推理。
 
 ## 核心数据结构文档
 
@@ -31,7 +31,8 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 
 | 文档 | 说明 |
 |------|------|
-| [ARCHITECTURE.md](ARCHITECTURE.md) | 系统架构、模块依赖、数据流、全局状态管理、设计决策 |
+| [系统架构](ARCHITECTURE.md) | 工作台、外部 Agent 和模型推理调用图，以及模块依赖、数据流、全局状态管理和设计决策 |
+| [外部 Agent 接入与验收规范](external-agent-integration.md) | [14 项开发路线](../../plans/external-agent-integration/plan.md)及官方入口，分别验证启动、工作台和逐批推理 |
 
 ## 快速导航
 
@@ -43,6 +44,7 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 | 独立 MCP 入口 | `src/transbridge/entrypoints/mcp.py` | stdio 能力与工程上下文查询 |
 | 工作台 SDK | `src/transbridge/sdk/` | [授权窗口和脚本](../adr/060-workbench-python-api.md) |
 | 桌面动作 | `src/transbridge/desktop_actions/` | [业务覆盖与原工具对照](../../plans/workbench-python-api/coverage.md) |
+| 文本推理 | `src/transbridge/infra/llm_client.py` | [工作流供应商与 Codex App Server](../adr/062-codex-app-server.md) |
 | UI入口 | `src/transbridge/ui/app.py` | QApplication初始化 |
 | 主窗口 | `src/transbridge/ui/main_window.py` | QMainWindow实现 |
 
@@ -83,9 +85,10 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 | `BatchPlanner` | `src/transbridge/ai_translator/batch_planner.py` | 批次规划器（三轮策略） |
 | `Batch` / `BatchPlan` | `src/transbridge/ai_translator/batch_planner.py` | 批次数据类 |
 | `PromptBuilder` | `src/transbridge/ai_translator/prompt_builder.py` | Prompt构建器（支持TOML模板） |
-| `LLMClient` | `src/transbridge/ai_translator/llm_client.py` | LLM客户端抽象基类 |
-| `OpenAICompatibleClient` | `src/transbridge/ai_translator/llm_client.py` | OpenAI兼容客户端 |
-| `AnthropicClient` | `src/transbridge/ai_translator/llm_client.py` | Anthropic客户端 |
+| `LLMClient` | `src/transbridge/infra/llm_transport.py` | 文本推理客户端接口，由 [create_llm_client](../../src/transbridge/infra/llm_client.py) 选择实现 |
+| `CodexClient` | `src/transbridge/infra/codex_app_server/client.py` | 使用本机 ChatGPT 登录的 Codex App Server 客户端 |
+| `OpenAICompatibleClient` | `src/transbridge/infra/openai_client.py` | OpenAI 兼容客户端 |
+| `AnthropicClient` | `src/transbridge/infra/anthropic_client.py` | Anthropic API 客户端 |
 | `NounExtractor` | `src/transbridge/ai_translator/noun_extractor.py` | 专有名词抽取器 |
 | `LLMRefiner` | `src/transbridge/ai_translator/post_processor/llm_refiner.py` | LLM修复智能体（专注修复问题） |
 | `LLMPolisher` | `src/transbridge/ai_translator/post_processor/polisher.py` | LLM润色智能体（专注提升质量） |
@@ -98,7 +101,7 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 | `PostProcessor` | `src/transbridge/ai_translator/post_processor/post_processor.py` | 后处理主控器，协调五阶段执行 |
 | `PostProcessCheckpoint` | `src/transbridge/application/translation/postprocess_checkpoint/checkpoint.py` | 应用层后处理候选与恢复记录 |
 | `ParatranzConfig` | `src/transbridge/paratranz/config_manager.py` | ParaTranz API 配置管理器，INI 持久化 |
-| `LLMConfig` | `src/transbridge/paratranz/config_manager.py` | AI 翻译配置管理器，共享 INI 文件 [llm] 节 |
+| `LLMConfig` | `src/transbridge/config/llm.py` | AI 翻译配置管理器，共享 INI 文件 [llm] 节 |
 | `ParatranzClient` | `src/transbridge/paratranz/paratranz_client.py` | API 客户端基类，HTTP 请求封装 |
 | `ParatranzFilesAPI` | `src/transbridge/paratranz/api/paratranz_files_api.py` | 文件上传/下载/管理 API |
 | `list_files_with_path` | `src/transbridge/paratranz/api/paratranz_files_api.py` | 返回完整路径（path/name）到 file_id 的映射 |

@@ -24,7 +24,7 @@ AI 自动翻译功能的核心实现，包括 LLM 调用、术语库管理、批
 | `term_vector_index.py` | FAISS 向量索引构建/持久化/语义检索（可选依赖） |
 | `batch_planner.py` | 批次规划（三轮策略 + token 估算切分） |
 | `prompt_builder.py` | Prompt 构建与响应解析，支持 TOML 模板配置 |
-| `llm_client.py` | LLM API 客户端抽象层（OpenAI 兼容 / Anthropic） |
+| [`../infra/llm_client.py`](../../src/transbridge/infra/llm_client.py) | 按任务供应商创建文本推理客户端（Codex App Server、OpenAI 兼容或 Anthropic） |
 | `noun_extractor.py` | 从译文中抽取专有名词 |
 | `context_categories.py` | 上下文分类常量（已迁移到 converter 层，此处仅重导出） |
 
@@ -553,78 +553,23 @@ pattern = re.compile(r'"((?:[^"\\]|\\.)*?)"\s*:\s*"((?:[^"\\]|\\.)*?)"')
 
 ### LLMClient
 
-**路径**: `src/transbridge/ai_translator/llm_client.py`
+[工作流配置](../../src/transbridge/config/workflow_service.py)在应用预设后解析单次 SDK 参数 `agent`。桌面新建任务和省略参数的调用使用 API。[客户端工厂](../../src/transbridge/infra/llm_client.py)根据副本的 `provider` 创建 [LLMClient](../../src/transbridge/infra/llm_transport.py)。桌面与工作台 SDK 发起的翻译任务共用这个流程，见[系统架构](ARCHITECTURE.md)。
 
-**职责**: LLM API 客户端抽象层，支持 OpenAI 兼容 API 和 Anthropic API。
+| `provider` | 客户端 | 身份与请求 |
+|---|---|---|
+| `codex` | [CodexClient](../../src/transbridge/infra/codex_app_server/client.py) | 本机 Codex App Server 验证 ChatGPT 登录。仅本次 `agent="codex"`，执行副本清空翻译 API 密钥、地址和模型。Codex 选择模型与推理档位，服务端返回的模型写入运行日志。每次请求使用独立、无工具的临时线程。 |
+| `openai_compatible` | [OpenAICompatibleClient](../../src/transbridge/infra/openai_client.py) | 使用配置的 OpenAI 兼容服务地址、模型及相应凭据，支持兼容的本地服务。 |
+| `anthropic` | [AnthropicClient](../../src/transbridge/infra/anthropic_client.py) | 使用配置的 Anthropic API 服务和相应凭据。 |
 
-#### 类层次
+`chat` 返回完整文本，`chat_stream` 另接收增量回调。客户端通过 `cancel` 中断请求，通过 `close` 释放资源。HTTP 客户端可关闭传输连接，Codex 通过轮次中断和进程回收处理取消。关于结构化输出、并发与隔离，见 [ADR-062](../adr/062-codex-app-server.md)。
 
-```
-LLMClient (ABC)
-    │
-    ├─► OpenAICompatibleClient
-    │       支持：OpenAI 官方、本地模型（Ollama/vLLM 等）
-    │       参数：api_key, base_url, model
-    │
-    └─► AnthropicClient
-            支持：Claude 系列
-            参数：api_key, model
-```
+#### 结构化结果
 
-#### 关键方法
+翻译工作流为每种任务指定业务 JSON Schema。OpenAI 兼容客户端通过 `text.format`、Anthropic 客户端通过 `output_config.format`、Codex 通过 `turn/start` 的 `outputSchema` 传递约束。Anthropic 客户端还会将系统指令单独放入 `system`。客户端验证完整响应后，TB 继续核对词条归属和译文内容。见[结构化输出实现](../../src/transbridge/infra/llm_structured_outputs.py)。
 
-```python
-class LLMClient(ABC):
-    @abstractmethod
-    def chat(self, messages: list[dict], max_tokens: int = 0) -> str:
-        """发送消息并返回模型回复。max_tokens=0 时按供应商自动确定翻译输出预算。"""
+#### 输出上限
 
-    def chat_stream(self, messages: list[dict], max_tokens: int,
-                    chunk_callback: Callable[[str], None]) -> str:
-        """流式调用，每收到一个 chunk 即调用 chunk_callback(text)，最终返回完整文本。
-        默认实现：退化为普通 chat，一次性回调整个响应。子类覆盖以实现真正的流式输出。
-        """
-
-    def cancel(self) -> None:
-        """中断当前请求（关闭 HTTP 连接），重建客户端供后续使用。"""
-```
-
-`_monitored_chat()` 接受可选 `chunk_callback`：非 None 时走 `chat_stream`，否则走 `chat`。暂停/停止时调用 `cancel()` 关闭连接，流式迭代随即中断并抛出异常，监控线程捕获后抛出 `_CancelledByPause/_CancelledByStop`。
-
-#### 工厂函数
-
-```python
-def create_llm_client(config: LLMConfig) -> LLMClient:
-    if config.provider == "anthropic":
-        return AnthropicClient(api_key=config.api_key, model=config.model)
-    # 默认 openai_compatible
-    return OpenAICompatibleClient(
-        api_key=config.api_key,
-        base_url=config.base_url,
-        model=config.model,
-    )
-```
-
-#### Anthropic 特殊处理
-
-```python
-# Anthropic API 要求 system 消息单独传递，不放在 messages 列表中
-def chat(self, messages: list[dict], max_tokens: int = 0) -> str:
-    system_content = ""
-    user_messages = []
-    for msg in messages:
-        if msg.get("role") == "system":
-            system_content = msg.get("content", "")
-        else:
-            user_messages.append(msg)
-
-    max_tokens = resolve_output_tokens("anthropic", max_tokens)
-    kwargs = dict(model=self._model, max_tokens=max_tokens, messages=user_messages)
-    if system_content:
-        kwargs["system"] = system_content
-```
-
-翻译窗口「输出 Token 上限」的 `0` 显示为「自动」。OpenAI 兼容请求省略输出上限参数，由服务端决定。Anthropic 翻译请求使用 `TRANSLATION_OUTPUT_TOKENS`（8192）。显式设置正数时，两类供应商均使用该值。
+翻译窗口「输出 Token 上限」的 `0` 显示为「自动」。OpenAI 兼容请求省略输出上限参数，由服务端决定。Anthropic 翻译请求使用 `TRANSLATION_OUTPUT_TOKENS`（8192）。显式设置正数时，两类 API 均使用该值。Codex 在本地检查完整回答是否超过指定上限，该检查无法限制服务端已消耗的额度。
 
 ---
 
@@ -943,7 +888,9 @@ ai_translator
     │
     ├─► converter (TranslationEntry, TranslationEntryCollection, context_categories)
     │
-    ├─► paratranz/config_manager (LLMConfig, ParatranzConfig)
+    ├─► config/llm、config/workflow_service (LLMConfig、执行配置)
+    ├─► infra/llm_client (文本推理客户端工厂)
+    ├─► paratranz/config_manager (ParatranzConfig)
     │
     └─► [可选] faiss-cpu (向量语义检索)
         └─► [可选] sentence-transformers (本地 embedding 模型)

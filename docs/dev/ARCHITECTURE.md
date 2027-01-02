@@ -2,11 +2,35 @@
 
 本文档描述 TransBridge 的整体架构设计，包括模块依赖关系、数据流转、全局状态管理和关键设计决策。
 
-## 工作台脚本与独立服务
+## 工作台、外部 Agent 与模型推理
 
-[工作台 SDK](../../src/transbridge/sdk/) 连接当前授权窗口。[工作台 API](../../src/transbridge/application/workbench_api/) 校验连接与业务目标。脚本提交的任务由[桌面动作](../../src/transbridge/desktop_actions/)和[模组任务](../../src/transbridge/application/mod_tasks/)执行，复用翻译、词典、文件与同步用例。任务及撤销权限不从旧聊天记录继承。详见 [ADR-060](../adr/060-workbench-python-api.md) 和[迁移对照](../../plans/workbench-python-api/coverage.md)。
+TransBridge（TB）负责工程数据和翻译工作流。用户可以在桌面直接发起任务，也可以让外部 Agent 操作工作台。**谁发起任务**与**哪个服务提供推理**由两个独立的选择决定。下面以新建批量翻译任务为例。
 
-[独立 MCP 入口](../../src/transbridge/entrypoints/mcp.py) 使用 stdio 提供能力和工程上下文查询。[Codex App Server](../adr/062-codex-app-server.md) 是独立的文本推理选项。二者均不依赖已退役的内置助手，见 [ADR-063](../adr/063-retire-smart-assistant.md)。
+```mermaid
+flowchart TD
+    U["用户"] -->|在 Codex 中打开或继续对话| A["Codex 对话"]
+    A -->|调用工作台 Python SDK| S["校验窗口、工程、版本和操作目标"]
+    S -->|translation.start| W["TB 翻译工作流"]
+    U -->|桌面 AI 翻译| W
+    W --> B["TB 分批、匹配术语、准备上下文和提示"]
+    B --> P{"SDK 本次是否指定 Agent？"}
+    P -->|agent=codex| C["本机 Codex App Server<br/>ChatGPT 登录，独立无工具线程"]
+    P -->|桌面或未指定| H["已配置的 OpenAI 兼容或 Anthropic API"]
+    C -->|模型回答| V["TB 校验结构、词条归属和占位符"]
+    H -->|模型回答| V
+    V -->|可恢复的缺项| B
+    V -->|通过| R["保存候选、审阅、检查冲突并合入"]
+```
+
+### 从对话发起任务
+
+1. **启动。** [启动入口](../../src/transbridge/ui/coordinators/codex_launch.py)准备共享工作区并打开对话，保留翻译供应商。初始化后也可从已有工作区新建对话。
+2. **操作工作台。** Agent 通过[工作台 SDK](../../src/transbridge/sdk/)连接授权窗口。[工作台 API](../../src/transbridge/application/workbench_api/)核对会话和业务目标。[桌面动作](../../src/transbridge/desktop_actions/)和[模组任务](../../src/transbridge/application/mod_tasks/)复用现有用例。定向修订可以直接编辑词条。批量翻译和校对通过 `translation.start` 启动，任务继续由 TB 调度，脚本可查询进度和结果。见 [ADR-060](../adr/060-workbench-python-api.md) 和[迁移对照](../../plans/workbench-python-api/coverage.md)。
+3. **请求推理。** [工作流配置](../../src/transbridge/config/workflow_service.py)在预设生效后生成任务执行副本。[客户端工厂](../../src/transbridge/infra/llm_client.py)按该副本创建客户端。只有显式传入 `agent="codex"` 的工作台任务走本机 [Codex App Server](../adr/062-codex-app-server.md)。Codex 处理登录并选择模型及推理强度，TB 只传任务所需信息和可选偏好。每批使用独立的无工具临时线程。
+
+桌面新建任务和未指定 Agent 的 SDK 调用走已配置的 API。工作台客户端与谁执行翻译相互独立。设置和可复用预设都没有 Agent 选项。日志记录实际模型，继续同一任务保留原执行途径，新任务不读历史选择。向量检索沿用自己的配置。
+
+[独立 MCP 入口](../../src/transbridge/entrypoints/mcp.py)通过 stdio 提供能力和工程上下文查询。内置助手退役后，工作台、推理服务和 MCP 各自保留，旧聊天的任务及撤销权限不转移，见 [ADR-063](../adr/063-retire-smart-assistant.md)。新增客户端或推理服务请按[外部 Agent 接入与验收规范](external-agent-integration.md)分别评估三项能力。
 
 ---
 
@@ -477,8 +501,8 @@ excel_translation_col = B
 
 | 类 | 路径 | 管理的section |
 |----|------|---------------|
-| `ParatranzConfig` | `paratranz/config_manager.py` | `[api]` |
-| `LLMConfig` | `paratranz/config_manager.py` | `[llm]` |
+| `ParatranzConfig` | `config/paratranz.py` | `[api]` |
+| `LLMConfig` | `config/llm.py` | `[llm]` |
 
 **关键特性**:
 - 两个配置类共享同一 INI 文件，互不干扰
@@ -631,15 +655,11 @@ manual > auto_name/auto_dialogue > paratranz > json > excel
 3. 在 `TranslationEntry` 添加 `create_from_xxx()` 工厂方法
 4. 在 `TranslationEntryCollection` 添加 `from_xxx()` 类方法或 `update_from_xxx()` 方法
 
-### 新增LLM提供商
+### 新增文本推理供应商
 
-1. 在 `ai_translator/llm_client.py` 实现客户端类：
-   - 继承 `LLMClient` 抽象基类
-   - 实现 `chat(messages, max_tokens)` 方法
-   - 实现 `cancel()` 方法（中断请求）
-2. 在 `create_llm_client()` 工厂方法中注册新 provider
-3. 在 `LLMConfig` 添加相关配置项（`paratranz/config_manager.py`）
-4. 如需自定义 Prompt 模板，在 `data/prompts/` 下添加配置文件
+1. 对照[接入与验收规范](external-agent-integration.md)核实调用方式、身份、额度来源与隔离能力。优先复用已有客户端。
+2. 如需新协议，在 `infra/` 实现 [LLMClient](../../src/transbridge/infra/llm_transport.py)，由 [create_llm_client](../../src/transbridge/infra/llm_client.py) 按执行配置创建。接入结构化输出、流式响应、取消及资源释放。分批和候选接纳仍由翻译工作流负责。
+3. 在[统一设置](../../src/transbridge/config/llm.py)和[执行配置](../../src/transbridge/config/workflow_service.py)中明确选择与恢复规则。验证桌面入口、SDK 和历史任务的实际供应商。
 
 ### 新增导出格式
 
@@ -701,14 +721,21 @@ src/transbridge/
 │   ├── api/                   # API客户端
 │   └── workflow/              # 工作流
 │
+├── sdk/                       # 外部脚本操作工作台
+├── desktop_actions/           # 工作台业务动作
+├── config/workflow_service.py # 解析执行时的文本供应商
+├── infra/
+│   ├── llm_transport.py       # LLMClient 接口
+│   ├── llm_client.py          # 文本客户端工厂
+│   └── codex_app_server/      # 本机 Codex 推理
+│
 ├── ai_translator/             # AI翻译
 │   ├── __init__.py
 │   ├── term_database.py       # 术语库
-│   ├── llm_client.py          # LLM客户端
 │   ├── prompt_builder.py      # Prompt构建
 │   ├── batch_planner.py       # 批次规划
 │   ├── noun_extractor.py      # 名词提取
-│   └── translator.py          # 翻译控制器
+│   └── translator/            # 翻译控制器
 │
 └── ui/                        # 用户界面
     ├── __init__.py

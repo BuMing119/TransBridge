@@ -4,13 +4,15 @@
 
 ## 项目简介
 
+TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工作台，支持 ESP/ESM 插件、EET/xTranslator XML 与 ParaTranz 平台之间的翻译条目转换、上传和同步。用户可直接操作桌面，也可让 Agent 调用工作台 SDK。TB 负责编排多轮批量翻译、五阶段后处理和质量控制，任务选定的供应商负责模型推理。
+
+- [系统架构与调用图](dev/ARCHITECTURE.md) · [外部 Agent 接入与验收规范](dev/external-agent-integration.md) · [14 项接入路线](../plans/external-agent-integration/plan.md)
+
 - [项目术语与多方案导出使用说明](terminology-workflow.md)：提取、冲突排除、缓存清理、导入现有方案、一次导出多个版本和 Excel 差异查看；[文档与验证核验](test-reports/terminology-conversation-documentation-2026-11-13.md)。
 
 - [二进制 EET 读写实验](dev/eet-experiment.md)：ESP-ESM Translator v3 完整读写、数字缓存、3DNPC语料及原格式发布；[ADR-053](adr/053-eet-binary-io-integration.md)、[集成计划](../plans/eet-integration/plan.md)，全流程本地实现与相关验证完成，保持实验性，最终证据见集成计划。
 
 - [SST 读写与使用说明](dev/sst-experiment.md)：SSU8/SSU9 完整读写、插件生成 SSU9、GUI 与工作台 SDK 集成及实验性边界；[ADR-052](adr/052-sst-io-integration.md)、[实施计划](../plans/sst-integration/plan.md)。
-
-TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 ESP/ESM 插件、EET/xTranslator XML 与 ParaTranz 平台之间的翻译条目转换、上传和同步。内置 AI 自动翻译功能，支持多轮批量翻译与五阶段后处理。
 
 - **技术栈**: Python 3.12.12+, uv, PyQt6, openpyxl, pandas, openai>=1.0, anthropic>=0.20
 - **仓库**: 本地 git 仓库，主分支 `main`
@@ -22,7 +24,9 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 
 - [FR37 Nexus Mods 原版跟踪与汉化发布](requirements/nexus-mods-integration.md)（2027-01-01）。[五阶段开发计划](../plans/nexus-mods-integration/plan.md)的 S01～S28 已实现并离线验证，含[FOMOD 审校与发布](changelogs/nexus-mods-integration/story-28/2027-01-01-001-fomod-review.md)。真实联调和发行待验。
 
-- [FR36 用 Codex 和 Python 操作当前翻译工作台](requirements/workbench-python-api.md)（2027-01-01）。需求草稿，Windows 开始页及主工作台提供「在 Codex 中打开」。[验收进度](../plans/workbench-python-api/plan.md)包括整份文件读取、视图操作、直接写入与撤销。
+- [FR36 用外部 Agent 和 Python 操作当前翻译工作台](requirements/workbench-python-api.md)。通过 SDK 查询、编辑、启动批量任务并合入结果。见[验收进度](../plans/workbench-python-api/plan.md)。
+
+- [FR5.4.1～2 Codex 模型供应商](requirements/codex-app-server.md)。通过本机 Codex App Server 使用 ChatGPT 账号额度，复用 TB 业务流程。见[实施计划](../plans/codex-app-server/plan.md)。
 
 - [FR35 全软件交互简化与本地排障日志](requirements/desktop-interaction-and-logging.md)（2026-12-25）。跨页面提示、自动恢复、失败重试与本地业务全文。开发版已接入，S11 已离线复查，实机验收见[实施计划](../plans/desktop-interaction-and-logging/plan.md)。
 
@@ -94,8 +98,10 @@ TransBridge 是一款 SSE (Skyrim Special Edition) Mod 本地化工具，支持 
 | [ADR-034](adr/034-project-terminology-build-versioning-reporting.md) | 项目全来源术语构建、不可变版本与统一报告事实源（FR5.16） | 📝 提议（2026-08-28） |
 | [ADR-038](adr/038-rebuildable-history-search-projection.md) | 历史翻译与术语搜索的可重建投影；词典来源为 SQLite 库 | 📝 提议（2026-09-06） |
 | [ADR-044](adr/044-source-file-update.md) | 源文件更新、全部翻译版本迁移与可恢复事务 | 📝 提议（2026-10-01） |
-| [ADR-060](adr/060-workbench-python-api.md) | 运行中工作台的 Python API、Codex 接入与[实施计划](../plans/workbench-python-api/plan.md) | 📝 提议（2027-01-01） |
+| [ADR-060](adr/060-workbench-python-api.md) | 运行中工作台的 Python API、外部 Agent 接入与[实施计划](../plans/workbench-python-api/plan.md) | 📝 提议（2027-01-02） |
 | [ADR-061](adr/061-nexus-mods-integration.md) | Nexus Mods 工程关联、发布与版本跟踪，见 [FR37](requirements/nexus-mods-integration.md) | 📝 提议（2027-01-01） |
+| [ADR-062](adr/062-codex-app-server.md) | 以本机 Codex App Server 提供文本模型 | 📝 提议（2027-01-03） |
+| [ADR-063](adr/063-retire-smart-assistant.md) | 停用内置智能助手，独立保留工作台业务能力 | 📝 提议（2027-01-02） |
 
 > 详细架构文档见 [dev/ARCHITECTURE.md](dev/ARCHITECTURE.md)（模块依赖、数据流、全局状态管理、设计决策）。
 

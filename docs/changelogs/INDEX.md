@@ -1,5 +1,9 @@
 # 变更日志索引
 
+- 2027-01-03 [外部 Agent S01　14 项面板与 Codex 单次工作台任务](external-agent-integration/story-01/2027-01-03-001-sdk-agent.md)。设置和桌面新建任务使用 API，Agent 通过 SDK 发起本次任务，保留原有历史和日志。
+
+- 2027-01-03 [第四阶段　外部 Agent 选择器扩充到 20 项](retire-smart-assistant/2027-01-03-004-agent-grid.md)。四列五行，保留 Codex 一键启动，其余 19 项灰显加锁。
+
 - 2027-01-03 [第四阶段　外部 Agent 图标选择器](retire-smart-assistant/2027-01-03-003-agent-picker.md)。Codex 一键启动，四个待适配客户端灰显加锁。
 
 - 2027-01-02 [FR37 S03　Nexus Mods 主导航改用官方图标，与 ParaTranz 同步适配主题](nexus-mods-integration/story-03/2027-01-02-001-navigation-logo.md)。

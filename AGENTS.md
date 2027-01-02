@@ -7,10 +7,17 @@
 
 ## Project scope
 
-- TransBridge converts translation files between XTranslator, ESP-ESM Translator, and ParaTranz.
+- TransBridge (TB) is a desktop localization workbench for Bethesda game mods. It manages projects, terminology, translation, review, file conversion and export, with xTranslator, ESP-ESM Translator and ParaTranz integration.
 - Production code lives in `src/transbridge/`; tests live in `tests/`; one-off utilities live in `scripts/`.
 - Keep domain and conversion logic independent of PyQt UI code. Add application or entry-point wiring only at the appropriate boundary.
 - CLI entry point: `transbridge.cli:main`; MCP entry point: `transbridge.entrypoints.mcp:main`.
+
+## External agents and model inference
+
+- Evaluate three capabilities separately: opening an agent, letting it operate TB through the workbench SDK, and letting TB request text inference from its runtime (harness). Opening an agent leaves the translation provider unchanged.
+- TB owns batch selection, prompts, terminology, validation, retries, review and merge. Use `translation.start` for batch translation and proofreading. Reserve direct SDK edits for targeted changes.
+- The desktop and SDK share the workflow. Desktop jobs and SDK calls without an agent use the saved API. From Codex, pass `agent="codex"` separately to `translation.preview` and `translation.start` for a one-off job using local Codex App Server and ChatGPT sign-in. Codex chooses the model and effort. Keep Agent choices out of desktop settings, task controls and reusable presets. Preserve task recovery and model logs.
+- When assessing a new harness, verify support for programmatic inference with the user's existing subscription or configured API separately. Keep credentials with their owner. See the [architecture](docs/dev/ARCHITECTURE.md) and [integration and acceptance guide](docs/dev/external-agent-integration.md).
 
 ## Environment and commands
 

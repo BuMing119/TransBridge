@@ -2,7 +2,7 @@
 
 2027-01-02 · **草稿** · [FR5.4.1～2 需求与验收](../../docs/requirements/codex-app-server.md) · [ADR-062 提议](../../docs/adr/062-codex-app-server.md)
 
-第一阶段从普通翻译开始。第二阶段将相同的模型选择接到 TB 业务工作流。按 S09 统一使用原「供应商」入口，保留原 API 服务、独立向量检索、智能助手和 FR36，不改变用户的原有默认配置。
+S01～S10 记录早期交付。原全局 Codex 供应商、模型列表和推理档位选择已由[外部 Agent 接入计划](../external-agent-integration/plan.md)取代。当前通过工作台 SDK 单次请求本机 Codex，设置和桌面新建任务只提供 API。
 
 ## S01　从本机登录获取可用模型
 

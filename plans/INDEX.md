@@ -2,9 +2,13 @@
 
 [当前待办与验收清单](../docs/MEMO.md) · [需求正文](../docs/requirements.md) · [交付记录](../docs/changelogs/INDEX.md)
 
+## [外部 Agent 逐批翻译接入](external-agent-integration/plan.md)（2027-01-03，草稿）
+
+面板保留 14 项。当前只有 Codex 已接通。桌面任务使用 API，工作台 SDK 支持按次指定本机 Codex。见[官方入口与验收](../docs/dev/external-agent-integration.md)和 [ADR-062](../docs/adr/062-codex-app-server.md)。
+
 ## [内置智能助手退役](retire-smart-assistant/plan.md)（2027-01-02）
 
-工作台 SDK 通过桌面业务动作执行请求，独立模型推理与 MCP 查询保留。[第四阶段](../docs/changelogs/retire-smart-assistant/2027-01-03-003-agent-picker.md)提供外部 Agent 图标选择器，保留 Codex 一键启动。下列原助手计划及实施记录均为历史资料，未验项随功能退役。见 [ADR-063](../docs/adr/063-retire-smart-assistant.md) 和[前三阶段交付记录](../docs/changelogs/retire-smart-assistant/2027-01-02-001-desktop-and-sdk.md)。
+工作台 SDK 通过桌面业务动作执行请求，独立模型推理与 MCP 查询保留。[第四阶段](retire-smart-assistant/plan.md)提供 14 项外部 Agent 图标选择器，保留 Codex 一键启动。下列原助手计划及实施记录均为历史资料，未验项随功能退役。见 [ADR-063](../docs/adr/063-retire-smart-assistant.md) 和[前三阶段交付记录](../docs/changelogs/retire-smart-assistant/2027-01-02-001-desktop-and-sdk.md)。
 
 ## 智能助手历史计划（2026-12-25）
 
